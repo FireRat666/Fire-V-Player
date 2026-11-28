@@ -245,7 +245,10 @@
       var s = byId['0' + id] || byId[id];
       if (!s) throw new Error("That Tubi series isn't available here.");
       function num(v, fallback) { return v != null && isFinite(Number(v)) && String(v).trim() !== '' ? Number(v) : fallback; }
-      var listed = (data.fvpSeasons && data.fvpSeasons.length ? data.fvpSeasons : s.seasons || []).map(function (x, i) {
+      // Without the page's list of every season, the series data's (the first season only) is all
+      // there is: the list is partial then, not the whole series.
+      var fallback = !(data.fvpSeasons && data.fvpSeasons.length);
+      var listed = (fallback ? s.seasons || [] : data.fvpSeasons).map(function (x, i) {
         return {
           n: num(x.number, 1000 + i),
           eps: (x.episodes || []).map(function (ep, k) {
@@ -256,14 +259,15 @@
       }).sort(function (a, b) { return a.n - b.n; });
       var seasons = season != null ? listed.filter(function (x) { return x.n === season; }) : listed;
       if (season != null && !seasons.length) throw new Error('That Tubi series has no season ' + season + ' here.');
-      var wanted = [];
+      var wanted = [], truncated = false;
       seasons.forEach(function (x) {
         x.eps.slice().sort(function (a, b) { return a.num - b.num; }).forEach(function (ep) {
           if (wanted.length < MAX_EPISODES) wanted.push({ season: x.n, ep: ep });
+          else truncated = true; // more than MAX_EPISODES: the first ones
         });
       });
       var items = new Array(wanted.length);
-      var partial = false, late = false, next = 0;
+      var partial = fallback, late = false, next = 0;
       // An episode with its season and number in its title; c is null without its details (not
       // read in time, or its page wouldn't load), and it's still listed, so it can be played.
       function entry(k, c) {
@@ -304,7 +308,7 @@
           if (!known) partial = true;
         }
         var name = clean(s.title, 120) || 'Tubi series';
-        send({ type: 'result', n: n, ok: true, title: season != null ? clean(name + ', Season ' + season, 120) : name, items: items, partial: partial, ratings: ratings(s) });
+        send({ type: 'result', n: n, ok: true, title: season != null ? clean(name + ', Season ' + season, 120) : name, items: items, partial: partial, truncated: truncated, ratings: ratings(s) });
       });
     }).catch(function (e) { send({ type: 'result', n: n, ok: false, reason: String(e && e.message || e) }); });
   }

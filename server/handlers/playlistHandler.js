@@ -36,7 +36,10 @@ async function resolveVideoData(app, ws, v) {
     v = { ...v };
     delete v.mature;
   }
-  return media.screenMature(ws, await resolveVideoLink(app, ws, v), said);
+  const item = await resolveVideoLink(app, ws, v);
+  // Kept whole or not at all (see media.MAX_LINK_LENGTH): a shortened link may not play.
+  if (item && typeof item.link === 'string' && item.link.length > media.MAX_LINK_LENGTH) throw new Error('That link is too long.');
+  return media.screenMature(ws, item, said);
 }
 
 /** resolveVideoData, before the item is checked against the world's mature-links setting. */
@@ -443,7 +446,7 @@ async function removePlaylistItem(app, ws, index) {
  */
 async function loadPlaylistSource(ws, id) {
   const list = await lists.loadAny(id, MAX_PLAYLIST_IMPORT);
-  const links = list.items.filter(item => !media.detect(item.link) || media.allowedFor(ws, item.link));
+  const links = list.items.filter(item => String(item.link || '').length <= media.MAX_LINK_LENGTH && (!media.detect(item.link) || media.allowedFor(ws, item.link)));
   // A Tubi or Archive item that came without a rating is checked as one being added is
   // (media.screenMature), a few at a time; one that is for adults, or can't be checked, is left out.
   const allowed = media.allowsMature(ws) ? links : (await screenUnrated(ws, links)).filter(Boolean);
@@ -518,8 +521,14 @@ async function fromPlaylist(app, ws, data) {
   if (!player) return;
   console.log(`fromPlaylist: user=${ws.u && ws.u.name}, instance=${ws.i}, id=${id}${data.append ? ' (append)' : ''}`);
 
+  // The room, its player and its playlist when this was asked: a list that loads after any of them
+  // changed (the socket moved, the playlist was cleared or replaced) isn't put in.
+  const room = ws.i;
+  const still = (gen) => ws.i === room && app.videoPlayers[room] === player && player.gen === gen;
   if (data.append) {
     app.onlyIfHost(ws, async () => {
+      const gen = player.gen;
+      const karaoke = !!player.isKaraoke;
       let list;
       try {
         list = await loadPlaylistSource(ws, id);
@@ -528,13 +537,16 @@ async function fromPlaylist(app, ws, data) {
         app.send(ws, Commands.ERROR, { message: lists.errorMessage(error) });
         return;
       }
+      if (!still(gen) || !!player.isKaraoke !== karaoke) return;
       const wasEmpty = player.playlist.length === 0;
       let added = 0;
       let duplicates = 0;
+      const inserted = [];
       for (const item of list.items) {
         if (player.playlist.length >= MAX_PLAYLIST_IMPORT) break;
         if (app._isDuplicateVideo(player, item.link)) { duplicates++; continue; }
         player.playlist.push(app._createVideoObject(item, ws.u, 'scraper'));
+        inserted.push(item);
         added++;
       }
       const full = player.playlist.length >= MAX_PLAYLIST_IMPORT && added + duplicates < list.items.length;
@@ -542,7 +554,7 @@ async function fromPlaylist(app, ws, data) {
         message: `Added ${added} video${added === 1 ? '' : 's'} from "${list.title}".`
           + (duplicates ? ` ${duplicates} already in the playlist.` : '')
           + (full ? ` The playlist is full (${MAX_PLAYLIST_IMPORT}).` : '')
-          + skippedNote(list.skipped) + refusedNote(list.items)
+          + skippedNote(list.skipped) + refusedNote(inserted)
       });
       if (!added) return;
       if (wasEmpty) {
@@ -558,13 +570,14 @@ async function fromPlaylist(app, ws, data) {
           app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: player.playlist, currentTrack: player.currentTrack });
         });
       }
-      await app.savePlayerState(ws.i);
+      await app.savePlayerState(room);
     }, player.locked);
     return;
   }
 
   app.onlyIfHost(ws, async () => {
     if (!(player.playlist.length === 0 || data.shouldClear)) return;
+    const gen = player.gen;
     // A screen loading the default playlist when it joins. In karaoke an empty room means nobody is
     // singing, so the list's first song would start as if someone had chosen to sing it.
     if (data.fromPlayer === true && player.isKaraoke) return;
@@ -576,21 +589,25 @@ async function fromPlaylist(app, ws, data) {
       app.send(ws, Commands.ERROR, { message: lists.errorMessage(error) });
       return;
     }
-    // Checked again: the room may have switched to karaoke while the list loaded.
+    // Checked again: the room may have switched to karaoke while the list loaded, and the one
+    // asking must still be its host, in the same room, with the same playlist.
     if (data.fromPlayer === true && player.isKaraoke) return;
+    if (!still(gen) || !(player.host && ws.u && player.host.id === ws.u.id)) return;
     if (!list.items.length) {
       app.send(ws, Commands.ERROR, { message: `Nothing in "${list.title}" can be played here.${skippedNote(list.skipped)}` });
       return;
     }
 
     app.resetPlaylist(ws); // Resets playlist, currentTime, currentTrack
+    const inserted = [];
     for (const item of list.items) {
       if (player.playlist.length >= MAX_PLAYLIST_IMPORT) break;
       if (app._isDuplicateVideo(player, item.link)) continue;
       player.playlist.push(app._createVideoObject(item, ws.u, 'scraper'));
+      inserted.push(item);
     }
-    if (list.skipped > 0 || refusedNote(list.items)) {
-      app.send(ws, Commands.ERROR, { message: `Loaded ${player.playlist.length} videos from "${list.title}".${skippedNote(list.skipped)}${refusedNote(list.items)}` });
+    if (list.skipped > 0 || refusedNote(inserted)) {
+      app.send(ws, Commands.ERROR, { message: `Loaded ${player.playlist.length} videos from "${list.title}".${skippedNote(list.skipped)}${refusedNote(inserted)}` });
     }
 
     if (player.playlist.length > 0) {

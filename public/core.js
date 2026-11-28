@@ -270,6 +270,12 @@ var Core = class {
     this.worldObjects.push(go);
     return go;
   }
+  // Takes objects off the world's list without destroying them (children whose parent is, or
+  // was, destroyed: they go with it).
+  forgetObjects(list) {
+    const gone = new Set(list.filter(Boolean));
+    if (gone.size) this.worldObjects = this.worldObjects.filter(o => !gone.has(o));
+  }
   // Destroying an object destroys everything under it too.
   destroyObject(go) {
     if (!go) return;
@@ -521,6 +527,9 @@ var Core = class {
       // Paused, the room is at its currentTime; playing, at the time since its start.
       offset = old.localTime() - (p.paused ? Number(p.currentTime) : Date.now() / 1000 - Number(p.lastStartTime));
       if (!Number.isFinite(offset)) offset = null;
+    } else if (!old.prepared && Number.isFinite(old.localOffset)) {
+      // Made again before it had loaded: the offset it was given still stands.
+      offset = old.localOffset;
     }
     old.destroy();
     this.nativeScreen = new FireNativeScreen(this, link);

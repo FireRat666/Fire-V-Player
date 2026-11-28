@@ -255,7 +255,7 @@ FVP_STRINGS["ja"] = {
   "Waiting for the host to approve": "ホストの承認待ち",
   "Want this player in your own world?": "このプレーヤーを自分のワールドで使いませんか？",
   "What the buttons mean": "ボタンの意味",
-  "When a song ends, the next singer starts by themselves.": "曲が終わると、次の歌い手の曲が自動で始まります。",
+  "When a song ends, the next singer starts by themselves.": "曲が終わると、次の歌い手が自分で曲を始めます。",
   "When it is your turn and no song is playing, press it on your name to start.": "自分の番で曲が流れていないときは、自分の名前の上のこのボタンを押して始めます。",
   "When the host leaves the space, Take Over turns on after 42 seconds, so the player is never stuck. A space admin can become the host at any time: press the host button at the top, then Admin Take Over.": "ホストがスペースを離れると、42 秒後に「引き継ぐ」がオンになるので、プレーヤーが止まったままになることはありません。スペース管理者はいつでもホストになれます：上のホストのボタンを押し、「管理者として引き継ぐ」を押してください。",
   "Who controls the player": "プレーヤーを操作できる人",

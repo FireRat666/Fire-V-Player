@@ -218,7 +218,9 @@ class App {
    */
   setupWebserver() {
     this.app = express();
-    this.server = http.createServer(this.app);
+    // Room for a /yt-hls/ playlist's address (its packed `m` can be 14,000 characters, see
+    // server/youtube/hls.js) beside ordinary headers: Node's default is 16 KiB in all.
+    this.server = http.createServer({ maxHeaderSize: 64 * 1024 }, this.app);
     // Messages are compressed when both ends support it (Banter's browsers do; a client that
     // doesn't just gets them as they are). Small ones, like the regular time syncs, aren't worth
     // it. No context is kept between messages, so each connection uses little memory.
@@ -250,7 +252,9 @@ class App {
     // are looked up, from the id in the link.
     // A radio station's stream is looked up the same way (server/radio.js).
     this.app.get('/api/stream', async (req, res) => {
-      const link = String(req.query.link || '').slice(0, 1000);
+      const link = String(req.query.link || '');
+      // Not cut short (that could drop a #radio mark, or change a signed address): refused.
+      if (link.length > media.MAX_LINK_LENGTH) { res.status(422).json({ error: 'That link is too long.' }); return; }
       try {
         const kind = media.detect(link);
         res.set('Cache-Control', 'no-store').json(await (kind && kind.type === 'radio' ? radio.streamFor(link) : streaming.streamFor(link)));
@@ -384,9 +388,14 @@ class App {
     // other page (the browser page goes as the world's video player takes its place) still can.
     if (videoPlayer.readyGate && App.isScreenSocket(ws)) {
       const key = App.viewerKey(ws);
-      if (!videoPlayer.sockets.some(s => App.isScreenSocket(s) && App.viewerKey(s) === key)) {
+      const left = videoPlayer.sockets.filter(s => App.isScreenSocket(s) && App.viewerKey(s) === key);
+      if (!left.length) {
         videoPlayer.readyGate.waiting.delete(key);
         this.releaseIfReady(instanceId);
+      } else if (ws.type === 'player' && !left.some(s => s.type === 'player')) {
+        // Their browser page went (the world's video player taking its place, or a reload): what
+        // it loaded doesn't count, so they're waited on until the screen that replaces it reports.
+        videoPlayer.readyGate.waiting.add(key);
       }
     }
 

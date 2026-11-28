@@ -468,7 +468,8 @@ var FireNativeScreen = (() => {
       const holder = this.pageGo = await core.makeObject('FireVPlayer_ScreenPage', {
         parent: go, position: new BS.Vector3(0, 0, 0), rotation: new BS.Vector3(0, 0, 0), scale: this.pageScale(w), layer: LAYER_UI
       });
-      if (this.destroyed) return;
+      // Retired meanwhile: it went with the screen's object (see destroy).
+      if (this.destroyed) { core.forgetObjects([holder]); return; }
       const url = bilibiliEmbed(this.bilibili);
       const mips = core.params['mip-maps'];
       const component = await core.addComponent(holder, core.bsComponent('Browser',
@@ -856,19 +857,23 @@ var FireNativeScreen = (() => {
      * countdown). The world's video player has no captions of its own, so the lookup brings them
      * (see yt-resolve.js), and each viewer's own choice shows or hides them.
      */
+    /** The caption line to show now ('' for none: captions off, words over the screen, or no line). */
+    currentCaption() {
+      const cues = this.cues || [];
+      if (!cues.length || this.core.captions === false || !this.prepared || this.overlayState()) return '';
+      const t = this.localTime() * 1000;
+      // The last line started by now that hasn't ended (lines are in order of their start).
+      let lo = 0, hi = cues.length - 1, at = -1;
+      while (lo <= hi) { const mid = (lo + hi) >> 1; if (cues[mid][0] <= t) { at = mid; lo = mid + 1; } else hi = mid - 1; }
+      for (let i = at; i >= 0; i--) {
+        if (t < cues[i][0] + Math.max(cues[i][1], 500)) return cues[i][2];
+      }
+      return '';
+    }
+
     updateCaptions() {
       if (this.destroyed || !this.go || this.captionsFailed) return;
-      const cues = this.cues || [];
-      let text = '';
-      if (cues.length && this.core.captions !== false && this.prepared && !this.overlayState()) {
-        const t = this.localTime() * 1000;
-        // The last line started by now that hasn't ended (lines are in order of their start).
-        let lo = 0, hi = cues.length - 1, at = -1;
-        while (lo <= hi) { const mid = (lo + hi) >> 1; if (cues[mid][0] <= t) { at = mid; lo = mid + 1; } else hi = mid - 1; }
-        for (let i = at; i >= 0; i--) {
-          if (t < cues[i][0] + Math.max(cues[i][1], 500)) { text = cues[i][2]; break; }
-        }
-      }
+      const text = this.currentCaption();
       if (text === this.captionText) return;
       if (!text && !this.captionPanel) { this.captionText = text; return; }
       if (this.captionBuilding) return; // the next tick picks it up
@@ -876,7 +881,8 @@ var FireNativeScreen = (() => {
       this.captionBuilding = true;
       this.buildCaptions().then(c => {
         if (!c || this.destroyed) return;
-        const now = this.captionText;
+        // As things are now (CC turned off, or a countdown shown, while it was being made).
+        const now = this.captionText = this.currentCaption();
         try { if (c.label.text !== now) c.label.text = now; } catch (e) {}
         try {
           if (typeof c.go.SetActive === 'function') c.go.SetActive(!!now);
@@ -1313,7 +1319,9 @@ var FireNativeScreen = (() => {
       clearTimeout(this.rewindTimer);
       clearTimeout(this.setupTimer);
       if (this.vp && typeof this.vp.destroy === 'function') this.vp.destroy();
-      // Destroying the object destroys the video player (or a page's browser) with it.
+      // Destroying the object destroys the video player (or a page's browser) with it, and the
+      // objects made under it, which come off the world's list too.
+      this.core.forgetObjects([this.pageGo, this.overlay && this.overlay.go, this.captionPanel && this.captionPanel.go]);
       if (this.go) this.core.destroyObject(this.go);
       this.go = null;
       this.vp = null;

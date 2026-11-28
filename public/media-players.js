@@ -12,6 +12,8 @@
  * @enum {number}
  */
 const MEDIA_STATE = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3 };
+/** How long the server gets to say whether an Internet Archive file is for adults (/api/rating). */
+const RATING_TIMEOUT_MS = 15000;
 
 /**
  * External player library script CDNs loaded on-demand.
@@ -286,9 +288,14 @@ class VideoElementSource extends BaseMediaSource {
 
   /** Asks the server whether this link is for adults (/api/rating), and plays it (`then`) if not. */
   checkRating(opts, then) {
-    fetch(`/api/rating?link=${encodeURIComponent(opts.link)}`)
-      .then(res => res.json().catch(() => ({})).then(body => {
-        if (!res.ok || typeof body.mature !== 'boolean') throw new Error(body.error || "Couldn't check this video's rating, so it doesn't play here.");
+    // A check that stalls (asking, or reading the answer) gives up after RATING_TIMEOUT_MS, and the
+    // file doesn't play.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), RATING_TIMEOUT_MS);
+    const unrated = "Couldn't check this video's rating, so it doesn't play here.";
+    fetch(`/api/rating?link=${encodeURIComponent(opts.link)}`, { signal: controller.signal })
+      .then(res => res.json().catch(e => { if (e && e.name === 'AbortError') throw e; return {}; }).then(body => {
+        if (!res.ok || typeof body.mature !== 'boolean') throw new Error(body.error || unrated);
         return body.mature;
       }))
       .then(mature => {
@@ -296,7 +303,8 @@ class VideoElementSource extends BaseMediaSource {
         if (mature) this.refuseMature(opts);
         else then();
       })
-      .catch(err => { if (!this.destroyed) opts.onError(err.message); });
+      .catch(err => { if (!this.destroyed) opts.onError(err && err.name === 'AbortError' ? unrated : err.message); })
+      .finally(() => clearTimeout(timer));
   }
 
   /** This title is for adults, and this viewer's world doesn't allow them: it says so instead. */

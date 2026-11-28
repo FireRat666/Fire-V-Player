@@ -305,7 +305,10 @@
     var pick = own(en) || en[0] || own(list) || list[0];
     var url = pick && String(pick.baseUrl || '');
     if (!url || !/^(https:\/\/www\.youtube\.com)?\/api\/timedtext\?/.test(url)) return Promise.resolve([]);
-    var got = fetch(url + '&fmt=json3', { credentials: 'omit' })
+    // Stopped at the deadline (asking and reading alike), so a stalled one isn't left running.
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, CAPTIONS_TIMEOUT_MS);
+    var got = fetch(url + '&fmt=json3', { credentials: 'omit', signal: controller.signal })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (js) {
         if (!js) return null;
@@ -320,8 +323,7 @@
         return cues;
       });
     // null: they couldn't be had (they failed, or took too long), as opposed to none.
-    var late = new Promise(function (r) { setTimeout(function () { r(null); }, CAPTIONS_TIMEOUT_MS); });
-    return Promise.race([got, late]).catch(function () { return null; });
+    return got.catch(function () { return null; }).finally(function () { clearTimeout(timer); });
   }
 
   function fail(n, reason, extra) {
@@ -358,6 +360,8 @@
       // capsLate: they didn't come in time (there may be some), so the world asks again later.
       var caps = captionsFor(id, json).then(function (cues) { return { cues: cues || [], late: cues === null }; });
       var deadline = began + INDEX_BUDGET_MS;
+      // Too little time left to read the indexes before the world stops waiting: given up now.
+      if (deadline - Date.now() < INDEX_MIN_MS) throw new Error("YouTube took too long to answer.");
       return Promise.all([firstVideo(choices, deadline), readIndex(a, deadline)]).then(function (idx) {
         var late = new Promise(function (r) { setTimeout(function () { r({ cues: [], late: true }); }, CAPTIONS_GRACE_MS); });
         return Promise.race([caps, late]).then(function (c) { return [idx[0], idx[1], c.cues, !!c.late]; });

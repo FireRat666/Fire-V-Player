@@ -49,6 +49,24 @@ const decodeEntities = s => String(s || '')
   .replace(/&#(\d+);/g, (m, n) => (Number(n) > 0 && Number(n) <= 0x10ffff ? String.fromCodePoint(Number(n)) : m))
   .replace(/&#x([0-9a-f]+);/gi, (m, n) => (parseInt(n, 16) > 0 && parseInt(n, 16) <= 0x10ffff ? String.fromCodePoint(parseInt(n, 16)) : m))
   .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+/** A response's body, read at most `max` bytes: past that it's cancelled and this rejects. */
+async function readLimited(res, max, tooBig) {
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > max) {
+      try { await reader.cancel(); } catch (e) {}
+      throw new Error(tooBig);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
 const https = url => (String(url || '').startsWith('//') ? `https:${url}` : String(url || ''));
 
 async function fetchText(url, info) {
@@ -149,8 +167,7 @@ function tubiPictureFile(url) {
     const type = String(res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
     if (!res.ok) throw new Error(`Tubi answered ${res.status}.`);
     if (type !== 'image/jpeg' && type !== 'image/png') throw new Error(`Tubi sent ${type || 'something else'}.`);
-    const body = Buffer.from(await res.arrayBuffer());
-    if (body.length > MAX_PICTURE_BYTES) throw new Error('That picture is too big.');
+    const body = await readLimited(res, MAX_PICTURE_BYTES, 'That picture is too big.');
     return { type, body };
   });
 }
@@ -182,6 +199,25 @@ async function tubiContent(kind, id) {
   return c;
 }
 
+/**
+ * Whether a Tubi series is for adults, by its own rating (an episode of one is, whatever its own).
+ * Rejects when its page can't be read.
+ */
+async function tubiSeriesMature(id) {
+  const data = await tubiPage(`series/${id}`);
+  const byId = (data.video && data.video.byId) || {};
+  const series = byId[`0${id}`] || byId[id];
+  if (!series) throw new Error("That Tubi series isn't available.");
+  return MediaSources.tubiMature(series.ratings);
+}
+
+/** Whether a movie or episode is for adults: its own rating, or (an episode) its series'. */
+async function contentMature(c) {
+  if (MediaSources.tubiMature(c.ratings)) return true;
+  const series = String(c.series_id || '').replace(/^0/, '');
+  return /^\d{1,12}$/.test(series) ? tubiSeriesMature(series) : false;
+}
+
 /** The playable stream of a Tubi movie or episode: a plain HLS one, H.264 if there is one. */
 async function tubiStream(kind, id) {
   const c = await tubiContent(kind, id);
@@ -192,7 +228,9 @@ async function tubiStream(kind, id) {
     if (c.needs_login) throw new Error('Tubi only plays this one for signed-in viewers.');
     throw new Error("Tubi only offers this one with copy protection, which can't play here.");
   }
-  return { url: pick.manifest.url, live: false, mature: MediaSources.tubiMature(c.ratings) };
+  // Its series' rating counts too; if that can't be read, its own (it was checked when added).
+  const mature = await contentMature(c).catch(() => MediaSources.tubiMature(c.ratings));
+  return { url: pick.manifest.url, live: false, mature };
 }
 
 /**
@@ -487,7 +525,12 @@ async function resolveLink(link) {
       if (!items.length) throw new Error('That Tubi series has no episodes here.');
       return strip(items[0]);
     }
-    return strip(tubiItem(await tubiContent(media.kind, media.id), media.kind));
+    const c = await tubiContent(media.kind, media.id);
+    const item = strip(tubiItem(c, media.kind));
+    // An episode of a series for adults is for adults too. If the series can't be read, it has no
+    // rating yet, so it's checked when it's added (see media.screenMature).
+    try { item.mature = await contentMature(c); } catch (e) { delete item.mature; }
+    return item;
   }
   if (media.type === 'nasa') return strip(nasaItem(await nasaVideo(media.slug)));
   return null;
@@ -520,14 +563,8 @@ function strip(item) {
 async function isMature(link) {
   const media = MediaSources.detect(link);
   if (!media || media.type !== 'tubi') throw new Error("That isn't a Tubi link.");
-  if (media.kind === 'series') {
-    const data = await tubiPage(`series/${media.id}`);
-    const byId = (data.video && data.video.byId) || {};
-    const series = byId[`0${media.id}`] || byId[media.id];
-    if (!series) throw new Error("That Tubi series isn't available.");
-    return MediaSources.tubiMature(series.ratings);
-  }
-  return MediaSources.tubiMature((await tubiContent(media.kind, media.id)).ratings);
+  if (media.kind === 'series') return tubiSeriesMature(media.id);
+  return contentMature(await tubiContent(media.kind, media.id));
 }
 
 /**

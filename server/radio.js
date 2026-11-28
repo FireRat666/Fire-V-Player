@@ -73,6 +73,24 @@ const decodeEntities = s => String(s || '')
   .replace(/&#x([0-9a-f]+);/gi, (m, n) => (parseInt(n, 16) > 0 && parseInt(n, 16) <= 0x10ffff ? String.fromCodePoint(parseInt(n, 16)) : m))
   .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
+/** A response's body, read at most `max` bytes: past that it's cancelled and this rejects. */
+async function readLimited(res, max, tooBig) {
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > max) {
+      try { await reader.cancel(); } catch (e) {}
+      throw new Error(tooBig);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
 /** Whether the relay is on: only when the server's RADIO_RELAY setting is on (off by default). */
 function relayOn() {
   return /^(on|true|1|yes)$/i.test(String(process.env.RADIO_RELAY || '').trim());
@@ -336,7 +354,9 @@ async function isLive(url) {
     if (!AUDIO_TYPE.test(type) || PLAYLIST_TYPE.test(type) || h.get('content-length') || /bytes/i.test(h.get('accept-ranges') || '')) return false;
     const probe = await lists().fetchPublic(url, { signal: controller.signal, headers: { ...headers, Range: 'bytes=0-0' } });
     try { await probe.body?.cancel(); } catch (e) {}
-    return probe.status === 200;
+    // Live only if it's still sound, whole (200): a part (206) is a file, and anything else can't tell.
+    const probeType = String(probe.headers.get('content-type') || '');
+    return probe.status === 200 && AUDIO_TYPE.test(probeType) && !PLAYLIST_TYPE.test(probeType);
   } catch (e) {
     return false;
   } finally {
@@ -356,6 +376,10 @@ async function sniff(link) {
     // them isn't one either.
     const s = await station(u.href);
     if (s.named || !s.streams.every(isStationStream)) return null;
+    // A playlist naming sound files (not the address itself sending sound) is a station only if
+    // they're live: an .m3u of recordings is a list of them (see looksLikeRadio).
+    const files = s.streams.filter(x => x !== fetchAddress(u.href, MediaSources.detect(u.href)) && (MediaSources.detect(x) || {}).type === 'file');
+    if (files.length && !(await Promise.all(files.map(isLive))).every(Boolean)) return null;
     return await resolveLink(u.href);
   } catch (e) {
     return null;
@@ -399,9 +423,26 @@ async function answersWithSound(url, ua = UA, httpsOnly = /^https:/i.test(url), 
       // Sent as binary and not a playlist of any kind: the sound itself.
       return generic && !startsPlaylist(head) ? type : '';
     }
+    if (!(res.ok && AUDIO_TYPE.test(type) && !PLAYLIST_TYPE.test(type))) {
+      controller.abort();
+      try { await res.body?.cancel(); } catch (e) {}
+      return '';
+    }
+    // Sound only if some comes (within the same 5 s): one that answers and sends nothing may be a
+    // passing failure, so it throws (not kept) and the next address gets its turn.
+    let got = false;
+    try {
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.length) { got = true; break; }
+      }
+      try { await reader.cancel(); } catch (e) {}
+    } catch (e) {}
     controller.abort();
-    try { await res.body?.cancel(); } catch (e) {}
-    return res.ok && AUDIO_TYPE.test(type) && !PLAYLIST_TYPE.test(type) ? type : '';
+    if (!got) throw new Error('The stream sent no sound.');
+    return type;
   } finally {
     clearTimeout(timer);
   }
@@ -501,7 +542,9 @@ async function streamFor(link) {
   if (first < 0 && refused) return guess();
   if (first < 0) throw new Error("This station's stream couldn't be reached as sound, so it can't play here. Try another station.");
   const ts = /^video\/mp2t$/i.test(type);
-  const relayed = { url: `/api/radio?link=${encodeURIComponent(link)}&s=${first}&kind=${ts ? 'ts' : 'audio'}`, live: true };
+  // The stream picked goes by its address, not its place in the list, which may change by the time
+  // the relay reads the station again.
+  const relayed = { url: `/api/radio?link=${encodeURIComponent(link)}&u=${encodeURIComponent(s.streams[first])}&kind=${ts ? 'ts' : 'audio'}`, live: true };
   return ts ? { ...relayed, type: 'mpegts' } : { ...relayed, audio: true };
 }
 
@@ -531,8 +574,10 @@ async function relayType(url) {
  * comes from the station's own playlist, so this relays those stations only, not any address.
  */
 async function relay(req, res, allowed) {
-  const link = String(req.query.link || '').slice(0, 1000);
+  const link = String(req.query.link || '');
   const ip = String(req.ip || '');
+  // Not cut short (that could drop its #radio mark): the playlist's links are no longer than this.
+  if (link.length > 1000) { res.status(422).json({ error: 'That link is too long.' }); return; }
   if (!relayOn()) { res.status(403).json({ error: 'The radio relay is turned off on this server.' }); return; }
   if (!allowed(link)) { res.status(403).json({ error: 'Only stations in a playlist here are relayed.' }); return; }
   if (relays.total >= MAX_RELAYS || (relays.byIp.get(ip) || 0) >= MAX_RELAYS_PER_IP) {
@@ -566,14 +611,23 @@ async function relay(req, res, allowed) {
     return;
   }
   if (released || res.destroyed) { release(); return; }
-  longest = setTimeout(release, MAX_RELAY_MS);
+  // At the limit the viewer's reply is closed too: a paused pipe wouldn't notice the upstream stop.
+  longest = setTimeout(() => { release(); res.destroy(); }, MAX_RELAY_MS);
   let lastError = 'The station sent no sound.';
   // The stream streamFor picked first, then the others, as long as they're the kind the player
   // was told (MPEG-TS or plain sound), which it was set up to play. Each gets up to ATTEMPT_MS (and
   // all of them TIMEOUT_MS) to send its first sound; only then does the viewer's reply start, so
   // one that answers and sends nothing gives way to the next.
   const streams = s.streams.slice(0, 3);
-  const from = Math.max(0, Math.min(streams.length - 1, parseInt(req.query.s, 10) || 0));
+  // The stream streamFor picked (u), which must still be one of the station's; an older address
+  // that gives its place (s) is taken as it was.
+  const picked = typeof req.query.u === 'string' ? req.query.u : null;
+  if (picked !== null && !streams.includes(picked)) {
+    release();
+    if (!res.headersSent) res.status(409).json({ error: "The station's streams changed. Play it again." });
+    return;
+  }
+  const from = picked !== null ? streams.indexOf(picked) : Math.max(0, Math.min(streams.length - 1, parseInt(req.query.s, 10) || 0));
   const kind = req.query.kind === 'ts' || req.query.kind === 'audio' ? req.query.kind : '';
   const startBy = Date.now() + TIMEOUT_MS;
   for (const url of [streams[from], ...streams.filter((u, i) => i !== from)].filter(Boolean)) {
@@ -851,8 +905,7 @@ async function internetRadioPage(url) {
     try { await res.body?.cancel(); } catch (e) {}
     throw new Error(`internet-radio.com answered ${res.status}.`);
   }
-  const text = await res.text();
-  if (text.length > 2 * 1024 * 1024) throw new Error("internet-radio.com's page is too big.");
+  const text = (await readLimited(res, 2 * 1024 * 1024, "internet-radio.com's page is too big.")).toString('utf8');
   return { url: res.url || url, text };
 }
 

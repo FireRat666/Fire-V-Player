@@ -113,7 +113,7 @@ var Playlist = class {
       case Commands.SEARCH_RESULTS:
         // Only the latest search's reply is shown; an earlier one answered late is dropped.
         if (json.searchId !== undefined && json.searchId !== this.searchId) break;
-        this.loadVideos(json.data);
+        this.loadVideos(json.data, Number(json.hidden) || 0);
         break;
       case Commands.ERROR:
         if (json.searchId !== undefined && json.searchId !== this.searchId) break; // an earlier search's
@@ -840,7 +840,9 @@ var Playlist = class {
       else if (data.state === 'error') sub.textContent = data.error;
       else if (data.state === 'ready') {
         const n = data.items.length;
-        sub.textContent = `${n} video${n === 1 ? '' : 's'}${data.truncated ? ' (the first ones)' : ''}${data.skipped ? `, ${data.skipped} skipped` : ''}`;
+        sub.textContent = `${n} video${n === 1 ? '' : 's'}${data.truncated ? ' (the first ones)' : ''}${data.skipped ? `, ${data.skipped} skipped` : ''}`
+          // Some of it didn't come (a Tubi series' episodes, or their details): it's read again when opened.
+          + (data.partial ? ' (incomplete: some episodes may be missing)' : '');
       }
       if (list.shared && list.by) sub.textContent += `${sub.textContent ? '  -  ' : ''}saved by ${list.by}`;
       button(head, open ? 'Close' : 'Open', 'grey', () => {
@@ -919,9 +921,15 @@ var Playlist = class {
   durationCode(seconds) {
     return seconds > 0 ? this.timeCode(seconds) : '--:--';
   }
-  loadVideos(videos) {
+  loadVideos(videos, hidden = 0) {
     this.videoSearchContainer.innerHTML = '';
     this.loadingSpinner.style.display = 'none';
+    // Titles for adults left out (this world doesn't allow them), so a search with none left
+    // doesn't look like one that found nothing.
+    if (hidden > 0) {
+      const note = this.core.makeAndAddElement('div', { padding: '8px 10px', color: '#ddd' }, this.videoSearchContainer);
+      note.textContent = `${hidden} result${hidden === 1 ? ' was' : 's were'} left out: titles for adults, which this world doesn't allow.`;
+    }
     videos.forEach((v, i) => {
       const videoItemContainer = this.core.makeAndAddElement('div', {background: i % 2 === 0 ? '#8f8f8f' : '#9f9f9f'}, this.videoSearchContainer);
       

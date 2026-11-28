@@ -951,17 +951,26 @@ var FirePlaylistPanel = class {
       try { localStorage.setItem(this.searchCacheKey, JSON.stringify({ [key]: all[key] })); } catch (e2) {}
     }
   }
+  // A kept search shown again (searched for once more): when, apart from when its results came
+  // (`at`, which says how fresh they are), so the panel opened later shows it again.
+  markShown(key) {
+    const all = this.readSearchCache();
+    if (!all[key]) return;
+    all[key].shown = Date.now();
+    try { localStorage.setItem(this.searchCacheKey, JSON.stringify(all)); } catch (e) {}
+  }
   // Opening the panel again shows the last search's results, if they were kept.
   restoreLastSearch() {
     const all = this.readSearchCache();
     const tag = this.matureTag();
-    const newest = Object.keys(all).filter(k => k.split(':')[1] === tag).sort((a, b) => (all[b].at || 0) - (all[a].at || 0))[0];
+    const last = k => Math.max(all[k].at || 0, all[k].shown || 0);
+    const newest = Object.keys(all).filter(k => k.split(':')[1] === tag).sort((a, b) => last(b) - last(a))[0];
     const hit = newest && this.cachedSearch(newest);
     if (!hit) return;
-    // Not results cleared since (see clearResults).
+    // Not results cleared since (see clearResults), unless searched for again after that.
     let cleared = 0;
     try { cleared = Number(localStorage.getItem(`${this.searchCacheKey}:cleared`)) || 0; } catch (e) {}
-    if ((all[newest].at || 0) <= cleared) return;
+    if (last(newest) <= cleared) return;
     const kept = this.keptResults(hit);
     this.searchResults = kept.results;
     this.searchHidden = kept.hidden;
@@ -2805,6 +2814,7 @@ var FirePlaylistPanel = class {
     // Each offer shown gets its own token, which the bar's buttons send back (see onBrowseMessage).
     if (offer && !offer.token) offer.token = Math.random().toString(36).slice(2, 12);
     this.browseOffer = offer;
+    this.browseOfferHost = this.isHost(); // its buttons depend on it (Play Now is the host's)
     if (this.siteBrowser) {
       // A station the server found can't play here (only over http, with the relay off) has no buttons.
       const bad = !!offer && offer.check === 'bad';
@@ -2933,6 +2943,7 @@ var FirePlaylistPanel = class {
       this.searchResults = kept.results;
       this.searchHidden = Number(kept.hidden) || 0;
       this.searchPage = 0;
+      this.markShown(key);
       this.resetScroll();
       const n = kept.results.length;
       this.setStatus(this.tr(n === 1 ? '{count} result (from your recent searches)' : '{count} results (from your recent searches)', { count: n }));
@@ -3221,16 +3232,19 @@ var FirePlaylistPanel = class {
     if (list && list.items.length) {
       // Episodes for adults (or a whole series) are left out where the world doesn't allow them.
       const items = this.withoutMature(list.items);
-      if (!items.length) {
+      if (!items.length && list.mature) {
         const why = this.tr("This series is for adults, and this world doesn't allow them.");
         this.listData.set(id, { state: 'error', error: why });
         if (this.openListId === id) this.setStatus(why, 6000);
         this.renderSoon();
         return;
       }
-      this.listData.set(id, { state: 'ready', at: Date.now(), title: list.title, items, skipped: list.items.length - items.length, truncated: false, device: true, partial: !!list.partial });
-      this.renderSoon();
-      return;
+      // None left only because their details (and ratings) couldn't be read here: the server tries.
+      if (items.length) {
+        this.listData.set(id, { state: 'ready', at: Date.now(), title: list.title, items, skipped: list.items.length - items.length, truncated: !!list.truncated, device: true, partial: !!list.partial });
+        this.renderSoon();
+        return;
+      }
     }
     this.listQueue.push(id);
     this.pumpLists();
@@ -3316,8 +3330,12 @@ var FirePlaylistPanel = class {
   }
 
   // Adds a whole list to the end of the playlist (the host, or anyone while unlocked).
+  // Whether a list is still being read on this device (a Tubi series): what it holds isn't known yet.
+  readingHere(id) { return !!(this.deviceLists && this.deviceLists.has(id)); }
+
   appendList(id) {
     if (!this.canAdd()) { this.setStatus('The player is locked: only the host can add videos.'); return; }
+    if (this.readingHere(id)) { this.setStatus('Still reading this series. Try again in a moment.', 4000); return; }
     // A list read on this device (a Tubi series) may be one the server can't read: its videos are
     // added one by one, as they are.
     const data = this.listData.get(id);
@@ -3339,6 +3357,7 @@ var FirePlaylistPanel = class {
   replaceWithList(id) {
     if (!this.isHost()) { this.setStatus('Only the host can load a playlist.'); return; }
     const data = this.listData.get(id);
+    if (this.readingHere(id)) { this.setStatus('Still reading this series. Try again in a moment.', 4000); return; }
     if (data && data.device) { this.setStatus('Use + All to add these episodes.'); return; }
     this.send(Commands.FROM_PLAYLIST, { id, shouldClear: true, fromPlaylist: true });
     this.setStatus('Loading playlist...', 0);
@@ -3529,6 +3548,9 @@ var FirePlaylistPanel = class {
     const player = this.core.player || {};
     const playlist = player.playlist || [];
     const host = this.isHost();
+    // Became (or stopped being) the host while Browse shows an offer: its bar is sent again, with
+    // the same token, so Play Now comes or goes there too.
+    if (this.browseOffer && this.siteBrowser && this.browseOfferHost !== host) this.setBrowseOffer(this.browseOffer);
     const hasPlaylist = playlist.length > 0;
 
     // Header: the host and who may control the player (the padlock and the chip's colour).
@@ -3706,9 +3728,9 @@ var FirePlaylistPanel = class {
         : this.tr('That\'s a playlist: {name}{size}. Replace the playlist, add it all to the end, or save it to Lists (for everyone here, or just for you)?', { name, size }) + (can ? ' ' + this.tr(can.trim()) : ''));
       // A list read on this device (a Tubi series) may be one the server can't load (as in Lists).
       // (Still being read on this device counts too: it may turn out to be a device list.)
-      const device = !!(data && data.device) || !!(this.deviceLists && this.deviceLists.has(pl.id));
+      const device = !!(data && data.device) || this.readingHere(pl.id);
       this.display(this.promptReplaceBtn, host && !failed && !device);
-      this.display(this.promptAppendBtn, this.canAdd() && !failed);
+      this.display(this.promptAppendBtn, this.canAdd() && !failed && !this.readingHere(pl.id));
       this.display(this.promptShareBtn, this.canAdd() && !failed && !device);
       this.display(this.promptSaveBtn, !failed);
       this.display(this.promptVideoBtn, pl.video && (this.canAdd() || this.addWaits()));
@@ -4022,8 +4044,9 @@ var FirePlaylistPanel = class {
     else if (data.state === 'ready') {
       const n = data.items.length;
       sub = `${this.tr(n === 1 ? '{count} video' : '{count} videos', { count: n })}${data.truncated ? ` (${this.tr('the first ones')})` : ''}${data.skipped ? `, ${this.tr('{count} skipped', { count: data.skipped })}` : ''}`;
-      // Not all of it came (on this device, or from the server): + All adds the episodes listed here.
-      if (data.partial) sub += ` (${this.tr('incomplete: + All adds the ones listed')})`;
+      // Not all of it came. Read on this device, + All adds the episodes listed here; from the
+      // server, + All reads it again, so it may add more (or other) episodes.
+      if (data.partial) sub += ` (${data.device ? this.tr('incomplete: + All adds the ones listed') : this.tr('incomplete: some episodes may be missing')})`;
     } else sub = this.tr('Press Open to see what is in it');
     if (list.shared && list.by) sub += `  -  ${this.tr('saved by {name}', { name: list.by })}`;
     this.setRowLines(slot, [sub], '');
@@ -4033,17 +4056,19 @@ var FirePlaylistPanel = class {
     const defs = [{ text: open ? '▲ Close' : '▼ Open', color: '#455a64', fn: () => this.toggleList(list.id) }];
     if (data.state === 'error') defs.push({ text: '↻ Retry', fn: () => this.requestList(list.id, true) });
     else {
-      if (canAdd) defs.push({ text: '+ All', fn: () => this.appendList(list.id) });
+      // While it's being read on this device, + All, Replace and Share wait for it.
+      const reading = this.readingHere(list.id);
+      if (canAdd && !reading) defs.push({ text: '+ All', fn: () => this.appendList(list.id) });
       // A row has 4 buttons: a viewer's own list uses the last two for Share and Remove.
       // A list read on this device (a Tubi series) is one the server may not be able to load.
-      if (host && !list.user && !data.device) defs.push({ text: '⇄ Replace', color: '#2e7d32', fn: () => this.replaceWithList(list.id) });
+      if (host && !list.user && !data.device && !reading) defs.push({ text: '⇄ Replace', color: '#2e7d32', fn: () => this.replaceWithList(list.id) });
     }
     // Shared lists can be taken out by whoever may add (the host, or anyone while unlocked); a
     // viewer's own list can be shared, or taken out again.
     if (list.shared) {
       if (canAdd) defs.push({ text: '✕', color: '#c62828', fn: () => this.unshareList(list) });
     } else if (list.user) {
-      if (canAdd && data.state !== 'error' && !data.device) defs.push({ text: '★ Share', color: '#6a1b9a', fn: () => this.shareList(list.id) });
+      if (canAdd && data.state !== 'error' && !data.device && !this.readingHere(list.id)) defs.push({ text: '★ Share', color: '#6a1b9a', fn: () => this.shareList(list.id) });
       defs.push({ text: '✕', color: '#c62828', fn: () => this.removeList(list.id) });
     } else if (this.extraLists.some(l => l.id === list.id)) {
       // One opened for this visit (a pasted link, a Tubi series from Browse) can be closed too.

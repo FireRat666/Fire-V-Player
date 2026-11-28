@@ -14,6 +14,8 @@ const radio = require('./radio.js');
 const bilibili = require('./bilibili.js');
 
 const FETCH_TIMEOUT_MS = 5000;
+/** The longest link a playlist item may have; /api/stream and /api/radio take no longer (see app.js). */
+const MAX_LINK_LENGTH = 1000;
 
 /**
  * @typedef {Object} PlaylistItem
@@ -307,5 +309,5 @@ function needsRating(link) {
 module.exports = {
   resolveMediaLink, resolveMediaLinks, sniffRadio, detect: MediaSources.detect, allowedFor,
   isMature, allowsMature, screenMature, filterMature, needsRating, matureMessage: MediaSources.matureMessage,
-  UNTRUSTED_MESSAGE: MediaSources.UNTRUSTED_MESSAGE, MATURE_MESSAGE: MediaSources.MATURE_MESSAGE
+  MAX_LINK_LENGTH, UNTRUSTED_MESSAGE: MediaSources.UNTRUSTED_MESSAGE, MATURE_MESSAGE: MediaSources.MATURE_MESSAGE
 };

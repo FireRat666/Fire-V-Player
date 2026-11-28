@@ -255,7 +255,7 @@ FVP_STRINGS["zh"] = {
   "Waiting for the host to approve": "等待主持人批准",
   "Want this player in your own world?": "想在你自己的世界里使用这个播放器吗？",
   "What the buttons mean": "按钮说明",
-  "When a song ends, the next singer starts by themselves.": "一首歌结束后，下一位歌手会自动开始。",
+  "When a song ends, the next singer starts by themselves.": "一首歌结束后，由下一位歌手自己开始演唱。",
   "When it is your turn and no song is playing, press it on your name to start.": "轮到你且没有歌曲在播放时，点你名字上的这个按钮开始。",
   "When the host leaves the space, Take Over turns on after 42 seconds, so the player is never stuck. A space admin can become the host at any time: press the host button at the top, then Admin Take Over.": "主持人离开空间 42 秒后，“接管”会自动开启，因此播放器永远不会卡住。空间管理员随时可以成为主持人：点顶部的主持人按钮，再点“管理员接管”。",
   "Who controls the player": "谁控制播放器",

@@ -410,12 +410,17 @@ async function answersWithSound(url, ua = UA, httpsOnly = /^https:/i.test(url), 
 /**
  * The https address a browser can play a stream at, and the type it's sent as, if the station
  * answers over https, or null. A Shoutcast server's root address gives a browser its status page,
- * but "/;" gives the stream. Only an answer is kept for HTTPS_TTL_MS: when the station couldn't be
- * reached over https at all, it's asked again next time.
+ * but "/;" gives the stream. An https stream found is kept for HTTPS_TTL_MS, none found for
+ * RETRY_TTL_MS; when the station couldn't be reached over https at all, it's asked again next time.
  */
 async function httpsVersion(url, onUnreachable) {
+  const key = `https:${url}`;
   try {
-    return await cache.remember(`https:${url}`, HTTPS_TTL_MS, async () => {
+    // No https stream found by a fresh check may be a passing failure (a 503): kept a minute, not
+    // an hour, as for relayType.
+    let fresh = false;
+    const found = await cache.remember(key, HTTPS_TTL_MS, async () => {
+      fresh = true;
       const u = new URL(url);
       u.protocol = 'https:';
       if (u.port === '80') u.port = '';
@@ -439,6 +444,8 @@ async function httpsVersion(url, onUnreachable) {
       if (unreachable) throw unreachable; // not kept (see TtlCache.remember)
       return null;
     });
+    if (!found && fresh) cache.set(key, null, RETRY_TTL_MS);
+    return found;
   } catch (e) {
     // Couldn't tell (a timeout, a connection that failed): not the same as "no https stream".
     if (onUnreachable) onUnreachable(e);

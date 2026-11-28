@@ -3705,9 +3705,11 @@ var FirePlaylistPanel = class {
         ? this.tr('That link isn\'t a playlist or video this player can use: {error}', { error: data.error })
         : this.tr('That\'s a playlist: {name}{size}. Replace the playlist, add it all to the end, or save it to Lists (for everyone here, or just for you)?', { name, size }) + (can ? ' ' + this.tr(can.trim()) : ''));
       // A list read on this device (a Tubi series) may be one the server can't load (as in Lists).
-      this.display(this.promptReplaceBtn, host && !failed && !(data && data.device));
+      // (Still being read on this device counts too: it may turn out to be a device list.)
+      const device = !!(data && data.device) || !!(this.deviceLists && this.deviceLists.has(pl.id));
+      this.display(this.promptReplaceBtn, host && !failed && !device);
       this.display(this.promptAppendBtn, this.canAdd() && !failed);
-      this.display(this.promptShareBtn, this.canAdd() && !failed && !(data && data.device));
+      this.display(this.promptShareBtn, this.canAdd() && !failed && !device);
       this.display(this.promptSaveBtn, !failed);
       this.display(this.promptVideoBtn, pl.video && (this.canAdd() || this.addWaits()));
     }
@@ -4020,8 +4022,8 @@ var FirePlaylistPanel = class {
     else if (data.state === 'ready') {
       const n = data.items.length;
       sub = `${this.tr(n === 1 ? '{count} video' : '{count} videos', { count: n })}${data.truncated ? ` (${this.tr('the first ones')})` : ''}${data.skipped ? `, ${this.tr('{count} skipped', { count: data.skipped })}` : ''}`;
-      // Read on this device but not all of it: + All adds the episodes listed here.
-      if (data.partial && data.device) sub += ` (${this.tr('incomplete: + All adds the ones listed')})`;
+      // Not all of it came (on this device, or from the server): + All adds the episodes listed here.
+      if (data.partial) sub += ` (${this.tr('incomplete: + All adds the ones listed')})`;
     } else sub = this.tr('Press Open to see what is in it');
     if (list.shared && list.by) sub += `  -  ${this.tr('saved by {name}', { name: list.by })}`;
     this.setRowLines(slot, [sub], '');
@@ -4031,8 +4033,6 @@ var FirePlaylistPanel = class {
     const defs = [{ text: open ? '▲ Close' : '▼ Open', color: '#455a64', fn: () => this.toggleList(list.id) }];
     if (data.state === 'error') defs.push({ text: '↻ Retry', fn: () => this.requestList(list.id, true) });
     else {
-      // (A device list has no Replace, so there's room for Retry.)
-      if (data.state === 'ready' && data.partial && data.device) defs.push({ text: '↻ Retry', fn: () => this.requestList(list.id, true) });
       if (canAdd) defs.push({ text: '+ All', fn: () => this.appendList(list.id) });
       // A row has 4 buttons: a viewer's own list uses the last two for Share and Remove.
       // A list read on this device (a Tubi series) is one the server may not be able to load.
@@ -4049,6 +4049,8 @@ var FirePlaylistPanel = class {
       // One opened for this visit (a pasted link, a Tubi series from Browse) can be closed too.
       defs.push({ text: '✕', color: '#c62828', fn: () => this.removeExtraList(list.id) });
     }
+    // An incomplete list can be asked for again, beside Open, where the row has room (4 buttons).
+    if (data.state === 'ready' && data.partial && defs.length < slot.buttons.length) defs.splice(1, 0, { text: '↻ Retry', fn: () => this.requestList(list.id, true) });
     this.setButtons(slot, defs);
   }
 

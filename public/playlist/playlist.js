@@ -734,7 +734,8 @@ var Playlist = class {
     this.checkListRequests();
     if (this.listsOut.has(id) || this.listQueue.includes(id)) return;
     const had = this.listData.get(id);
-    if (had && had.state === 'ready' && !force && Date.now() - had.at < 5 * 60 * 1000) return;
+    // A partial list (some of a series' episodes missing their details) is asked for again.
+    if (had && had.state === 'ready' && !had.partial && !force && Date.now() - had.at < 5 * 60 * 1000) return;
     if (!(had && had.state === 'ready')) this.listData.set(id, { state: 'loading', at: Date.now() });
     this.listQueue.push(id);
     this.pumpLists();
@@ -784,7 +785,7 @@ var Playlist = class {
     this.listsOut.delete(data.id);
     this.pumpLists();
     if (data.error) this.listData.set(data.id, { state: 'error', error: String(data.error) });
-    else this.listData.set(data.id, { state: 'ready', at: Date.now(), title: data.title || '', items: Array.isArray(data.items) ? data.items : [], skipped: data.skipped || 0, truncated: !!data.truncated });
+    else this.listData.set(data.id, { state: 'ready', at: Date.now(), title: data.title || '', items: Array.isArray(data.items) ? data.items : [], skipped: data.skipped || 0, truncated: !!data.truncated, partial: !!data.partial });
     if (this.listsOverlay.style.display !== 'none') this.renderLists();
   }
   appendList(id) {

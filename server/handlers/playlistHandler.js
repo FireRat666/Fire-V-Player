@@ -9,7 +9,7 @@ const Commands = require('../../public/commands.js');
 const { videoById } = require('../youtube/search.js');
 const media = require('../media.js');
 const lists = require('../lists.js');
-const radio = require('../radio.js');
+const { REFUSED_NOTE } = require('../radio.js');
 // The most videos a YouTube playlist import adds. The whole playlist goes to everyone on each
 // change, so this keeps that message a sensible size.
 const MAX_PLAYLIST_IMPORT = 500;
@@ -45,15 +45,13 @@ async function resolveVideoLink(app, ws, v) {
     const videoId = app.getYoutubeId(v);
     if (!videoId) {
       if (media.detect(v) && !media.allowedFor(ws, v)) throw new Error(media.UNTRUSTED_MESSAGE);
-      // A live stream at a sound file's address on plain http plays as a station (see
-      // radio.soundStation); anything else there (a recording) stays a file.
-      const live = await radio.soundStation(v.trim());
-      if (live) {
-        if (!media.allowedFor(ws, live.link)) throw new Error(media.UNTRUSTED_MESSAGE);
-        return live;
+      // Twitch, Vimeo, a file or stream; a live stream at a sound file's address on plain http
+      // comes back as a station (marked #radio), which is checked as one.
+      const other = await media.resolveMediaLink(v);
+      if (other) {
+        if (/#radio$/.test(other.link) && !media.allowedFor(ws, other.link)) throw new Error(media.UNTRUSTED_MESSAGE);
+        return other;
       }
-      const other = await media.resolveMediaLink(v); // Twitch, Vimeo, a file or stream
-      if (other) return other;
       // A link that turns out to be a radio station (a radio .m3u, or a stream's own address).
       const station = /^https?:\/\//i.test(v.trim()) ? await media.sniffRadio(v) : null;
       if (station) {
@@ -173,6 +171,7 @@ async function addNow(app, ws, v, skipUpdate, isYoutubeWebsite, room = ws.i) {
         return;
       }
       appendVideo(app, room, app._createVideoObject(resolvedV, ws.u, 'scraper', isYoutubeWebsite), skipUpdate);
+      noteRefused(app, ws, resolvedV);
       dropWaiting(app, room, resolvedV.link);
       await app.savePlayerState(room);
     }, player.locked);
@@ -294,6 +293,7 @@ async function suggestVideo(app, ws, v, isYoutubeWebsite, room = ws.i) {
       return;
     }
     appendVideo(app, room, app._createVideoObject(resolvedV, ws.u, 'scraper', isYoutubeWebsite));
+    noteRefused(app, ws, resolvedV);
     await app.savePlayerState(room);
     return;
   }
@@ -304,7 +304,7 @@ async function suggestVideo(app, ws, v, isYoutubeWebsite, room = ws.i) {
   player.waiting.push({ video: app._createVideoObject({ ...resolvedV, title }, user, 'scraper', isYoutubeWebsite), user, timestamp: Date.now() });
   console.log(`${ws.u.name} asked to add "${title}" in ${room}; it waits for the host.`);
   broadcastWaiting(app, room);
-  app.send(ws, Commands.ERROR, { message: `"${title || 'The video'}" waits for the host to approve it.` });
+  app.send(ws, Commands.ERROR, { message: `"${title || 'The video'}" waits for the host to approve it.${resolvedV.refused ? ` ${REFUSED_NOTE}` : ''}` });
   await app.savePlayerState(room);
 }
 
@@ -472,6 +472,21 @@ async function screenUnrated(ws, items) {
   return out;
 }
 
+/**
+ * Tells the one who added it when a station's address refused this server (see
+ * radio.soundStation): it may not stream where the viewers are.
+ */
+function noteRefused(app, ws, item) {
+  if (item && item.refused) app.send(ws, Commands.ERROR, { message: REFUSED_NOTE });
+}
+
+/** A note about a list's stations whose addresses refused this server, or ''. */
+function refusedNote(items) {
+  const n = (items || []).filter(i => i && i.refused).length;
+  if (!n) return '';
+  return n === 1 ? ` ${REFUSED_NOTE}` : ` ${n} stations' servers refused this server, so they may only stream in some regions, or none. They were added anyway, so each viewer's device can try them.`;
+}
+
 /** A short note about the links of a list that were left out, or ''. */
 function skippedNote(skipped) {
   return skipped > 0 ? ` ${skipped} link${skipped === 1 ? " wasn't" : "s weren't"} added (not playable, or not allowed in this world).` : '';
@@ -527,7 +542,7 @@ async function fromPlaylist(app, ws, data) {
         message: `Added ${added} video${added === 1 ? '' : 's'} from "${list.title}".`
           + (duplicates ? ` ${duplicates} already in the playlist.` : '')
           + (full ? ` The playlist is full (${MAX_PLAYLIST_IMPORT}).` : '')
-          + skippedNote(list.skipped)
+          + skippedNote(list.skipped) + refusedNote(list.items)
       });
       if (!added) return;
       if (wasEmpty) {
@@ -574,8 +589,8 @@ async function fromPlaylist(app, ws, data) {
       if (app._isDuplicateVideo(player, item.link)) continue;
       player.playlist.push(app._createVideoObject(item, ws.u, 'scraper'));
     }
-    if (list.skipped > 0) {
-      app.send(ws, Commands.ERROR, { message: `Loaded ${player.playlist.length} videos from "${list.title}".${skippedNote(list.skipped)}` });
+    if (list.skipped > 0 || refusedNote(list.items)) {
+      app.send(ws, Commands.ERROR, { message: `Loaded ${player.playlist.length} videos from "${list.title}".${skippedNote(list.skipped)}${refusedNote(list.items)}` });
     }
 
     if (player.playlist.length > 0) {
@@ -786,6 +801,7 @@ async function addAndPlay(app, ws, v) {
       }
       const newVideo = app._createVideoObject(resolvedV, ws.u, 'scraper');
       player.playlist.push(newVideo);
+      noteRefused(app, ws, resolvedV);
 
       // Set it as the current track
       const newIndex = player.playlist.length - 1;
@@ -833,6 +849,7 @@ async function addAndPlayNext(app, ws, v) {
       const newVideo = app._createVideoObject(resolvedV, ws.u, 'scraper');
       const nextIndex = player.currentTrack + 1;
       player.playlist.splice(nextIndex, 0, newVideo);
+      noteRefused(app, ws, resolvedV);
       // Send a granular ITEM_INSERTED command for efficiency.
       player.sockets.forEach(socket => {
         app.send(socket, Commands.ITEM_INSERTED, { video: newVideo, index: nextIndex });

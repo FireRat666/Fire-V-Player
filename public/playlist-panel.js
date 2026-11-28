@@ -3707,7 +3707,7 @@ var FirePlaylistPanel = class {
       // A list read on this device (a Tubi series) may be one the server can't load (as in Lists).
       this.display(this.promptReplaceBtn, host && !failed && !(data && data.device));
       this.display(this.promptAppendBtn, this.canAdd() && !failed);
-      this.display(this.promptShareBtn, this.canAdd() && !failed);
+      this.display(this.promptShareBtn, this.canAdd() && !failed && !(data && data.device));
       this.display(this.promptSaveBtn, !failed);
       this.display(this.promptVideoBtn, pl.video && (this.canAdd() || this.addWaits()));
     }
@@ -4020,6 +4020,8 @@ var FirePlaylistPanel = class {
     else if (data.state === 'ready') {
       const n = data.items.length;
       sub = `${this.tr(n === 1 ? '{count} video' : '{count} videos', { count: n })}${data.truncated ? ` (${this.tr('the first ones')})` : ''}${data.skipped ? `, ${this.tr('{count} skipped', { count: data.skipped })}` : ''}`;
+      // Read on this device but not all of it: + All adds the episodes listed here.
+      if (data.partial && data.device) sub += ` (${this.tr('incomplete: + All adds the ones listed')})`;
     } else sub = this.tr('Press Open to see what is in it');
     if (list.shared && list.by) sub += `  -  ${this.tr('saved by {name}', { name: list.by })}`;
     this.setRowLines(slot, [sub], '');
@@ -4029,6 +4031,8 @@ var FirePlaylistPanel = class {
     const defs = [{ text: open ? '▲ Close' : '▼ Open', color: '#455a64', fn: () => this.toggleList(list.id) }];
     if (data.state === 'error') defs.push({ text: '↻ Retry', fn: () => this.requestList(list.id, true) });
     else {
+      // (A device list has no Replace, so there's room for Retry.)
+      if (data.state === 'ready' && data.partial && data.device) defs.push({ text: '↻ Retry', fn: () => this.requestList(list.id, true) });
       if (canAdd) defs.push({ text: '+ All', fn: () => this.appendList(list.id) });
       // A row has 4 buttons: a viewer's own list uses the last two for Share and Remove.
       // A list read on this device (a Tubi series) is one the server may not be able to load.
@@ -4039,7 +4043,7 @@ var FirePlaylistPanel = class {
     if (list.shared) {
       if (canAdd) defs.push({ text: '✕', color: '#c62828', fn: () => this.unshareList(list) });
     } else if (list.user) {
-      if (canAdd && data.state !== 'error') defs.push({ text: '★ Share', color: '#6a1b9a', fn: () => this.shareList(list.id) });
+      if (canAdd && data.state !== 'error' && !data.device) defs.push({ text: '★ Share', color: '#6a1b9a', fn: () => this.shareList(list.id) });
       defs.push({ text: '✕', color: '#c62828', fn: () => this.removeList(list.id) });
     } else if (this.extraLists.some(l => l.id === list.id)) {
       // One opened for this visit (a pasted link, a Tubi series from Browse) can be closed too.

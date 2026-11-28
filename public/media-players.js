@@ -394,9 +394,11 @@ class VideoElementSource extends BaseMediaSource {
         d.on(dashjs.MediaPlayer.events.TEXT_TRACKS_ADDED, () => this.applyCaptions());
         d.on(dashjs.MediaPlayer.events.ERROR, e => {
           if (this.dashFailed) return; // dash.js reports one failure several times
+          const code = e && e.error && e.error.code;
+          // Captions that won't parse (TIMED_TEXT_ERROR_ID_PARSE_CODE): the video plays on without them.
+          if (code === 33) { console.warn('[MediaSwitch] A DASH caption track could not be read.', e.error.message || ''); return; }
           this.dashFailed = true;
           // A protected (DRM) stream needs a licence this player doesn't have.
-          const code = e && e.error && e.error.code;
           const drm = code >= 100 && code < 120 || /key|licen[cs]e|protection|drm/i.test(String(e && e.error && e.error.message || ''));
           opts.onError(drm ? "This stream is protected (DRM), so it can't play here."
             : "Couldn't play this stream. It may be offline, or the site may not allow it here.");

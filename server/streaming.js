@@ -250,9 +250,12 @@ async function readTubiSeries(id, season, limit) {
   else if (one) seasons = listed.filter(s => s.n === Number(season));
   if (one && !seasons.length) throw new Error(`That Tubi series has no season ${season} here.`);
   const wanted = [];
+  // More episodes than are listed (past MAX_EPISODES or `limit`): the list is cut short.
+  let truncated = false;
   for (const s of seasons) {
     for (const ep of s.eps.slice().sort((a, b) => a.num - b.num)) {
       if (wanted.length < Math.min(MAX_EPISODES, limit || MAX_EPISODES)) wanted.push({ season: s.n, ep });
+      else truncated = true;
     }
   }
   const items = new Array(wanted.length);
@@ -306,7 +309,7 @@ async function readTubiSeries(id, season, limit) {
   if (fallback) console.warn(`[TUBI] series/${id}: the page had no list of every season, so only the first season's episodes are listed.`);
   else if (partial) console.warn(`[TUBI] series/${id}: some episodes are listed without their details.`);
   const title = clean(series.title, 120) || 'Tubi series';
-  return { title: one && season !== 'first' ? clean(`${title}, Season ${season}`, 120) : title, items, partial, mature: seriesMature };
+  return { title: one && season !== 'first' ? clean(`${title}, Season ${season}`, 120) : title, items, partial, truncated, mature: seriesMature };
 }
 
 /** The titles in a Tubi category (up to 50, as its page shows). Only these are cached, not the page. */
@@ -566,7 +569,8 @@ async function loadList(source) {
   // search result is looked up when added, which picks its first episode).
   const videos = list.items.filter(item => !/^https:\/\/tubitv\.com\/series\//.test(item.link));
   // partial: some of a series' episodes are listed without their details (see readTubiSeries).
-  return { title: list.title, items: videos.map(strip), partial: !!list.partial };
+  // truncated: a series with more episodes than are listed (see readTubiSeries).
+  return { title: list.title, items: videos.map(strip), partial: !!list.partial, truncated: !!list.truncated };
 }
 
 module.exports = {

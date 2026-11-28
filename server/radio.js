@@ -56,6 +56,8 @@ const PLAYLIST_TYPE = /mpegurl|scpls|xspf|x-pls/i;
 const HLS_TYPE = /^(application|audio)\/(vnd\.apple\.mpegurl|x-mpegurl|mpegurl)$/i;
 /** How a playlist (HLS, M3U, PLS, XSPF) starts, which a stream sent as binary may be instead of sound. */
 const PLAYLIST_START = /^\s*(#EXTM3U|\[playlist\]|<\?xml|<playlist[\s>]|https?:\/\/)/i;
+/** Whether a body's first bytes (read as latin1) are a playlist's start, a UTF-8 BOM or not. */
+const startsPlaylist = head => PLAYLIST_START.test(String(head || '').replace(/^\ufeff|^\xef\xbb\xbf/, ''));
 /** What answersWithSound gives for an HLS stream (it plays with hls.js, not as sound). */
 const HLS = 'application/vnd.apple.mpegurl';
 
@@ -187,8 +189,7 @@ async function readStation(url, asPlayer) {
       done = next.done;
       if (next.value) { chunks.push(next.value); total += next.value.length; }
     }
-    const head = Buffer.concat(chunks).toString('latin1', 0, 512).replace(/^\ufeff|^\xef\xbb\xbf/, '').trimStart();
-    if (!/^(\[playlist\]|#EXTM3U|<\?xml|<playlist[\s>]|https?:\/\/)/i.test(head)) {
+    if (!startsPlaylist(Buffer.concat(chunks).toString('latin1', 0, 512))) {
       try { await reader.cancel(); } catch (e) {}
       return { title: clean(res.headers.get('icy-name'), 120), streams: [url] };
     }
@@ -219,7 +220,9 @@ async function readStation(url, asPlayer) {
       if (!asPlayer && /text\/html/i.test(type)) return readStation(url, true);
       throw new Error("That link has no radio stream in it.");
     }
-    return { title: parsed.title, streams: parsed.streams.map(s => s.url).slice(0, 10) };
+    // An .m3u whose addresses each have a name of their own is a list of them (see looksLikeRadio).
+    const named = parsed.format === 'm3u' && new Set(parsed.streams.map(s => s.title.toLowerCase()).filter(Boolean)).size > 1;
+    return { title: parsed.title, streams: parsed.streams.map(s => s.url).slice(0, 10), named };
   }
 }
 
@@ -296,25 +299,44 @@ async function soundStation(link) {
   const m = MediaSources.detect(link);
   const u = MediaSources.parseUrl(link);
   if (!m || m.type !== 'file' || m.url || !u || u.protocol !== 'http:' || !AUDIO_FILE.test(u.pathname)) return null;
-  // Only a live stream: a recording stays a file, so it can be sought.
-  if (!(await isLive(u.href))) return null;
+  // Only a live stream: a recording stays a file, so it can be sought. One that refuses this
+  // server can't be told apart, so it's taken as a station (with REFUSED_NOTE): a viewer's own
+  // device may be let in where this server isn't.
+  const live = await isLive(u.href);
+  if (!live) return null;
   u.hash = 'radio';
-  try { return await resolveLink(u.href); } catch (e) { return null; }
+  try {
+    const item = await resolveLink(u.href);
+    return live === 'refused' ? { ...item, refused: true } : item;
+  } catch (e) { return null; }
 }
 
 /**
  * Whether a sound file's address is a live stream: it answers as a station does (icy- headers),
  * or with sound of no length that can't be read in parts. One that can't be asked counts as a file.
+ * 'refused' when it turned this server away (401, 403, 451), as stations streaming only to some
+ * countries do.
  */
 async function isLive(url) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const res = await lists().fetchPublic(url, { signal: controller.signal, headers: { 'User-Agent': RELAY_UA, 'Accept': '*/*', 'Accept-Encoding': 'identity', 'Icy-MetaData': '0' } });
+    const headers = { 'User-Agent': RELAY_UA, 'Accept': '*/*', 'Accept-Encoding': 'identity', 'Icy-MetaData': '0' };
+    const res = await lists().fetchPublic(url, { signal: controller.signal, headers });
     const h = res.headers;
-    const live = res.ok && ([...h.keys()].some(k => /^icy-/i.test(k))
-      || (!h.get('content-length') && !/bytes/i.test(h.get('accept-ranges') || '')));
-    return live;
+    try { await res.body?.cancel(); } catch (e) {}
+    // A storage service's error document (S3's, Google Cloud's: XML or JSON) is a missing or
+    // private file, not a station turning a country away.
+    if ([401, 403, 451].includes(res.status)) return /xml|json/i.test(h.get('content-type') || '') ? false : 'refused';
+    if (!res.ok) return false;
+    if ([...h.keys()].some(k => /^icy-/i.test(k))) return true;
+    // No icy- headers: sound of no length that says it can't be read in parts, and isn't (a
+    // request for its first byte doesn't get just that byte).
+    const type = String(h.get('content-type') || '');
+    if (!AUDIO_TYPE.test(type) || PLAYLIST_TYPE.test(type) || h.get('content-length') || /bytes/i.test(h.get('accept-ranges') || '')) return false;
+    const probe = await lists().fetchPublic(url, { signal: controller.signal, headers: { ...headers, Range: 'bytes=0-0' } });
+    try { await probe.body?.cancel(); } catch (e) {}
+    return probe.status === 200;
   } catch (e) {
     return false;
   } finally {
@@ -333,7 +355,7 @@ async function sniff(link) {
     // and MPEG-TS (.ts) streams can carry video, and play as those links themselves, so a list of
     // them isn't one either.
     const s = await station(u.href);
-    if (!s.streams.every(isStationStream)) return null;
+    if (s.named || !s.streams.every(isStationStream)) return null;
     return await resolveLink(u.href);
   } catch (e) {
     return null;
@@ -372,8 +394,10 @@ async function answersWithSound(url, ua = UA, httpsOnly = /^https:/i.test(url), 
       } catch (e) {}
       controller.abort();
       if (/^\s*#EXTM3U[\s\S]*#EXT-X-/.test(head)) return HLS;
+      // Sent as binary with nothing in time: can't tell, so asked again (it isn't kept).
+      if (generic && !head) throw new Error('The stream sent nothing in time.');
       // Sent as binary and not a playlist of any kind: the sound itself.
-      return generic && !PLAYLIST_START.test(head) ? type : '';
+      return generic && !startsPlaylist(head) ? type : '';
     }
     controller.abort();
     try { await res.body?.cancel(); } catch (e) {}
@@ -409,10 +433,10 @@ async function httpsVersion(url, onUnreachable) {
           unreachable = e;
         }
       }
-      if (unreachable) throw unreachable; // not kept (see TtlCache.remember)
       // It refused this server (many stations only stream to their own country), but it's there
       // over https: the viewer's own device may be let in (see streamFor).
       if (refused) return { url: refused, type: '', refused: true };
+      if (unreachable) throw unreachable; // not kept (see TtlCache.remember)
       return null;
     });
   } catch (e) {
@@ -578,7 +602,7 @@ async function relay(req, res, allowed) {
       const first = size ? Buffer.concat(got) : null;
       if (!first) { lastError = 'The station sent no sound.'; continue; }
       // Sent as binary, but a playlist (an HLS one, say), not sound: not passed on.
-      if (generic && PLAYLIST_START.test(first.toString('latin1', 0, 512))) {
+      if (generic && startsPlaylist(first.toString('latin1', 0, 512))) {
         lastError = "The station's stream isn't sound.";
         try { await reader.cancel(); } catch (e) {}
         continue;
@@ -906,7 +930,10 @@ function searchInternetRadio(term) {
   });
 }
 
+/** What the one adding a station is told when its address refused this server (see soundStation). */
+const REFUSED_NOTE = "That station's server refused this server, so it may only stream in some regions, or none. It was added anyway, so each viewer's device can try it.";
+
 module.exports = {
-  parsePlaylist, looksLikeRadio, resolveLink, sniff, soundStation, streamFor, relay, stationLink,
+  REFUSED_NOTE, parsePlaylist, looksLikeRadio, resolveLink, sniff, soundStation, streamFor, relay, stationLink,
   searchShoutcast, searchRadioBrowser, searchSomaFM, searchInternetRadio
 };

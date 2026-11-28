@@ -148,7 +148,8 @@
         // And YouTube, looked up by each viewer's own device (youtube-native.js), where the
         // youtube-native setting is on. It's optional, so a stalled load doesn't hold the screen up
         // past 20 s (as for tubi-native.js); arriving later, it's used from then on.
-        if (String(core.params['youtube-native']).toLowerCase() === 'true') {
+        // (Only in a world: a flat browser has no world video player to use it.)
+        if (String(core.params['youtube-native']).toLowerCase() === 'true' && core.inWorld()) {
           let timer;
           await Promise.race([core.setupScript(null, "youtube-native"), new Promise(resolve => { timer = setTimeout(resolve, 20000); })]);
           clearTimeout(timer);

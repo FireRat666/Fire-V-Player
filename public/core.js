@@ -73,6 +73,8 @@ var SECOND_SCREEN_TEXTURE = 'fire-v-player';
 var ASSETS_URL = 'https://firer.at/files/fvp';
 // The longest tubi-native.js may take to load (it's small) before Tubi lookups go to the server.
 var TUBI_SCRIPT_MS = 20000;
+// A Tubi lookup page that didn't start is made again this long after, at most this many times.
+var TUBI_RESTART_MS = 60000, TUBI_RESTARTS = 2;
 
 var Core = class {
     constructor() {
@@ -452,7 +454,15 @@ var Core = class {
     }
     if (!FireTubiResolver.possible()) return null;
     if (!this.tubiLookup) this.tubiLookup = new FireTubiResolver(this);
-    if (this.tubiLookup.failed && !this.tubiLookup.isReady) return null;
+    if (this.tubiLookup.failed && !this.tubiLookup.isReady) {
+      // A page that didn't start is made again, TUBI_RESTART_MS after it failed and at most
+      // TUBI_RESTARTS times; until then (and after that) lookups go to the server.
+      const old = this.tubiLookup;
+      if ((this.tubiRestarts || 0) >= TUBI_RESTARTS || Date.now() - (old.failedAt || 0) < TUBI_RESTART_MS) return null;
+      this.tubiRestarts = (this.tubiRestarts || 0) + 1;
+      old.destroy();
+      this.tubiLookup = new FireTubiResolver(this);
+    }
     return this.tubiLookup;
   }
   // The player page asks for a Tubi stream looked up from this device; it falls back to the

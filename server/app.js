@@ -1894,6 +1894,8 @@ class App {
     const player = this.videoPlayers[instanceId];
     if (!player || !!player.isKaraoke === karaoke) return;
     console.log(`Instance ${instanceId} switching to ${karaoke ? 'karaoke' : 'playlist'} mode.`);
+    // Adds still waiting from the other mode are dropped (see addToPlaylist).
+    player.gen = (player.gen || 0) + 1;
     player.votes = [];
     player.currentTime = 0;
     player.lastStartTime = new Date().getTime() / 1000;

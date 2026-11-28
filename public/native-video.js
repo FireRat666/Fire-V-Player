@@ -125,7 +125,7 @@ var FireNativeScreen = (() => {
     try { dur = Number(p && p.getDuration()) || 0; t = Number(p && p.getCurrentTime()) || 0; } catch (e) {}
     /* Ready once it has a frame to show (HAVE_CURRENT_DATA), not just its length. */
     send({ type: 'state', ready: !!(p && v && v.readyState >= 2), t: t, dur: dur,
-      paused: !p || !v || paused(p, v), ended: !!(v && v.ended), blocked: blocked });
+      paused: !p || !v || paused(p, v), ended: !!(v && v.ended), seekN: seekN, blocked: blocked });
   }
   function dress() {
     if (!document.head || !document.body) return false;
@@ -252,7 +252,8 @@ var FireNativeScreen = (() => {
       r.ready = msg.ready === true;
       r.dur = Number(msg.dur) > 0 ? Number(msg.dur) : 0;
       r.paused = msg.paused !== false;
-      r.ended = msg.ended === true;
+      // An end only counts from after our last seek (seekN says which seek the page had applied).
+      r.ended = msg.ended === true && Number(msg.seekN) === this.want.seekN;
       // Its time, except a report from before a seek of ours reached it.
       const t = Number(msg.t);
       if (Number.isFinite(t) && (performance.now() - this.seekAt > 1500 || Math.abs(t - this.want.seek) < 1.5)) this.t = Math.max(0, t);
@@ -1065,7 +1066,10 @@ var FireNativeScreen = (() => {
     /** Toggles play/pause state in Unity until matching desired state. */
     applyPaused() {
       const vp = this.vp;
-      if (!vp || !this.prepared) return;
+      // A page's video is told a play or pause even before it has a frame (it holds the wish);
+      // the world's own player only once it's prepared.
+      const page = !!vp && typeof vp.setPlaying === 'function';
+      if (!vp || (!page && !this.prepared)) return;
       const now = performance.now();
       if (now - this.lastToggleAt < TOGGLE_COOLDOWN_MS) return;
       // A countdown keeps the room's track paused too, unless it's warming (playing muted).
@@ -1075,7 +1079,6 @@ var FireNativeScreen = (() => {
       if (paused !== this.lastWantPaused) { this.lastWantPaused = paused; this.lastPlayPauseAt = now; }
       // A page's video is told what's wanted, not toggled: its last report may be behind what it was
       // last asked (a pause asked while it says it's paused, as it couldn't start, still counts).
-      const page = typeof vp.setPlaying === 'function';
       if (page ? vp.wants() === !paused : this.playing() === !paused) return;
       // At the end, playing again would start the file over. The server moves on instead.
       const d = this.duration();
@@ -1170,9 +1173,13 @@ var FireNativeScreen = (() => {
       // Made again for a new quality after the viewer had skipped away from the room: it keeps to
       // where they were, relative to the room (see core.js rebuildNativeScreen), until a track
       // change, host seek or resume moves everyone.
-      if (Number.isFinite(this.localOffset)) serverTime += this.localOffset;
       const d = this.duration();
       if (d && serverTime >= d - 0.5) return; // about to end; the server moves on
+      if (Number.isFinite(this.localOffset)) {
+        serverTime += this.localOffset;
+        if (d) serverTime = Math.min(serverTime, d - 0.5);
+        serverTime = Math.max(0, serverTime);
+      }
       // Ended with no known length: the server keeps counting until someone skips, so only a
       // host seek or track change (hard) moves it.
       if (this.endedAt != null && !hard) return;

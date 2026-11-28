@@ -86,6 +86,7 @@ var FireTubiResolver = (() => {
     giveUp(reason) {
       if (this.isReady || this.failed) return;
       this.failed = reason;
+      this.failedAt = Date.now();
       clearTimeout(this.injectTimer);
       clearTimeout(this.readyTimer);
       console.warn(`[TubiNative] ${reason}`);

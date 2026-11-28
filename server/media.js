@@ -161,6 +161,13 @@ async function resolveMediaLink(link) {
     return { title: `Screen share: ${media.room}`, thumbnail: '', duration: 0, link };
   }
 
+  // A live stream at a sound file's address on plain http is a station (see radio.soundStation),
+  // marked #radio; a recording there stays a file, so it can be sought.
+  if (media.type === 'file') {
+    const live = await radio.soundStation(link);
+    if (live) return live;
+  }
+
   // A file or stream: the player page learns its length when it loads. A VRCDN rtspt:// link is
   // kept as its .live.ts address, which browsers can play.
   const url = media.url || link;
@@ -249,7 +256,9 @@ async function screenMature(ws, item, said) {
     } catch (e) {
       // Tubi may not serve this server's country: it isn't asked again for a while, so adding a
       // series' episodes one by one doesn't wait on a failed lookup each.
-      if (tubi) tubiDownUntil = Date.now() + TUBI_RETRY_MS;
+      // Only when Tubi itself couldn't be had (see streaming.fetchTubiPage), not when one title
+      // isn't there.
+      if (tubi && /Couldn't reach Tubi|country this server|different page/.test(String(e && e.message))) tubiDownUntil = Date.now() + TUBI_RETRY_MS;
     }
   }
   // What the device said counts for Tubi only, whose servers may not serve this server's country.

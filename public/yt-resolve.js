@@ -173,35 +173,39 @@
     return refs.length && refs.length === count ? { first: idxStart + off + boxSize + firstOffset, refs: refs } : null;
   }
 
-  // A stream's index, asked for again once if it fails: YouTube sometimes sends the request on to
-  // another of its servers, which the browser may not let this page read.
-  function readIndex(f, retried) {
-    return readIndexOnce(f).catch(function (e) {
-      if (retried) throw e;
+  // A stream's index, asked for again once if it fails quickly: YouTube sometimes sends the request
+  // on to another of its servers, which the browser may not let this page read. One that was slow
+  // (timed out) isn't asked again, and neither is one with no time left before `deadline`.
+  function readIndex(f, deadline, retried) {
+    return readIndexOnce(f, deadline).catch(function (e) {
+      if (retried || (e && e.name === 'AbortError') || deadline - Date.now() < INDEX_MIN_MS + 400) throw e;
       log('The stream index failed (' + ((e && e.message) || e) + '), asking again.');
-      return new Promise(function (r) { setTimeout(r, 400); }).then(function () { return readIndex(f, true); });
+      return new Promise(function (r) { setTimeout(r, 400); }).then(function () { return readIndex(f, deadline, true); });
     });
   }
 
-  // The video stream and its index: the first of `choices` whose index loads (at most 4 tried).
-  function firstVideo(choices, i) {
+  // The video stream and its index: the first of `choices` whose index loads (at most 4 tried, and
+  // none started past `deadline`).
+  function firstVideo(choices, deadline, i) {
     i = i || 0;
     var f = choices[i];
-    return readIndex(f).then(function (sidx) { return { f: f, sidx: sidx }; }, function (e) {
-      if (i + 1 >= Math.min(choices.length, 4)) throw e;
+    return readIndex(f, deadline).then(function (sidx) { return { f: f, sidx: sidx }; }, function (e) {
+      if (i + 1 >= Math.min(choices.length, 4) || deadline - Date.now() < INDEX_MIN_MS) throw e;
       log('Trying another stream (' + (labelOf(choices[i + 1]) || '?') + 'p) instead.');
-      return firstVideo(choices, i + 1);
+      return firstVideo(choices, deadline, i + 1);
     });
   }
 
   // How long one try at a stream's index may take (asking and reading it), so a slow one gives way
-  // to the next within the lookup's time.
-  var INDEX_TIMEOUT_MS = 4000;
-  function readIndexOnce(f) {
+  // to the next. All of them together keep within INDEX_BUDGET_MS of the lookup's start, as the
+  // world gives a lookup 15 s (youtube-native.js); a try isn't started with under INDEX_MIN_MS left.
+  var INDEX_TIMEOUT_MS = 3000, INDEX_BUDGET_MS = 12000, INDEX_MIN_MS = 1000;
+  function readIndexOnce(f, deadline) {
     var start = Number(f.indexRange.start), end = Number(f.indexRange.end);
     // Aborting stops the request and the reading of its answer alike.
     var controller = new AbortController();
-    var timer = setTimeout(function () { controller.abort(); }, INDEX_TIMEOUT_MS);
+    var wait = Math.max(INDEX_MIN_MS, Math.min(INDEX_TIMEOUT_MS, (deadline || Infinity) - Date.now()));
+    var timer = setTimeout(function () { controller.abort(); }, wait);
     return fetch(f.url + '&range=' + start + '-' + end, { credentials: 'omit', signal: controller.signal })
       .then(function (r) {
         if (!r.ok) throw new Error('The stream index answered ' + r.status + '.');
@@ -286,9 +290,10 @@
     Object.keys(captionCache).forEach(function (k) { if (Date.now() - captionCache[k].at >= PLAYER_CACHE_MS) delete captionCache[k]; });
     // One that failed or timed out (null) isn't kept, so the next lookup asks again.
     var entry = { at: Date.now() };
+    // null (couldn't be had) is passed on, so the lookup says capsLate and the world asks again.
     entry.p = captions(json).then(function (cues) {
       if (cues === null && captionCache[id] === entry) delete captionCache[id];
-      return cues || [];
+      return cues;
     });
     captionCache[id] = entry;
     return entry.p;
@@ -330,6 +335,7 @@
     var id = String(req.id || '');
     var maxHeight = Number(req.maxHeight) || 1080;
     if (!/^[A-Za-z0-9_-]{11}$/.test(id)) { fail(n, 'Not a YouTube video id.'); return; }
+    var began = Date.now();
     player(id).then(function (json) {
       var ps = (json && json.playabilityStatus) || {};
       if (ps.status !== 'OK') {
@@ -350,8 +356,9 @@
       // Captions are asked for alongside, but the video doesn't wait for them: once the streams
       // are ready they get CAPTIONS_GRACE_MS more, and it plays without them after that.
       // capsLate: they didn't come in time (there may be some), so the world asks again later.
-      var caps = captionsFor(id, json).then(function (cues) { return { cues: cues }; });
-      return Promise.all([firstVideo(choices), readIndex(a)]).then(function (idx) {
+      var caps = captionsFor(id, json).then(function (cues) { return { cues: cues || [], late: cues === null }; });
+      var deadline = began + INDEX_BUDGET_MS;
+      return Promise.all([firstVideo(choices, deadline), readIndex(a, deadline)]).then(function (idx) {
         var late = new Promise(function (r) { setTimeout(function () { r({ cues: [], late: true }); }, CAPTIONS_GRACE_MS); });
         return Promise.race([caps, late]).then(function (c) { return [idx[0], idx[1], c.cues, !!c.late]; });
       }).then(function (idx) {

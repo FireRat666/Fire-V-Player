@@ -603,6 +603,7 @@ async function resolveEntry(entry, limit, state = {}) {
     const list = await streaming.loadList(source);
     // A series with episodes not read in time makes the whole list partial (kept only briefly).
     if (list.partial) state.partial = true;
+    if (list.truncated) state.truncated = true;
     return list.items.slice(0, limit);
   }
   if (source && source.kind === 'loc') return (await loc.loadList(source)).items.slice(0, limit);
@@ -611,12 +612,14 @@ async function resolveEntry(entry, limit, state = {}) {
     const item = await archiveItem(source.id, limit);
     return item.items.length === 1 ? [titled(item.items[0])] : item.items;
   }
-  // A radio station's stream (an address the player doesn't know, or a sound file on plain http,
-  // which a page on https can't play as a file): a station, named as the list names it.
-  const station = !MediaSources.detect(input) ? await media.sniffRadio(input) : await radio.soundStation(input);
-  if (station) return [entry.title ? { ...station, title: `${clean(entry.title, 190)} (radio)` } : station];
+  // A radio station's stream (an address the player doesn't know, or a live sound file on plain
+  // http, which resolveMediaLink gives as a station): a station, named as the list names it.
+  const named = st => [entry.title ? { ...st, title: `${clean(entry.title, 190)} (radio)` } : st];
+  const station = !MediaSources.detect(input) ? await media.sniffRadio(input) : null;
+  if (station) return named(station);
   if (!MediaSources.detect(input)) return []; // a list inside a list, a web page, or nonsense
   const item = await media.resolveMediaLink(input);
+  if (item && /#radio$/.test(item.link)) return named(item);
   return item ? [titled({ title: clean(item.title), thumbnail: item.thumbnail || '', duration: Number(item.duration) || 0, link: item.link,
     ...(typeof item.mature === 'boolean' ? { mature: item.mature } : {}) })] : [];
 }
@@ -645,7 +648,7 @@ async function resolveEntries(entries, limit) {
     seen.add(key);
     items.push(item);
   }
-  return { items: items.slice(0, limit), truncated: items.length > limit, dropped: entries.length - results.filter(r => r && r.length).length, partial: state.partial };
+  return { items: items.slice(0, limit), truncated: items.length > limit || !!state.truncated, dropped: entries.length - results.filter(r => r && r.length).length, partial: state.partial };
 }
 
 /**
@@ -666,7 +669,7 @@ function loadList(src, limit = MAX_ITEMS) {
     if (source.kind === 'streaming' || source.kind === 'loc' || source.kind === 'eso') {
       const list = source.kind === 'loc' ? await loc.loadList(source) : source.kind === 'eso' ? await eso.loadList(source) : await streaming.loadList(source);
       if (!list.items.length) throw new ListError('That list has nothing in it that can play here.');
-      return { title: list.title, items: list.items.slice(0, limit), truncated: list.items.length > limit, dropped: 0, partial: !!list.partial };
+      return { title: list.title, items: list.items.slice(0, limit), truncated: !!list.truncated || list.items.length > limit, dropped: 0, partial: !!list.partial };
     }
     let fetched;
     try {

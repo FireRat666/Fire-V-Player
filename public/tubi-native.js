@@ -13,7 +13,7 @@ var FireTubiResolver = (() => {
   /** The page the hidden browser sits on: on Tubi's own site, and tiny. */
   const PAGE_URL = 'https://tubitv.com/robots.txt';
   /** Bump when tubi-resolve.js changes, so browsers don't keep an old copy. */
-  const SCRIPT_VERSION = 8;
+  const SCRIPT_VERSION = 9;
   const INJECT_EVERY_MS = 500;
   const READY_TIMEOUT_MS = 20000;
   /** The longest a search, and any other lookup, may take. */
@@ -202,7 +202,9 @@ var FireTubiResolver = (() => {
       const answer = {
         ok: true, url: msg.url, title: String(msg.title || '').slice(0, 200), duration: Math.max(0, Number(msg.duration) || 0),
         thumbnail: /^https:\/\//.test(String(msg.thumbnail || '')) ? msg.thumbnail : '',
+        // Its own rating, or its series' (unknown, when the series couldn't be read: for adults).
         mature: MediaSources.tubiMature(msg.ratings)
+          || ('seriesRatings' in msg && (msg.seriesRatings === null || MediaSources.tubiMature(msg.seriesRatings)))
       };
       this.cache.set(key, { at: Date.now(), answer });
       return answer;

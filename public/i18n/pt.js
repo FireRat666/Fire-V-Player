@@ -219,7 +219,7 @@ FVP_STRINGS["pt"] = {
   "The browser is in front of the panel.": "O navegador está em frente ao painel.",
   "The browser is on the left of the panel.": "O navegador está à esquerda do painel.",
   "The browser is on the right of the panel.": "O navegador está à direita do painel.",
-  "The episodes are in Lists: add the ones you want, or + All.": "Os episódios estão em Listas: adicione os que você deseja, ou + Todos.",
+  "The episodes are in Lists: add the ones you want, or + All.": "Os episódios estão em Listas: adicione os que você deseja, ou + Tudo.",
   "The host picks one of these in More (the gear at the top). The padlock at the top shows which is on.": "O anfitrião escolhe um destes em Mais (a engrenagem no topo). O cadeado no topo mostra qual está ativo.",
   "The host, who runs the player": "O anfitrião, que controla o player",
   "The mode can only be changed in a Creator SDK world.": "O modo só pode ser alterado em um mundo SDK Criador.",

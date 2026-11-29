@@ -15,6 +15,7 @@
  *   { type: 'result', n, ok: true, m, title, height, durMs, cues, capsLate }   cues: its captions, [startMs, durMs, text] each;
  *                                                                    capsLate: they didn't come in time
  *   { type: 'result', n, ok: false, reason, unplayable, live }
+ *   { type: 'captions', n, id, cues }    captions that came after a result with capsLate
  */
 (function () {
   if (window.__fvpYtResolve) return;
@@ -370,6 +371,8 @@
         var spec = { v: track(v, idx[0].sidx, true), a: track(a, idx[1], false), durMs: Number(v.approxDurationMs) || Number(a.approxDurationMs) || 0 };
         return packToFit(spec).then(function (m) {
           send({ type: 'result', n: n, ok: true, m: m, title: details.title || '', height: labelOf(v), durMs: spec.durMs, cues: idx[2], capsLate: idx[3] });
+          // Captions that come after the video started are sent on their own, for its screen.
+          if (idx[3]) caps.then(function (c) { if (!c.late) send({ type: 'captions', n: n, id: id, cues: c.cues }); });
         });
       });
     }).catch(function (e) {

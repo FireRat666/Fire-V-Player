@@ -16,7 +16,7 @@ var FireYouTubeResolver = (() => {
   /** The page the hidden browser sits on: on YouTube's own site, and tiny. */
   const PAGE_URL = 'https://www.youtube.com/robots.txt';
   /** Bump when yt-resolve.js changes, so browsers don't keep an old copy. */
-  const SCRIPT_VERSION = 7;
+  const SCRIPT_VERSION = 8;
   /** How often the loader is put on the page until it says it's ready, and for how long. */
   const INJECT_EVERY_MS = 500;
   const READY_TIMEOUT_MS = 20000;
@@ -129,6 +129,7 @@ var FireYouTubeResolver = (() => {
         this.readyWaiters.splice(0).forEach(w => w(true));
         return;
       }
+      if (msg.type === 'captions') { this.lateCaptions(msg); return; }
       if (msg.type === 'result') {
         const p = this.pending.get(msg.n);
         if (!p) return;
@@ -179,12 +180,40 @@ var FireYouTubeResolver = (() => {
       }
       const url = `${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/master.m3u8?m=${msg.m}`;
       // Its captions, [startMs, durMs, text] each (see yt-resolve.js), for the world's player to show.
-      const cues = (Array.isArray(msg.cues) ? msg.cues : []).filter(c => Array.isArray(c) && Number.isFinite(Number(c[0])) && Number.isFinite(Number(c[1])) && typeof c[2] === 'string')
-        .map(c => [Number(c[0]), Number(c[1]), c[2].slice(0, 300)]).sort((x, y) => x[0] - y[0]);
-      const answer = { ok: true, url, height: Number(msg.height) || 0, title: String(msg.title || ''), cues, capsLate: !!msg.capsLate };
+      const cues = this.cleanCues(msg.cues);
+      // n: which lookup it was, so captions that come later find it (see lateCaptions).
+      const answer = { ok: true, n, url, height: Number(msg.height) || 0, title: String(msg.title || ''), cues, capsLate: !!msg.capsLate };
       console.log(`[YouTubeNative] ${id}: ${answer.height}p, looked up in ${Math.round(performance.now() - started)} ms.`);
       this.remember(key, answer);
       return answer;
+    }
+
+    /**
+     * Captions that came after their lookup's answer (capsLate): kept with it, and shown on the
+     * screen playing that video, if it's still the one the lookup was for.
+     */
+    lateCaptions(msg) {
+      const id = String(msg.id || '');
+      const cues = this.cleanCues(msg.cues);
+      for (const v of this.cache.values()) {
+        if (v.answer && v.answer.n === msg.n) { v.answer.cues = cues; v.answer.capsLate = false; }
+      }
+      const screen = this.core.nativeScreen;
+      if (screen && !screen.destroyed && screen.youtubeId === id && screen.lookupN === msg.n) {
+        screen.cues = cues;
+        console.log(`[YouTubeNative] ${id}: its captions came (${cues.length} lines).`);
+      }
+    }
+
+    /** Captions as the world's player shows them: [startMs, durMs, text] each, in order. */
+    cleanCues(list) {
+      return (Array.isArray(list) ? list : []).filter(c => Array.isArray(c) && Number.isFinite(Number(c[0])) && Number.isFinite(Number(c[1])) && typeof c[2] === 'string')
+        .map(c => [Number(c[0]), Number(c[1]), c[2].slice(0, 300)]).sort((x, y) => x[0] - y[0]);
+    }
+
+    /** Drops what's kept for a video (every quality), so the next lookup asks YouTube afresh. */
+    forget(id) {
+      for (const k of [...this.cache.keys()]) if (k.startsWith(`${id}@`)) this.cache.delete(k);
     }
 
     /** Keeps a lookup: expired ones go, and the oldest past CACHE_MAX (captions and all). */

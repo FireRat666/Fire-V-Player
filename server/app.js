@@ -392,9 +392,11 @@ class App {
       if (!left.length) {
         videoPlayer.readyGate.waiting.delete(key);
         this.releaseIfReady(instanceId);
-      } else if (ws.type === 'player' && !left.some(s => s.type === 'player')) {
-        // Their browser page went (the world's video player taking its place, or a reload): what
-        // it loaded doesn't count, so they're waited on until the screen that replaces it reports.
+      } else if (videoPlayer.readyGate.acked && videoPlayer.readyGate.acked.get(key) === ws) {
+        // The page that said it had loaded went (the world's video player taking its place, or a
+        // reload): that doesn't count any more, so they're waited on until a screen still here
+        // reports. A report from their other socket still stands.
+        videoPlayer.readyGate.acked.delete(key);
         videoPlayer.readyGate.waiting.add(key);
       }
     }
@@ -1047,6 +1049,8 @@ class App {
     // From a space page, only for the world's video player, which reports there.
     if (ws.type === 'space' && data.native !== true) return;
     gate.waiting.delete(App.viewerKey(ws));
+    // Which of the viewer's sockets said so (see handleClose).
+    (gate.acked = gate.acked || new Map()).set(App.viewerKey(ws), ws);
     this.releaseIfReady(ws.i);
   }
 

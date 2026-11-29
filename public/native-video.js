@@ -414,6 +414,8 @@ var FireNativeScreen = (() => {
         url = found.url;
         // Its captions, shown over the picture while the viewer has captions on (see updateCaptions).
         this.cues = Array.isArray(found.cues) ? found.cues : [];
+        // The lookup they came from: captions that come after it (capsLate) are for this screen.
+        this.lookupN = found.n;
       }
       const [w, h] = this.size();
       // The plane's renderer has to exist before the video player, which draws onto its material.
@@ -660,7 +662,8 @@ var FireNativeScreen = (() => {
       }
       if (this.stalls.length >= STALLS || still >= LONG_STALL_MS) {
         this.stallsDone = true;
-        this.core.dropYouTubeQuality(this.height);
+        // No lower quality left: the browser plays it instead (Reload Screen tries this again).
+        if (!this.core.dropYouTubeQuality(this.height)) this.toBrowser('kept stalling');
       }
     }
 

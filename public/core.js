@@ -183,7 +183,7 @@ var Core = class {
       document.body.appendChild(iframe);
 
       const proto = this.getProtocol();
-      const playlistUrl = `${proto}://${this.hostUrl}/playlist/?instance=${encodeURIComponent(this.params.instance)}&legacy-instance=${encodeURIComponent(this.params['legacy-instance'] || '')}&user=${window.user.id}-_-${encodeURIComponent(window.user.name)}&mature-links=${this.allowMature === true}`;
+      const playlistUrl = `${proto}://${this.hostUrl}/playlist/?instance=${encodeURIComponent(this.params.instance)}&legacy-instance=${encodeURIComponent(this.params['legacy-instance'] || '')}&user=${window.user.id}-_-${encodeURIComponent(window.user.name)}&mature-links=${this.allowMature === true}&untrusted-links=${this.allowUntrusted === true}`;
       this.showToast(`Player is in 2D mode. See console for playlist URL.`, 5000);
       console.log(`Player is in 2D mode. Open the playlist controls here: ${playlistUrl}`);
       return;
@@ -601,7 +601,11 @@ var Core = class {
       // has played: made anew, as Unity's player on Quest plays the sound over a black picture
       // when it's taken back to its start and held there (see native-video.js hasPlayed).
       const countingDown = (Number(this.countdownUntil) || 0) > performance.now();
-      const fresh = same && !this.previewVideo && (this.nativeScreen.previewed || (countingDown && this.nativeScreen.hasPlayed()));
+      // Once per countdown (its end time is its identity): another message during the same one (a
+      // seek) leaves the screen made for it alone, even after that screen has played.
+      const countdown = countingDown ? Number(this.countdownUntil) : null;
+      const fresh = same && !this.previewVideo && (this.nativeScreen.previewed
+        || (countingDown && this.nativeScreen.countdownFor !== countdown && this.nativeScreen.hasPlayed()));
       if (same && !fresh) {
         // The same file again (a restart, a one-song playlist), or the host moved it.
         if (path === Commands.TRACK_CHANGED || path === Commands.HOST_SEEK || path === Commands.READY_START) this.nativeScreen.resync();
@@ -612,6 +616,7 @@ var Core = class {
       if (this.nativeScreen) this.nativeScreen.destroy();
       console.log('[Core] This track plays on the world\'s video player, so it takes the browser\'s place.');
       this.nativeScreen = new FireNativeScreen(this, link);
+      this.nativeScreen.countdownFor = countdown;
       this.audioBusyUntil = Date.now() + 20000; // its speakers appear as it starts (see applyAudio)
       this.syncSecondScreens();
       return;
@@ -644,7 +649,10 @@ var Core = class {
     // A link that went to the browser only because it was slow or its setup failed gets the
     // world's player again; one it can't play (a Short, a live stream, a format) stays in the browser.
     const link = this.currentLink();
-    if (this.browserFiles && ['not loaded in time', 'setup failed'].includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
+    if (this.browserFiles && ['not loaded in time', 'setup failed', 'kept stalling'].includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
+    // Asked for afresh: a kept YouTube lookup's addresses may be what stopped it playing.
+    const ytId = window.MediaSources ? MediaSources.youtubeId(link) : null;
+    if (ytId && this.ytResolver && typeof this.ytResolver.forget === 'function') this.ytResolver.forget(ytId);
     // A YouTube lookup page that never started gets another go (it's made again when wanted).
     if (this.ytResolver && this.ytResolver.failed && !this.ytResolver.isReady) {
       this.ytResolver.destroy();
@@ -1605,7 +1613,7 @@ var Core = class {
     const proto = this.getProtocol();
     // The room's old code too, so the old room is copied even when this page joins first.
     const legacy = this.params['legacy-instance'] ? `&legacy-instance=${encodeURIComponent(this.params['legacy-instance'])}` : '';
-    return `${proto}://${this.hostUrl}/${mode}/?instance=${encodeURIComponent(this.params.instance)}${legacy}${playlistParam}&user=${window.user.id}-_-${encodeURIComponent(window.user.name)}&mode=${mode}&mature-links=${this.allowMature === true}`;
+    return `${proto}://${this.hostUrl}/${mode}/?instance=${encodeURIComponent(this.params.instance)}${legacy}${playlistParam}&user=${window.user.id}-_-${encodeURIComponent(window.user.name)}&mode=${mode}&mature-links=${this.allowMature === true}&untrusted-links=${this.allowUntrusted === true}`;
   }
 
   // Opens the 2D playlist page in the client's menu browser.

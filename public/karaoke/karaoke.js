@@ -62,7 +62,7 @@ var Karaoke = class {
     await this.core.init();
     await this.core.setupWebsocket("playlist", d => this.parseMessage(d), () => {
       // Whether the world allows titles for adults (mature-links, from this page's URL).
-      this.core.sendMessage({path: "instance", data: this.core.params.instance, u: window.user, mature: this.core.allowMature === true});
+      this.core.sendMessage({path: "instance", data: this.core.params.instance, u: window.user, untrusted: this.core.allowUntrusted === true, mature: this.core.allowMature === true});
     }, () => {
         this.core.showToast("Reconnecting...");
     });

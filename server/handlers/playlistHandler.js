@@ -538,6 +538,11 @@ async function fromPlaylist(app, ws, data) {
         return;
       }
       if (!still(gen) || !!player.isKaraoke !== karaoke) return;
+      // As for one video (see addNow): locked meanwhile, only the host may still add the list.
+      if (player.locked && !(player.host && ws.u && player.host.id === ws.u.id)) {
+        app.send(ws, Commands.ERROR, { message: "The player was locked meanwhile, so the list wasn't added." });
+        return;
+      }
       const wasEmpty = player.playlist.length === 0;
       let added = 0;
       let duplicates = 0;
@@ -593,6 +598,8 @@ async function fromPlaylist(app, ws, data) {
     // asking must still be its host, in the same room, with the same playlist.
     if (data.fromPlayer === true && player.isKaraoke) return;
     if (!still(gen) || !(player.host && ws.u && player.host.id === ws.u.id)) return;
+    // Something was added while it loaded: an empty playlist isn't empty now, so it's kept.
+    if (!(player.playlist.length === 0 || data.shouldClear)) return;
     if (!list.items.length) {
       app.send(ws, Commands.ERROR, { message: `Nothing in "${list.title}" can be played here.${skippedNote(list.skipped)}` });
       return;
@@ -804,6 +811,8 @@ async function addAndPlay(app, ws, v) {
         if (player.playlist.length > 0 && player.playlist[0] !== before) app.resetBrowserIfNeedBe(player, 0);
         return;
       }
+      // The room and playlist it was asked for, checked again after the lookup (as in addNow).
+      const room = ws.i, gen = player.gen;
       let resolvedV;
       try {
         resolvedV = await resolveVideoData(app, ws, v);
@@ -811,6 +820,7 @@ async function addAndPlay(app, ws, v) {
         app.send(ws, Commands.ERROR, { message: `Failed to resolve video: ${err.message}` });
         return;
       }
+      if (ws.i !== room || app.videoPlayers[room] !== player || player.gen !== gen) return;
 
       if (app._isDuplicateVideo(player, resolvedV.link)) {
         app.send(ws, Commands.ERROR, { message: "This video is already in the playlist." });
@@ -851,6 +861,8 @@ async function addAndPlayNext(app, ws, v) {
   if (app.videoPlayers[ws.i]) {
     app.onlyIfHost(ws, async () => {
       const player = app.videoPlayers[ws.i];
+      // The room and playlist it was asked for, checked again after the lookup (as in addNow).
+      const room = ws.i, gen = player.gen;
       let resolvedV;
       try {
         resolvedV = await resolveVideoData(app, ws, v);
@@ -858,6 +870,7 @@ async function addAndPlayNext(app, ws, v) {
         app.send(ws, Commands.ERROR, { message: `Failed to resolve video: ${err.message}` });
         return;
       }
+      if (ws.i !== room || app.videoPlayers[room] !== player || player.gen !== gen) return;
 
       if (app._isDuplicateVideo(player, resolvedV.link)) {
         app.send(ws, Commands.ERROR, { message: "This video is already in the playlist." });

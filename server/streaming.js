@@ -228,8 +228,9 @@ async function tubiStream(kind, id) {
     if (c.needs_login) throw new Error('Tubi only plays this one for signed-in viewers.');
     throw new Error("Tubi only offers this one with copy protection, which can't play here.");
   }
-  // Its series' rating counts too; if that can't be read, its own (it was checked when added).
-  const mature = await contentMature(c).catch(() => MediaSources.tubiMature(c.ratings));
+  // Its series' rating counts too; if that can't be read, it counts as for adults (it plays only
+  // where the world allows them), never as not.
+  const mature = await contentMature(c).catch(() => true);
   return { url: pick.manifest.url, live: false, mature };
 }
 

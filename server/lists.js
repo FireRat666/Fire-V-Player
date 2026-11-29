@@ -358,6 +358,8 @@ async function fetchPublic(url, opts = {}) {
       url = new URL(res.headers.get('location'), url).href;
       continue;
     }
+    // The address it ended at, after any redirects.
+    try { res.finalUrl = url; } catch (e) {}
     return res;
   }
   throw new ListError('That link redirects too many times.');

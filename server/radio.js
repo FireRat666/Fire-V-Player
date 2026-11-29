@@ -404,7 +404,9 @@ async function answersWithSound(url, ua = UA, httpsOnly = /^https:/i.test(url), 
     // An .m3u8 address is read as one whatever its type (some servers send text/plain).
     // So is a generic binary type, which an HLS playlist with no .m3u8 may be sent as too.
     const generic = type === 'application/octet-stream';
-    if (res.ok && (HLS_TYPE.test(type) || /\.m3u8($|\?)/i.test(url) || generic)) {
+    // An address that redirects to an .m3u8 counts as one too.
+    const m3u8 = [url, res.finalUrl || url].some(u => /\.m3u8($|\?)/i.test(u));
+    if (res.ok && (HLS_TYPE.test(type) || m3u8 || generic)) {
       // An HLS playlist has #EXT-X- tags; a radio .m3u (the same types) doesn't.
       let head = '';
       try {
@@ -750,6 +752,12 @@ const RB_FALLBACK = ['de1.api.radio-browser.info', 'de2.api.radio-browser.info',
  */
 function rbJson(url) {
   return new Promise((resolve, reject) => {
+    // The whole answer within TIMEOUT_MS (the socket's own timeout is only for a quiet spell), so a
+    // slow server gives way to the next one.
+    const deadline = setTimeout(() => req.destroy(new Error('Timed out')), TIMEOUT_MS);
+    const done = (fn) => (v) => { clearTimeout(deadline); fn(v); };
+    resolve = done(resolve);
+    reject = done(reject);
     const req = httpsLib.get(url, {
       headers: { 'user-agent': RB_UA, accept: 'application/json' },
       autoSelectFamily: true, autoSelectFamilyAttemptTimeout: 500, timeout: TIMEOUT_MS

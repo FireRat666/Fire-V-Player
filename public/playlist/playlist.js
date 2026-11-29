@@ -64,8 +64,10 @@ var Playlist = class {
     await this.core.setupWebsocket("playlist", d => this.parseMessage(d), () => {
       // The in-world player sets the room's mode (it can change in world), so this page doesn't.
       // The room's old code as well, as the player page sends: this page can join first.
+      // Whether the world allows titles for adults and untrusted links (mature-links and
+      // untrusted-links, from this page's URL), as the in-world player says.
       this.core.sendMessage({path: "instance", data: this.core.params.instance, u: window.user,
-        legacy: this.core.params['legacy-instance'] || undefined});
+        untrusted: this.core.allowUntrusted === true, mature: this.core.allowMature === true, legacy: this.core.params['legacy-instance'] || undefined});
     }, ()=>{
         this.core.showToast("Reconnecting...");
     });
@@ -112,7 +114,7 @@ var Playlist = class {
       case Commands.SEARCH_RESULTS:
         // Only the latest search's reply is shown; an earlier one answered late is dropped.
         if (json.searchId !== undefined && json.searchId !== this.searchId) break;
-        this.loadVideos(json.data);
+        this.loadVideos(json.data, Number(json.hidden) || 0);
         break;
       case Commands.ERROR:
         if (json.searchId !== undefined && json.searchId !== this.searchId) break; // an earlier search's
@@ -244,7 +246,7 @@ var Playlist = class {
         }
         break;
       case Commands.READY_START:
-        // Every screen has loaded the new track, so it starts sooner than its wait said.
+        // Every screen has loaded the new track, so it starts at a new time (see the server's releaseIfReady).
         if (this.core.player && json.data && !this.core.player.paused) {
           const track = this.core.player.playlist && this.core.player.playlist[this.core.player.currentTrack];
           if (track && track.link === json.data.link) {
@@ -414,7 +416,7 @@ var Playlist = class {
     const source = document.querySelector('#search-source');
     this.searchId = (this.searchId || 0) + 1;
     const data = { term, searchId: this.searchId };
-    if (source && ['archive', 'tubi', 'nasa', 'eso', 'esodome'].includes(source.value)) data.source = source.value;
+    if (source && ['archive', 'tubi', 'nasa', 'eso', 'esodome', 'shoutcast', 'radiobrowser', 'somafm', 'internetradio'].includes(source.value)) data.source = source.value;
     this.core.sendMessage({path: Commands.SEARCH, data });
   }
   updatePlaylist(player) {
@@ -733,7 +735,8 @@ var Playlist = class {
     this.checkListRequests();
     if (this.listsOut.has(id) || this.listQueue.includes(id)) return;
     const had = this.listData.get(id);
-    if (had && had.state === 'ready' && !force && Date.now() - had.at < 5 * 60 * 1000) return;
+    // A partial list (some of a series' episodes missing their details) is asked for again.
+    if (had && had.state === 'ready' && !had.partial && !force && Date.now() - had.at < 5 * 60 * 1000) return;
     if (!(had && had.state === 'ready')) this.listData.set(id, { state: 'loading', at: Date.now() });
     this.listQueue.push(id);
     this.pumpLists();
@@ -783,7 +786,7 @@ var Playlist = class {
     this.listsOut.delete(data.id);
     this.pumpLists();
     if (data.error) this.listData.set(data.id, { state: 'error', error: String(data.error) });
-    else this.listData.set(data.id, { state: 'ready', at: Date.now(), title: data.title || '', items: Array.isArray(data.items) ? data.items : [], skipped: data.skipped || 0, truncated: !!data.truncated });
+    else this.listData.set(data.id, { state: 'ready', at: Date.now(), title: data.title || '', items: Array.isArray(data.items) ? data.items : [], skipped: data.skipped || 0, truncated: !!data.truncated, partial: !!data.partial });
     if (this.listsOverlay.style.display !== 'none') this.renderLists();
   }
   appendList(id) {
@@ -838,7 +841,9 @@ var Playlist = class {
       else if (data.state === 'error') sub.textContent = data.error;
       else if (data.state === 'ready') {
         const n = data.items.length;
-        sub.textContent = `${n} video${n === 1 ? '' : 's'}${data.truncated ? ' (the first ones)' : ''}${data.skipped ? `, ${data.skipped} skipped` : ''}`;
+        sub.textContent = `${n} video${n === 1 ? '' : 's'}${data.truncated ? ' (the first ones)' : ''}${data.skipped ? `, ${data.skipped} skipped` : ''}`
+          // Some of it didn't come (a Tubi series' episodes, or their details): it's read again when opened.
+          + (data.partial ? ' (incomplete: some episodes may be missing)' : '');
       }
       if (list.shared && list.by) sub.textContent += `${sub.textContent ? '  -  ' : ''}saved by ${list.by}`;
       button(head, open ? 'Close' : 'Open', 'grey', () => {
@@ -917,9 +922,15 @@ var Playlist = class {
   durationCode(seconds) {
     return seconds > 0 ? this.timeCode(seconds) : '--:--';
   }
-  loadVideos(videos) {
+  loadVideos(videos, hidden = 0) {
     this.videoSearchContainer.innerHTML = '';
     this.loadingSpinner.style.display = 'none';
+    // Titles for adults left out (this world doesn't allow them), so a search with none left
+    // doesn't look like one that found nothing.
+    if (hidden > 0) {
+      const note = this.core.makeAndAddElement('div', { padding: '8px 10px', color: '#ddd' }, this.videoSearchContainer);
+      note.textContent = `${hidden} result${hidden === 1 ? ' was' : 's were'} left out: titles for adults, which this world doesn't allow.`;
+    }
     videos.forEach((v, i) => {
       const videoItemContainer = this.core.makeAndAddElement('div', {background: i % 2 === 0 ? '#8f8f8f' : '#9f9f9f'}, this.videoSearchContainer);
       

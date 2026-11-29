@@ -9,6 +9,7 @@ const Commands = require('../../public/commands.js');
 const { videoById } = require('../youtube/search.js');
 const media = require('../media.js');
 const lists = require('../lists.js');
+const { REFUSED_NOTE } = require('../radio.js');
 // The most videos a YouTube playlist import adds. The whole playlist goes to everyone on each
 // change, so this keeps that message a sensible size.
 const MAX_PLAYLIST_IMPORT = 500;
@@ -28,12 +29,38 @@ const MAX_WAITING = 30;
  * @throws {Error} If video resolution fails or link is untrusted/invalid.
  */
 async function resolveVideoData(app, ws, v) {
+  // What the device that looked a Tubi title up said of its rating counts only when the server
+  // can't look it up itself (see media.screenMature).
+  const said = v && typeof v === 'object' && typeof v.mature === 'boolean' ? v.mature : undefined;
+  if (v && typeof v === 'object') {
+    v = { ...v };
+    delete v.mature;
+  }
+  const item = await resolveVideoLink(app, ws, v);
+  // Kept whole or not at all (see media.MAX_LINK_LENGTH): a shortened link may not play.
+  if (item && typeof item.link === 'string' && item.link.length > media.MAX_LINK_LENGTH) throw new Error('That link is too long.');
+  return media.screenMature(ws, item, said);
+}
+
+/** resolveVideoData, before the item is checked against the world's mature-links setting. */
+async function resolveVideoLink(app, ws, v) {
   if (typeof v === 'string') {
     const videoId = app.getYoutubeId(v);
     if (!videoId) {
       if (media.detect(v) && !media.allowedFor(ws, v)) throw new Error(media.UNTRUSTED_MESSAGE);
-      const other = await media.resolveMediaLink(v); // Twitch, Vimeo, a file or stream
-      if (other) return other;
+      // Twitch, Vimeo, a file or stream; a live stream at a sound file's address on plain http
+      // comes back as a station (marked #radio), which is checked as one.
+      const other = await media.resolveMediaLink(v);
+      if (other) {
+        if (/#radio$/.test(other.link) && !media.allowedFor(ws, other.link)) throw new Error(media.UNTRUSTED_MESSAGE);
+        return other;
+      }
+      // A link that turns out to be a radio station (a radio .m3u, or a stream's own address).
+      const station = /^https?:\/\//i.test(v.trim()) ? await media.sniffRadio(v) : null;
+      if (station) {
+        if (!media.allowedFor(ws, station.link)) throw new Error(media.UNTRUSTED_MESSAGE);
+        return station;
+      }
       throw new Error("Invalid YouTube URL or ID");
     }
     const resolved = await videoById(videoId);
@@ -85,15 +112,39 @@ async function resolveVideoData(app, ws, v) {
  * @param {boolean} [isYoutubeWebsite] - Whether the request originated from the web search.
  * @returns {Promise<void>}
  */
-async function addToPlaylist(app, ws, v, skipUpdate, isYoutubeWebsite) {
-  const player = app.videoPlayers[ws.i];
+/**
+ * Runs `job` after this client's earlier ones, so videos it adds one after another (a list's
+ * episodes) go into the playlist in the order it sent them, however long each lookup takes.
+ */
+function inOrder(ws, job) {
+  const run = (ws.addTail || Promise.resolve()).then(job);
+  ws.addTail = run.catch(() => {});
+  return run;
+}
+
+function addToPlaylist(app, ws, v, skipUpdate, isYoutubeWebsite) {
+  // The room it was asked in: a socket that has moved to another room since doesn't add there.
+  const room = ws.i;
+  // And the playlist it was asked for: one cleared or replaced since (+ All's queued episodes
+  // included) doesn't get it.
+  const asked = app.videoPlayers[room];
+  const gen = asked && asked.gen;
+  return inOrder(ws, () => (ws.i === room && app.videoPlayers[room] === asked && (!asked || asked.gen === gen)
+    ? addNow(app, ws, v, skipUpdate, isYoutubeWebsite, room) : undefined));
+}
+
+async function addNow(app, ws, v, skipUpdate, isYoutubeWebsite, room = ws.i) {
+  const player = app.videoPlayers[room];
   if (player) {
     // Locked, in playlist mode: someone else's video waits for the host to approve it.
     if (player.locked && !player.isKaraoke && ws.u && ws.u.id && player.host && player.host.id !== ws.u.id) {
-      await suggestVideo(app, ws, v, isYoutubeWebsite);
+      await suggestVideo(app, ws, v, isYoutubeWebsite, room);
       return;
     }
-    app.onlyIfHost(ws, async () => {
+    await app.onlyIfHost(ws, async () => {
+      // The mode and playlist it was allowed for, checked again after the lookup.
+      const karaoke = !!player.isKaraoke;
+      const gen = player.gen;
       let resolvedV;
       try {
         resolvedV = await resolveVideoData(app, ws, v);
@@ -106,14 +157,26 @@ async function addToPlaylist(app, ws, v, skipUpdate, isYoutubeWebsite) {
         app.send(ws, Commands.ERROR, { message: "This video is already in the playlist." });
         return;
       }
+      // The socket moved to another room during the lookup: not added anywhere.
+      if (ws.i !== room || app.videoPlayers[room] !== player || player.gen !== gen) return;
+      if (!!player.isKaraoke !== karaoke) {
+        app.send(ws, Commands.ERROR, { message: 'The player switched mode meanwhile. Add the video again.' });
+        return;
+      }
+      // The same limit as a list added to the end.
+      if (player.playlist.length >= MAX_PLAYLIST_IMPORT) {
+        app.send(ws, Commands.ERROR, { message: `The playlist is full (${MAX_PLAYLIST_IMPORT}).` });
+        return;
+      }
       // Checked again: the host may have locked the player during the lookup.
       if (player.locked && !(player.host && player.host.id === ws.u.id)) {
         app.send(ws, Commands.ERROR, { message: "The player was locked meanwhile. Add the video again to ask the host." });
         return;
       }
-      appendVideo(app, ws.i, app._createVideoObject(resolvedV, ws.u, 'scraper', isYoutubeWebsite), skipUpdate);
-      dropWaiting(app, ws.i, resolvedV.link);
-      await app.savePlayerState(ws.i);
+      appendVideo(app, room, app._createVideoObject(resolvedV, ws.u, 'scraper', isYoutubeWebsite), skipUpdate);
+      noteRefused(app, ws, resolvedV);
+      dropWaiting(app, room, resolvedV.link);
+      await app.savePlayerState(room);
     }, player.locked);
   }
 }
@@ -185,8 +248,8 @@ function broadcastWaiting(app, instanceId) {
  * @param {boolean} [isYoutubeWebsite] - Whether it came from the web search.
  * @returns {Promise<void>}
  */
-async function suggestVideo(app, ws, v, isYoutubeWebsite) {
-  const player = app.videoPlayers[ws.i];
+async function suggestVideo(app, ws, v, isYoutubeWebsite, room = ws.i) {
+  const player = app.videoPlayers[room];
   if (!player) return;
   if (!Array.isArray(player.waiting)) player.waiting = [];
   // Checked before the lookup, and again after it, as several adds can be looked up at once.
@@ -202,6 +265,7 @@ async function suggestVideo(app, ws, v, isYoutubeWebsite) {
     return false;
   };
   if (full()) return;
+  const gen = player.gen; // the playlist it was asked for (see addToPlaylist)
   let resolvedV;
   try {
     resolvedV = await resolveVideoData(app, ws, v);
@@ -209,6 +273,8 @@ async function suggestVideo(app, ws, v, isYoutubeWebsite) {
     app.send(ws, Commands.ERROR, { message: `Failed to resolve video: ${err.message}` });
     return;
   }
+  // Moved to another room during the lookup, or the room's player was made again: not added.
+  if (ws.i !== room || app.videoPlayers[room] !== player || player.gen !== gen) return;
   if (app._isDuplicateVideo(player, resolvedV.link)) {
     app.send(ws, Commands.ERROR, { message: "This video is already in the playlist." });
     return;
@@ -225,8 +291,13 @@ async function suggestVideo(app, ws, v, isYoutubeWebsite) {
     return;
   }
   if (!player.locked || (player.host && player.host.id === ws.u.id)) {
-    appendVideo(app, ws.i, app._createVideoObject(resolvedV, ws.u, 'scraper', isYoutubeWebsite));
-    await app.savePlayerState(ws.i);
+    if (player.playlist.length >= MAX_PLAYLIST_IMPORT) {
+      app.send(ws, Commands.ERROR, { message: `The playlist is full (${MAX_PLAYLIST_IMPORT}).` });
+      return;
+    }
+    appendVideo(app, room, app._createVideoObject(resolvedV, ws.u, 'scraper', isYoutubeWebsite));
+    noteRefused(app, ws, resolvedV);
+    await app.savePlayerState(room);
     return;
   }
   if (full()) return;
@@ -234,10 +305,10 @@ async function suggestVideo(app, ws, v, isYoutubeWebsite) {
   // A title that isn't text (a client can send anything) is no title, here and in what follows.
   const title = typeof resolvedV.title === 'string' ? resolvedV.title : '';
   player.waiting.push({ video: app._createVideoObject({ ...resolvedV, title }, user, 'scraper', isYoutubeWebsite), user, timestamp: Date.now() });
-  console.log(`${ws.u.name} asked to add "${title}" in ${ws.i}; it waits for the host.`);
-  broadcastWaiting(app, ws.i);
-  app.send(ws, Commands.ERROR, { message: `"${title || 'The video'}" waits for the host to approve it.` });
-  await app.savePlayerState(ws.i);
+  console.log(`${ws.u.name} asked to add "${title}" in ${room}; it waits for the host.`);
+  broadcastWaiting(app, room);
+  app.send(ws, Commands.ERROR, { message: `"${title || 'The video'}" waits for the host to approve it.${resolvedV.refused ? ` ${REFUSED_NOTE}` : ''}` });
+  await app.savePlayerState(room);
 }
 
 /**
@@ -375,8 +446,48 @@ async function removePlaylistItem(app, ws, index) {
  */
 async function loadPlaylistSource(ws, id) {
   const list = await lists.loadAny(id, MAX_PLAYLIST_IMPORT);
-  const items = list.items.filter(item => !media.detect(item.link) || media.allowedFor(ws, item.link));
-  return { title: list.title, items, skipped: list.items.length - items.length + (list.dropped || 0), truncated: !!list.truncated };
+  const links = list.items.filter(item => String(item.link || '').length <= media.MAX_LINK_LENGTH && (!media.detect(item.link) || media.allowedFor(ws, item.link)));
+  // A Tubi or Archive item that came without a rating is checked as one being added is
+  // (media.screenMature), a few at a time; one that is for adults, or can't be checked, is left out.
+  const allowed = media.allowsMature(ws) ? links : (await screenUnrated(ws, links)).filter(Boolean);
+  // Titles for adults are left out where the world doesn't allow them (see media.filterMature).
+  const { items } = media.filterMature(ws, allowed);
+  return { title: list.title, items, skipped: list.items.length - items.length + (list.dropped || 0), truncated: !!list.truncated, partial: !!list.partial };
+}
+
+/** A list's items, each unrated Tubi or Archive one checked (null where it's left out). */
+async function screenUnrated(ws, items) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const k = next++;
+      const item = items[k];
+      if (!item || typeof item.mature === 'boolean' || !media.needsRating(item.link)) { out[k] = item; continue; }
+      try {
+        out[k] = await media.screenMature(ws, item);
+      } catch (e) {
+        out[k] = null;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, worker));
+  return out;
+}
+
+/**
+ * Tells the one who added it when a station's address refused this server (see
+ * radio.soundStation): it may not stream where the viewers are.
+ */
+function noteRefused(app, ws, item) {
+  if (item && item.refused) app.send(ws, Commands.ERROR, { message: REFUSED_NOTE });
+}
+
+/** A note about a list's stations whose addresses refused this server, or ''. */
+function refusedNote(items) {
+  const n = (items || []).filter(i => i && i.refused).length;
+  if (!n) return '';
+  return n === 1 ? ` ${REFUSED_NOTE}` : ` ${n} stations' servers refused this server, so they may only stream in some regions, or none. They were added anyway, so each viewer's device can try them.`;
 }
 
 /** A short note about the links of a list that were left out, or ''. */
@@ -410,8 +521,14 @@ async function fromPlaylist(app, ws, data) {
   if (!player) return;
   console.log(`fromPlaylist: user=${ws.u && ws.u.name}, instance=${ws.i}, id=${id}${data.append ? ' (append)' : ''}`);
 
+  // The room, its player and its playlist when this was asked: a list that loads after any of them
+  // changed (the socket moved, the playlist was cleared or replaced) isn't put in.
+  const room = ws.i;
+  const still = (gen) => ws.i === room && app.videoPlayers[room] === player && player.gen === gen;
   if (data.append) {
     app.onlyIfHost(ws, async () => {
+      const gen = player.gen;
+      const karaoke = !!player.isKaraoke;
       let list;
       try {
         list = await loadPlaylistSource(ws, id);
@@ -420,13 +537,21 @@ async function fromPlaylist(app, ws, data) {
         app.send(ws, Commands.ERROR, { message: lists.errorMessage(error) });
         return;
       }
+      if (!still(gen) || !!player.isKaraoke !== karaoke) return;
+      // As for one video (see addNow): locked meanwhile, only the host may still add the list.
+      if (player.locked && !(player.host && ws.u && player.host.id === ws.u.id)) {
+        app.send(ws, Commands.ERROR, { message: "The player was locked meanwhile, so the list wasn't added." });
+        return;
+      }
       const wasEmpty = player.playlist.length === 0;
       let added = 0;
       let duplicates = 0;
+      const inserted = [];
       for (const item of list.items) {
         if (player.playlist.length >= MAX_PLAYLIST_IMPORT) break;
         if (app._isDuplicateVideo(player, item.link)) { duplicates++; continue; }
         player.playlist.push(app._createVideoObject(item, ws.u, 'scraper'));
+        inserted.push(item);
         added++;
       }
       const full = player.playlist.length >= MAX_PLAYLIST_IMPORT && added + duplicates < list.items.length;
@@ -434,7 +559,7 @@ async function fromPlaylist(app, ws, data) {
         message: `Added ${added} video${added === 1 ? '' : 's'} from "${list.title}".`
           + (duplicates ? ` ${duplicates} already in the playlist.` : '')
           + (full ? ` The playlist is full (${MAX_PLAYLIST_IMPORT}).` : '')
-          + skippedNote(list.skipped)
+          + skippedNote(list.skipped) + refusedNote(inserted)
       });
       if (!added) return;
       if (wasEmpty) {
@@ -450,13 +575,14 @@ async function fromPlaylist(app, ws, data) {
           app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: player.playlist, currentTrack: player.currentTrack });
         });
       }
-      await app.savePlayerState(ws.i);
+      await app.savePlayerState(room);
     }, player.locked);
     return;
   }
 
   app.onlyIfHost(ws, async () => {
     if (!(player.playlist.length === 0 || data.shouldClear)) return;
+    const gen = player.gen;
     // A screen loading the default playlist when it joins. In karaoke an empty room means nobody is
     // singing, so the list's first song would start as if someone had chosen to sing it.
     if (data.fromPlayer === true && player.isKaraoke) return;
@@ -468,21 +594,27 @@ async function fromPlaylist(app, ws, data) {
       app.send(ws, Commands.ERROR, { message: lists.errorMessage(error) });
       return;
     }
-    // Checked again: the room may have switched to karaoke while the list loaded.
+    // Checked again: the room may have switched to karaoke while the list loaded, and the one
+    // asking must still be its host, in the same room, with the same playlist.
     if (data.fromPlayer === true && player.isKaraoke) return;
+    if (!still(gen) || !(player.host && ws.u && player.host.id === ws.u.id)) return;
+    // Something was added while it loaded: an empty playlist isn't empty now, so it's kept.
+    if (!(player.playlist.length === 0 || data.shouldClear)) return;
     if (!list.items.length) {
       app.send(ws, Commands.ERROR, { message: `Nothing in "${list.title}" can be played here.${skippedNote(list.skipped)}` });
       return;
     }
 
     app.resetPlaylist(ws); // Resets playlist, currentTime, currentTrack
+    const inserted = [];
     for (const item of list.items) {
       if (player.playlist.length >= MAX_PLAYLIST_IMPORT) break;
       if (app._isDuplicateVideo(player, item.link)) continue;
       player.playlist.push(app._createVideoObject(item, ws.u, 'scraper'));
+      inserted.push(item);
     }
-    if (list.skipped > 0) {
-      app.send(ws, Commands.ERROR, { message: `Loaded ${player.playlist.length} videos from "${list.title}".${skippedNote(list.skipped)}` });
+    if (list.skipped > 0 || refusedNote(inserted)) {
+      app.send(ws, Commands.ERROR, { message: `Loaded ${player.playlist.length} videos from "${list.title}".${skippedNote(list.skipped)}${refusedNote(inserted)}` });
     }
 
     if (player.playlist.length > 0) {
@@ -526,7 +658,7 @@ async function previewList(app, ws, data) {
   ws.listPreviews++;
   try {
     const list = await loadPlaylistSource(ws, id);
-    reply({ title: list.title, items: list.items, skipped: list.skipped, truncated: list.truncated });
+    reply({ title: list.title, items: list.items, skipped: list.skipped, truncated: list.truncated, partial: list.partial });
   } catch (error) {
     console.error(`Error previewing playlist ${id}:`, error.message);
     reply({ error: lists.errorMessage(error) });
@@ -679,6 +811,8 @@ async function addAndPlay(app, ws, v) {
         if (player.playlist.length > 0 && player.playlist[0] !== before) app.resetBrowserIfNeedBe(player, 0);
         return;
       }
+      // The room and playlist it was asked for, checked again after the lookup (as in addNow).
+      const room = ws.i, gen = player.gen;
       let resolvedV;
       try {
         resolvedV = await resolveVideoData(app, ws, v);
@@ -686,6 +820,7 @@ async function addAndPlay(app, ws, v) {
         app.send(ws, Commands.ERROR, { message: `Failed to resolve video: ${err.message}` });
         return;
       }
+      if (ws.i !== room || app.videoPlayers[room] !== player || player.gen !== gen) return;
 
       if (app._isDuplicateVideo(player, resolvedV.link)) {
         app.send(ws, Commands.ERROR, { message: "This video is already in the playlist." });
@@ -693,6 +828,7 @@ async function addAndPlay(app, ws, v) {
       }
       const newVideo = app._createVideoObject(resolvedV, ws.u, 'scraper');
       player.playlist.push(newVideo);
+      noteRefused(app, ws, resolvedV);
 
       // Set it as the current track
       const newIndex = player.playlist.length - 1;
@@ -725,6 +861,8 @@ async function addAndPlayNext(app, ws, v) {
   if (app.videoPlayers[ws.i]) {
     app.onlyIfHost(ws, async () => {
       const player = app.videoPlayers[ws.i];
+      // The room and playlist it was asked for, checked again after the lookup (as in addNow).
+      const room = ws.i, gen = player.gen;
       let resolvedV;
       try {
         resolvedV = await resolveVideoData(app, ws, v);
@@ -732,6 +870,7 @@ async function addAndPlayNext(app, ws, v) {
         app.send(ws, Commands.ERROR, { message: `Failed to resolve video: ${err.message}` });
         return;
       }
+      if (ws.i !== room || app.videoPlayers[room] !== player || player.gen !== gen) return;
 
       if (app._isDuplicateVideo(player, resolvedV.link)) {
         app.send(ws, Commands.ERROR, { message: "This video is already in the playlist." });
@@ -740,6 +879,7 @@ async function addAndPlayNext(app, ws, v) {
       const newVideo = app._createVideoObject(resolvedV, ws.u, 'scraper');
       const nextIndex = player.currentTrack + 1;
       player.playlist.splice(nextIndex, 0, newVideo);
+      noteRefused(app, ws, resolvedV);
       // Send a granular ITEM_INSERTED command for efficiency.
       player.sockets.forEach(socket => {
         app.send(socket, Commands.ITEM_INSERTED, { video: newVideo, index: nextIndex });

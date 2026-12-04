@@ -41,6 +41,9 @@
   // Player answers kept for a few minutes, so a lower quality asked for after a stall is quick.
   var PLAYER_CACHE_MS = 5 * 60 * 1000, PLAYER_CACHE_MAX = 10;
   var playerCache = {};
+  // Each video's Reload Screen count: an answer asked for before the latest one isn't kept, so it
+  // can't put back the addresses that reload threw away.
+  var playerEpoch = {};
   var visitor = '';
 
   function log(msg) { try { console.log('[yt-resolve] ' + msg); } catch (e) {} }
@@ -89,13 +92,14 @@
   function player(id) {
     var cached = playerCache[id];
     if (cached && Date.now() - cached.at < PLAYER_CACHE_MS) return Promise.resolve(cached.json);
+    var epoch = playerEpoch[id] || 0;
     return playerRequest(id).then(function (json) {
       var status = json && json.playabilityStatus && json.playabilityStatus.status;
       if (status !== 'LOGIN_REQUIRED') return json;
       return fetchVisitor().then(function () { return playerRequest(id); }, function () { return json; });
     }).then(function (json) {
       var status = json && json.playabilityStatus && json.playabilityStatus.status;
-      if (status === 'OK') keepPlayer(id, json);
+      if (status === 'OK' && (playerEpoch[id] || 0) === epoch) keepPlayer(id, json);
       return json;
     });
   }
@@ -347,7 +351,7 @@
     var maxHeight = Number(req.maxHeight) || 1080;
     if (!/^[A-Za-z0-9_-]{11}$/.test(id)) { fail(n, 'Not a YouTube video id.'); return; }
     // Reload Screen: YouTube is asked again, as the kept addresses may be what didn't play.
-    if (req.fresh) delete playerCache[id];
+    if (req.fresh) { delete playerCache[id]; playerEpoch[id] = (playerEpoch[id] || 0) + 1; }
     var began = Date.now();
     player(id).then(function (json) {
       var ps = (json && json.playabilityStatus) || {};

@@ -176,6 +176,9 @@ const runOneTimeMigration = async () => {
   const BlockedUserModel = require('./models/blockedUser');
   const OldBlockedUser = BlockedUserModel(oldSequelize, DataTypes);
   const NewBlockedUser = BlockedUserModel(sequelize, DataTypes);
+  const SharedLogModel = require('./models/sharedLog');
+  const OldSharedLog = SharedLogModel(oldSequelize, DataTypes);
+  const NewSharedLog = SharedLogModel(sequelize, DataTypes);
 
   // The destination needs every table before anything is copied into it (this is a no-op for
   // tables it already has; the usual run after this finds nothing left to do).
@@ -194,8 +197,18 @@ const runOneTimeMigration = async () => {
     if (err.original && err.original.code === '42P01') console.log('The source database has no blacklist table, so there are no blocked users to migrate.');
     else throw err;
   }
+  // Shared logs (see server/logs.js) still within their week, so their addresses keep working.
+  // A source database from before them has no table yet.
+  let sharedLogs = [];
+  try {
+    sharedLogs = await OldSharedLog.findAll({ where: { createdAt: { [Op.gte]: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } }, raw: true });
+    console.log(`Found ${sharedLogs.length} shared logs to migrate.`);
+  } catch (err) {
+    if (err.original && err.original.code === '42P01') console.log('The source database has no shared logs table, so there are no shared logs to migrate.');
+    else throw err;
+  }
 
-  if (allStates.length > 0 || blockedUsers.length > 0) {
+  if (allStates.length > 0 || blockedUsers.length > 0 || sharedLogs.length > 0) {
     const transaction = await sequelize.transaction();
     try {
       console.log('Starting transaction on destination database...');
@@ -210,6 +223,12 @@ const runOneTimeMigration = async () => {
         await NewBlockedUser.destroy({ where: {}, truncate: true, transaction });
         await NewBlockedUser.bulkCreate(blockedUsers, { transaction });
         console.log('All blocked users inserted into destination database.');
+      }
+      if (sharedLogs.length > 0) {
+        // Keeps each log's original date, so it still goes a week after it was shared.
+        await NewSharedLog.destroy({ where: {}, truncate: true, transaction });
+        await NewSharedLog.bulkCreate(sharedLogs, { transaction });
+        console.log('All shared logs inserted into destination database.');
       }
       await transaction.commit();
       console.log('Transaction committed.');

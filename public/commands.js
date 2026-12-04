@@ -63,6 +63,7 @@ var Commands = {
   SYNC_TIME: 'sync-time',
   SEARCH_RESULTS: 'search-results',
   ERROR:'error',
+  SCREEN_LOG: 'screen-log', // player page -> its in-world script: { text, warn }, a line for the space page's console, where it's seen
   LINK_ME: 'link-me',
   PLAYERS: 'players',
   CLICK_BROWSER: 'click-browser',

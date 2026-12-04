@@ -63,6 +63,12 @@ const STALL_REBUILD_MS = 15000;
 const STALL_RETRY_MS = 60000; // after a new player, the wait before trying again from the start
 // YouTube errors that mean the video can't play here at all, so waiting or reloading won't help.
 const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
+// What YouTube's error numbers mean. 5 partway through a video that was playing is usually
+// YouTube no longer sending it (the page shows "Something went wrong"), not a broken decoder.
+const YT_ERROR_MEANINGS = {
+  2: 'a bad video id', 5: "YouTube's HTML5 player couldn't go on with it", 100: 'removed or private',
+  101: "its owner doesn't allow it embedded", 150: "its owner doesn't allow it embedded", 153: 'YouTube wants the page it is embedded in'
+};
 
 (() => {
   const playerScript = document.currentScript;
@@ -181,6 +187,16 @@ const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
         spaceFrame.listener = message => onMessage({ detail: { message } });
         spaceFrame.buffer.splice(0).forEach(spaceFrame.listener);
       }
+    }
+
+    /**
+     * Logs a line here and in the space page's console (core.js), which is the one a viewer sees.
+     * @param {string} text
+     * @param {boolean} [warn]
+     */
+    worldLog(text, warn) {
+      if (warn) console.warn(text); else console.log(text);
+      this.sendBrowserMessage({ path: Commands.SCREEN_LOG, data: { text, warn: !!warn } });
     }
 
     /**
@@ -495,7 +511,16 @@ const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
         // A video that can't play here isn't reloaded by the stall watch.
         if (YT_PERMANENT_ERRORS.includes(event.data) && currentVideo) this.unplayableLink = currentVideo.link;
       }
-      console.log("YT Player Error:", event.data);
+      // Where it was, for telling a video that won't play from one YouTube stopped partway.
+      let at = '';
+      try {
+        const p = this.player;
+        const t = p.getCurrentTime(), loaded = p.getVideoLoadedFraction && p.getVideoLoadedFraction();
+        if (Number.isFinite(t)) at = ` at ${t.toFixed(1)}s${Number.isFinite(loaded) ? `, ${Math.round(loaded * 100)}% loaded` : ''}`;
+      } catch (e) {}
+      const meaning = YT_ERROR_MEANINGS[event.data] || 'unknown';
+      const id = this.currentVideo ? this.core.getId(this.currentVideo.link) : '';
+      this.worldLog(`[PLAYER] YouTube's player gave error ${event.data} (${meaning})${id ? ` for ${id}` : ''}${at}.`, true);
       // The default video failed (YouTube may want this viewer to sign in): go on to the
       // world's track anyway, or the screen would stay on the error.
       this.startPlaying();
@@ -527,7 +552,7 @@ const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
       }
       // Only playing counts as moving: a sync seeking a stuck player changes its time too.
       if (state === YT.PlayerState.PLAYING && s.lastTime !== null && t > s.lastTime) {
-        if (s.stage) console.log('[PLAYER] YouTube is playing again.');
+        if (s.stage) this.worldLog('[PLAYER] YouTube is playing again.');
         s.lastTime = t; s.lastProgress = now; s.stage = 0;
         return;
       }
@@ -540,13 +565,13 @@ const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
       if (s.stage === 0 && stalled > STALL_RELOAD_MS) {
         s.stage = 1; s.lastProgress = now;
         const at = this.worldTime();
-        console.log(`[PLAYER] YouTube hasn't moved for ${Math.round(stalled / 1000)}s (at ${t.toFixed(1)}s, state ${state}), loading it again at ${at.toFixed(1)}s.`);
+        this.worldLog(`[PLAYER] YouTube hasn't moved for ${Math.round(stalled / 1000)}s (at ${t.toFixed(1)}s, state ${state}), loading it again at ${at.toFixed(1)}s.`, true);
         this.core.showToast("YouTube stopped, reloading the video...");
         p.loadVideoById(id, this.startAt(video, at));
         p.playVideo();
       } else if (s.stage === 1 && stalled > STALL_REBUILD_MS) {
         s.stage = 2; s.lastProgress = now;
-        console.log(`[PLAYER] YouTube still isn't playing (state ${state}), starting a new YouTube player.`);
+        this.worldLog(`[PLAYER] YouTube still isn't playing (state ${state}), starting a new YouTube player.`, true);
         this.core.showToast("YouTube still stopped, restarting the player...");
         this.rebuildYouTube();
       } else if (s.stage === 2 && stalled > STALL_RETRY_MS) {

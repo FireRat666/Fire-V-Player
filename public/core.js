@@ -2930,6 +2930,12 @@ var Core = class {
         case Commands.TUBI_STREAM:
           this.answerTubiStream(msg.data);
           break;
+        case Commands.SCREEN_LOG: {
+          // The screen page's console isn't the one a viewer watches: its notable lines come here.
+          const text = `[Screen] ${String((msg.data && msg.data.text) || '').slice(0, 500)}`;
+          if (msg.data && msg.data.warn) console.warn(text); else console.log(text);
+          break;
+        }
       }
     }
   }

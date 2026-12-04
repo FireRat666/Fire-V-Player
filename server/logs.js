@@ -1,0 +1,135 @@
+/**
+ * @fileoverview Shared logs. A viewer without the developer tools can share the player's log from
+ * the panel's Info view (public/core.js FireLog): it's kept here for a week at a short address,
+ * /log/CODE, to send to whoever is helping them. In the database when there is one, else in
+ * memory (lost when the server restarts).
+ *
+ *   POST /api/logs     the log as plain text -> { code }
+ *   GET  /log/:code    the log, as plain text
+ * @module server/logs
+ */
+
+const crypto = require('crypto');
+const express = require('express');
+const { Op } = require('sequelize');
+
+/** How long a shared log is kept. */
+const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+/** The biggest log taken (the panel keeps 400 lines of up to 600 characters). */
+const MAX_BYTES = 300 * 1024;
+/** Letters and digits that can't be mistaken for each other (no 0/O, 1/I/L), as paste codes. */
+const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const CODE_LENGTH = 6;
+/** Logs one address may share per window, and the most kept in memory without a database. */
+const MAX_SHARES = 10, SHARE_WINDOW_MS = 60 * 60 * 1000, MAX_IN_MEMORY = 500;
+
+class SharedLogs {
+  /**
+   * @param {Object} app - The server App (for dbConnected).
+   * @param {Object} models - Sequelize models (server/models).
+   */
+  constructor(app, models) {
+    this.app = app;
+    this.models = models;
+    this.memory = new Map(); // code -> { text, at }, without a database
+    this.shares = new Map(); // ip -> { count, resetAt }
+    this.sweeper = setInterval(() => this.sweep().catch(() => {}), 60 * 60 * 1000);
+    if (this.sweeper.unref) this.sweeper.unref();
+  }
+
+  useDb() {
+    return !!(this.app.dbConnected && this.models && this.models.SharedLog);
+  }
+
+  makeCode() {
+    let code = '';
+    for (let k = 0; k < CODE_LENGTH; k++) code += ALPHABET[crypto.randomInt(ALPHABET.length)];
+    return code;
+  }
+
+  /** Whether this address has shared too many logs lately (and counts this one if not). */
+  limited(ip) {
+    const now = Date.now();
+    let entry = this.shares.get(ip);
+    if (!entry || entry.resetAt <= now) { entry = { count: 0, resetAt: now + SHARE_WINDOW_MS }; this.shares.set(ip, entry); }
+    if (entry.count >= MAX_SHARES) return true;
+    entry.count++;
+    return false;
+  }
+
+  async save(text) {
+    for (let tries = 0; tries < 5; tries++) {
+      const code = this.makeCode();
+      if (this.useDb()) {
+        const [, created] = await this.models.SharedLog.findOrCreate({ where: { code }, defaults: { code, text } });
+        if (created) return code;
+      } else if (!this.memory.has(code)) {
+        this.memory.set(code, { text, at: Date.now() });
+        while (this.memory.size > MAX_IN_MEMORY) this.memory.delete(this.memory.keys().next().value);
+        return code;
+      }
+    }
+    throw new Error("Couldn't find a free code.");
+  }
+
+  async load(code) {
+    if (this.useDb()) {
+      const row = await this.models.SharedLog.findByPk(code, { raw: true });
+      return row && Date.now() - new Date(row.createdAt).getTime() < KEEP_MS ? row.text : null;
+    }
+    const entry = this.memory.get(code);
+    return entry && Date.now() - entry.at < KEEP_MS ? entry.text : null;
+  }
+
+  /** Drops logs older than KEEP_MS, and the share counts that have run out. */
+  async sweep() {
+    const now = Date.now();
+    for (const [ip, entry] of this.shares) if (entry.resetAt <= now) this.shares.delete(ip);
+    for (const [code, entry] of this.memory) if (now - entry.at >= KEEP_MS) this.memory.delete(code);
+    if (this.useDb()) await this.models.SharedLog.destroy({ where: { createdAt: { [Op.lt]: new Date(now - KEEP_MS) } } });
+  }
+
+  setupRoutes(expressApp) {
+    // From the space page, which is on the world's own site: plain text, so no preflight.
+    expressApp.options('/api/logs', (req, res) => {
+      res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' }).sendStatus(204);
+    });
+    const readText = express.text({ type: () => true, limit: MAX_BYTES });
+    // A log too big (or cut off) is refused with a reason the panel can show, which it can only
+    // read with the header that lets the space page see the answer.
+    const body = (req, res, next) => readText(req, res, err => {
+      if (!err) { next(); return; }
+      res.set({ 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' })
+        .status(err.status || 400).json({ error: err.type === 'entity.too.large' ? 'The log is too big to share.' : "The log didn't arrive whole." });
+    });
+    expressApp.post('/api/logs', body, async (req, res) => {
+      res.set({ 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+      const text = typeof req.body === 'string' ? req.body : '';
+      if (!text.trim()) return res.status(400).json({ error: 'The log is empty.' });
+      const ip = String(req.get('cf-connecting-ip') || req.ip || 'unknown');
+      if (this.limited(ip)) return res.status(429).json({ error: 'Too many logs shared. Wait an hour and try again.' });
+      try {
+        const code = await this.save(text);
+        console.log(`[LOGS] A log was shared as ${code} (${Buffer.byteLength(text)} bytes).`);
+        res.json({ code, keptFor: KEEP_MS });
+      } catch (e) {
+        console.error('[LOGS] Could not keep a shared log:', e.message);
+        res.status(500).json({ error: "The server couldn't keep the log." });
+      }
+    });
+    // Codes are all capitals, so /log/abc123 works too.
+    expressApp.get('/log/:code', async (req, res) => {
+      const code = String(req.params.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+      res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      try {
+        const text = code ? await this.load(code) : null;
+        if (text == null) return res.status(404).type('text/plain').send('No log has that code, or it has been more than a week.');
+        res.type('text/plain; charset=utf-8').send(text);
+      } catch (e) {
+        res.status(500).type('text/plain').send("Couldn't read that log.");
+      }
+    });
+  }
+}
+
+module.exports = SharedLogs;

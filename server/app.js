@@ -27,6 +27,7 @@ const { initializeDatabase } = require('./db.js');
 const models = require('./models'); // Sequelize models
 const { Blacklist } = require('./blacklist.js');
 const PasteCodes = require('./paste.js');
+const SharedLogs = require('./logs.js');
 const VERSION = require('./version.js'); // this build, shown in the panel (see version.js)
 const traffic = require('./traffic.js');
 
@@ -83,6 +84,7 @@ class App {
     /** People who can't control the player in any world (see server/blacklist.js). */
     this.blacklist = new Blacklist(this, models);
     this.pasteCodes = new PasteCodes(this); // paste from your phone (see paste.js)
+    this.sharedLogs = new SharedLogs(this, models); // logs viewers share from the panel (see logs.js)
   };
 
   /**
@@ -247,6 +249,7 @@ class App {
     this.app.use(compression());
     this.blacklist.setupRoutes(this.app);
     this.pasteCodes.setupRoutes(this.app);
+    this.sharedLogs.setupRoutes(this.app);
     // The stream to play for a Tubi or NASA+ link, asked for by the player page when it plays one
     // (Tubi's stream links expire, so the playlist keeps the page's link). Only those sites' pages
     // are looked up, from the id in the link.

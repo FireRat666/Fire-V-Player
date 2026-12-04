@@ -35,6 +35,8 @@ var SETUP_GUIDE_URL = 'https://firer.at/fvp'; // redirects to firer.at/pages/Fir
 var DONATE_URL = 'https://donate.firer.at/?embed=1';
 var DONATE_PAGE_W = 1200;
 var DONATE_PAGE_H = 760;
+// How many of the log's last lines Info shows (see showLog).
+var LOG_SHOWN = 40;
 // How far in front of the panel the donate window opens, in metres: close, but clear of its surface.
 var DONATE_FRONT_M = 0.15;
 var DONATE_SAFE_HOSTS = /(^|\.)(ko-fi\.com|paypal\.me|paypal\.com|patreon\.com|buymeacoffee\.com|liberapay\.com|firer\.at)$/i;
@@ -1647,6 +1649,19 @@ var FirePlaylistPanel = class {
     }
     await colText(controlBox, 'When the host leaves the space, Take Over turns on after 42 seconds, so the player is never stuck. A space admin can become the host at any time: press the host button at the top, then Admin Take Over.', { color: '#bbbbbb', fontSize: '19px' });
 
+    // The player's log (core.js FireLog), for viewers without the developer tools: its last lines,
+    // and Share Log, which keeps it on the server at a short address to send to whoever helps.
+    const logBox = await infoBox();
+    await heading(logBox, 'What the player is doing');
+    await colText(logBox, 'The last things the player did, newest at the bottom. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.', { color: '#bbbbbb', fontSize: '19px' });
+    const logButtons = await row(logBox, { marginTop: '8px', alignItems: 'center' });
+    await this.button(logButtons, '↻ Refresh', () => this.showLog());
+    this.shareLogBtn = await this.button(logButtons, 'Share Log', () => this.shareLog(), { kitVariant: 'primary', marginLeft: '8px' });
+    this.logOpenBtn = await this.button(logButtons, 'Open', () => this.logUrl && this.openLink(this.logUrl), { marginLeft: '8px', display: 'none' });
+    this.logLinkLabel = await this.label(logButtons, '', { fontSize: '22px', color: '#80deea', marginLeft: '12px', flexGrow: 1, flexShrink: 1, whiteSpace: 'normal' });
+    this.logLabel = await colText(logBox, '', { fontSize: '16px', color: '#cccccc', marginTop: '10px' });
+    if (typeof FireLog !== 'undefined') this.stopLogListen = FireLog.listen(() => this.showLogSoon());
+
     await this.buildKitMore(rootEl, row);
 
     // Footer
@@ -2015,6 +2030,8 @@ var FirePlaylistPanel = class {
     clearTimeout(this.pasteCodeTimer);
     if (this.siteBrowser) { this.siteBrowser.destroy(); this.siteBrowser = null; }
     this.closeDonate();
+    if (this.stopLogListen) { this.stopLogListen(); this.stopLogListen = null; }
+    clearTimeout(this.logTimer);
     if (this.onTranscription) {
       const scene = this.core.banterScene();
       try { if (scene && typeof scene.Off === 'function') scene.Off('transcription', this.onTranscription); } catch (e) {}
@@ -2299,7 +2316,55 @@ var FirePlaylistPanel = class {
   setView(view) {
     this.view = view;
     this.render();
-    if (view === 'info') this.showQr();
+    if (view === 'info') { this.showQr(); this.showLog(); }
+  }
+
+  // ---- The player's log, in Info (see core.js FireLog).
+
+  /** Shows the log's last LOG_SHOWN lines, if Info is up. */
+  showLog() {
+    clearTimeout(this.logTimer);
+    this.logTimer = null;
+    if (!this.logLabel || this.view !== 'info' || typeof FireLog === 'undefined') return;
+    const lines = FireLog.lines(LOG_SHOWN);
+    this.setText(this.logLabel, lines.length ? lines.join('\n') : this.tr('Nothing yet.'), true);
+  }
+
+  /** A new line came: shown within a second, while Info is up (lines can come many at once). */
+  showLogSoon() {
+    if (this.logTimer || !this.logLabel || this.view !== 'info' || !this.visible) return;
+    this.logTimer = setTimeout(() => this.showLog(), 1000);
+  }
+
+  /** Shares the log (FireLog.share), and shows its address, to read out or open. */
+  async shareLog() {
+    if (this.sharingLog || typeof FireLog === 'undefined') return;
+    this.sharingLog = true;
+    this.setText(this.logLinkLabel, this.tr('Sharing...'));
+    const core = this.core;
+    let vr = '?';
+    try { vr = typeof core.isVR === 'function' ? ((await core.isVR()) ? 'yes' : 'no') : '?'; } catch (e) {}
+    const about = [
+      'Fire-V-Player log',
+      `Version: ${core.serverVersion || '?'}`,
+      `Mode: ${core.isKaraoke ? 'karaoke' : 'playlist'}, in VR: ${vr}, screen ${typeof core.screenResolution === 'function' ? core.screenResolution() : '?'} wide`,
+      `Space: ${String(location.origin || '')}`,
+      `Browser: ${navigator.userAgent}`
+    ];
+    try {
+      const r = await FireLog.share(`${core.getProtocol()}://${core.hostUrl}`, about);
+      if (this.destroyed) return;
+      if (r.ok) {
+        this.logUrl = r.url;
+        this.setText(this.logLinkLabel, r.url.replace(/^https?:\/\//, ''), true);
+        this.display(this.logOpenBtn, true);
+        console.log(`[PlaylistPanel] The log was shared as ${r.code}.`);
+      } else {
+        this.setText(this.logLinkLabel, this.tr("Couldn't share the log: {reason}", { reason: r.reason }));
+      }
+    } finally {
+      this.sharingLog = false;
+    }
   }
 
   // Draws the setup guide's QR code the first time Info opens.

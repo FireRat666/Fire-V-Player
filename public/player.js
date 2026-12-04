@@ -51,6 +51,8 @@ const COUNTDOWN_NUMBERS_S = 3;
 // How often the "Loading..." over the screen is checked, how long a track loads before it shows, and the longest it shows (see updateLoading).
 const LOADING_TICK_MS = 300, LOADING_SHOW_MS = 700, LOADING_MAX_MS = 45000;
 const STALL_CHECK_MS = 2000;
+// How long a notice shows (as core.js NOTICE_MS).
+const NOTICE_MS = 12000;
 const STALL_RELOAD_MS = 15000;
 // A live point report the server didn't take (it couldn't confirm the video is live) is sent again
 // this long after, up to this many times in all (see reportLivePosition). The server waits 20 s between checks.
@@ -144,6 +146,9 @@ const YT_ERROR_MEANINGS = {
         // We pass it to setupYoutubeScript to ensure it's used when the player is created.
         const start = this.core.params.start || 0;
         this.setupYoutubeScript(start);
+        // A notice from the world (why the screen is this page now, see core.js notice).
+        const notice = this.core.urlParams && this.core.urlParams.get('notice');
+        if (notice) this.core.showToast(notice.slice(0, 300), NOTICE_MS);
         // The room's old code as well: this page can join before the space page does.
         // Whether the world allows titles for adults (mature-links, from the space page's URL).
         this.core.sendMessage({path: "instance", data: this.core.params.instance, u: window.user,
@@ -193,10 +198,13 @@ const YT_ERROR_MEANINGS = {
      * Logs a line here and in the space page's console (core.js), which is the one a viewer sees.
      * @param {string} text
      * @param {boolean} [warn]
+     * @param {string} [notice] - Words for the viewer, shown on the screen and the panel.
      */
-    worldLog(text, warn) {
+    worldLog(text, warn, notice) {
       if (warn) console.warn(text); else console.log(text);
-      this.sendBrowserMessage({ path: Commands.SCREEN_LOG, data: { text, warn: !!warn } });
+      // One a viewer should see: on this screen, and the world puts it on the panel too.
+      if (notice) this.core.showToast(notice, NOTICE_MS);
+      this.sendBrowserMessage({ path: Commands.SCREEN_LOG, data: { text, warn: !!warn, notice: notice || undefined } });
     }
 
     /**
@@ -520,7 +528,9 @@ const YT_ERROR_MEANINGS = {
       } catch (e) {}
       const meaning = YT_ERROR_MEANINGS[event.data] || 'unknown';
       const id = this.currentVideo ? this.core.getId(this.currentVideo.link) : '';
-      this.worldLog(`[PLAYER] YouTube's player gave error ${event.data} (${meaning})${id ? ` for ${id}` : ''}${at}.`, true);
+      // 5 partway through: YouTube stopped sending it, which the stall watch then reloads.
+      const notice = event.data === 5 && this.readyToPlay ? 'YouTube stopped sending this video (error 5). It will be loaded again. On a VPN, YouTube often does this.' : '';
+      this.worldLog(`[PLAYER] YouTube's player gave error ${event.data} (${meaning})${id ? ` for ${id}` : ''}${at}.`, true, notice);
       // The default video failed (YouTube may want this viewer to sign in): go on to the
       // world's track anyway, or the screen would stay on the error.
       this.startPlaying();
@@ -565,14 +575,14 @@ const YT_ERROR_MEANINGS = {
       if (s.stage === 0 && stalled > STALL_RELOAD_MS) {
         s.stage = 1; s.lastProgress = now;
         const at = this.worldTime();
-        this.worldLog(`[PLAYER] YouTube hasn't moved for ${Math.round(stalled / 1000)}s (at ${t.toFixed(1)}s, state ${state}), loading it again at ${at.toFixed(1)}s.`, true);
-        this.core.showToast("YouTube stopped, reloading the video...");
+        this.worldLog(`[PLAYER] YouTube hasn't moved for ${Math.round(stalled / 1000)}s (at ${t.toFixed(1)}s, state ${state}), loading it again at ${at.toFixed(1)}s.`, true,
+          'YouTube stopped, reloading the video...');
         p.loadVideoById(id, this.startAt(video, at));
         p.playVideo();
       } else if (s.stage === 1 && stalled > STALL_REBUILD_MS) {
         s.stage = 2; s.lastProgress = now;
-        this.worldLog(`[PLAYER] YouTube still isn't playing (state ${state}), starting a new YouTube player.`, true);
-        this.core.showToast("YouTube still stopped, restarting the player...");
+        this.worldLog(`[PLAYER] YouTube still isn't playing (state ${state}), starting a new YouTube player.`, true,
+          'YouTube still stopped, restarting the player...');
         this.rebuildYouTube();
       } else if (s.stage === 2 && stalled > STALL_RETRY_MS) {
         s.stage = 0; s.lastProgress = now - STALL_RELOAD_MS; // the next check loads it again

@@ -6,6 +6,8 @@ var ADMIN_STATE_KEY = 'fire-v-player-admin';
 // While blacklisted, how often the full volume is put back (in case the page reloaded).
 var BLOCKED_VOLUME_MS = 5000;
 var CAPTIONS_PREF_KEY = 'fire-v-player-captions';
+// How long a notice shows (see notice).
+var NOTICE_MS = 12000;
 // A live YouTube video goes back only 12 hours (the server keeps seeks inside it, see hostHandler's
 // LIVE_WINDOW_S), and within LIVE_NEAR_S of its live point it counts as at it.
 var LIVE_WINDOW_S = 12 * 3600;
@@ -75,6 +77,70 @@ var ASSETS_URL = 'https://firer.at/files/fvp';
 var TUBI_SCRIPT_MS = 20000;
 // A Tubi lookup page that didn't start is made again this long after, at most this many times.
 var TUBI_RESTART_MS = 60000, TUBI_RESTARTS = 2;
+
+// The player's own log, for viewers without the developer tools: the panel's Info view shows its
+// last lines and can share them (see FireLog.share). It keeps only the lines this player's scripts
+// write (by their [Prefix]), and the notices viewers are shown, so other scripts' lines and other
+// people's details stay out of a shared log. Made once, however many players the page has.
+var FireLog = typeof FireLog !== 'undefined' ? FireLog : (() => {
+  const MAX_LINES = 400, MAX_LINE = 600;
+  const OURS = /^(\[(Core|CORE|PlaylistPanel|NativeScreen|YouTubeNative|TubiNative|SiteBrowser|Screen|Screen share|Twitch|Media|MediaSwitch|Player|PLAYER|i18n|Notice)\]|Websocket |VIDYA: )/;
+  const lines = [];
+  const listeners = new Set();
+  const started = Date.now();
+  const clock = () => {
+    const d = new Date();
+    return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
+  };
+  const text = arg => {
+    if (typeof arg === 'string') return arg;
+    if (arg instanceof Error) return `${arg.name}: ${arg.message}`;
+    if (arg && typeof arg === 'object') { try { return JSON.stringify(arg).slice(0, 200); } catch (e) { return String(arg); } }
+    return String(arg);
+  };
+  const add = (level, args) => {
+    if (!args.length || typeof args[0] !== 'string' || !OURS.test(args[0])) return;
+    const line = `${clock()} ${level === 'log' ? '' : level.toUpperCase() + ' '}${args.map(text).join(' ')}`.slice(0, MAX_LINE);
+    lines.push(line);
+    if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
+    listeners.forEach(f => { try { f(line); } catch (e) {} });
+  };
+  for (const level of ['log', 'info', 'warn', 'error']) {
+    const original = console[level];
+    if (typeof original !== 'function') continue;
+    console[level] = function (...args) {
+      try { add(level, args); } catch (e) {}
+      return original.apply(this, args);
+    };
+  }
+  return {
+    /** The last `n` lines (all of them by default), oldest first. */
+    lines(n) { return n ? lines.slice(-n) : lines.slice(); },
+    /** Calls f(line) for each line from now on; returns a function that stops it. */
+    listen(f) { listeners.add(f); return () => listeners.delete(f); },
+    /**
+     * Uploads the log to this player's server (server/logs.js), which keeps it a week at a short
+     * address to share. `about` lines go first (the player's version, the client, the screen).
+     * @returns {Promise<{ok: true, code: string, url: string}|{ok: false, reason: string}>}
+     */
+    async share(serverUrl, about) {
+      const body = [...(about || []), `Log started ${Math.round((Date.now() - started) / 1000)}s before it was shared.`, '', ...lines].join('\n');
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        // Plain text, so the browser sends it straight away, without asking the server first.
+        const r = await fetch(`${serverUrl}/api/logs`, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' }, credentials: 'omit', signal: controller.signal });
+        const answer = await r.json().catch(() => ({}));
+        if (!r.ok || !answer.code) return { ok: false, reason: answer.error || `The server answered ${r.status}.` };
+        return { ok: true, code: String(answer.code), url: `${serverUrl}/log/${answer.code}` };
+      } catch (e) {
+        return { ok: false, reason: e && e.name === 'AbortError' ? "The server didn't answer in time." : "Couldn't reach the server." };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  };
+})();
 
 var Core = class {
     constructor() {
@@ -413,12 +479,17 @@ var Core = class {
     const bilibili = !!(window.MediaSources && MediaSources.detect(link) && MediaSources.detect(link).type === 'bilibili');
     console.log(`[Core] The world's video player couldn't start ${link}${why ? ` (${why})` : ''}, so it plays in the browser.`);
     if (bilibili) {
-      this.showToast("Bilibili's player didn't load as the screen, so it plays inside the player page instead, where its volume can't be turned down.", 7000);
+      this.notice("Bilibili's player didn't load as the screen, so it plays inside the player page instead, where its volume can't be turned down.");
     } else if (youtube) {
-      // Live streams and Shorts always go this way, so they get no toast.
-      if (why !== 'live' && why !== 'shorts') this.showToast("This video can't play on the world's video player, so it plays in the browser instead.", 6000);
+      // Live streams and Shorts always go this way, so they get no notice.
+      const off = this.youtubeNativeOff && (why === 'ip mismatch' || why === 'cut off') ? ' YouTube plays in the browser for the rest of your visit.' : '';
+      if (why === 'ip mismatch') this.notice(`YouTube refused the world's video player: your connection mixes IPv4 and IPv6 (often a VPN). It plays in the browser.${off}`);
+      else if (why === 'cut off') this.notice(`YouTube stopped sending the video to the world's video player, so it plays in the browser.${off}`);
+      else if (why === 'not loaded in time') this.notice("The world's video player didn't start this video in time, so it plays in the browser.");
+      else if (why === 'kept stalling') this.notice("The video kept stalling on the world's video player, so it plays in the browser.");
+      else if (why !== 'live' && why !== 'shorts') this.notice("This video can't play on the world's video player, so it plays in the browser.");
     } else {
-      this.showToast("The world's video player can't play this file, so it plays in the browser instead.", 6000);
+      this.notice("The world's video player can't play this file, so it plays in the browser instead.");
     }
     if (this.currentLink() === link) this.updateScreen();
   }
@@ -521,7 +592,7 @@ var Core = class {
     if (!next) return false;
     this.youtubeQualityCap = next;
     console.log(`[Core] YouTube kept stalling at ${height}p, so it drops to ${next}p for this viewer.`);
-    this.showToast(`The video kept stalling, so it drops to ${next}p.`, 4000);
+    this.notice(`The video kept stalling, so it drops to ${next}p.`);
     this.rebuildNativeScreen();
     return true;
   }
@@ -595,11 +666,15 @@ var Core = class {
   // The browser page's address, with the mode, captions, mute and volume as they are now.
   browserUrl() {
     const volume = this.fadesVolume() && Number.isFinite(Number(this.tempVolume)) ? this.tempVolume : this.params.volume;
-    return String(this.initialUrl || '')
+    const url = String(this.initialUrl || '')
       .replace(/([?&]mode=)[^&]*/, `$1${this.getMode()}`)
       .replace(/([?&]captions=)[^&]*/, `$1${this.captions !== false}`)
       .replace(/([?&]mute=)[^&]*/, `$1${this.params.mute}`)
-      .replace(/([?&]volume=)[^&]*/, `$1${volume}`);
+      .replace(/([?&]volume=)[^&]*/, `$1${volume}`)
+      .replace(/&notice=[^&]*/, '');
+    // A notice the page shows when it loads (a message sent before then would be lost).
+    const notice = this.currentNotice();
+    return notice && url ? `${url}${url.includes('?') ? '&' : '?'}notice=${encodeURIComponent(notice.slice(0, 300))}` : url;
   }
   // Puts up whichever screen the current track needs. `json` is the message that changed things.
   updateScreen(json) {
@@ -1544,6 +1619,20 @@ var Core = class {
     this.singerLayout = null;
     (this.singerButtonElements || []).forEach(go => this.destroyObject(go));
     this.singerButtonElements = [];
+  }
+  // Something a viewer should know (a video moved to the browser, a quality drop): in the log, on
+  // the panel's status line, and on the screen, whichever screen is up or comes next (the world's
+  // player's words over the picture, or the screen page's, which gets it in its address).
+  notice(text, ms = NOTICE_MS) {
+    console.log(`[Notice] ${text}`);
+    this.screenNotice = { text, until: performance.now() + ms };
+    if (this.playlistPanel) this.playlistPanel.setStatus(text, ms);
+    this.showToast(text, ms);
+  }
+  /** The notice the screen should show now, or ''. */
+  currentNotice() {
+    const n = this.screenNotice;
+    return n && performance.now() < n.until ? n.text : '';
   }
   showToast(text, duration = 3000) {
     if(typeof Toastify !== 'undefined') {
@@ -2934,6 +3023,9 @@ var Core = class {
           // The screen page's console isn't the one a viewer watches: its notable lines come here.
           const text = `[Screen] ${String((msg.data && msg.data.text) || '').slice(0, 500)}`;
           if (msg.data && msg.data.warn) console.warn(text); else console.log(text);
+          // One a viewer should see (the page shows it on the screen itself): on the panel too.
+          const notice = msg.data && typeof msg.data.notice === 'string' ? msg.data.notice.slice(0, 300) : '';
+          if (notice && this.playlistPanel) this.playlistPanel.setStatus(notice, NOTICE_MS);
           break;
         }
       }

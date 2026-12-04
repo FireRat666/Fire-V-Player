@@ -828,7 +828,9 @@ var FireNativeScreen = (() => {
         const big = left <= COUNTDOWN_NUMBERS_S ? String(Math.max(1, left)) : '';
         return { key: `k|${big}|${title}|${singer || ''}`, karaoke: true, top: singer ? `Now singing: ${singer}` : '', big, bottom: big ? title : `Get ready\n${title}` };
       }
-      if (!this.prepared) return { key: `l|${title}|${karaoke}`, karaoke, top: '', big: 'Loading...', bottom: title };
+      // A notice from the world (core.js notice), such as why it's loading again at a lower quality.
+      const notice = typeof this.core.currentNotice === 'function' ? this.core.currentNotice() : '';
+      if (!this.prepared) return { key: `l|${title}|${karaoke}|${notice}`, karaoke, top: notice, big: 'Loading...', bottom: title };
       if (this.held()) return { key: `w|${title}`, karaoke, top: '', big: 'Starting soon', bottom: 'Waiting for everyone to load it' };
       return null;
     }

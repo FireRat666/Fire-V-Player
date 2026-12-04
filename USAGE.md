@@ -216,6 +216,12 @@ The volume buttons are on the top row and Reload is at the far end of the bottom
 
 When a video or stream freezes or won't load for you, **Reload** (the circular arrow under the screen and on the hand controls, the panel's brown **↻** beside the playback controls, or **☰ > ↻ Reload Video**) builds your own screen again. The video starts again at the same point as everyone else's, as when someone joins late. Nobody else's screen changes, so the host doesn't need to switch videos back and forth to fix it for you.
 
+### When something goes wrong
+
+When the player has to do something you'd want to know about, it says so at the bottom of the panel and on the screen. For example: a video moved from the world's video player to the browser, and why; YouTube stopping a video and the player loading it again; or a lower quality after it kept stalling.
+
+The panel's **Info** view ends with **What the player is doing**: the player's last 40 log lines, newest at the bottom, which you can read without the developer tools. **Share Log** sends the log to the player's server and shows a short address, such as `vidya.firer.at/log/ABC123`. Send that address to whoever is helping you; **Open** opens it in your browser. A shared log holds only the player's own lines (no other scripts' lines or other people's details), and it's kept for a week. Each connection can share 10 logs an hour.
+
 ### Saved lists
 
 The panel's **☰ Lists** tab (and **More... > Saved Lists** on the 2D playlist page) shows the snippet's playlists: the default `playlist` first, then each one in `playlists`, a comma separated list of YouTube playlists and [playlists of links](#playlists-of-links), up to 10 in all:

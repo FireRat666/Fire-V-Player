@@ -1094,15 +1094,22 @@ var Core = class {
   // whose Texture is "Fire-V-Player" (the Unity menu Fire-V-Player > Second Screen makes one).
   // Their material follows whichever texture the screen draws: the space
   // page's, the BS Browser's (whose reference is only known once it exists), or the world's video
-  // player's while it plays a file, from its first frame. Until then, and on a client whose video
-  // player shares no texture, they go black. (The Unity video kit's walls and screens take the
+  // player's while it plays a file, from its first frame. While that screen has words over the
+  // file (loading, waiting for everyone, a karaoke countdown), they show the same words as
+  // pictures; on a client whose video player shares no texture, they go black after that. (The Unity video kit's walls and screens take the
   // picture from a second screen.)
 
   // The texture reference the screen draws now, or null when there isn't one to share.
   secondScreenTexture() {
     // A file on the world's video player: the SDK shares its picture under this name (see
-    // native-video.js's textureId), at the video's own size, so nothing is copied.
-    if (this.nativeScreen) return this.destroyed ? null : this.nativeScreen.textureId();
+    // native-video.js's textureId), at the video's own size, so nothing is copied. While the
+    // screen has words over the video (loading, waiting for everyone, a countdown), the same
+    // words as a picture instead (see secondScreenPicture).
+    if (this.nativeScreen) {
+      if (this.destroyed) return null;
+      const picture = this.nativeScreen.secondScreenPicture();
+      return picture ? this.assetUrl(picture) : this.nativeScreen.textureId();
+    }
     const browser = this.browser;
     if (this.destroyed || !browser || browser.removed) return null;
     if (browser.surface) return browser.go ? SPACE_BROWSER_TEXTURE : null;
@@ -1195,7 +1202,8 @@ var Core = class {
     let texture = this.secondScreenTexture();
     // Until the screen has a texture to share, a picture saying the player is loading (instead of
     // the white Unity draws for the "Fire-V-Player" marker). A file on the world's video player
-    // has none until its first frame, so they go black until then.
+    // gives its own pictures while loading (secondScreenTexture), so it's black only when one
+    // has no frame to share once its words have gone.
     if (!texture && !this.nativeScreen && !this.destroyed) texture = this.secondScreenLoadingUrl();
     screens.forEach(material => {
       if (material.__fvpShowing === texture) return;

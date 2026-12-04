@@ -381,7 +381,7 @@ var FireNativeScreen = (() => {
       const home = this.findHome();
       const go = this.go = await core.makeObject('FireVPlayer_VideoScreen', { parent: home || undefined, position: t.position, rotation: t.rotation, scale: t.scale });
       if (this.destroyed || this.warned) { core.destroyObject(go); if (this.go === go) this.go = null; return; }
-      this.overlayTimer = setInterval(() => { this.updateOverlay(); this.updateCaptions(); }, OVERLAY_TICK_MS);
+      this.overlayTimer = setInterval(() => { this.updateOverlay(); this.updateCaptions(); this.updateSecondScreens(); }, OVERLAY_TICK_MS);
       this.updateOverlay();
       const toBrowser = why => this.toBrowser(why);
       if (this.bilibili) {
@@ -833,6 +833,31 @@ var FireNativeScreen = (() => {
       if (!this.prepared) return { key: `l|${title}|${karaoke}|${notice}`, karaoke, top: notice, big: 'Loading...', bottom: title };
       if (this.held()) return { key: `w|${title}`, karaoke, top: '', big: 'Starting soon', bottom: 'Waiting for everyone to load it' };
       return null;
+    }
+
+    /**
+     * The picture second screens show instead of the video while words cover this screen (see
+     * overlayState and core.js syncSecondScreens), from the player's pictures (core.assetUrl).
+     * They show the video's own picture, not the words, and behind the words it may be playing
+     * muted before it starts again (warmUp), so they show the same words as pictures. Null when
+     * the video itself should show.
+     * @returns {string|null}
+     */
+    secondScreenPicture() {
+      if (this.overlayDone) return null;
+      const s = this.overlayState();
+      if (!s) return null;
+      if (s.key.startsWith('k|')) return /^[1-3]$/.test(s.big) ? `SecondScreenCount${s.big}.png` : 'SecondScreenGetReady.png';
+      return s.key.startsWith('w|') ? 'SecondScreenStarting.png' : 'SecondScreenLoading.png';
+    }
+
+    /** Has the second screens show the new picture (or the video) when secondScreenPicture changes. */
+    updateSecondScreens() {
+      if (this.destroyed) return;
+      const picture = this.secondScreenPicture();
+      if (picture === this.secondScreenShown) return;
+      this.secondScreenShown = picture;
+      this.core.syncSecondScreens();
     }
 
     /** Puts up, changes or takes down the words over the screen (see overlayState). */

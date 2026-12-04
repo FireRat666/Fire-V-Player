@@ -23,7 +23,7 @@ To show the video on more surfaces, give any object a **BS Material** and name t
 In the world, the player shows whatever its own screen draws on it:
 - **YouTube and most links:** the space page.
 - **Twitch:** the player's own browser.
-- **Video files on the world's video player:** second screens show the video's own picture, at its own size, from its first frame on. The player makes the world's video player under the scene's `Fire-V-Player World Video` object when it has one.
+- **Video files on the world's video player:** second screens show the video's own picture, at its own size, from its first frame on. The player makes the world's video player under the scene's `Fire-V-Player World Video` object when it has one. While the player's screen has words over the video, second screens show the same words as pictures: Loading, Starting soon (waiting for everyone to load it), and karaoke's Get ready and 3, 2, 1. They switch to the video when it starts, so they don't show it playing muted while it waits and then going back to the start.
 
 While the player loads, second screens show a "Fire-V-Player loading" picture. Before the player starts, Unity draws a Texture of `Fire-V-Player` as plain white, so for a screen marked by its name, put the picture's link in **Texture** instead to show it from the moment the world loads: `https://firer.at/files/fvp/SecondScreenLoading.png`.
 

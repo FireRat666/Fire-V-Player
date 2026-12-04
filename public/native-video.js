@@ -39,6 +39,12 @@ var FireNativeScreen = (() => {
    * STALLS of them within STALL_WINDOW_MS, or one of LONG_STALL_MS, drops it a quality for this viewer.
    */
   const STALL_MS = 2500, LONG_STALL_MS = 8000, STALLS = 3, STALL_WINDOW_MS = 60000;
+  /**
+   * A YouTube video not loaded this long after its player was made (and again later) has the
+   * server asked what the player came over (see checkAddresses): addresses YouTube tied to IPv6,
+   * fetched over IPv4, are refused, so it goes to the browser then instead of at the deadline.
+   */
+  const IP_CHECKS_MS = [4000, 9000];
   /** Not counted as stalls: the time just after it starts, a seek, or a play or pause. */
   const STALL_GRACE_MS = 6000;
   /**
@@ -412,6 +418,7 @@ var FireNativeScreen = (() => {
         }
         this.height = found.height;
         url = found.url;
+        this.m = found.m; // for asking the server what the player came over (see checkAddresses)
         // Its captions, shown over the picture while the viewer has captions on (see updateCaptions).
         this.cues = Array.isArray(found.cues) ? found.cues : [];
         // The lookup they came from: captions that come after it (capsLate) are for this screen.
@@ -428,6 +435,7 @@ var FireNativeScreen = (() => {
       clearTimeout(this.setupTimer);
       if (this.destroyed || this.warned) return;
       this.vp = vp;
+      this.madeAt = performance.now();
       this.trace(`made the player: playOnAwake ${settings.playOnAwake}, volume ${settings.volume}, held ${this.held()}, wantPaused ${this.wantPaused}`);
       // time only reaches the page when watched. The other read-only values (isPrepared,
       // isPlaying, duration) keep their first value unless asked for with GetProperty, which
@@ -627,6 +635,18 @@ var FireNativeScreen = (() => {
         if (typeof this.core.playFileInBrowser === 'function') this.core.playFileInBrowser(this.link, 'not loaded in time');
         else this.core.showToast("This file won't load on the world's video player. The link may be wrong, or the format unsupported.", 8000);
       }
+      // YouTube not loaded yet: asked whether YouTube will refuse the player (see IP_CHECKS_MS).
+      if (this.youtubeId && this.m && !this.prepared && !this.warned && this.madeAt != null) {
+        this.ipChecks = this.ipChecks || 0;
+        if (this.ipChecks < IP_CHECKS_MS.length && now - this.madeAt > IP_CHECKS_MS[this.ipChecks]) {
+          this.ipChecks++;
+          this.checkAddresses().then(mismatch => {
+            if (!mismatch || this.destroyed || this.warned || this.prepared) return;
+            this.warned = true;
+            this.toBrowser('ip mismatch');
+          });
+        }
+      }
       if (this.prepared) {
         if (!this.durationReported) this.reportDuration(); // the length may come later than the first frame
         this.warmUp();
@@ -662,9 +682,43 @@ var FireNativeScreen = (() => {
       }
       if (this.stalls.length >= STALLS || still >= LONG_STALL_MS) {
         this.stallsDone = true;
-        // No lower quality left: the browser plays it instead (Reload Screen tries this again).
-        if (!this.core.dropYouTubeQuality(this.height)) this.toBrowser('kept stalling');
+        this.afterStalls(this.stalls.length === 1 && still >= LONG_STALL_MS);
       }
+    }
+
+    /**
+     * It kept stalling, or stopped dead. YouTube refusing the player (see checkAddresses), or one
+     * dead stop after playing smoothly (YouTube cutting it off, which a lower quality doesn't
+     * help), go to the browser at the same quality. Otherwise it drops a quality for this viewer,
+     * and with none lower left the browser plays it (Reload Screen tries this again).
+     * @param {boolean} deadStop - One stall only, LONG_STALL_MS or more.
+     */
+    async afterStalls(deadStop) {
+      const mismatch = await this.checkAddresses();
+      if (this.destroyed || this.warned) return;
+      if (mismatch) { this.toBrowser('ip mismatch'); return; }
+      if (deadStop) {
+        console.warn(`[NativeScreen] Stopped dead at ${this.height}p after playing smoothly: YouTube likely cut it off, so the browser plays it (no lower quality).`);
+        this.toBrowser('cut off');
+        return;
+      }
+      if (!this.core.dropYouTubeQuality(this.height)) this.toBrowser('kept stalling');
+    }
+
+    /**
+     * Whether YouTube will refuse this viewer's player its addresses: the server saw the player
+     * fetch the playlists over IPv4, and YouTube tied them to IPv6 (see server/youtube/hls.js).
+     * False when it can't tell.
+     * @returns {Promise<boolean>}
+     */
+    async checkAddresses() {
+      if (!this.m || !this.core.ytResolver) return false;
+      const r = await this.core.ytResolver.seen(this.m);
+      if (r && r.mismatch) {
+        console.warn(`[NativeScreen] ${this.link}: the world's player fetches over IPv4, but YouTube tied this lookup to IPv6, so YouTube refuses it (403).`);
+        return true;
+      }
+      return false;
     }
 
     /**

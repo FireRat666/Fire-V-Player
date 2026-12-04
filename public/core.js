@@ -400,6 +400,16 @@ var Core = class {
     // Why, too: Reload Screen tries the world's player again after a passing failure (see reloadScreen).
     (this.browserFiles = this.browserFiles || new Map()).set(link, why || '');
     const youtube = !!(window.MediaSources && MediaSources.youtubeId(link));
+    // YouTube refusing this viewer's player (or cutting it off) twice: the rest of their visit's
+    // YouTube videos go straight to the browser, rather than each failing first. Reload Screen
+    // gives the world's player another go.
+    if (youtube && (why === 'ip mismatch' || why === 'cut off')) {
+      this.youtubeRefusals = (this.youtubeRefusals || 0) + 1;
+      if (this.youtubeRefusals >= 2 && !this.youtubeNativeOff) {
+        this.youtubeNativeOff = true;
+        console.log('[Core] YouTube refused the world\'s video player twice, so YouTube plays in the browser for the rest of the visit.');
+      }
+    }
     const bilibili = !!(window.MediaSources && MediaSources.detect(link) && MediaSources.detect(link).type === 'bilibili');
     console.log(`[Core] The world's video player couldn't start ${link}${why ? ` (${why})` : ''}, so it plays in the browser.`);
     if (bilibili) {
@@ -426,6 +436,7 @@ var Core = class {
     if (typeof BS.Browser !== 'function' && typeof BS.BanterBrowser !== 'function') return false;
     // The lookup page never started here (see youtube-native.js): YouTube's own player for the visit.
     if (this.ytResolver && this.ytResolver.failed && !this.ytResolver.isReady) return false;
+    if (this.youtubeNativeOff) return false; // see playFileInBrowser
     // Once it couldn't play for this viewer, it stays on YouTube's own player for them.
     return !(this.browserFiles && this.browserFiles.has(link));
   }
@@ -649,7 +660,9 @@ var Core = class {
     // A link that went to the browser only because it was slow or its setup failed gets the
     // world's player again; one it can't play (a Short, a live stream, a format) stays in the browser.
     const link = this.currentLink();
-    if (this.browserFiles && ['not loaded in time', 'setup failed', 'kept stalling'].includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
+    if (this.browserFiles && ['not loaded in time', 'setup failed', 'kept stalling', 'ip mismatch', 'cut off'].includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
+    // YouTube on the world's player gets another go; failing again turns it off again.
+    if (this.youtubeNativeOff) { this.youtubeNativeOff = false; this.youtubeRefusals = 1; }
     // Asked for afresh: a kept YouTube lookup's addresses may be what stopped it playing.
     const ytId = window.MediaSources ? MediaSources.youtubeId(link) : null;
     if (ytId && this.ytResolver && typeof this.ytResolver.forget === 'function') this.ytResolver.forget(ytId);

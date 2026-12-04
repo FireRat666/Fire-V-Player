@@ -16,7 +16,7 @@ var FireYouTubeResolver = (() => {
   /** The page the hidden browser sits on: on YouTube's own site, and tiny. */
   const PAGE_URL = 'https://www.youtube.com/robots.txt';
   /** Bump when yt-resolve.js changes, so browsers don't keep an old copy. */
-  const SCRIPT_VERSION = 8;
+  const SCRIPT_VERSION = 9;
   /** How often the loader is put on the page until it says it's ready, and for how long. */
   const INJECT_EVERY_MS = 500;
   const READY_TIMEOUT_MS = 20000;
@@ -34,6 +34,7 @@ var FireYouTubeResolver = (() => {
       this.n = 0;
       this.pending = new Map(); // n -> { resolve, timer }
       this.cache = new Map();   // `${id}@${maxHeight}` -> { at, answer }
+      this.freshIds = new Set(); // videos whose next lookup asks YouTube again (see forget)
       this.readyWaiters = [];
       this.isReady = false;
       this.failed = null;       // why the hidden page never became ready, once it hasn't
@@ -160,6 +161,7 @@ var FireYouTubeResolver = (() => {
       if (!(await this.whenReady())) return { ok: false, reason: this.failed || 'The YouTube lookup page is gone.' };
       const n = ++this.n;
       const started = performance.now();
+      const fresh = this.freshIds.delete(id);
       const msg = await new Promise(resolve => {
         const timer = setTimeout(() => {
           this.pending.delete(n);
@@ -167,7 +169,7 @@ var FireYouTubeResolver = (() => {
           resolve({ ok: false, reason: "YouTube didn't answer in time." });
         }, REQUEST_TIMEOUT_MS);
         this.pending.set(n, { resolve, timer });
-        const json = JSON.stringify({ actions: [{ actionType: 'postmessage', strParam1: JSON.stringify({ type: 'resolve', n, id, maxHeight }) }] });
+        const json = JSON.stringify({ actions: [{ actionType: 'postmessage', strParam1: JSON.stringify({ type: 'resolve', n, id, maxHeight, fresh }) }] });
         try { this.component.RunActions(json); } catch (e) {
           clearTimeout(timer);
           this.pending.delete(n);
@@ -182,8 +184,10 @@ var FireYouTubeResolver = (() => {
       // Its captions, [startMs, durMs, text] each (see yt-resolve.js), for the world's player to show.
       const cues = this.cleanCues(msg.cues);
       // n: which lookup it was, so captions that come later find it (see lateCaptions).
-      const answer = { ok: true, n, url, height: Number(msg.height) || 0, title: String(msg.title || ''), cues, capsLate: !!msg.capsLate };
-      console.log(`[YouTubeNative] ${id}: ${answer.height}p, looked up in ${Math.round(performance.now() - started)} ms.`);
+      // m: the packed streams, for asking the server what the world's player came over (see native-video.js).
+      const answer = { ok: true, n, url, m: String(msg.m), height: Number(msg.height) || 0, title: String(msg.title || ''), cues, capsLate: !!msg.capsLate };
+      const ipv = Number(msg.ipv) === 4 || Number(msg.ipv) === 6 ? `, tied to IPv${msg.ipv}` : '';
+      console.log(`[YouTubeNative] ${id}: ${answer.height}p${ipv}, ${fresh ? 'asked afresh' : 'looked up'} in ${Math.round(performance.now() - started)} ms.`);
       this.remember(key, answer);
       return answer;
     }
@@ -211,9 +215,33 @@ var FireYouTubeResolver = (() => {
         .map(c => [Number(c[0]), Number(c[1]), c[2].slice(0, 300)]).sort((x, y) => x[0] - y[0]);
     }
 
-    /** Drops what's kept for a video (every quality), so the next lookup asks YouTube afresh. */
+    /**
+     * Drops what's kept for a video (every quality), here and on the lookup page, so the next
+     * lookup asks YouTube afresh.
+     */
     forget(id) {
       for (const k of [...this.cache.keys()]) if (k.startsWith(`${id}@`)) this.cache.delete(k);
+      this.freshIds.add(id);
+    }
+
+    /**
+     * What the world's player came over when it fetched a lookup's playlists, from the server
+     * (server/youtube/hls.js): mismatch when it came over IPv4 and YouTube tied the addresses to
+     * IPv6, which YouTube refuses. Null when the server couldn't be asked.
+     * @param {string} m
+     * @returns {Promise<{seen: boolean, mismatch: boolean}|null>}
+     */
+    async seen(m) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      try {
+        const r = await fetch(`${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/seen?m=${encodeURIComponent(m)}`, { signal: controller.signal, credentials: 'omit' });
+        return r.ok ? await r.json() : null;
+      } catch (e) {
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
     }
 
     /** Keeps a lookup: expired ones go, and the oldest past CACHE_MAX (captions and all). */

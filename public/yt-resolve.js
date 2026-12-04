@@ -327,6 +327,14 @@
     return got.catch(function () { return null; }).finally(function () { clearTimeout(timer); });
   }
 
+  // Which kind of IP address YouTube tied the stream to (4 or 6), from its `ip`: logged by the
+  // world, as one tied to IPv6 doesn't play for a player that fetches it over IPv4.
+  function ipFamily(u) {
+    var ip = '';
+    try { ip = new URL(u).searchParams.get('ip') || ''; } catch (e) {}
+    return ip.indexOf(':') >= 0 ? 6 : /^\d+\.\d+\.\d+\.\d+$/.test(ip) ? 4 : 0;
+  }
+
   function fail(n, reason, extra) {
     var msg = { type: 'result', n: n, ok: false, reason: reason };
     if (extra) Object.keys(extra).forEach(function (k) { msg[k] = extra[k]; });
@@ -338,6 +346,8 @@
     var id = String(req.id || '');
     var maxHeight = Number(req.maxHeight) || 1080;
     if (!/^[A-Za-z0-9_-]{11}$/.test(id)) { fail(n, 'Not a YouTube video id.'); return; }
+    // Reload Screen: YouTube is asked again, as the kept addresses may be what didn't play.
+    if (req.fresh) delete playerCache[id];
     var began = Date.now();
     player(id).then(function (json) {
       var ps = (json && json.playabilityStatus) || {};
@@ -370,7 +380,7 @@
         v = idx[0].f;
         var spec = { v: track(v, idx[0].sidx, true), a: track(a, idx[1], false), durMs: Number(v.approxDurationMs) || Number(a.approxDurationMs) || 0 };
         return packToFit(spec).then(function (m) {
-          send({ type: 'result', n: n, ok: true, m: m, title: details.title || '', height: labelOf(v), durMs: spec.durMs, cues: idx[2], capsLate: idx[3] });
+          send({ type: 'result', n: n, ok: true, m: m, title: details.title || '', height: labelOf(v), durMs: spec.durMs, cues: idx[2], capsLate: idx[3], ipv: ipFamily(v.url) });
           // Captions that come after the video started are sent on their own, for its screen.
           if (idx[3]) caps.then(function (c) { if (!c.late) send({ type: 'captions', n: n, id: id, cues: c.cues }); });
         });

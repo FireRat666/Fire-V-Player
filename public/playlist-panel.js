@@ -30,6 +30,12 @@ var QR_MODULE_PX = 9;
 var QR_MARGIN = 3;
 // Where the Info view sends people who want the player in their own world.
 var SETUP_GUIDE_URL = 'https://firer.at/fvp'; // redirects to firer.at/pages/FireVPlayer/
+// The Info view's Donate button opens this page (the in-world donate panel) in a window in front of
+// the panel, just for this viewer. It messages back { from: 'donate-panel', action: 'close' | 'open', url }.
+var DONATE_URL = 'https://donate.firer.at/?embed=1';
+var DONATE_PAGE_W = 1200;
+var DONATE_PAGE_H = 760;
+var DONATE_SAFE_HOSTS = /(^|\.)(ko-fi\.com|paypal\.me|paypal\.com|patreon\.com|buymeacoffee\.com|liberapay\.com|firer\.at)$/i;
 // SETUP_GUIDE_URL's QR code (1 = dark), drawn from boxes on the Info view, as a picture there
 // didn't reliably show. Made with: qrencode -t ASCII -m 0 -l Q 'https://firer.at/fvp'
 var SETUP_GUIDE_QR = [
@@ -1582,6 +1588,7 @@ var FirePlaylistPanel = class {
     await this.link(guideCol, SETUP_GUIDE_URL.replace(/^https:\/\//, ''), SETUP_GUIDE_URL, { fontSize: '30px', fontWeight: 'bold', color: '#80deea', marginTop: '2px' });
     await colText(guideCol, 'Move this panel by grabbing the bar under it. Scroll down for more.', { fontSize: '19px', color: '#999999', marginTop: '16px', textAlign: 'center' });
     await colText(guideCol, 'Made by FireRat', { fontSize: '19px', color: '#999999', marginTop: '8px', textAlign: 'center' });
+    this.donateBtn = await this.button(guideCol, '♥ Donate', () => this.toggleDonate(), { kitVariant: 'primary', backgroundColor: '#ff7a1a', marginTop: '8px' });
     this.infoVersionLabel = await colText(guideCol, '', { fontSize: '17px', color: '#888888', marginTop: '4px', textAlign: 'center' });
 
     // What each symbol means, two to a line.
@@ -2005,6 +2012,7 @@ var FirePlaylistPanel = class {
     clearTimeout(this.speechTimer);
     clearTimeout(this.pasteCodeTimer);
     if (this.siteBrowser) { this.siteBrowser.destroy(); this.siteBrowser = null; }
+    this.closeDonate();
     if (this.onTranscription) {
       const scene = this.core.banterScene();
       try { if (scene && typeof scene.Off === 'function') scene.Off('transcription', this.onTranscription); } catch (e) {}
@@ -2713,6 +2721,56 @@ var FirePlaylistPanel = class {
     this.saveSetting('fvpBrowsePlace', place);
     browser.moveTo(this.browsePosition(place));
     this.setStatus({ right: 'The browser is on the right of the panel.', left: 'The browser is on the left of the panel.', front: 'The browser is in front of the panel.' }[place], 4000);
+  }
+
+  // The donate panel (donate.firer.at) in a window in front of this panel, only for this viewer.
+  // A second press, or the page's own close button, closes it.
+  async toggleDonate() {
+    if (this.donateWindow || this.donateOpening) { this.closeDonate(); return; }
+    if (typeof BS === 'undefined' || (typeof BS.Browser !== 'function' && typeof BS.BanterBrowser !== 'function')) { this.openLink(DONATE_URL.replace('?embed=1', '')); return; }
+    const token = this.donateOpening = {};
+    const core = this.core;
+    try {
+      // The same size as Browse's window: 1.6 m wide.
+      const k = 1.6 * 1300 / DONATE_PAGE_W;
+      const go = await core.makeObject('FireVPlayer_DonateWindow', {
+        parent: this.mover, position: new BS.Vector3(0, this.handleDrop - 0.55, -0.45),
+        rotation: new BS.Vector3(0, 0, 0), scale: new BS.Vector3(k, k, 1), layer: 5
+      });
+      if (this.donateOpening !== token || this.destroyed) { core.destroyObject(go); return; }
+      go.On('browser-message', e => this.onDonateMessage(e));
+      const component = await core.addComponent(go, core.bsComponent('Browser',
+        { url: DONATE_URL, pageWidth: DONATE_PAGE_W, pageHeight: DONATE_PAGE_H, pixelsPerUnit: 1300 },
+        'BanterBrowser', [DONATE_URL, false, 1300, DONATE_PAGE_W, DONATE_PAGE_H, null]));
+      if (this.donateOpening !== token || this.destroyed) { core.destroyObject(go); return; }
+      try { if (typeof component.ToggleInteraction === 'function') component.ToggleInteraction(true); } catch (e) {}
+      this.donateWindow = go;
+      this.donateOpening = false;
+      this.setText(this.donateBtn, '✕ Close Donate');
+    } catch (e) {
+      console.warn('[PlaylistPanel] Could not open the donate window:', e);
+      if (this.donateOpening === token) this.donateOpening = false;
+      this.openLink(DONATE_URL.replace('?embed=1', ''));
+    }
+  }
+  onDonateMessage(e) {
+    let msg;
+    try { msg = JSON.parse(e.detail); } catch (err) { return; }
+    if (!msg || msg.from !== 'donate-panel') return;
+    if (msg.action === 'close') this.closeDonate();
+    else if (msg.action === 'open') {
+      try {
+        const url = new URL(String(msg.url));
+        if (url.protocol === 'https:' && DONATE_SAFE_HOSTS.test(url.hostname)) this.openLink(url.href);
+      } catch (err) {}
+    }
+  }
+  closeDonate() {
+    this.donateOpening = false;
+    const go = this.donateWindow;
+    this.donateWindow = null;
+    if (go) { try { this.core.destroyObject(go); } catch (e) {} }
+    if (this.donateBtn) this.setText(this.donateBtn, '♥ Donate');
   }
 
   // Closes the browser window. The panel forgets it first, so Close works even if removing the

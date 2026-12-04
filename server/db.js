@@ -250,6 +250,7 @@ const initializeDatabase = async () => {
     await applyRlsPolicy('SequelizeMeta');
     await applyRlsPolicy('player_state');
     await applyRlsPolicy('blocked_users');
+    await applyRlsPolicy('shared_logs');
 
     return { dbConnected: true };
 

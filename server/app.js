@@ -161,6 +161,9 @@ class App {
         // The last time someone was in the room, and the snippet's playlist-reset-after, so the
         // room can go back to the snippet's playlist when it's next loaded (see createVideoPlayer).
         lastSeen: player.sockets && player.sockets.length ? Date.now() : (player.emptySince || Date.now()),
+        // Whether lastSeen is only when someone was last seen here, not when the last one left: a
+        // save while the room is full, if the server stopped before anyone left (see createVideoPlayer).
+        lastSeenOccupied: !!(player.sockets && player.sockets.length),
         resetAfterMs: player.resetAfterMs || null
       };
 
@@ -1733,7 +1736,11 @@ class App {
             // playPlaylist). The room's saved lists stay; they're saved on purpose.
             const resetMs = resetAfter !== undefined ? resetAfter : existingState.resetAfterMs;
             const away = existingState.lastSeen ? Date.now() - existingState.lastSeen : 0;
-            if (resetMs && away > resetMs) {
+            // Only from a known departure: a room last saved with people in it (the server stopped
+            // before they left) may have had them for long after, so it isn't reset that time. The
+            // next time everyone leaves, the departure is saved, and it counts from then.
+            const departed = existingState.lastSeenOccupied !== true;
+            if (resetMs && departed && away > resetMs) {
               console.log(`Instance ${instanceId}: nobody here for ${Math.round(away / 60000)} min (playlist-reset-after ${Math.round(resetMs / 60000)} min). Starting afresh.`);
               keptLists = Array.isArray(existingState.lists) ? existingState.lists : [];
               keptResetMs = resetMs; // the setting stays, though the rest of the state goes

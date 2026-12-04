@@ -1368,7 +1368,7 @@ var Core = class {
     const screenPos = this.vec3(p.position, [0, 0, 0]);
     const yScale = this.vec3(p.scale, [1, 1, 1])[1];
     const under = [screenPos[0], screenPos[1] - yScale * 0.335, screenPos[2]];
-    const position = p["button-position"] === "0 0 0" ? under : this.vec3(p["button-position"], under);
+    const position = p["button-position"] === "0 0 0" && !this.positionIsSet('button-position') ? under : this.vec3(p["button-position"], under);
     const rotation = this.vec3(p["button-rotation"] === "0 0 0" ? p.rotation : p["button-rotation"], [0, 0, 0]);
     // Kept (in Unity values) to work out where the Singers button is.
     this.buttonsTransform = { position: this.toUnityPos(position), rotation: this.toUnityEuler(rotation), scale: this.toVector3(this.vec3(p["button-scale"], [1, 1, 1])) };
@@ -2904,7 +2904,7 @@ var Core = class {
       this.setOrDefault(`button-${n}-position`, '');
       const pos = String(this.params[`button-${n}-position`] || '').trim();
       const v = this.vec3(pos, null);
-      if (!v || v.every(x => x === 0)) { delete this.params[`button-${n}-position`]; break; }
+      if (!v || (v.every(x => x === 0) && !this.positionIsSet(`button-${n}-position`))) { delete this.params[`button-${n}-position`]; break; }
       this.setOrDefault(`button-${n}-rotation`, '0 0 0');
       this.setOrDefault(`button-${n}-scale`, '1 1 1');
       this.extraButtonRowNumbers.push(n);
@@ -3042,6 +3042,12 @@ var Core = class {
     if (placement) { room += ` snippet:${placement}`; legacy = ''; }
     this.params.instance = room;
     this.params['legacy-instance'] = legacy;
+  }
+  // Whether a "0 0 0" button position was set on purpose: snippet.js says so when an offset from
+  // the screen (controls-follow-screen) lands exactly at the world's origin.
+  positionIsSet(attr) {
+    const src = this.currentScript;
+    try { return !!(src && typeof src.getAttribute === 'function' && src.getAttribute(`${attr}-is-set`) === 'true'); } catch (e) { return false; }
   }
   setOrDefault(attr, defaultValue) {
     const value = this.currentScript.getAttribute(attr);

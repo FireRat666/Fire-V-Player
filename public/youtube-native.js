@@ -35,6 +35,7 @@ var FireYouTubeResolver = (() => {
       this.pending = new Map(); // n -> { resolve, timer }
       this.cache = new Map();   // `${id}@${maxHeight}` -> { at, answer }
       this.freshIds = new Set(); // videos whose next lookup asks YouTube again (see forget)
+      this.generations = new Map(); // id -> how many times it's been forgotten (see forget)
       this.readyWaiters = [];
       this.isReady = false;
       this.failed = null;       // why the hidden page never became ready, once it hasn't
@@ -148,16 +149,21 @@ var FireYouTubeResolver = (() => {
      */
     async resolve(id, maxHeight) {
       const key = `${id}@${maxHeight}`;
+      const gen = this.generation(id);
       const cached = this.cache.get(key);
       const fresh = cached && Date.now() - cached.at < CACHE_MS ? cached.answer : null;
       // One whose captions came too late is looked up again (quick: the page keeps what it found),
-      // so they come this time; that answer is kept if this one fails.
+      // so they come this time; that answer is kept if this one fails (unless it's been forgotten since).
       if (fresh && !fresh.capsLate) return fresh;
       const found = await this.ask(id, maxHeight, key);
-      return !found.ok && fresh ? fresh : found;
+      return !found.ok && fresh && this.generation(id) === gen ? fresh : found;
     }
 
-    async ask(id, maxHeight, key) {
+    /** How many times a video has been forgotten: a lookup from before the last forget is stale. */
+    generation(id) { return this.generations.get(id) || 0; }
+
+    async ask(id, maxHeight, key, retried) {
+      const gen = this.generation(id);
       if (!(await this.whenReady())) return { ok: false, reason: this.failed || 'The YouTube lookup page is gone.' };
       const n = ++this.n;
       const started = performance.now();
@@ -179,6 +185,12 @@ var FireYouTubeResolver = (() => {
       if (!msg.ok) {
         console.warn(`[YouTubeNative] ${id}: ${msg.reason}`);
         return { ok: false, reason: String(msg.reason || ''), unplayable: !!msg.unplayable, live: !!msg.live, shorts: !!msg.shorts };
+      }
+      // Forgotten while it was asked (YouTube refused what it had): this answer has the old
+      // addresses, so it isn't kept or used, and YouTube is asked afresh (once).
+      if (this.generation(id) !== gen) {
+        console.log(`[YouTubeNative] ${id}: forgotten while it was looked up, so asked again.`);
+        return retried ? { ok: false, reason: 'The lookup was out of date.' } : this.ask(id, maxHeight, key, true);
       }
       const url = `${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/master.m3u8?m=${msg.m}`;
       // Its captions, [startMs, durMs, text] each (see yt-resolve.js), for the world's player to show.
@@ -222,6 +234,7 @@ var FireYouTubeResolver = (() => {
     forget(id) {
       for (const k of [...this.cache.keys()]) if (k.startsWith(`${id}@`)) this.cache.delete(k);
       this.freshIds.add(id);
+      this.generations.set(id, this.generation(id) + 1);
     }
 
     /**

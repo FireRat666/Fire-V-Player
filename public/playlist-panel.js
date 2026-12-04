@@ -2263,6 +2263,8 @@ var FirePlaylistPanel = class {
       this.resetScroll(); // also back to the top if it was scrolled before closing
     }
     this.render();
+    // Opened on Info: its log has moved on while the panel was hidden (showLogSoon waits then).
+    if (this.view === 'info') this.showLog();
     // Closed, or just built (as after a mode change): it needs a place first.
     if (this.moverHidden && this.placement === 'front') await this.place('front', false);
     if (this.moverHidden && this.placement === 'singer') await this.place('singer', false);

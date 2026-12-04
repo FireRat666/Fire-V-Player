@@ -671,6 +671,11 @@ var FireNativeScreen = (() => {
       if (this.stallsDone) return;
       if (this.preparedAt == null) this.preparedAt = now;
       if (this.lastMovedAt == null) this.lastMovedAt = now;
+      // How long it has played (moving while meant to play), for SMOOTH_PLAY_MS: time paused or
+      // held doesn't count.
+      const dt = this.lastWatchAt != null ? Math.min(now - this.lastWatchAt, STALL_MS) : 0;
+      this.lastWatchAt = now;
+      if (!this.wantPaused && !this.held() && now - this.lastMovedAt < STALL_MS) this.playedMs = (this.playedMs || 0) + dt;
       const still = this.stuckFor(now);
       if (still < STALL_MS) {
         this.inStall = false;
@@ -686,7 +691,7 @@ var FireNativeScreen = (() => {
         this.stallsDone = true;
         // A dead stop only after it has played a while (SMOOTH_PLAY_MS): a first stall straight
         // after loading may be a slow connection, so it gets a lower quality as before.
-        const played = this.lastMovedAt - this.preparedAt >= SMOOTH_PLAY_MS;
+        const played = (this.playedMs || 0) >= SMOOTH_PLAY_MS;
         this.afterStalls(this.stalls.length === 1 && still >= LONG_STALL_MS && played);
       }
     }

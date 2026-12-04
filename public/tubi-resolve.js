@@ -217,13 +217,14 @@
         || plain.filter(function (r) { return !/265|hevc/i.test(r.codec || ''); })[0] || plain[0];
       if (!pick) throw new Error(c.needs_login ? 'Tubi only plays this one for signed-in viewers.' : "Tubi only offers this one with copy protection, which can't play here.");
       // An episode's series' ratings too (a series for adults makes each episode so, as the server
-      // rules); null when its page couldn't be read, left out for a movie (no series).
+      // rules); null when its page couldn't be read or an episode has no usable series id (so it
+      // counts as unknown), left out for a movie (no series).
       var sid = String(c.series_id || '').replace(/^0/, '');
       var series = /^\d{1,12}$/.test(sid) ? pageData('series/' + sid).then(function (d) {
         var b = (d.video && d.video.byId) || {};
         var s = b['0' + sid] || b[sid];
         return s ? ratings(s) : null;
-      }, function () { return null; }) : Promise.resolve(undefined);
+      }, function () { return null; }) : Promise.resolve(kind === 'episode' ? null : undefined);
       return series.then(function (seriesRatings) {
         var msg = { type: 'result', n: n, ok: true, url: pick.manifest.url, title: clean(c.title, 200), duration: Math.round(Number(c.duration) || 0) * 1000, thumbnail: picture(c), ratings: ratings(c) };
         if (seriesRatings !== undefined) msg.seriesRatings = seriesRatings;

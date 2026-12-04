@@ -167,7 +167,8 @@ var FireYouTubeResolver = (() => {
       if (!(await this.whenReady())) return { ok: false, reason: this.failed || 'The YouTube lookup page is gone.' };
       const n = ++this.n;
       const started = performance.now();
-      const fresh = this.freshIds.delete(id);
+      // A retry after a forget is always fresh: the forget's marker may have gone with the first try.
+      const fresh = this.freshIds.delete(id) || !!retried;
       const msg = await new Promise(resolve => {
         const timer = setTimeout(() => {
           this.pending.delete(n);

@@ -1796,6 +1796,10 @@ class App {
       player.emptySince = null;
       if (resetAfter !== undefined) player.resetAfterMs = resetAfter;
       else if (keptLists) player.resetAfterMs = keptResetMs;
+      // Saved as occupied now: the saved state says when the room was last left, and if the server
+      // stopped before anything else saved it, that old departure would count the time people
+      // were here as time away (see playlist-reset-after).
+      if (existingState) this.savePlayerState(instanceId);
       if (keptLists) {
         player.lists = keptLists;
         this.savePlayerState(instanceId); // so the old state doesn't come back if nothing else changes
@@ -1842,6 +1846,7 @@ class App {
       }
       console.log(this.videoPlayers[instanceId].host.name, 'is host');
     } else {
+      const wasEmpty = this.videoPlayers[instanceId].emptySince != null;
       // If a user reconnects to an instance that was scheduled for deletion, cancel the deletion.
       if (this.videoPlayers[instanceId].deleteTimeout) {
         console.log(`User reconnected to instance ${instanceId}. Cancelling cleanup.`);
@@ -1853,6 +1858,9 @@ class App {
       if (!this.videoPlayers[instanceId].sockets.includes(ws)) {
         this.videoPlayers[instanceId].sockets.push(ws);
       }
+      // Back in a room that was empty: saved as occupied, as above, so the departure saved when it
+      // emptied doesn't stand for a room people are in.
+      if (wasEmpty) this.savePlayerState(instanceId);
     }
     this.syncWsTime(ws, instanceId);
     // Send a single, comprehensive update including the singer list for karaoke mode.

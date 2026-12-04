@@ -612,6 +612,10 @@ var FireNativeScreen = (() => {
       // Unity sends the time once a second, as each second starts, so it is exact when it arrives.
       if (vp.time !== this.lastRaw) {
         this.trace(`Unity's time ${this.lastRaw} -> ${vp.time}`);
+        // How far it has played while meant to play, for SMOOTH_PLAY_MS (see watchStalls): the
+        // video's own time moving on a second or so, not a seek, nor time paused or held.
+        const step = Number(vp.time) - Number(this.lastRaw);
+        if (this.lastRaw != null && step > 0 && step <= 2 && !this.wantPaused && !this.held()) this.playedMs = (this.playedMs || 0) + step * 1000;
         this.lastRaw = vp.time;
         this.lastTimeAt = now;
         this.baseTime = Number(vp.time) || 0;
@@ -671,11 +675,6 @@ var FireNativeScreen = (() => {
       if (this.stallsDone) return;
       if (this.preparedAt == null) this.preparedAt = now;
       if (this.lastMovedAt == null) this.lastMovedAt = now;
-      // How long it has played (moving while meant to play), for SMOOTH_PLAY_MS: time paused or
-      // held doesn't count.
-      const dt = this.lastWatchAt != null ? Math.min(now - this.lastWatchAt, STALL_MS) : 0;
-      this.lastWatchAt = now;
-      if (!this.wantPaused && !this.held() && now - this.lastMovedAt < STALL_MS) this.playedMs = (this.playedMs || 0) + dt;
       const still = this.stuckFor(now);
       if (still < STALL_MS) {
         this.inStall = false;

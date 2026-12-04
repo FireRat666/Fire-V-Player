@@ -35,6 +35,8 @@ var SETUP_GUIDE_URL = 'https://firer.at/fvp'; // redirects to firer.at/pages/Fir
 var DONATE_URL = 'https://donate.firer.at/?embed=1';
 var DONATE_PAGE_W = 1200;
 var DONATE_PAGE_H = 760;
+// How far in front of the panel the donate window opens, in metres: close, but clear of its surface.
+var DONATE_FRONT_M = 0.15;
 var DONATE_SAFE_HOSTS = /(^|\.)(ko-fi\.com|paypal\.me|paypal\.com|patreon\.com|buymeacoffee\.com|liberapay\.com|firer\.at)$/i;
 // SETUP_GUIDE_URL's QR code (1 = dark), drawn from boxes on the Info view, as a picture there
 // didn't reliably show. Made with: qrencode -t ASCII -m 0 -l Q 'https://firer.at/fvp'
@@ -1588,7 +1590,7 @@ var FirePlaylistPanel = class {
     await this.link(guideCol, SETUP_GUIDE_URL.replace(/^https:\/\//, ''), SETUP_GUIDE_URL, { fontSize: '30px', fontWeight: 'bold', color: '#80deea', marginTop: '2px' });
     await colText(guideCol, 'Move this panel by grabbing the bar under it. Scroll down for more.', { fontSize: '19px', color: '#999999', marginTop: '16px', textAlign: 'center' });
     await colText(guideCol, 'Made by FireRat', { fontSize: '19px', color: '#999999', marginTop: '8px', textAlign: 'center' });
-    this.donateBtn = await this.button(guideCol, '♥ Donate', () => this.toggleDonate(), { kitVariant: 'primary', backgroundColor: '#ff7a1a', marginTop: '8px' });
+    this.donateBtn = await this.button(guideCol, '♥ Donate', () => this.toggleDonate(), { kitVariant: 'primary', backgroundColor: '#ff7a1a', marginTop: '8px', alignSelf: 'center' });
     this.infoVersionLabel = await colText(guideCol, '', { fontSize: '17px', color: '#888888', marginTop: '4px', textAlign: 'center' });
 
     // What each symbol means, two to a line.
@@ -2731,10 +2733,11 @@ var FirePlaylistPanel = class {
     const token = this.donateOpening = {};
     const core = this.core;
     try {
-      // The same size as Browse's window: 1.6 m wide.
+      // The same size as Browse's window: 1.6 m wide. Level with the panel's middle, just in front
+      // of it (DONATE_FRONT_M), so it covers the panel rather than hanging below it.
       const k = 1.6 * 1300 / DONATE_PAGE_W;
       const go = await core.makeObject('FireVPlayer_DonateWindow', {
-        parent: this.mover, position: new BS.Vector3(0, this.handleDrop - 0.55, -0.45),
+        parent: this.mover, position: new BS.Vector3(0, this.handleDrop, -DONATE_FRONT_M),
         rotation: new BS.Vector3(0, 0, 0), scale: new BS.Vector3(k, k, 1), layer: 5
       });
       if (this.donateOpening !== token || this.destroyed) { core.destroyObject(go); return; }

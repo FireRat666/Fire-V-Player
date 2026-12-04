@@ -39,6 +39,13 @@
     'playlist-panel-rotation': 'rot',
     'scale': 'scale', 'button-scale': 'scale', 'box-trigger-scale': 'scale'
   };
+  /**
+   * The extra button rows' settings (button-2-position, button-3-rotation, ...) as the first
+   * row's (button-position, ...), which they're read like.
+   * @param {string} name - Attribute name.
+   * @returns {string}
+   */
+  const baseName = (name) => name.replace(/^button-\d+-(position|rotation|scale)$/, 'button-$1');
 
   // Rotations in Unity's convention (Euler degrees applied Z, then X, then Y), for placing the
   // buttons relative to the screen.
@@ -108,14 +115,16 @@
         const v = attr('playlist-panel-position') || attr('playlist-panel-offset');
         return v ? convert(v, 'pos') : null;
       }
-      if (name === 'button-position') {
-        // "0 0 0" counts as empty (see below), so the buttons go under the screen.
+      const base = baseName(name);
+      if (base === 'button-position') {
+        // "0 0 0" counts as empty (see below), so the buttons go under the screen (the first row)
+        // or the row isn't made (the others, see core.js parseParams).
         const off = setVec(name);
         if (!off) return null;
         const r = qRotate(screenQ, off);
         return convert(fmt(round([screenPos[0] + r[0], screenPos[1] + r[1], screenPos[2] + r[2]])), 'pos');
       }
-      if (name === 'button-rotation') {
+      if (base === 'button-rotation') {
         const rot = vec(attr(name), null);
         return rot ? convert(fmt(qToEuler(qMul(screenQ, qEuler(rot)))), 'rot') : null;
       }
@@ -172,8 +181,9 @@
           if (v !== undefined) return v;
         }
         const v = el.getAttribute(name);
-        if (v == null || v === '' || !KIND[name]) return v;
-        return convert(v, KIND[name]);
+        const kind = KIND[baseName(name)];
+        if (v == null || v === '' || !kind) return v;
+        return convert(v, kind);
       }
     };
   };

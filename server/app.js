@@ -53,6 +53,14 @@ const LIVE_CHECK_TRIES = 3;
 /** The shortest length a screen may report for a track (see setMediaDuration). */
 const MIN_MEDIA_DURATION_S = 1;
 const LIVE_CHECK_GAP_S = 20;
+/** How long a room's saved state is kept after its last change (see cleanupInactiveInstances). */
+const ROOM_KEEP_DAYS = 7;
+const ROOM_KEEP_MS = ROOM_KEEP_DAYS * 24 * 60 * 60 * 1000;
+/**
+ * The shortest playlist-reset-after can be: longer than the 3 minutes an empty room stays loaded
+ * (see handleClose), as the reset is made when the room is next loaded.
+ */
+const RESET_AFTER_MIN_MS = 6 * 60 * 1000;
 
 /**
  * Main application coordinator managing server lifecycle, active room instances,
@@ -149,7 +157,11 @@ class App {
         savedPlaylist: savedPlaylist,
         paused: player.paused,
         lists: player.lists || [],
-        waiting: (player.waiting || []).slice(0, 30) // videos waiting for the host (playlist mode)
+        waiting: (player.waiting || []).slice(0, 30), // videos waiting for the host (playlist mode)
+        // The last time someone was in the room, and the snippet's playlist-reset-after, so the
+        // room can go back to the snippet's playlist when it's next loaded (see createVideoPlayer).
+        lastSeen: player.sockets && player.sockets.length ? Date.now() : (player.emptySince || Date.now()),
+        resetAfterMs: player.resetAfterMs || null
       };
 
       // Use Sequelize's "upsert" method to insert or update the record.
@@ -157,6 +169,16 @@ class App {
         instanceId: instanceId,
         playerData: stateToSave
       });
+      // The model has no timestamps (an older database being moved may lack the column, see
+      // db.js), so an update never changed "updatedAt" and cleanupInactiveInstances forgot a room
+      // a week after it was made, however much it was used. It's the time of the last save now.
+      // The state is saved even if this fails.
+      try {
+        await models.sequelize.query('UPDATE "player_state" SET "updatedAt" = NOW() WHERE "instance_id" = :id',
+          { replacements: { id: instanceId } });
+      } catch (err) {
+        console.warn(`Couldn't note when instance ${instanceId} was saved:`, err.message);
+      }
       console.log(`[DEBOUNCED SAVE] Persisted state for instance ${instanceId}.`);
       return true;
     } catch (err) {
@@ -191,15 +213,15 @@ class App {
   }
 
   /**
-   * Deletes database records for instances that have been inactive for more than 7 days.
+   * Deletes database records for instances that have been inactive for more than ROOM_KEEP_DAYS.
    *
    * @returns {Promise<void>}
    */
   async cleanupInactiveInstances() {
     if (!this.dbConnected) return;
-    const cleanupThreshold = '7 days'; // The inactivity period before an instance is purged.
+    const cleanupThreshold = `${ROOM_KEEP_DAYS} days`; // The inactivity period before an instance is purged.
     console.log(`Running cleanup for instances inactive for more than ${cleanupThreshold}...`);
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const sevenDaysAgo = new Date(Date.now() - ROOM_KEEP_MS);
     try {
       const result = await models.PlayerState.destroy({
         where: { updatedAt: { [Op.lt]: sevenDaysAgo } }
@@ -446,6 +468,7 @@ class App {
 
     // If the instance is now empty, schedule it for cleanup.
     if (videoPlayer.sockets.length === 0) {
+      videoPlayer.emptySince = Date.now(); // for playlist-reset-after (see createVideoPlayer)
       console.log(`Instance ${instanceId} is empty. Scheduling cleanup in 3 minutes.`);
       videoPlayer.deleteTimeout = setTimeout(async () => {
         console.log(`Cleaning up inactive instance: ${instanceId}`);
@@ -504,7 +527,10 @@ class App {
           ws.allowMature = msg.mature === true || ws.allowUntrusted;
           // The space and player pages also name the room its code used before (core.js setRoom),
           // so the old room is copied whichever of them joins first.
-          await this.createVideoPlayer(msg.data, msg.u, ws, typeof msg.legacy === 'string' ? msg.legacy : null);
+          // And the snippet's playlist-reset-after (only the space page sends it; undefined from
+          // the others, which leave the room's saved one).
+          const resetAfter = msg.resetAfter === undefined ? undefined : App.resetAfterMs(msg.resetAfter);
+          await this.createVideoPlayer(msg.data, msg.u, ws, typeof msg.legacy === 'string' ? msg.legacy : null, resetAfter);
           // The snippet's ready-delay, from the space page (see holdForReady). The latest one to
           // join sets it; a world's copies of the snippet normally agree.
           const readyDelay = App.readyDelay(msg.readyDelay);
@@ -965,6 +991,24 @@ class App {
     });
     await this.savePlayerState(ws.i);
   }
+  /**
+   * A snippet's playlist-reset-after, in milliseconds: hours by default, or a number with m, h or
+   * d after it ("90m", "12h", "1d"). Null when it's empty, 0 or can't be read: the room is then
+   * kept as long as the server keeps any (ROOM_KEEP_DAYS). It can't be more than that, nor less
+   * than RESET_AFTER_MIN_MS.
+   * @param {*} value
+   * @returns {number|null}
+   */
+  static resetAfterMs(value) {
+    if (value === undefined || value === null) return null;
+    const m = String(value).trim().toLowerCase().match(/^(\d+(?:\.\d+)?|\.\d+)\s*(m|min|mins|minutes?|h|hrs?|hours?|d|days?)?$/);
+    if (!m) return null;
+    const unit = (m[2] || 'h')[0];
+    const ms = Number(m[1]) * (unit === 'm' ? 60e3 : unit === 'd' ? 864e5 : 36e5);
+    if (!Number.isFinite(ms) || ms <= 0) return null;
+    return Math.min(ROOM_KEEP_MS, Math.max(RESET_AFTER_MIN_MS, ms));
+  }
+
   /**
    * A snippet's ready-delay: seconds from 0 (no wait) to READY_DELAY_MAX_S, or null when it
    * doesn't say (an older page), so the room keeps what it has.
@@ -1601,12 +1645,16 @@ class App {
    * @param {string} instanceId - Room/instance identifier.
    * @param {Object} user - Connecting user identity object.
    * @param {Object} ws - Client WebSocket.
+   * @param {string|null} [legacyId] - The room's code's old room, copied when this one has nothing saved.
+   * @param {number|null} [resetAfter] - The joining snippet's playlist-reset-after (see
+   *   App.resetAfterMs); undefined to keep the room's saved one.
    * @returns {Promise<void>}
    */
-  async createVideoPlayer(instanceId, user, ws, legacyId) {
+  async createVideoPlayer(instanceId, user, ws, legacyId, resetAfter) {
     if (!this.videoPlayers[instanceId]) {
       let existingState = null;
       let copiedFrom = null;
+      let keptLists = null; // a reset room's saved lists (see playlist-reset-after below)
       if (this.dbConnected) {
         try {
           let result = await models.PlayerState.findByPk(instanceId);
@@ -1666,6 +1714,17 @@ class App {
               }
             }
             console.log(`Loaded state for instance: ${instanceId}`);
+            // The snippet's playlist-reset-after: nobody has been here for that long, so the room
+            // starts afresh, as a new one would, with the snippet's own playlist (player.js
+            // playPlaylist). The room's saved lists stay; they're saved on purpose.
+            const resetMs = resetAfter !== undefined ? resetAfter : existingState.resetAfterMs;
+            const away = existingState.lastSeen ? Date.now() - existingState.lastSeen : 0;
+            if (resetMs && away > resetMs) {
+              console.log(`Instance ${instanceId}: nobody here for ${Math.round(away / 60000)} min (playlist-reset-after ${Math.round(resetMs / 60000)} min). Starting afresh.`);
+              keptLists = Array.isArray(existingState.lists) ? existingState.lists : [];
+              existingState = null;
+              copiedFrom = null;
+            }
           }
         } catch (err) {
           console.error('Error loading player state:', err);
@@ -1712,6 +1771,12 @@ class App {
       }
 
       const player = this.videoPlayers[instanceId];
+      player.emptySince = null;
+      if (resetAfter !== undefined) player.resetAfterMs = resetAfter;
+      if (keptLists) {
+        player.lists = keptLists;
+        this.savePlayerState(instanceId); // so the old state doesn't come back if nothing else changes
+      }
       if (copiedFrom) {
         // Saved now, not after the usual delay, so the new room has its own record from the start.
         // If that fails the old room is still there, and the next join copies it again.
@@ -1760,6 +1825,8 @@ class App {
         clearTimeout(this.videoPlayers[instanceId].deleteTimeout);
         this.videoPlayers[instanceId].deleteTimeout = null;
       }
+      this.videoPlayers[instanceId].emptySince = null;
+      if (resetAfter !== undefined) this.videoPlayers[instanceId].resetAfterMs = resetAfter;
       if (!this.videoPlayers[instanceId].sockets.includes(ws)) {
         this.videoPlayers[instanceId].sockets.push(ws);
       }

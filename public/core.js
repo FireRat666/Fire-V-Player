@@ -1360,22 +1360,48 @@ var Core = class {
     // Kept (in Unity values) to work out where the Singers button is.
     this.buttonsTransform = { position: this.toUnityPos(position), rotation: this.toUnityEuler(rotation), scale: this.toVector3(this.vec3(p["button-scale"], [1, 1, 1])) };
     this.playlistContainer = await this.makeObject('FireVPlayer_Buttons', this.buttonsTransform);
-    await this.setupPlaylistButton(this.playlistContainer);
-    await this.setupVolButton(true, this.playlistContainer);
-    await this.setupVolButton(false, this.playlistContainer);
-    await this.setupMuteButton(this.playlistContainer);
-    await this.setupSkipButton(true, this.playlistContainer);
-    await this.setupSkipButton(false, this.playlistContainer);
-    const layout = this.screenButtonLayout();
-    if (layout.Reload !== undefined) {
-      await this.setupButton(this.playlistContainer, 'Reload', layout.Reload, this.params["data-reload-icon-url"], () => this.reloadScreen());
+    const row = await this.fillButtonRow(this.playlistContainer);
+    this.playlistButtonHolder = row.playlistHolder;
+    this.playlistButtonText = row.playlistLabel;
+    this.muteButton = row.muteButton;
+    this.playPauseButton = row.playPauseButton;
+    // More copies of the row (button-2-position, button-3-position, ...; see parseParams), each
+    // with its own place, doing the same as the first.
+    this.extraButtonRows = [];
+    for (const n of this.extraButtonRowNumbers || []) {
+      try {
+        const rot = p[`button-${n}-rotation`];
+        const container = await this.makeObject(`FireVPlayer_Buttons${n}`, {
+          position: this.toUnityPos(this.vec3(p[`button-${n}-position`], under)),
+          rotation: this.toUnityEuler(this.vec3(!rot || rot === "0 0 0" ? p.rotation : rot, [0, 0, 0])),
+          scale: this.toVector3(this.vec3(p[`button-${n}-scale`], [1, 1, 1]))
+        });
+        this.extraButtonRows.push({ container, ...(await this.fillButtonRow(container, n)) });
+      } catch (e) {
+        console.error(`[Core] Could not create button row ${n}:`, e);
+      }
     }
+    this.updateScreenButtons();
+  }
+  // Puts the row's buttons in `container` (see setupBrowserUi). `n` tells a copy's objects apart.
+  async fillButtonRow(container, n = '') {
+    const layout = this.screenButtonLayout();
+    const playlist = await this.setupPlaylistButton(container, n);
+    await this.setupVolButton(true, container, n);
+    await this.setupVolButton(false, container, n);
+    const muteButton = await this.setupMuteButton(container, n);
+    await this.setupSkipButton(true, container, n);
+    await this.setupSkipButton(false, container, n);
+    if (layout.Reload !== undefined) {
+      await this.setupButton(container, `Reload${n}`, layout.Reload, this.params["data-reload-icon-url"], () => this.reloadScreen());
+    }
+    let playPauseButton = null;
     if (layout.PlayPause !== undefined) {
-      this.playPauseButton = await this.setupSwapButton(this.playlistContainer, 'ButtonPlayPause', new BS.Vector3(layout.PlayPause, 0, 0),
+      playPauseButton = await this.setupSwapButton(container, `ButtonPlayPause${n}`, new BS.Vector3(layout.PlayPause, 0, 0),
         { pause: this.params["data-pause-icon-url"], play: this.params["data-play-icon-url"] },
         () => this.sendMessage({ path: Commands.TOGGLE_PAUSE }));
     }
-    this.updateScreenButtons();
+    return { playlistHolder: playlist.holder, playlistLabel: playlist.label, muteButton, playPauseButton };
   }
   // A button with a picture for each state (see showSwapButton). Each picture is its own icon
   // button, and only the one for the current state is active, so it's the one seen and clicked.
@@ -1422,10 +1448,16 @@ var Core = class {
   // The Mute button shows Unmute while muted, and Play/Pause shows what pressing it does, only to the host.
   updateScreenButtons() {
     const mute = this.params.mute === 'true' ? 'unmute' : 'mute';
+    const p = this.player;
+    const play = p && p.paused ? 'play' : 'pause';
+    const host = this.isHost();
     this.showSwapButton(this.muteButton, mute);
     this.showSwapButton(this.handMuteButton, mute);
-    const p = this.player;
-    this.showSwapButton(this.playPauseButton, p && p.paused ? 'play' : 'pause', this.isHost());
+    this.showSwapButton(this.playPauseButton, play, host);
+    (this.extraButtonRows || []).forEach(row => {
+      this.showSwapButton(row.muteButton, mute);
+      this.showSwapButton(row.playPauseButton, play, host);
+    });
   }
   setVolume(isUp, amount) {
     if(isUp) {
@@ -1670,28 +1702,34 @@ var Core = class {
    * @param {Object} playlistContainer - Parent container GameObject.
    * @returns {Promise<void>}
    */
-  async setupPlaylistButton(playlistContainer) {
+  async setupPlaylistButton(playlistContainer, n = '') {
     const playlistIconUrl = this.params["data-playlist-icon-url"];
     // Use the isKaraoke flag to provide a context-specific text label
     const buttonText = this.isKaraoke ? 'Singers' : 'Playlist';
-    const button = await this.setupButton(playlistContainer, 'Playlist', this.screenButtonLayout().Playlist, playlistIconUrl, () => this.openPlaylist(), buttonText);
-    // Kept so the label can follow a mode change.
-    this.playlistButtonHolder = button.holder;
-    this.playlistButtonText = button.label;
+    // Its holder and label are kept (by setupBrowserUi) so the label can follow a mode change.
+    return this.setupButton(playlistContainer, `Playlist${n}`, this.screenButtonLayout().Playlist, playlistIconUrl, () => this.openPlaylist(), buttonText);
   }
   // The label under a button, as a picture (assets/<text>Label.png).
   makeButtonLabel(name, holder, text) {
     return this.makeImage(`FireVPlayer_Button${name}Text`, holder, new BS.Vector3(0, -0.15, -0.005), 0.32, 0.08, this.assetUrl(`${text}Label.png`));
   }
-  // Swaps the Playlist button's label for the mode's (Playlist or Singers).
+  // Swaps the Playlist button's label for the mode's (Playlist or Singers), on every row.
   async setPlaylistLabel(karaoke) {
     if (!this.playlistButtonHolder) return;
-    const old = this.playlistButtonText;
     const token = this.playlistLabelToken = {};
-    const label = await this.makeButtonLabel('Playlist', this.playlistButtonHolder, karaoke ? 'Singers' : 'Playlist');
+    const text = karaoke ? 'Singers' : 'Playlist';
+    const old = this.playlistButtonText;
+    const label = await this.makeButtonLabel('Playlist', this.playlistButtonHolder, text);
     if (token !== this.playlistLabelToken || !this.playlistButtonHolder) { this.destroyObject(label); return; }
     this.playlistButtonText = label;
     this.destroyObject(old);
+    for (const row of this.extraButtonRows || []) {
+      const was = row.playlistLabel;
+      const made = await this.makeButtonLabel('Playlist', row.playlistHolder, text);
+      if (token !== this.playlistLabelToken || !this.extraButtonRows || !this.extraButtonRows.includes(row)) { this.destroyObject(made); return; }
+      row.playlistLabel = made;
+      this.destroyObject(was);
+    }
   }
 
   /**
@@ -2100,15 +2138,15 @@ var Core = class {
   removeMessageListener(fn) {
     if (this.messageListeners) this.messageListeners = this.messageListeners.filter(f => f !== fn);
   }
-  setupVolButton(isUp, playlistContainer) {
+  setupVolButton(isUp, playlistContainer, n = '') {
     const volIconUrl = isUp ? this.params["data-vol-up-icon-url"] : this.params["data-vol-down-icon-url"];
     const name = isUp ? 'VolumeUp' : 'VolumeDown';
-    return this.setupButton(playlistContainer, name, this.screenButtonLayout()[name], volIconUrl, () => this.volume(isUp));
+    return this.setupButton(playlistContainer, `${name}${n}`, this.screenButtonLayout()[name], volIconUrl, () => this.volume(isUp));
   }
-  setupSkipButton(isBack, playlistContainer) {
+  setupSkipButton(isBack, playlistContainer, n = '') {
     const skipIconUrl = isBack ? this.params["data-skip-backward-icon-url"] : this.params["data-skip-forward-icon-url"];
     const name = isBack ? 'SkipBack' : 'SkipForward';
-    return this.setupButton(playlistContainer, name, this.screenButtonLayout()[name], skipIconUrl, () => (isBack ? this.back() : this.forward()));
+    return this.setupButton(playlistContainer, `${name}${n}`, this.screenButtonLayout()[name], skipIconUrl, () => (isBack ? this.back() : this.forward()));
   }
   volume(isUp) {
     if (this.blocked) return;
@@ -2130,8 +2168,8 @@ var Core = class {
     this.updateScreenButtons();
     if (this.playlistPanel) this.playlistPanel.renderSoon();
   }
-  async setupMuteButton(playlistContainer) {
-    this.muteButton = await this.setupSwapButton(playlistContainer, 'ButtonMute', new BS.Vector3(this.screenButtonLayout().Mute, 0, 0),
+  setupMuteButton(playlistContainer, n = '') {
+    return this.setupSwapButton(playlistContainer, `ButtonMute${n}`, new BS.Vector3(this.screenButtonLayout().Mute, 0, 0),
       { mute: this.params["data-mute-icon-url"], unmute: this.params["data-unmute-icon-url"] }, () => this.mute());
   }
 
@@ -2836,6 +2874,19 @@ var Core = class {
     this.setOrDefault("button-position", `0 0 0`);
     this.setOrDefault("button-rotation", `0 0 0`);
     this.setOrDefault("button-scale", `1 1 1`);
+    // More copies of the button row: button-2-position (and -rotation, -scale), button-3-..., by
+    // consecutive numbers. A row is made when its position is set (empty or "0 0 0" is not set,
+    // as Unity shows an unset one as 0 0 0); the numbers stop at the first one that isn't.
+    this.extraButtonRowNumbers = [];
+    for (let n = 2; n < 100; n++) {
+      this.setOrDefault(`button-${n}-position`, '');
+      const pos = String(this.params[`button-${n}-position`] || '').trim();
+      const v = this.vec3(pos, null);
+      if (!v || v.every(x => x === 0)) { delete this.params[`button-${n}-position`]; break; }
+      this.setOrDefault(`button-${n}-rotation`, '0 0 0');
+      this.setOrDefault(`button-${n}-scale`, '1 1 1');
+      this.extraButtonRowNumbers.push(n);
+    }
     this.setOrDefault("box-trigger-enter-enabled", 'false');
     this.setOrDefault("box-trigger-exit-enabled", 'false');
     this.setOrDefault("box-trigger-position", '0 0 0');
@@ -2853,6 +2904,9 @@ var Core = class {
     this.setOrDefault("one-for-each-instance", "false");
     // The longest a new playlist track waits for every screen to load it, in seconds (0: no wait).
     this.setOrDefault("ready-delay", '8');
+    // How long in-world changes to the playlist last once nobody is in the room, in hours (or
+    // "30m", "1d"); empty: as long as the server keeps rooms (a week). See server/app.js resetAfterMs.
+    this.setOrDefault("playlist-reset-after", '');
     // The room. Pages the player opens get the finished room in their address (?instance=). Only
     // those pages (on the player's own server) take it from there: a space's own address can have
     // ?instance= too (a private copy of the space), and that's already part of the room.
@@ -3656,6 +3710,7 @@ var Core = class {
     this.playlistButtonHolder = null;
     this.playlistButtonText = null;
     this.muteButton = this.playPauseButton = null;
+    this.extraButtonRows = null;
     this.ws = null;
     if (window.playlistPlayerInstance) {
       window.playlistPlayerInstance = null;

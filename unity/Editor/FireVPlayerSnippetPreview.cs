@@ -9,7 +9,9 @@
 // Put this file in a folder named Editor in a Unity project that has the Creator SDK
 // (e.g. Assets/Editor/). Anywhere else it doesn't compile (it uses editor-only code), and the
 // Console shows errors instead. It draws while the snippet's GameObject is selected, and with
-// karaoke on gives the Singers button a drag handle (the SDK has none for it).
+// karaoke on gives the Singers button a drag handle (the SDK has none for it). Extra rows of
+// buttons (button-2-position, button-3-..., see core.js parseParams) get an outline and a drag
+// handle each too.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -111,17 +113,24 @@ namespace FireVPlayer.EditorTools
             var bPos = bp.HasValue ? (follow ? sPos + sRot * bp.Value : bp.Value) : under;
             var bRot = br.HasValue ? (follow ? sRot * Quaternion.Euler(br.Value) : Quaternion.Euler(br.Value)) : sRot;
             var bScale = Vec(e, "button-scale") ?? Vector3.one;
-            var bMatrix = frame * Matrix4x4.TRS(bPos, bRot, bScale);
             var buttonX = ButtonLayout(e);
-            using (new Handles.DrawingScope(Outline, bMatrix))
+            DrawButtonRow(frame * Matrix4x4.TRS(bPos, bRot, bScale), buttonX, "Buttons");
+
+            // More copies of the row (button-2-position, button-3-...), by consecutive numbers, as
+            // core.js parseParams reads them: a row is there while its position is set. Each gets
+            // a drag handle (OnSceneGui), as the SDK has none unless the snippet adds a <bs-gizmo>.
+            for (int n = 2; n < 100; n++)
             {
-                float left = buttonX[0] - IconSize / 2 - 0.02f, right = buttonX[buttonX.Length - 1] + IconSize / 2 + 0.02f;
-                RectAt(new Vector2((left + right) / 2, -0.05f), new Vector2(right - left, 0.34f), Fill, Outline);
-                foreach (var x in buttonX)
-                    RectAt(new Vector2(x, 0), new Vector2(IconSize, IconSize), Color.clear, Outline);
+                var xp = SetVec(e, $"button-{n}-position");
+                if (!xp.HasValue) break;
+                var xr = SetVec(e, $"button-{n}-rotation");
+                var xPos = follow ? sPos + sRot * xp.Value : xp.Value;
+                var xRot = xr.HasValue ? (follow ? sRot * Quaternion.Euler(xr.Value) : Quaternion.Euler(xr.Value)) : sRot;
+                var xScale = Vec(e, $"button-{n}-scale") ?? Vector3.one;
+                DrawButtonRow(frame * Matrix4x4.TRS(xPos, xRot, xScale), buttonX, $"Buttons {n}");
+                if (used)
+                    _extraRows.Add(new RowSpot { instanceId = snippet.InstanceId, n = n, pos = xPos, rot = xRot, follow = follow, sPos = sPos, sRot = sRot });
             }
-            Handles.color = Outline;
-            Handles.Label(bMatrix.MultiplyPoint3x4(new Vector3(buttonX[0] - IconSize / 2, 0.2f, 0)), "Buttons");
 
             // Playlist panel (playlist-panel.js): a world position, or an offset from the screen.
             float ps = FirstNumber(e, "playlist-panel-scale", 1f);
@@ -183,6 +192,35 @@ namespace FireVPlayer.EditorTools
                 : null;
         }
 
+        /// <summary>Outlines one row of buttons (the row's matrix puts it in the world) with its label.</summary>
+        /// <param name="m">The row's world matrix.</param>
+        /// <param name="buttonX">Each button's x (ButtonLayout).</param>
+        /// <param name="label">The row's label.</param>
+        static void DrawButtonRow(Matrix4x4 m, float[] buttonX, string label)
+        {
+            using (new Handles.DrawingScope(Outline, m))
+            {
+                float left = buttonX[0] - IconSize / 2 - 0.02f, right = buttonX[buttonX.Length - 1] + IconSize / 2 + 0.02f;
+                RectAt(new Vector2((left + right) / 2, -0.05f), new Vector2(right - left, 0.34f), Fill, Outline);
+                foreach (var x in buttonX)
+                    RectAt(new Vector2(x, 0), new Vector2(IconSize, IconSize), Color.clear, Outline);
+            }
+            Handles.color = Outline;
+            Handles.Label(m.MultiplyPoint3x4(new Vector3(buttonX[0] - IconSize / 2, 0.2f, 0)), label);
+        }
+
+        /// <summary>Where an extra button row (button-N-position) was last drawn, for its drag handle.</summary>
+        class RowSpot
+        {
+            public string instanceId;
+            public int n;
+            public Vector3 pos, sPos;
+            public Quaternion rot, sRot;
+            public bool follow;
+        }
+
+        static readonly List<RowSpot> _extraRows = new List<RowSpot>();
+
         // ---- the Singers button's drag handle
 
         // The SDK only puts handles on positions its <bs-gizmo> lines name. The Singers button has
@@ -209,6 +247,7 @@ namespace FireVPlayer.EditorTools
             if (Event.current.type == EventType.Repaint)
             {
                 _singer = null;
+                _extraRows.Clear();
                 foreach (var selected in Selection.gameObjects)
                 {
                     var found = selected ? selected.GetComponent<BSSnippet>() : null;
@@ -216,11 +255,27 @@ namespace FireVPlayer.EditorTools
                 }
             }
 
-            var s = _singer;
-            if (s == null) return;
             var go = Selection.activeGameObject;
             var snippet = go ? go.GetComponent<BSSnippet>() : null;
-            if (snippet == null || snippet.InstanceId != s.instanceId) return;
+            if (snippet == null) return;
+
+            // The extra button rows' handles: a world position, or an offset from the screen with
+            // controls-follow-screen.
+            foreach (var row in _extraRows.ToArray())
+            {
+                if (row.instanceId != snippet.InstanceId) continue;
+                var rowHandleRot = Tools.pivotRotation == PivotRotation.Local ? row.rot : Quaternion.identity;
+                EditorGUI.BeginChangeCheck();
+                var moved = Handles.PositionHandle(row.pos, rowHandleRot);
+                if (!EditorGUI.EndChangeCheck()) continue;
+                var rowValue = row.follow ? Quaternion.Inverse(row.sRot) * (moved - row.sPos) : moved;
+                SnippetHtmlSync.SetAttribute(row.instanceId, $"button-{row.n}-position", Format(rowValue));
+                row.pos = moved;
+            }
+
+            var s = _singer;
+            if (s == null) return;
+            if (snippet.InstanceId != s.instanceId) return;
 
             var handleRot = Tools.pivotRotation == PivotRotation.Local ? s.rot : Quaternion.identity;
             EditorGUI.BeginChangeCheck();

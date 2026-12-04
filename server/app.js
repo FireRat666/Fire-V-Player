@@ -469,11 +469,19 @@ class App {
     // If the instance is now empty, schedule it for cleanup.
     if (videoPlayer.sockets.length === 0) {
       videoPlayer.emptySince = Date.now(); // for playlist-reset-after (see createVideoPlayer)
+      // Saved now, so the room's lastSeen is when the last viewer left, even if the server stops
+      // before the cleanup below (an earlier save, such as the host's takeover timer, may have
+      // noted a time when others were still here).
+      this.savePlayerState(instanceId);
       console.log(`Instance ${instanceId} is empty. Scheduling cleanup in 3 minutes.`);
       videoPlayer.deleteTimeout = setTimeout(async () => {
         console.log(`Cleaning up inactive instance: ${instanceId}`);
-        await this.savePlayerState(instanceId);
-        delete this.videoPlayers[instanceId];
+        // Saved before the player goes, not debounced: a debounced save would run after the
+        // delete below, find no player and save nothing.
+        clearTimeout(videoPlayer.saveStateTimeout);
+        await this._performSave(instanceId);
+        // Not if someone came back while it saved.
+        if (this.videoPlayers[instanceId] === videoPlayer && videoPlayer.sockets.length === 0) delete this.videoPlayers[instanceId];
       }, 1000 * 60 * 3); // 3-minute grace period
     }
   }

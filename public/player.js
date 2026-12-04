@@ -51,8 +51,6 @@ const COUNTDOWN_NUMBERS_S = 3;
 // How often the "Loading..." over the screen is checked, how long a track loads before it shows, and the longest it shows (see updateLoading).
 const LOADING_TICK_MS = 300, LOADING_SHOW_MS = 700, LOADING_MAX_MS = 45000;
 const STALL_CHECK_MS = 2000;
-// How long a notice shows (as core.js NOTICE_MS).
-const NOTICE_MS = 12000;
 const STALL_RELOAD_MS = 15000;
 // A live point report the server didn't take (it couldn't confirm the video is live) is sent again
 // this long after, up to this many times in all (see reportLivePosition). The server waits 20 s between checks.
@@ -74,6 +72,9 @@ const YT_ERROR_MEANINGS = {
 
 (() => {
   const playerScript = document.currentScript;
+  // How long a notice shows (as core.js NOTICE_MS). In here, as core.js's own is a global on
+  // this page too (base-player.js loads it), and a second top-level one would stop core.js loading.
+  const NOTICE_MS = 12000;
 
   // In Altspace this page can run in an iframe on the space page instead of in a browser of its
   // own (core.js, the `space-screen` setting). The space page then says so in the address

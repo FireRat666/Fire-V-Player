@@ -106,7 +106,9 @@ class SharedLogs {
       res.set({ 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
       const text = typeof req.body === 'string' ? req.body : '';
       if (!text.trim()) return res.status(400).json({ error: 'The log is empty.' });
-      const ip = String(req.get('cf-connecting-ip') || req.ip || 'unknown');
+      // req.ip, from the host's proxy (app.js trust proxy), as paste.js's limit: a header the
+      // caller sends, such as cf-connecting-ip, could be changed for each share to dodge it.
+      const ip = String(req.ip || 'unknown');
       if (this.limited(ip)) return res.status(429).json({ error: 'Too many logs shared. Wait an hour and try again.' });
       try {
         const code = await this.save(text);

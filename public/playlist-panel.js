@@ -1660,6 +1660,9 @@ var FirePlaylistPanel = class {
     this.logOpenBtn = await this.button(logButtons, 'Open', () => this.logUrl && this.openLink(this.logUrl), { marginLeft: '8px', display: 'none' });
     this.logLinkLabel = await this.label(logButtons, '', { fontSize: '22px', color: '#80deea', marginLeft: '12px', flexGrow: 1, flexShrink: 1, whiteSpace: 'normal' });
     this.logLabel = await colText(logBox, '', { fontSize: '16px', color: '#cccccc', marginTop: '10px' });
+    // Not on a panel destroyed while this was being built: destroy has already run, so nothing
+    // would stop the listener.
+    this.checkAlive();
     if (typeof FireLog !== 'undefined') this.stopLogListen = FireLog.listen(() => this.showLogSoon());
 
     await this.buildKitMore(rootEl, row);
@@ -2797,11 +2800,12 @@ var FirePlaylistPanel = class {
     if (typeof BS === 'undefined' || (typeof BS.Browser !== 'function' && typeof BS.BanterBrowser !== 'function')) { this.openLink(DONATE_URL.replace('?embed=1', '')); return; }
     const token = this.donateOpening = {};
     const core = this.core;
+    let go = null; // once made, so a failure after can take it away again
     try {
       // The same size as Browse's window: 1.6 m wide. Level with the panel's middle, just in front
       // of it (DONATE_FRONT_M), so it covers the panel rather than hanging below it.
       const k = 1.6 * 1300 / DONATE_PAGE_W;
-      const go = await core.makeObject('FireVPlayer_DonateWindow', {
+      go = await core.makeObject('FireVPlayer_DonateWindow', {
         parent: this.mover, position: new BS.Vector3(0, this.handleDrop, -DONATE_FRONT_M),
         rotation: new BS.Vector3(0, 0, 0), scale: new BS.Vector3(k, k, 1), layer: 5
       });
@@ -2817,7 +2821,10 @@ var FirePlaylistPanel = class {
       this.setText(this.donateBtn, '✕ Close Donate');
     } catch (e) {
       console.warn('[PlaylistPanel] Could not open the donate window:', e);
-      if (this.donateOpening === token) this.donateOpening = false;
+      if (go && go !== this.donateWindow) { try { core.destroyObject(go); } catch (err) {} }
+      // Only for the opening still wanted: closed meanwhile (or the panel gone), nothing opens.
+      if (this.donateOpening !== token || this.destroyed) return;
+      this.donateOpening = false;
       this.openLink(DONATE_URL.replace('?embed=1', ''));
     }
   }

@@ -867,6 +867,8 @@
     "BanterBrowser": "BanterBrowser",
     "Fire-V-Player log": "Fire-V-Player 日志",
     "Couldn't share the log: {reason}": "无法分享日志：{reason}",
-    "Still reading this series. Try again in a moment.": "仍在读取这个系列。请稍后再试。"
+    "Still reading this series. Try again in a moment.": "仍在读取这个系列。请稍后再试。",
+    "incomplete: + All adds the ones listed": "不完整：“+ 全部”会添加列出的剧集",
+    "incomplete: some episodes may be missing": "不完整：可能缺少部分剧集"
   }
 }

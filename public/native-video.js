@@ -40,6 +40,12 @@ var FireNativeScreen = (() => {
    */
   const STALL_MS = 2500, LONG_STALL_MS = 8000, STALLS = 3, STALL_WINDOW_MS = 60000;
   /**
+   * A long stall counts as a dead stop (YouTube cutting it off) only once the video has played
+   * this long since it loaded: before that, it's as likely a slow connection, which a lower
+   * quality may help.
+   */
+  const SMOOTH_PLAY_MS = 10000;
+  /**
    * A YouTube video not loaded this long after its player was made (and again later) has the
    * server asked what the player came over (see checkAddresses): addresses YouTube tied to IPv6,
    * fetched over IPv4, are refused, so it goes to the browser then instead of at the deadline.
@@ -665,12 +671,8 @@ var FireNativeScreen = (() => {
       if (this.stallsDone) return;
       if (this.preparedAt == null) this.preparedAt = now;
       if (this.lastMovedAt == null) this.lastMovedAt = now;
-      const d = this.duration();
-      const calm = now - Math.max(this.preparedAt, this.lastPlayPauseAt || -Infinity, this.lastSeekAt || -Infinity) > STALL_GRACE_MS;
-      const shouldPlay = calm && !this.wantPaused && !this.held() && this.endedAt == null && !(d && this.localTimeAt(false) >= d - 2);
-      // Since it last moved, or since it was last meant to play again (a pause isn't a stall).
-      const still = now - Math.max(this.lastMovedAt, this.lastPlayPauseAt || -Infinity);
-      if (!shouldPlay || still < STALL_MS) {
+      const still = this.stuckFor(now);
+      if (still < STALL_MS) {
         this.inStall = false;
         return;
       }
@@ -682,8 +684,25 @@ var FireNativeScreen = (() => {
       }
       if (this.stalls.length >= STALLS || still >= LONG_STALL_MS) {
         this.stallsDone = true;
-        this.afterStalls(this.stalls.length === 1 && still >= LONG_STALL_MS);
+        // A dead stop only after it has played a while (SMOOTH_PLAY_MS): a first stall straight
+        // after loading may be a slow connection, so it gets a lower quality as before.
+        const played = this.lastMovedAt - this.preparedAt >= SMOOTH_PLAY_MS;
+        this.afterStalls(this.stalls.length === 1 && still >= LONG_STALL_MS && played);
       }
+    }
+
+    /**
+     * How long the video has stood still while it should be playing (ms), or 0 when it isn't
+     * meant to be playing now (paused, held, ended, or just after loading, a seek or a play or pause).
+     * @param {number} now - performance.now()
+     * @returns {number}
+     */
+    stuckFor(now) {
+      const d = this.duration();
+      const calm = now - Math.max(this.preparedAt, this.lastPlayPauseAt || -Infinity, this.lastSeekAt || -Infinity) > STALL_GRACE_MS;
+      const shouldPlay = calm && !this.wantPaused && !this.held() && this.endedAt == null && !(d && this.localTimeAt(false) >= d - 2);
+      // Since it last moved, or since it was last meant to play again (a pause isn't a stall).
+      return shouldPlay ? now - Math.max(this.lastMovedAt, this.lastPlayPauseAt || -Infinity) : 0;
     }
 
     /**
@@ -696,6 +715,14 @@ var FireNativeScreen = (() => {
     async afterStalls(deadStop) {
       const mismatch = await this.checkAddresses();
       if (this.destroyed || this.warned) return;
+      // The check can take seconds: if it has moved again meanwhile, or the viewer paused or
+      // sought, nothing changes, and stalls are watched again from here.
+      if (this.stuckFor(performance.now()) < STALL_MS) {
+        console.log(`[NativeScreen] Moving again at ${this.height}p, so it stays as it is.`);
+        this.stallsDone = false;
+        this.inStall = false; // the stalls in the last minute still count toward STALLS
+        return;
+      }
       if (mismatch) { this.toBrowser('ip mismatch'); return; }
       if (deadStop) {
         console.warn(`[NativeScreen] Stopped dead at ${this.height}p after playing smoothly: YouTube likely cut it off, so the browser plays it (no lower quality).`);

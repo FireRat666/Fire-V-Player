@@ -84,6 +84,9 @@ var TUBI_RESTART_MS = 60000, TUBI_RESTARTS = 2;
 // people's details stay out of a shared log. Made once, however many players the page has.
 var FireLog = typeof FireLog !== 'undefined' ? FireLog : (() => {
   const MAX_LINES = 400, MAX_LINE = 600;
+  // The most server/logs.js takes (MAX_BYTES), in UTF-8 bytes: 400 lines of other scripts' text
+  // can be more than that, so a share sends the newest lines that fit.
+  const MAX_SHARE_BYTES = 300 * 1024;
   const OURS = /^(\[(Core|CORE|PlaylistPanel|NativeScreen|YouTubeNative|TubiNative|SiteBrowser|Screen|Screen share|Twitch|Media|MediaSwitch|Player|PLAYER|i18n|Notice)\]|Websocket |VIDYA: )/;
   const lines = [];
   const listeners = new Set();
@@ -124,7 +127,17 @@ var FireLog = typeof FireLog !== 'undefined' ? FireLog : (() => {
      * @returns {Promise<{ok: true, code: string, url: string}|{ok: false, reason: string}>}
      */
     async share(serverUrl, about) {
-      const body = [...(about || []), `Log started ${Math.round((Date.now() - started) / 1000)}s before it was shared.`, '', ...lines].join('\n');
+      const head = [...(about || []), `Log started ${Math.round((Date.now() - started) / 1000)}s before it was shared.`, ''].join('\n');
+      const bytes = str => new TextEncoder().encode(str).length;
+      let left = MAX_SHARE_BYTES - bytes(head);
+      let from = lines.length;
+      while (from > 0) {
+        const size = bytes(lines[from - 1]) + 1; // and its newline
+        if (size > left) break;
+        left -= size;
+        from--;
+      }
+      const body = [head, ...lines.slice(from)].join('\n');
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 15000);
       try {
@@ -1363,6 +1376,7 @@ var Core = class {
     const row = await this.fillButtonRow(this.playlistContainer);
     this.playlistButtonHolder = row.playlistHolder;
     this.playlistButtonText = row.playlistLabel;
+    this.playlistLabelKaraoke = row.labelKaraoke;
     this.muteButton = row.muteButton;
     this.playPauseButton = row.playPauseButton;
     // More copies of the row (button-2-position, button-3-position, ...; see parseParams), each
@@ -1381,11 +1395,17 @@ var Core = class {
         console.error(`[Core] Could not create button row ${n}:`, e);
       }
     }
+    // The mode may have changed while the rows were being made, after a row's label was: every
+    // row's label to the mode's now (setPlaylistLabel skips a row it doesn't know yet).
+    if ([this.playlistLabelKaraoke, ...this.extraButtonRows.map(r => r.labelKaraoke)].some(k => k !== !!this.isKaraoke)) {
+      this.setPlaylistLabel(!!this.isKaraoke).catch(e => console.error('[Core] Could not change the Playlist button label:', e));
+    }
     this.updateScreenButtons();
   }
   // Puts the row's buttons in `container` (see setupBrowserUi). `n` tells a copy's objects apart.
   async fillButtonRow(container, n = '') {
     const layout = this.screenButtonLayout();
+    const labelKaraoke = !!this.isKaraoke; // the label setupPlaylistButton gives it
     const playlist = await this.setupPlaylistButton(container, n);
     await this.setupVolButton(true, container, n);
     await this.setupVolButton(false, container, n);
@@ -1401,7 +1421,7 @@ var Core = class {
         { pause: this.params["data-pause-icon-url"], play: this.params["data-play-icon-url"] },
         () => this.sendMessage({ path: Commands.TOGGLE_PAUSE }));
     }
-    return { playlistHolder: playlist.holder, playlistLabel: playlist.label, muteButton, playPauseButton };
+    return { playlistHolder: playlist.holder, playlistLabel: playlist.label, labelKaraoke, muteButton, playPauseButton };
   }
   // A button with a picture for each state (see showSwapButton). Each picture is its own icon
   // button, and only the one for the current state is active, so it's the one seen and clicked.
@@ -1722,12 +1742,14 @@ var Core = class {
     const label = await this.makeButtonLabel('Playlist', this.playlistButtonHolder, text);
     if (token !== this.playlistLabelToken || !this.playlistButtonHolder) { this.destroyObject(label); return; }
     this.playlistButtonText = label;
+    this.playlistLabelKaraoke = !!karaoke;
     this.destroyObject(old);
     for (const row of this.extraButtonRows || []) {
       const was = row.playlistLabel;
       const made = await this.makeButtonLabel('Playlist', row.playlistHolder, text);
       if (token !== this.playlistLabelToken || !this.extraButtonRows || !this.extraButtonRows.includes(row)) { this.destroyObject(made); return; }
       row.playlistLabel = made;
+      row.labelKaraoke = !!karaoke;
       this.destroyObject(was);
     }
   }

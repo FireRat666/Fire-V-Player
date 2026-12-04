@@ -126,7 +126,13 @@
       }
       if (base === 'button-rotation') {
         const rot = vec(attr(name), null);
-        return rot ? convert(fmt(qToEuler(qMul(screenQ, qEuler(rot)))), 'rot') : null;
+        if (!rot) return null;
+        const e = qToEuler(qMul(screenQ, qEuler(rot)));
+        // A row set to undo the screen's turn comes out as no turn at all, "0 0 0", which core.js
+        // reads as unset (and turns the row with the screen): 360 is the same and isn't.
+        // Only for a row with a rotation of its own; "0 0 0" stays the screen's rotation.
+        if (e.every(n => n === 0) && rot.some(n => n !== 0)) e[0] = 360;
+        return convert(fmt(e), 'rot');
       }
       return undefined;
     };

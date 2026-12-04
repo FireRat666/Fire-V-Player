@@ -2280,6 +2280,9 @@ var FirePlaylistPanel = class {
     this.stopPreview(true);
     // The Browse window closes with the panel: on Quest its sound isn't placed, so it would carry on.
     if (this.siteBrowser || this.browseOpening) this.closeBrowse();
+    // So does the donate window, and one still opening is let go (toggleDonate then neither shows
+    // it nor opens the page outside).
+    if (this.donateWindow || this.donateOpening) this.closeDonate();
     if (this.held && this.mover && typeof this.mover.ReleaseGrab === 'function') {
       try { await this.mover.ReleaseGrab(); } catch (e) {}
     }

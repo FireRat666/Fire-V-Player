@@ -713,11 +713,14 @@ var FireNativeScreen = (() => {
      * @param {boolean} deadStop - One stall only, LONG_STALL_MS or more.
      */
     async afterStalls(deadStop) {
+      const movedAt = this.lastMovedAt, toggledAt = this.lastPlayPauseAt, soughtAt = this.lastSeekAt;
       const mismatch = await this.checkAddresses();
       if (this.destroyed || this.warned) return;
-      // The check can take seconds: if it has moved again meanwhile, or the viewer paused or
-      // sought, nothing changes, and stalls are watched again from here.
-      if (this.stuckFor(performance.now()) < STALL_MS) {
+      // The check can take seconds: if it has moved at all meanwhile (even if it has stopped
+      // again since, which is a new stall), or the viewer paused or sought, nothing changes, and
+      // stalls are watched again from here.
+      const changed = this.lastMovedAt !== movedAt || this.lastPlayPauseAt !== toggledAt || this.lastSeekAt !== soughtAt;
+      if (changed || this.stuckFor(performance.now()) < STALL_MS) {
         console.log(`[NativeScreen] Moving again at ${this.height}p, so it stays as it is.`);
         this.stallsDone = false;
         this.inStall = false; // the stalls in the last minute still count toward STALLS

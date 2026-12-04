@@ -474,14 +474,19 @@ class App {
       // noted a time when others were still here).
       this.savePlayerState(instanceId);
       console.log(`Instance ${instanceId} is empty. Scheduling cleanup in 3 minutes.`);
-      videoPlayer.deleteTimeout = setTimeout(async () => {
+      clearTimeout(videoPlayer.deleteTimeout);
+      const timer = videoPlayer.deleteTimeout = setTimeout(async () => {
         console.log(`Cleaning up inactive instance: ${instanceId}`);
         // Saved before the player goes, not debounced: a debounced save would run after the
         // delete below, find no player and save nothing.
         clearTimeout(videoPlayer.saveStateTimeout);
         await this._performSave(instanceId);
-        // Not if someone came back while it saved.
-        if (this.videoPlayers[instanceId] === videoPlayer && videoPlayer.sockets.length === 0) delete this.videoPlayers[instanceId];
+        // Not if someone came back while it saved, nor if they left again since: then a newer
+        // cleanup (its own timer) is the one to remove it.
+        if (this.videoPlayers[instanceId] === videoPlayer && videoPlayer.sockets.length === 0 && videoPlayer.deleteTimeout === timer) {
+          videoPlayer.deleteTimeout = null;
+          delete this.videoPlayers[instanceId];
+        }
       }, 1000 * 60 * 3); // 3-minute grace period
     }
   }
@@ -1663,6 +1668,7 @@ class App {
       let existingState = null;
       let copiedFrom = null;
       let keptLists = null; // a reset room's saved lists (see playlist-reset-after below)
+      let keptResetMs = null; // the playlist-reset-after the reset used, kept for the next save
       if (this.dbConnected) {
         try {
           let result = await models.PlayerState.findByPk(instanceId);
@@ -1730,6 +1736,7 @@ class App {
             if (resetMs && away > resetMs) {
               console.log(`Instance ${instanceId}: nobody here for ${Math.round(away / 60000)} min (playlist-reset-after ${Math.round(resetMs / 60000)} min). Starting afresh.`);
               keptLists = Array.isArray(existingState.lists) ? existingState.lists : [];
+              keptResetMs = resetMs; // the setting stays, though the rest of the state goes
               existingState = null;
               copiedFrom = null;
             }
@@ -1781,6 +1788,7 @@ class App {
       const player = this.videoPlayers[instanceId];
       player.emptySince = null;
       if (resetAfter !== undefined) player.resetAfterMs = resetAfter;
+      else if (keptLists) player.resetAfterMs = keptResetMs;
       if (keptLists) {
         player.lists = keptLists;
         this.savePlayerState(instanceId); // so the old state doesn't come back if nothing else changes

@@ -107,13 +107,24 @@ class App {
    * @returns {Promise<boolean>} Whether the state was saved.
    * @private
    */
-  async _performSave(instanceId) {
-    if (!this.dbConnected) return false;
+  _performSave(instanceId) {
+    if (!this.dbConnected) return Promise.resolve(false);
     const player = this.videoPlayers[instanceId];
-    if (!player) return false;
+    if (!player) return Promise.resolve(false);
 
     // Clear the timeout handle since we are now executing the save
     player.saveStateTimeout = null;
+    // One room's saves run one after another, each reading the room as it is when it runs, so an
+    // earlier one (the room as the last one left) can't finish after, and write over, a later one.
+    const run = () => this._writeState(instanceId, player);
+    const save = (player.saving || Promise.resolve()).then(run, run);
+    player.saving = save;
+    return save;
+  }
+
+  /** The database write of _performSave, for one room at a time. @private */
+  async _writeState(instanceId, player) {
+    if (!this.dbConnected) return false;
 
     // This logic is now inside _performSave to be debounced.
     try {

@@ -101,9 +101,14 @@ var FireLog = typeof FireLog !== 'undefined' ? FireLog : (() => {
     if (arg && typeof arg === 'object') { try { return JSON.stringify(arg).slice(0, 200); } catch (e) { return String(arg); } }
     return String(arg);
   };
+  // Lines can be shared (see share), so secrets in links (signed addresses' query values) and
+  // people's ids in logged data are taken out first; the address's host and path stay.
+  const SECRET_QUERY = /([?&](?:access_token|token|auth|key|api_key|apikey|sig|signature|secret|password|session|sessionid|x-amz-[a-z-]+|expires|policy|key-pair-id)=)[^&\s"'#]*/gi;
+  const SECRET_FIELD = /("(?:userId|user_id|uid|token|accessToken|access_token|password|secret|session)"\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d+)/gi;
+  const redact = s => s.replace(SECRET_QUERY, '$1...').replace(SECRET_FIELD, '$1"..."');
   const add = (level, args) => {
     if (!args.length || typeof args[0] !== 'string' || !OURS.test(args[0])) return;
-    const line = `${clock()} ${level === 'log' ? '' : level.toUpperCase() + ' '}${args.map(text).join(' ')}`.slice(0, MAX_LINE);
+    const line = redact(`${clock()} ${level === 'log' ? '' : level.toUpperCase() + ' '}${args.map(text).join(' ')}`).slice(0, MAX_LINE);
     lines.push(line);
     if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
     listeners.forEach(f => { try { f(line); } catch (e) {} });

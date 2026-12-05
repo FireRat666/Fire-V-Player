@@ -148,8 +148,11 @@ const YT_ERROR_MEANINGS = {
         const start = this.core.params.start || 0;
         this.setupYoutubeScript(start);
         // A notice from the world (why the screen is this page now, see core.js notice).
+        // Only until it would have gone (notice-until): this runs again each time it reconnects.
         const notice = this.core.urlParams && this.core.urlParams.get('notice');
-        if (notice) this.core.showToast(notice.slice(0, 300), NOTICE_MS);
+        const until = Number(this.core.urlParams && this.core.urlParams.get('notice-until'));
+        const left = Number.isFinite(until) && until > 0 ? until - Date.now() : NOTICE_MS;
+        if (notice && left > 0) this.core.showToast(notice.slice(0, 300), Math.min(NOTICE_MS, left));
         // The room's old code as well: this page can join before the space page does.
         // Whether the world allows titles for adults (mature-links, from the space page's URL).
         this.core.sendMessage({path: "instance", data: this.core.params.instance, u: window.user,
@@ -563,6 +566,9 @@ const YT_ERROR_MEANINGS = {
       // Another track starts its own count: the last one's progress time and stage aren't its.
       if (!watching || t === null || state === YT.PlayerState.ENDED || s.link !== video.link) {
         s.lastTime = null; s.lastProgress = now; s.stage = 0;
+        // A new link may ask for a clickable screen again (one asked for before may have come too
+        // late, after the room moved on, and been dropped, see core.js NEEDS_CLICK).
+        if (video && s.link !== video.link) s.askedClick = null;
         s.link = video && video.link;
         return;
       }

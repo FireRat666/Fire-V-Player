@@ -707,10 +707,12 @@ var Core = class {
       .replace(/([?&]captions=)[^&]*/, `$1${this.captions !== false}`)
       .replace(/([?&]mute=)[^&]*/, `$1${this.params.mute}`)
       .replace(/([?&]volume=)[^&]*/, `$1${volume}`)
-      .replace(/&notice=[^&]*/, '');
-    // A notice the page shows when it loads (a message sent before then would be lost).
+      .replace(/&notice=[^&]*/, '').replace(/&notice-until=[^&]*/, '');
+    // A notice the page shows when it loads (a message sent before then would be lost), until it
+    // would have gone (notice-until, ms since 1970), so the page connecting again later doesn't.
     const notice = this.currentNotice();
-    return notice && url ? `${url}${url.includes('?') ? '&' : '?'}notice=${encodeURIComponent(notice.slice(0, 300))}` : url;
+    const until = notice ? Math.round(Date.now() + this.screenNotice.until - performance.now()) : 0;
+    return notice && url ? `${url}${url.includes('?') ? '&' : '?'}notice=${encodeURIComponent(notice.slice(0, 300))}&notice-until=${until}` : url;
   }
   // Puts up whichever screen the current track needs. `json` is the message that changed things.
   updateScreen(json) {

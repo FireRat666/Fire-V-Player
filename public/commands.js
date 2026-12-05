@@ -39,6 +39,7 @@ var Commands = {
   LISTS_UPDATED: 'lists-updated', // server -> everyone in the room: { lists } after a save or remove
   RADIO_CHECK: 'radio-check', // a UI -> server: { link } whether a radio station can play here (Browse's offer)
   RADIO_CHECK_RESULT: 'radio-check-result', // server -> that UI: { link, ok } or { link, ok: false, error }
+  NOW_PLAYING: 'now-playing', // server -> everyone in the room: { link, text }, the song a radio station playing there says it's playing ('' when none)
   CLEAR_PLAYLIST: 'clear-playlist',
   USER_VIDEO_PLAYER: 'user-video-player',
   ADD_TO_PLAYERS: 'add-to-players',

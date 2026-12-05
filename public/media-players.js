@@ -163,7 +163,7 @@ class RadioCard {
    * @param {HTMLMediaElement} el - The element playing the sound.
    */
   constructor(opts, media, el) {
-    const sites = { shoutcast: 'Shoutcast', radiobrowser: 'Radio Browser', somafm: 'SomaFM', internetradio: 'internet-radio.com' };
+    const sites = { shoutcast: 'Shoutcast', radiobrowser: 'Radio Browser', somafm: 'SomaFM', internetradio: 'internet-radio.com', rcast: 'rcast.net' };
     let site = sites[media.site] || '';
     if (!site) { try { site = new URL(opts.link).hostname.replace(/^www\./, ''); } catch (e) {} }
     const name = String(opts.title || '').replace(/\s*\(radio\)\s*$/i, '').trim()
@@ -201,6 +201,11 @@ class RadioCard {
     title.textContent = name;
     Object.assign(title.style, { font: 'bold 5.5vw sans-serif', lineHeight: '1.15', maxHeight: '13vw', overflow: 'hidden', wordBreak: 'break-word' });
     card.appendChild(title);
+    // The song the station says it's playing, for the stations that say (see setSong).
+    const song = this.song = document.createElement('div');
+    Object.assign(song.style, { marginTop: '2vw', font: '3.6vw sans-serif', color: '#fff59d', lineHeight: '1.2',
+      maxHeight: '9vw', overflow: 'hidden', wordBreak: 'break-word', display: 'none' });
+    card.appendChild(song);
     const sub = this.sub = document.createElement('div');
     Object.assign(sub.style, { marginTop: '2vw', color: '#b3e5fc' });
     card.appendChild(sub);
@@ -217,6 +222,13 @@ class RadioCard {
     this.bars.classList.toggle('on', playing);
     const state = failed ? "Couldn't play this station" : playing ? 'Live radio' : paused ? 'Paused' : 'Tuning in...';
     this.sub.textContent = this.site ? `${state}  ·  ${this.site}` : state;
+  }
+
+  /** Shows the song the station says it's playing ('' hides it). */
+  setSong(text) {
+    text = String(text || '').trim();
+    this.song.textContent = text ? `♪ ${text}` : '';
+    this.song.style.display = text ? 'block' : 'none';
   }
 
   destroy() { this.el.remove(); }
@@ -1592,6 +1604,25 @@ class MediaSwitch {
       }
     }
     else this.source = new VideoElementSource(opts, media);
+    this.showNowPlaying();
+  }
+
+  /**
+   * The song a radio station says it's playing (the server's NOW_PLAYING), shown on the station's
+   * card while that station plays. Kept with its link, as it may come before the card is made.
+   * @param {string} link - The station's playlist link.
+   * @param {string} text - The song, or '' for none.
+   */
+  setNowPlaying(link, text) {
+    this.nowPlaying = { link: String(link || ''), text: String(text || '') };
+    this.showNowPlaying();
+  }
+
+  showNowPlaying() {
+    const card = this.source && this.source.radioCard;
+    if (!card) return;
+    const np = this.nowPlaying;
+    card.setSong(np && this.source.opts && np.link === this.source.opts.link ? np.text : '');
   }
 
   /** Destroys the active non-YouTube player source instance. */

@@ -52,6 +52,8 @@ const READY_LEAD_S = 2;
 const LIVE_CHECK_TRIES = 3;
 /** The shortest length a screen may report for a track (see setMediaDuration). */
 const MIN_MEDIA_DURATION_S = 1;
+// How often a radio station's song is looked up while a room plays it (see tickNowPlaying).
+const NOW_PLAYING_POLL_S = 15;
 const LIVE_CHECK_GAP_S = 20;
 /** How long a room's saved state is kept after its last change (see cleanupInactiveInstances). */
 const ROOM_KEEP_DAYS = 7;
@@ -1530,8 +1532,45 @@ class App {
       } else {
         player.currentTime = player.currentTrack = 0;
       }
-
+      this.tickNowPlaying(player);
     }
+  }
+
+  /**
+   * A radio station's song, for the stations that say (see radio.nowPlaying): looked up every
+   * NOW_PLAYING_POLL_S while a room with someone in it plays a station, and sent to everyone in it
+   * (each socket once per song, so one that joins gets it on the next tick). Nothing waits for the
+   * lookup, and one room's is never running twice.
+   * @param {Object} player - Room player instance.
+   */
+  tickNowPlaying(player) {
+    const track = player.playlist.length ? player.playlist[player.currentTrack] : null;
+    const link = track && radio.nowPlayingKind(track.link) && !(track.duration > 0) ? track.link : '';
+    if (!link || player.paused || !player.sockets.length) {
+      // A song from before isn't sent once the station is no longer what plays.
+      if (player.nowPlaying && player.nowPlaying.link !== link) player.nowPlaying = null;
+      return;
+    }
+    const now = Date.now();
+    if (!player.nowPlayingBusy && (!player.nowPlaying || player.nowPlaying.link !== link || now - player.nowPlaying.at >= NOW_PLAYING_POLL_S * 1000)) {
+      player.nowPlayingBusy = true;
+      radio.nowPlaying(link).catch(() => null).then(found => {
+        player.nowPlayingBusy = false;
+        const current = player.playlist[player.currentTrack];
+        if (!current || current.link !== link) return;
+        player.nowPlaying = { link, text: found && found.text || '', at: Date.now() };
+      });
+    }
+    const np = player.nowPlaying;
+    if (!np || np.link !== link) return;
+    const key = `${np.link}\n${np.text}`;
+    player.sockets.forEach(socket => {
+      if (socket.nowPlayingSent === key) return;
+      // Nothing to say to a socket that never had a song: a station with none sends nothing.
+      if (!np.text && !socket.nowPlayingSent) return;
+      socket.nowPlayingSent = key;
+      this.send(socket, Commands.NOW_PLAYING, { link: np.link, text: np.text });
+    });
   }
   /**
    * Signals connected 3D space clients to reset their embedded browser or load web pages.

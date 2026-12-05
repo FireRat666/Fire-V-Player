@@ -1003,6 +1003,10 @@ const YT_ERROR_MEANINGS = {
           }
         }
         break;
+      case Commands.NOW_PLAYING:
+        // The song the room's radio station says it's playing, for its card on the screen.
+        if (json.data && this.player && typeof this.player.setNowPlaying === 'function') this.player.setNowPlaying(json.data.link, json.data.text);
+        break;
       case Commands.TRACK_CHANGED:
         // This is the new authoritative command for changing tracks.
         // A countdown (a time below zero) says what the server's clock reads now, so one applied

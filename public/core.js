@@ -3351,6 +3351,11 @@ var Core = class {
           console.log("[CORE] Player state missing, cannot handle pause change.");
         }
         break;
+      // The song the room's radio station says it's playing, for the panel (kept with its link, so
+      // it only shows while that station is the current track).
+      case Commands.NOW_PLAYING:
+        this.nowPlaying = json.data && typeof json.data.link === 'string' ? { link: json.data.link, text: String(json.data.text || '').slice(0, 200) } : null;
+        break;
       // The following keep this.player complete so in-world UI (and host checks) stay accurate.
       case Commands.TRACK_CHANGED:
         if (this.player) {

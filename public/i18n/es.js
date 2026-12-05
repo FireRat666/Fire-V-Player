@@ -114,6 +114,7 @@ FVP_STRINGS["es"] = {
   "Now playing": "Reproduciendo ahora",
   "Now singing: {song}": "Ahora cantando: {song}",
   "Nudge your screen a little, to match the singer": "Pon tu pantalla un poco, para que coincida con el cantante",
+  "On air: {song}": "Al aire: {song}",
   "On your phone, go to": "En tu teléfono, ve a",
   "On, or approve": "Sobre, o aprobar",
   "Only the host": "Sólo el anfitrión",

@@ -114,6 +114,7 @@ FVP_STRINGS["ja"] = {
   "Now playing": "再生中",
   "Now singing: {song}": "歌唱中：{song}",
   "Nudge your screen a little, to match the singer": "歌い手に合わせて、自分の画面の再生位置を少しずらします",
+  "On air: {song}": "放送中：{song}",
   "On your phone, go to": "スマホで次を開いてください：",
   "On, or approve": "オン、または承認",
   "Only the host": "ホストのみ",

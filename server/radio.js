@@ -264,6 +264,8 @@ function station(link) {
       if (media.site === 'internetradio') return await internetRadioStation(media.id);
       // A sound file's address marked as a station (see soundStation) is the stream itself.
       if (!media.site && AUDIO_FILE.test(new URL(link).pathname)) return { title: '', streams: [fetchAddress(link, media)] };
+      // rcast.net's own stream address for the station, which sends a player on to the stream.
+      if (media.site === 'rcast') return await readStation(`https://stream.rcast.net/${media.id}`);
       if (media.site === 'somafm') {
         const s = await readStation(`https://api.somafm.com/${media.id}.pls`);
         // "SomaFM: Groove Salad (#1): A nicely chilled plate of..." is each stream's title.
@@ -291,7 +293,8 @@ async function resolveLink(link) {
   const keep = media.site === 'shoutcast' ? stationLink(media.id)
     : media.site === 'radiobrowser' ? `https://www.radio-browser.info/history/${media.id}`
       : media.site === 'somafm' ? `https://somafm.com/${media.id}/`
-        : media.site === 'internetradio' ? (media.listed ? `${media.id}#internet-radio` : internetRadioLink(media.id)) : String(link).trim();
+        : media.site === 'internetradio' ? (media.listed ? `${media.id}#internet-radio` : internetRadioLink(media.id))
+          : media.site === 'rcast' ? `https://www.rcast.net/dir/${media.id}` : String(link).trim();
   return { title: `${stationTitle(s.title) || MediaSources.nameFromLink(keep)} (radio)`, thumbnail: '', duration: 0, link: keep };
 }
 
@@ -998,10 +1001,130 @@ function searchInternetRadio(term) {
   });
 }
 
+// ------------------------------------------------------------------ now playing
+
+/** How long a station's song is kept, so every room and viewer playing it shares one read. */
+const NOW_PLAYING_TTL_MS = 12 * 1000;
+/** How long a station whose stream has no song titles (no icy-metaint) is taken at its word. */
+const NO_SONG_TTL_MS = 5 * 60 * 1000;
+/** The longest one read of a stream's song title takes, and the most sound read before it. */
+const NOW_PLAYING_TIMEOUT_MS = 10000;
+const MAX_METAINT = 128 * 1024;
+
+/**
+ * The song title a StreamTitle gives, tidied: Radio Monte Carlo's (and others on the same
+ * software) is "a~b~album~year~...", whose first two are the song and its artist, in either order.
+ */
+function songText(raw) {
+  let t = clean(raw, 300);
+  if (/~/.test(t)) t = t.split('~').map(x => x.trim()).filter(Boolean).slice(0, 2).join(' - ');
+  // Placeholders some stations send between songs.
+  if (/^(-|unknown|n\/a|null|undefined|\s)*$/i.test(t)) return '';
+  return t.slice(0, 160);
+}
+
+/**
+ * The song a stream is playing, from its ICY metadata (Shoutcast and Icecast servers send it in
+ * the stream every icy-metaint bytes when asked with Icy-MetaData: 1): '' when it sends none just
+ * now, null when it has none at all (no icy-metaint). Reads at most one block of sound and one of
+ * metadata, then hangs up.
+ */
+async function icySong(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), NOW_PLAYING_TIMEOUT_MS);
+  try {
+    const res = await lists().fetchPublic(url, { signal: controller.signal,
+      headers: { 'User-Agent': RELAY_UA, 'Accept': '*/*', 'Accept-Encoding': 'identity', 'Icy-MetaData': '1' } });
+    const metaint = Number(res.headers.get('icy-metaint'));
+    const type = String(res.headers.get('content-type') || '');
+    if (!res.ok || !(metaint > 0) || metaint > MAX_METAINT || !AUDIO_TYPE.test(type) || PLAYLIST_TYPE.test(type)) {
+      try { await res.body?.cancel(); } catch (e) {}
+      // One that turned this server away says nothing about the station's other streams.
+      if (!res.ok) throw new Error(`The stream answered ${res.status}.`);
+      return null;
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      // The sound before the first metadata block, its length byte and the block (at most 255 * 16 bytes).
+      for (;;) {
+        const head = total > metaint ? Buffer.concat(chunks) : null;
+        if (head && total >= metaint + 1 + head[metaint] * 16) break;
+        if (total > metaint + 1 + 255 * 16) break;
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        total += value.length;
+      }
+    } finally {
+      try { await reader.cancel(); } catch (e) {}
+    }
+    const buf = Buffer.concat(chunks);
+    if (buf.length <= metaint) return '';
+    const block = buf.subarray(metaint + 1, metaint + 1 + buf[metaint] * 16);
+    let text = block.toString('utf8');
+    // Not UTF-8: older servers send ISO-8859-1.
+    if (text.includes('�')) text = block.toString('latin1');
+    const m = /StreamTitle='([\s\S]*?)';/.exec(text) || /StreamTitle='([^\u0000]*)/.exec(text);
+    return m ? songText(m[1]) : '';
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
+/** Whether a link is a station, or a sound file's address (a live .mp3 or .aac stream played as a file). */
+function nowPlayingKind(link) {
+  const m = MediaSources.detect(link);
+  if (!m) return null;
+  if (m.type === 'radio') return 'radio';
+  const u = MediaSources.parseUrl(link);
+  return m.type === 'file' && !m.url && u && AUDIO_FILE.test(u.pathname) ? 'file' : null;
+}
+
+/**
+ * The song a station (or a live sound file) is playing just now, for the stations that say: one
+ * read of its stream's ICY metadata, kept a few seconds for everyone playing it. A station with
+ * none, or that can't be reached, gives null (and isn't asked again for a while), never an error.
+ * @param {string} link - The playlist item's link.
+ * @returns {Promise<{text: string}|null>} The song, usually "Artist - Title".
+ */
+async function nowPlaying(link) {
+  const kind = nowPlayingKind(link);
+  if (!kind) return null;
+  const key = `np:${link}`;
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit;
+  let ttl = NOW_PLAYING_TTL_MS;
+  const found = await cache.remember(key, NOW_PLAYING_TTL_MS, async () => {
+    let streams;
+    try {
+      streams = kind === 'radio' ? (await station(link)).streams : [link.replace(/#.*$/, '')];
+    } catch (e) {
+      return null;
+    }
+    // An HLS station's playlist has no ICY metadata. The first two of its streams are tried, as
+    // its first may not answer this server.
+    let sawNone = false;
+    for (const url of streams.filter(u => !/\.m3u8($|\?)/i.test(u)).slice(0, 2)) {
+      try {
+        const song = await icySong(url);
+        if (song === null) { sawNone = true; continue; }
+        return song ? { text: song } : null;
+      } catch (e) {}
+    }
+    if (sawNone) ttl = NO_SONG_TTL_MS;
+    return null;
+  }).catch(() => null);
+  if (ttl !== NOW_PLAYING_TTL_MS) cache.set(key, found, ttl);
+  return found;
+}
+
 /** What the one adding a station is told when its address refused this server (see soundStation). */
 const REFUSED_NOTE = "That station's server refused this server, so it may only stream in some regions, or none. It was added anyway, so each viewer's device can try it.";
 
 module.exports = {
-  REFUSED_NOTE, parsePlaylist, looksLikeRadio, resolveLink, sniff, soundStation, streamFor, relay, stationLink,
+  REFUSED_NOTE, parsePlaylist, looksLikeRadio, resolveLink, sniff, soundStation, streamFor, relay, stationLink, nowPlaying, nowPlayingKind, songText,
   searchShoutcast, searchRadioBrowser, searchSomaFM, searchInternetRadio
 };

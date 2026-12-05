@@ -31,7 +31,8 @@
     "Close Donate": "Spenden schließen",
     "Donate": "Spenden",
     "Fire-V-Player log": "Fire-V-Player-Protokoll",
-    "Couldn't share the log: {reason}": "Das Protokoll konnte nicht geteilt werden: {reason}"
+    "Couldn't share the log: {reason}": "Das Protokoll konnte nicht geteilt werden: {reason}",
+    "On air: {song}": "Auf Sendung: {song}"
   },
   "fr": {
     "Save for Me": "Enregistrer pour moi",
@@ -49,7 +50,8 @@
     "Sharing...": "Partage en cours...",
     "BanterBrowser": "BanterBrowser",
     "Close Donate": "Fermer les dons",
-    "Fire-V-Player log": "Journal de Fire-V-Player"
+    "Fire-V-Player log": "Journal de Fire-V-Player",
+    "On air: {song}": "À l’antenne : {song}"
   },
   "ja": {
     "\"{title}\" can't play here.": "「{title}」はここでは再生できません。",
@@ -356,7 +358,8 @@
     "Close Donate": "寄付を閉じる",
     "Couldn't share the log: {reason}": "ログを共有できませんでした: {reason}",
     "Still reading this series. Try again in a moment.": "このシリーズをまだ読み込み中です。少ししてからもう一度お試しください。",
-    "incomplete: + All adds the ones listed": "不完全: + すべて は表示されているものだけを追加します"
+    "incomplete: + All adds the ones listed": "不完全: + すべて は表示されているものだけを追加します",
+    "On air: {song}": "放送中：{song}"
   },
   "es": {
     "Season {n}": "Temporada {n}",
@@ -470,7 +473,8 @@
     "Close Donate": "Cerrar donación",
     "Fire-V-Player log": "Registro de Fire-V-Player",
     "Couldn't share the log: {reason}": "No se pudo compartir el registro: {reason}",
-    "Still reading this series. Try again in a moment.": "Todavía leyendo esta serie. Inténtalo de nuevo en un momento."
+    "Still reading this series. Try again in a moment.": "Todavía leyendo esta serie. Inténtalo de nuevo en un momento.",
+    "On air: {song}": "Al aire: {song}"
   },
   "pt": {
     "The episodes are in Lists: add the ones you want, or + All.": "Os episódios estão em Listas: adicione os que você deseja, ou + Tudo.",
@@ -562,7 +566,8 @@
     "Share Log": "Compartilhar registro",
     "Sharing...": "Compartilhando...",
     "Close Donate": "Fechar doação",
-    "Fire-V-Player log": "Registro do Fire-V-Player"
+    "Fire-V-Player log": "Registro do Fire-V-Player",
+    "On air: {song}": "No ar: {song}"
   },
   "zh": {
     "\"{title}\" can't play here.": "“{title}”无法在这里播放。",
@@ -869,6 +874,7 @@
     "Couldn't share the log: {reason}": "无法分享日志：{reason}",
     "Still reading this series. Try again in a moment.": "仍在读取这个系列。请稍后再试。",
     "incomplete: + All adds the ones listed": "不完整：“+ 全部”会添加列出的剧集",
-    "incomplete: some episodes may be missing": "不完整：可能缺少部分剧集"
+    "incomplete: some episodes may be missing": "不完整：可能缺少部分剧集",
+    "On air: {song}": "正在播放：{song}"
   }
 }

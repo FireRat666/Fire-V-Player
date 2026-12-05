@@ -114,6 +114,7 @@ FVP_STRINGS["zh"] = {
   "Now playing": "正在播放",
   "Now singing: {song}": "正在演唱：{song}",
   "Nudge your screen a little, to match the singer": "微调你的屏幕进度，与歌手保持一致",
+  "On air: {song}": "正在播放：{song}",
   "On your phone, go to": "在你的手机上打开",
   "On, or approve": "开启，或批准",
   "Only the host": "仅主持人",

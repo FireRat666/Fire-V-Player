@@ -1317,6 +1317,10 @@ var FirePlaylistPanel = class {
     this.nowTitle = await this.label(nowCard, 'Connecting...', {
       fontSize: '26px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'
     });
+    // The song a radio station says it's playing, for the stations that say (see the server's tickNowPlaying).
+    this.nowSong = await this.label(nowCard, '', {
+      fontSize: '22px', color: '#b3e5fc', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: '2px', display: 'none'
+    });
     const progRow = await this.div(nowCard, { display: 'flex', flexDirection: 'row', alignItems: 'center', marginTop: '4px' });
     this.timeLabel = await this.label(progRow, '', { fontSize: '20px', color: '#cccccc', width: `${TIME_WIDTH}px`, flexShrink: 0, whiteSpace: 'nowrap' });
     // The bar has a fixed width, as a mouse event only says where it is inside the element
@@ -3708,6 +3712,10 @@ var FirePlaylistPanel = class {
     let nowText = current ? current.title : idle;
     if (current && this.karaoke) nowText = this.tr('Now singing: {song}', { song: `${current.user && current.user.name ? current.user.name + ' - ' : ''}${current.title}` });
     this.setText(this.nowTitle, nowText, true);
+    const np = this.core.nowPlaying;
+    const song = current && np && np.link === current.link && !this.karaoke ? np.text : '';
+    this.display(this.nowSong, !!song);
+    if (song) this.setText(this.nowSong, `♪ ${this.tr('On air: {song}', { song })}`, true);
     this.updateTime();
 
     // Controls

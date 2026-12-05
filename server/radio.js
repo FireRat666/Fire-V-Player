@@ -1089,7 +1089,9 @@ async function icySong(url) {
       try { await reader.cancel(); } catch (e) {}
     }
     const buf = Buffer.concat(chunks);
-    if (buf.length <= metaint) return '';
+    // A stream that ended before its whole block came is a failed read (another stream is tried),
+    // not a title cut short.
+    if (buf.length <= metaint || buf.length < metaint + 1 + buf[metaint] * 16) throw new Error('The stream ended before its song title.');
     const block = buf.subarray(metaint + 1, metaint + 1 + buf[metaint] * 16);
     let text = block.toString('utf8');
     // Not UTF-8: older servers send ISO-8859-1.

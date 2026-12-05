@@ -625,6 +625,10 @@ var FireNativeScreen = (() => {
         if (this.lastRaw != null && step > 0 && step <= since + 1.5 && !this.wantPaused && !this.held()) {
           this.playedMs = (this.playedMs || 0) + step * 1000;
           // Played smoothly: SMOOTH_PLAY_MS in one run, with no stall in it (a stall starts the run again, see watchStalls).
+          // A late poll whose time moved much less than the time since: it stood still meanwhile,
+          // a stall watchStalls didn't see (it reads the time only on polls), so the run starts again.
+          // One meant to play throughout (no pause or play since) only; a late poll that played all along keeps its credit.
+          if ((since - step) * 1000 >= STALL_MS && (this.lastPlayPauseAt || -Infinity) < this.lastTimeAt) this.smoothMs = 0;
           const before = this.smoothMs || 0;
           this.smoothMs = before + step * 1000;
           if (this.youtubeId && before < SMOOTH_PLAY_MS && this.smoothMs >= SMOOTH_PLAY_MS && typeof this.core.youtubeNativePlayed === 'function') this.core.youtubeNativePlayed();

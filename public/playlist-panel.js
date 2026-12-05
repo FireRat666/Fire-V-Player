@@ -2352,6 +2352,9 @@ var FirePlaylistPanel = class {
   async shareLog() {
     if (this.sharingLog || typeof FireLog === 'undefined') return;
     this.sharingLog = true;
+    // An earlier share's address goes, so a failed one doesn't leave Open on the old log.
+    this.logUrl = '';
+    this.display(this.logOpenBtn, false);
     this.setText(this.logLinkLabel, this.tr('Sharing...'));
     const core = this.core;
     let vr = '?';

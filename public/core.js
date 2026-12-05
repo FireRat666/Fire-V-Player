@@ -480,16 +480,16 @@ var Core = class {
     (this.browserFiles = this.browserFiles || new Map()).set(link, why || '');
     const youtube = !!(window.MediaSources && MediaSources.youtubeId(link));
     // The world's player failing YouTube for this viewer twice in a row (refused, cut off, kept
-    // stalling or not loading; a video that plays smoothly in between starts the count again):
+    // stalling, not loading or not setting up; a video that plays smoothly in between starts the count again):
     // the rest of their visit's YouTube videos go straight to the browser, rather than each
     // failing first. Only until the page loads again (rejoining, or another world), or Reload
     // Screen, which give the world's player another go.
-    const failed = ['ip mismatch', 'cut off', 'kept stalling', 'not loaded in time'].includes(why);
+    const failed = ['ip mismatch', 'cut off', 'kept stalling', 'not loaded in time', 'setup failed'].includes(why);
     if (youtube && failed) {
       this.youtubeRefusals = (this.youtubeRefusals || 0) + 1;
-      // Lower qualities didn't help (it still went to the browser), so the next video doesn't
-      // start at one.
-      if (why === 'kept stalling') this.youtubeQualityCap = null;
+      // Lower qualities didn't help (it still went to the browser: stalling, cut off, slow to load
+      // or refused at the lower one), so the next video doesn't start at one.
+      this.youtubeQualityCap = null;
       if (this.youtubeRefusals >= 2 && !this.youtubeNativeOff) {
         this.youtubeNativeOff = true;
         console.log('[Core] The world\'s video player failed YouTube twice in a row, so YouTube plays in the browser for the rest of the visit.');
@@ -506,7 +506,7 @@ var Core = class {
       else if (why === 'cut off') this.notice(`YouTube stopped sending the video to the world's video player, so it plays in the browser.${off}`);
       else if (why === 'not loaded in time') this.notice(`The world's video player didn't start this video in time, so it plays in the browser.${off}`);
       else if (why === 'kept stalling') this.notice(`The video kept stalling on the world's video player, so it plays in the browser.${off}`);
-      else if (why !== 'live' && why !== 'shorts') this.notice("This video can't play on the world's video player, so it plays in the browser.");
+      else if (why !== 'live' && why !== 'shorts') this.notice(`This video can't play on the world's video player, so it plays in the browser.${off}`);
     } else {
       this.notice("The world's video player can't play this file, so it plays in the browser instead.");
     }
@@ -722,7 +722,7 @@ var Core = class {
         || (countingDown && this.nativeScreen.countdownFor !== countdown && this.nativeScreen.hasPlayed()));
       if (same && !fresh) {
         // The same file again (a restart, a one-song playlist), or the host moved it.
-        if (path === Commands.TRACK_CHANGED || path === Commands.HOST_SEEK || path === Commands.READY_START) this.nativeScreen.resync();
+        if (path === Commands.TRACK_CHANGED || path === Commands.HOST_SEEK || path === Commands.READY_START) this.nativeScreen.resync(path === Commands.TRACK_CHANGED);
         return;
       }
       if (fresh) console.log('[Core] The world\'s video player starts this track again from scratch.');

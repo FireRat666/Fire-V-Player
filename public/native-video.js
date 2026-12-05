@@ -618,9 +618,11 @@ var FireNativeScreen = (() => {
         const step = Number(vp.time) - Number(this.lastRaw);
         const since = this.lastTimeAt != null ? (now - this.lastTimeAt) / 1000 : 1;
         if (this.lastRaw != null && step > 0 && step <= since + 1.5 && !this.wantPaused && !this.held()) {
-          const before = this.playedMs || 0;
-          this.playedMs = before + step * 1000;
-          if (this.youtubeId && before < SMOOTH_PLAY_MS && this.playedMs >= SMOOTH_PLAY_MS && typeof this.core.youtubeNativePlayed === 'function') this.core.youtubeNativePlayed();
+          this.playedMs = (this.playedMs || 0) + step * 1000;
+          // Played smoothly: SMOOTH_PLAY_MS in one run, with no stall in it (a stall starts the run again, see watchStalls).
+          const before = this.smoothMs || 0;
+          this.smoothMs = before + step * 1000;
+          if (this.youtubeId && before < SMOOTH_PLAY_MS && this.smoothMs >= SMOOTH_PLAY_MS && typeof this.core.youtubeNativePlayed === 'function') this.core.youtubeNativePlayed();
         }
         this.lastRaw = vp.time;
         this.lastTimeAt = now;
@@ -688,10 +690,13 @@ var FireNativeScreen = (() => {
       }
       if (!this.inStall) {
         this.inStall = true;
+        this.smoothMs = 0; // a smooth run is one with no stall in it
         this.stalls = (this.stalls || []).filter(t => now - t < STALL_WINDOW_MS);
         this.stalls.push(now);
         console.log(`[NativeScreen] Stalling at ${this.height}p (${this.stalls.length} in the last minute).`);
       }
+      // Only the last minute's stalls decide (this one has gone on a while: older ones may have aged out meanwhile).
+      this.stalls = this.stalls.filter(t => now - t < STALL_WINDOW_MS);
       if (this.stalls.length >= STALLS || still >= LONG_STALL_MS) {
         this.stallsDone = true;
         // A dead stop only after it has played a while (SMOOTH_PLAY_MS): a first stall straight
@@ -1251,6 +1256,7 @@ var FireNativeScreen = (() => {
       if (this.startTimer) this.watchStart(performance.now(), this.startKicks || 0);
       this.lastSeekAt = performance.now();
       this.lastRaw = this.vp.time; // the setter keeps the new value until Unity sends its own
+      this.lastTimeAt = this.lastSeekAt; // played time is measured from the seek, not from before a pause
       this.baseTime = t;
       this.baseAt = performance.now();
     }
@@ -1267,8 +1273,15 @@ var FireNativeScreen = (() => {
     }
 
     /** Re-synchronizes after track changes or host seek events. */
-    resync() {
+    resync(newRun) {
       if (this.isPreview()) return;
+      // The same file started again (a restart, a one-song playlist): its played time and stalls
+      // start again, so a long stall early in the new run gets a lower quality, not a dead stop.
+      if (newRun) {
+        this.playedMs = 0;
+        this.smoothMs = 0;
+        this.stalls = [];
+      }
       this.localOffset = null; // a track change or host seek moves everyone, the skipper too
       this.autoSync = this.core.autoSync === true;
       if (this.core.player) this.wantPaused = !!this.core.player.paused;

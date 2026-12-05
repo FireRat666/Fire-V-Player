@@ -64,6 +64,7 @@ var Commands = {
   SYNC_TIME: 'sync-time',
   SEARCH_RESULTS: 'search-results',
   ERROR:'error',
+  NEEDS_CLICK: 'needs-click', // player page -> its in-world script: { link }, YouTube may be asking something only a click answers
   SCREEN_LOG: 'screen-log', // player page -> its in-world script: { text, warn }, a line for the space page's console, where it's seen
   LINK_ME: 'link-me',
   PLAYERS: 'players',

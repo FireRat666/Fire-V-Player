@@ -566,6 +566,7 @@ const YT_ERROR_MEANINGS = {
       // Only playing counts as moving: a sync seeking a stuck player changes its time too.
       if (state === YT.PlayerState.PLAYING && s.lastTime !== null && t > s.lastTime) {
         if (s.stage) this.worldLog('[PLAYER] YouTube is playing again.');
+        s.playedLink = video.link;
         s.lastTime = t; s.lastProgress = now; s.stage = 0;
         return;
       }
@@ -575,6 +576,14 @@ const YT_ERROR_MEANINGS = {
       if (s.lastTime === null) s.lastTime = t;
       const stalled = now - s.lastProgress;
       const id = this.core.getId(video.link);
+      // On the space-page screen, which can't be clicked: YouTube's "confirm you're not a bot"
+      // shows no error, only a video that never starts (or stops for good). The world gives
+      // YouTube a screen that can be clicked (core.js needsClickableScreen), once per link.
+      if (spaceFrame && s.askedClick !== video.link && ((s.stage === 0 && stalled > STALL_RELOAD_MS && s.playedLink !== video.link) || (s.stage === 1 && stalled > STALL_REBUILD_MS))) {
+        s.askedClick = video.link;
+        this.worldLog(`[PLAYER] YouTube ${s.playedLink === video.link ? 'still isn\'t playing' : 'never started'} (state ${state}) on the space-page screen, which can't be clicked: asking for a screen that can.`, true);
+        this.sendBrowserMessage({ path: Commands.NEEDS_CLICK, data: { link: video.link } });
+      }
       if (s.stage === 0 && stalled > STALL_RELOAD_MS) {
         s.stage = 1; s.lastProgress = now;
         const at = this.worldTime();

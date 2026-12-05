@@ -649,9 +649,11 @@ var Core = class {
   }
   // Twitch won't start until someone clicks its player, and the space-page screen can't be clicked
   // (it's a picture of a page nobody can reach), so Twitch gets a BS Browser screen, as on clients
-  // without the space page.
+  // without the space page. YouTube does too for the rest of the visit once it didn't start there
+  // (see Commands.NEEDS_CLICK): it may be asking to confirm the viewer isn't a bot.
   needsClickableScreen(link) {
     const media = link && window.MediaSources ? MediaSources.detect(link) : null;
+    if (media && media.type === 'youtube' && this.youtubeNeedsClick) return true;
     return !!media && (media.type === 'twitch' || media.type === 'twitchclip');
   }
   currentLink() {
@@ -3124,6 +3126,17 @@ var Core = class {
         case Commands.TUBI_STREAM:
           this.answerTubiStream(msg.data);
           break;
+        case Commands.NEEDS_CLICK: {
+          // Only from the space-page screen showing this link: a BS Browser screen can be clicked already.
+          const link = msg.data && String(msg.data.link || '');
+          if (this.youtubeNeedsClick || !this.browser || !this.browser.surface || !link || link !== this.currentLink()) break;
+          if (!(window.MediaSources && MediaSources.youtubeId(link))) break;
+          this.youtubeNeedsClick = true;
+          console.log('[Core] YouTube didn\'t start on the space-page screen, which can\'t be clicked, so YouTube gets a screen that can for the rest of the visit.');
+          this.notice("YouTube didn't start. If it asks you to confirm you're not a bot, you can click the screen now.");
+          this.updateScreen();
+          break;
+        }
         case Commands.SCREEN_LOG: {
           // The screen page's console isn't the one a viewer watches: its notable lines come here.
           const text = `[Screen] ${String((msg.data && msg.data.text) || '').slice(0, 500)}`;

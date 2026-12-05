@@ -1258,8 +1258,8 @@ const rmcTitle = html => clean(decodeEntities((/<meta property="og:title" conten
 async function rmcStation(id) {
   const [kind, slug] = id.split('/');
   if (kind === 'web-radio' || kind === 'playlist') {
-    // A playlist's name only counts as a web radio's when that page is there under that very name.
-    const html = await rmcPage(`web-radio/${slug}`, kind === 'playlist');
+    // Only that very page: the site sends a name it doesn't have to another station's page.
+    const html = await rmcPage(`web-radio/${slug}`, true);
     const stream = rmcStream(html);
     if (stream) return { title: rmcTitle(html) || 'Radio Monte Carlo', streams: [stream] };
     if (kind === 'web-radio') throw new Error(html ? "That Radio Monte Carlo page has no radio stream in it." : "That Radio Monte Carlo station doesn't exist (any more).");

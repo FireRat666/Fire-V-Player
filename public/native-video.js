@@ -331,7 +331,9 @@ var FireNativeScreen = (() => {
       this.holdFromCore();
       this.ready = this.create().catch(e => {
         console.error('[NativeScreen] Could not set up the video player.', e);
-        if (this.destroyed) return;
+        // Not twice: the setup's deadline (or the lookup) may have sent it to the browser already.
+        if (this.destroyed || this.wentToBrowser) return;
+        this.wentToBrowser = true;
         // The loading words go, and the browser plays it instead (its own toast says so).
         this.overlayDone = true;
         clearInterval(this.overlayTimer);
@@ -408,7 +410,7 @@ var FireNativeScreen = (() => {
           new Promise(resolve => { late = setTimeout(() => resolve(null), Math.max(0, left)); })
         ]);
         clearTimeout(late);
-        if (this.destroyed) return;
+        if (this.destroyed || this.warned) return; // past the setup's deadline: gone to the browser already
         if (!found) {
           this.warned = true;
           console.warn(`[NativeScreen] ${this.link} wasn't looked up after ${YOUTUBE_PREPARE_TIMEOUT_MS / 1000}s.`);
@@ -455,6 +457,9 @@ var FireNativeScreen = (() => {
 
     /** The world's player can't play it (or didn't set up in time): the browser plays it, and these words go. */
     toBrowser(why) {
+      // Once per screen: a lookup answering after the setup's deadline doesn't send it (and count it) again.
+      if (this.wentToBrowser) return;
+      this.wentToBrowser = true;
       this.overlayDone = true;
       clearInterval(this.overlayTimer);
       this.showOverlay(false);

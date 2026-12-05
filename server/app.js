@@ -1573,13 +1573,15 @@ class App {
     }
     const np = player.nowPlaying;
     if (!np || np.link !== link) return;
-    const key = `${np.link}\n${np.text}`;
+    // Each play counts apart (a new start, even of the same station, gives a new lastStartTime): a
+    // screen clears the song when the track changes, so it's sent again for the new play.
+    const key = `${np.link}\n${player.lastStartTime}\n${np.text}`;
     player.sockets.forEach(socket => {
       if (socket.nowPlayingSent === key) return;
       // Nothing to say to a socket that never had a song: a station with none sends nothing.
       if (!np.text && !socket.nowPlayingSent) return;
       socket.nowPlayingSent = key;
-      this.send(socket, Commands.NOW_PLAYING, { link: np.link, text: np.text });
+      this.send(socket, Commands.NOW_PLAYING, { link: np.link, text: np.text, start: player.lastStartTime });
     });
   }
   /**

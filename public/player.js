@@ -377,6 +377,7 @@ const YT_ERROR_MEANINGS = {
         }
       });
       // this.player takes the same calls as the YouTube player, and plays non-YouTube links itself.
+      // A radio song that came before it was made is passed on once it is (see applyNowPlaying).
       this.player = window.MediaSwitch ? new MediaSwitch(this.yt, {
         getId: link => this.core.getId(link),
         onDuration: (link, seconds) => this.reportMediaDuration(link, seconds),
@@ -410,6 +411,7 @@ const YT_ERROR_MEANINGS = {
         deviceStream: link => this.askWorldForTubiStream(link)
       }) : this.yt;
       if (this.player.setCaptions) this.player.setCaptions(this.core.captions !== false);
+      if (this.nowPlaying) this.applyNowPlaying(this.nowPlaying);
     }
 
     /**
@@ -867,6 +869,11 @@ const YT_ERROR_MEANINGS = {
      * Parses and dispatches incoming WebSocket and host messages to appropriate handlers.
      * @param {string} msg - Raw JSON message payload.
      */
+    /** The room's radio song (or null for none), for the player's station card, now or once it's made. */
+    applyNowPlaying(np) {
+      this.nowPlaying = np;
+      if (this.player && typeof this.player.setNowPlaying === 'function') this.player.setNowPlaying(np ? np.link : '', np ? np.text : '');
+    }
     parseMessage(msg) {
       let json;
       try { json = JSON.parse(msg); } catch { return; }
@@ -1004,10 +1011,14 @@ const YT_ERROR_MEANINGS = {
         }
         break;
       case Commands.NOW_PLAYING:
-        // The song the room's radio station says it's playing, for its card on the screen.
-        if (json.data && this.player && typeof this.player.setNowPlaying === 'function') this.player.setNowPlaying(json.data.link, json.data.text);
+        // The song the room's radio station says it's playing, for its card on the screen. Kept
+        // until the player is made, if it isn't yet (see applyNowPlaying).
+        if (json.data) this.applyNowPlaying({ link: String(json.data.link || ''), text: String(json.data.text || ''), start: json.data.start });
         break;
       case Commands.TRACK_CHANGED:
+        // A song from an earlier play isn't shown again: the server sends the new play's (see the
+        // server's tickNowPlaying), which comes after this. One for this same play stays.
+        if (this.nowPlaying && !(json.data && json.data.newLastStartTime === this.nowPlaying.start)) this.applyNowPlaying(null);
         // This is the new authoritative command for changing tracks.
         // A countdown (a time below zero) says what the server's clock reads now, so one applied
         // later (below, or after a preview) still ends when the server's does.

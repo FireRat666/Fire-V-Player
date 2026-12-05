@@ -1165,6 +1165,7 @@ async function nowPlaying(link) {
     // An HLS station's playlist has no ICY metadata. The first two of its streams are tried, as
     // its first may not answer this server.
     let sawNone = false;
+    let failed = false;
     // A station whose site says what it plays, and until when (Spoon Radio's channels).
     const spoon = streams.map(spoonPlayer).find(Boolean);
     if (spoon) {
@@ -1180,9 +1181,11 @@ async function nowPlaying(link) {
         if (song === null) { sawNone = true; continue; }
         // Only the station's own name (sent between songs) says nothing new.
         return song && song.toLowerCase() !== name ? { text: song } : null;
-      } catch (e) {}
+      } catch (e) { failed = true; }
     }
-    if (sawNone) ttl = NO_SONG_TTL_MS;
+    // The long wait only when every stream tried said it has no titles: one that couldn't be read
+    // may have them, so it's asked again soon.
+    if (sawNone && !failed) ttl = NO_SONG_TTL_MS;
     return null;
   }).catch(() => null);
   if (ttl !== NOW_PLAYING_TTL_MS) cache.set(key, found, ttl);

@@ -337,11 +337,15 @@ async function soundStation(link) {
   // device may be let in where this server isn't. One on https plays as a file anyway, so it's
   // only a station when it's surely live: then it plays as one (live, with the station's card on
   // the screen instead of a black picture, and its song).
+  // Marked, it has to fit the 1000 characters a link may be (/api/stream cuts it there, which would
+  // cut off its mark): one that doesn't stays a file, whole.
+  const marked = new URL(u.href);
+  marked.hash = 'radio';
+  if (marked.href.length > 1000) return null;
   const live = await isLive(u.href);
   if (!live || (live === 'refused' && u.protocol === 'https:')) return null;
-  u.hash = 'radio';
   try {
-    const item = await resolveLink(u.href);
+    const item = await resolveLink(marked.href);
     return live === 'refused' ? { ...item, refused: true } : item;
   } catch (e) { return null; }
 }
@@ -544,6 +548,12 @@ async function streamFor(link) {
     if (https && https.type === HLS) return { url: https.url, live: true };
     if (m3u8) continue;
     if (https) return /^video\/mp2t$/i.test(https.type) ? { url: https.url, live: true, type: 'mpegts' } : { url: https.url, live: true, audio: true };
+  }
+  // A live sound file on https (see soundStation) played from its address as a file before: when its
+  // check couldn't be finished (a timeout), it still does. One on http still needs https or the relay.
+  const media = MediaSources.detect(link);
+  if (unsure && !refused && media && !media.site && AUDIO_FILE.test(new URL(link).pathname) && /^https:/i.test(s.streams[0] || '')) {
+    return { url: s.streams[0], live: true, audio: true };
   }
   // An https address that refused this server, for the viewer's own device to try: after the
   // relay, which is known to work when it's on and the station answers it.

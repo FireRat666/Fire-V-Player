@@ -1287,6 +1287,10 @@ var FireNativeScreen = (() => {
         this.runs = (this.runs || 0) + 1;
         this.stallsDone = false;
         this.inStall = false;
+        // Stall time counts from the restart (with its grace), not from when the last run last moved.
+        const now = performance.now();
+        if (this.preparedAt != null) this.preparedAt = now;
+        if (this.lastMovedAt != null) this.lastMovedAt = now;
       }
       this.localOffset = null; // a track change or host seek moves everyone, the skipper too
       this.autoSync = this.core.autoSync === true;

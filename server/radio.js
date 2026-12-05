@@ -274,6 +274,7 @@ function station(link) {
       // rcast.net's own stream address for the station, which sends a player on to the stream.
       if (media.site === 'rcast') return await readStation(`https://stream.rcast.net/${media.id}`);
       if (media.site === 'rmc') return await rmcStation(media.id);
+      if (media.site === 'ondacast') return await ondacastStation(media.id);
       if (media.site === 'somafm') {
         const s = await readStation(`https://api.somafm.com/${media.id}.pls`);
         // "SomaFM: Groove Salad (#1): A nicely chilled plate of..." is each stream's title.
@@ -303,7 +304,8 @@ async function resolveLink(link) {
       : media.site === 'somafm' ? `https://somafm.com/${media.id}/`
         : media.site === 'internetradio' ? (media.listed ? `${media.id}#internet-radio` : internetRadioLink(media.id))
           : media.site === 'rcast' ? `https://www.rcast.net/dir/${media.id}`
-            : media.site === 'rmc' ? `${RMC}/${media.id}/` : String(link).trim();
+            : media.site === 'rmc' ? `${RMC}/${media.id}/`
+              : media.site === 'ondacast' ? `https://ondacast.com/station/${media.id}` : String(link).trim();
   return { title: `${stationTitle(s.title) || MediaSources.nameFromLink(keep)} (radio)`, thumbnail: '', duration: 0, link: keep };
 }
 
@@ -1251,6 +1253,25 @@ async function rmcStation(id) {
   let stream = '';
   try { stream = rmcStream(await rmcPage('radio-onair')); } catch (e) {}
   return { title: 'Radio Monte Carlo', streams: [stream || RMC_MAIN_STREAM] };
+}
+
+/** An OndaCast station, from its site's station data (by the name in its page's address): its name and stream. */
+async function ondacastStation(slug) {
+  const res = await fetch(`https://ondacast.com/api/v2/stations/${encodeURIComponent(slug)}`,
+    { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+  if (res.status === 404) {
+    try { await res.body?.cancel(); } catch (e) {}
+    throw new Error("That OndaCast station doesn't exist (any more).");
+  }
+  if (!res.ok) {
+    try { await res.body?.cancel(); } catch (e) {}
+    throw new Error(`OndaCast answered ${res.status}.`);
+  }
+  const body = JSON.parse((await readLimited(res, 256 * 1024, "OndaCast's answer is too big.")).toString('utf8'));
+  const st = body && body.data;
+  const stream = String((st && st.stream_url) || '');
+  if (!/^https?:\/\//i.test(stream)) throw new Error('That OndaCast station has no stream.');
+  return { title: clean(st.name, 120) || 'OndaCast station', streams: [stream] };
 }
 
 /** What the one adding a station is told when its address refused this server (see soundStation). */

@@ -163,7 +163,7 @@ class RadioCard {
    * @param {HTMLMediaElement} el - The element playing the sound.
    */
   constructor(opts, media, el) {
-    const sites = { shoutcast: 'Shoutcast', radiobrowser: 'Radio Browser', somafm: 'SomaFM', internetradio: 'internet-radio.com', rcast: 'rcast.net', rmc: 'Radio Monte Carlo' };
+    const sites = { shoutcast: 'Shoutcast', radiobrowser: 'Radio Browser', somafm: 'SomaFM', internetradio: 'internet-radio.com', rcast: 'rcast.net', rmc: 'Radio Monte Carlo', ondacast: 'OndaCast' };
     let site = sites[media.site] || '';
     if (!site) { try { site = new URL(opts.link).hostname.replace(/^www\./, ''); } catch (e) {} }
     // Spoon Radio's channels stream from a host of their own each (spoonradio<name>.ice.infomaniak.ch).

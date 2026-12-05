@@ -225,9 +225,10 @@ const runOneTimeMigration = async () => {
         console.log('All blocked users inserted into destination database.');
       }
       if (sharedLogs.length > 0) {
-        // Keeps each log's original date, so it still goes a week after it was shared.
-        await NewSharedLog.destroy({ where: {}, truncate: true, transaction });
-        await NewSharedLog.bulkCreate(sharedLogs, { transaction });
+        // Keeps each log's original date, so it still goes a week after it was shared. Added to
+        // those already there (this runs at each start while both addresses are set, and logs
+        // shared since on the new database stay); one whose code is there already is kept as it is.
+        await NewSharedLog.bulkCreate(sharedLogs, { transaction, ignoreDuplicates: true });
         console.log('All shared logs inserted into destination database.');
       }
       await transaction.commit();

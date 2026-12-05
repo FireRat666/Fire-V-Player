@@ -3735,7 +3735,7 @@ var FirePlaylistPanel = class {
     if (current && this.karaoke) nowText = this.tr('Now singing: {song}', { song: `${current.user && current.user.name ? current.user.name + ' - ' : ''}${current.title}` });
     this.setText(this.nowTitle, nowText, true);
     const np = this.core.nowPlaying;
-    const song = current && np && np.link === current.link && !this.karaoke ? np.text : '';
+    const song = current && np && np.link === current.link && np.start === player.lastStartTime && !this.karaoke ? np.text : '';
     this.display(this.nowSong, !!song);
     if (song) this.setText(this.nowSong, `♪ ${this.tr('On air: {song}', { song })}`, true);
     this.updateTime();

@@ -1714,7 +1714,8 @@ class App {
    * @param {Object} ws - Client WebSocket.
    * @param {string|null} [legacyId] - The room's code's old room, copied when this one has nothing saved.
    * @param {number|null} [resetAfter] - The joining snippet's playlist-reset-after (see
-   *   App.resetAfterMs); undefined to keep the room's saved one.
+   *   App.resetAfterMs), saved for the room's next reset; undefined to keep the room's saved one.
+   *   Whether the room resets as it loads goes by the saved one, never this.
    * @returns {Promise<void>}
    */
   async createVideoPlayer(instanceId, user, ws, legacyId, resetAfter) {
@@ -1785,7 +1786,11 @@ class App {
             // The snippet's playlist-reset-after: nobody has been here for that long, so the room
             // starts afresh, as a new one would, with the snippet's own playlist (player.js
             // playPlaylist). The room's saved lists stay; they're saved on purpose.
-            const resetMs = resetAfter !== undefined ? resetAfter : existingState.resetAfterMs;
+            // Always the room's saved setting (from its last visit), whichever page connects first:
+            // only the space page sends the snippet's own, and it may come after the screen page or
+            // panel has loaded the room, too late for a reset already made (or not) by another
+            // duration. A changed setting is saved as the space page joins, and counts from the next visit.
+            const resetMs = existingState.resetAfterMs;
             const away = existingState.lastSeen ? Date.now() - existingState.lastSeen : 0;
             // Only from a known departure: a room last saved with people in it (the server stopped
             // before they left) may have had them for long after, so it isn't reset that time. The

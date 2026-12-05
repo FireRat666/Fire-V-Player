@@ -437,6 +437,7 @@ For a world where drop-in visitors change the playlist, a week can be too long. 
 - The room then starts as a new one: the snippet's playlist and mode, nobody waiting, and the first person to arrive is the host. The room's [saved lists](#saved-lists) stay, as they were saved on purpose.
 - It can only make the time shorter. Longer than a week, or empty, keeps the room for the server's week. It can't be shorter than 6 minutes: a room stays loaded for 3 minutes after the last person leaves, and the reset is made when someone next arrives.
 - Each world's snippet sets it for its own room. In a `shared:` room the last world to have someone join sets it.
+- The room keeps the setting it was last given, and that saved setting decides whether the room resets as someone arrives. So a new or changed `playlist-reset-after` counts from the visit after the one that brings it.
 
 ### Blacklist
 

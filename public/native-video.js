@@ -730,8 +730,10 @@ var FireNativeScreen = (() => {
     async afterStalls(deadStop) {
       const movedAt = this.lastMovedAt, toggledAt = this.lastPlayPauseAt, soughtAt = this.lastSeekAt;
       const timeWas = this.vp && this.vp.time;
+      const run = this.runs;
       const mismatch = await this.checkAddresses();
-      if (this.destroyed || this.warned) return;
+      // A new run meanwhile (see resync) watches its own stalls.
+      if (this.destroyed || this.warned || this.runs !== run) return;
       // The check can take seconds: if it has moved at all meanwhile (even if it has stopped
       // again since, which is a new stall), or the viewer paused or sought, nothing changes, and
       // stalls are watched again from here.
@@ -1281,6 +1283,10 @@ var FireNativeScreen = (() => {
         this.playedMs = 0;
         this.smoothMs = 0;
         this.stalls = [];
+        // A decision still waiting on checkAddresses belongs to the run before (see afterStalls).
+        this.runs = (this.runs || 0) + 1;
+        this.stallsDone = false;
+        this.inStall = false;
       }
       this.localOffset = null; // a track change or host seek moves everyone, the skipper too
       this.autoSync = this.core.autoSync === true;

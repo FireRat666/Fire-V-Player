@@ -163,7 +163,7 @@ async function resolveMediaLink(link) {
     return { title: `Screen share: ${media.room}`, thumbnail: '', duration: 0, link };
   }
 
-  // A live stream at a sound file's address on plain http is a station (see radio.soundStation),
+  // A live stream at a sound file's address (http or https) is a station (see radio.soundStation),
   // marked #radio; a recording there stays a file, so it can be sought.
   if (media.type === 'file') {
     const live = await radio.soundStation(link);

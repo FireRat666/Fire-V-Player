@@ -262,8 +262,15 @@ function station(link) {
       if (media.site === 'radiobrowser') return await radioBrowserStation(media.id);
       if (media.site === 'internetradio' && media.listed) return await readStation(media.id);
       if (media.site === 'internetradio') return await internetRadioStation(media.id);
-      // A sound file's address marked as a station (see soundStation) is the stream itself.
-      if (!media.site && AUDIO_FILE.test(new URL(link).pathname)) return { title: '', streams: [fetchAddress(link, media)] };
+      // A sound file's address marked as a station (see soundStation) is the stream itself, named
+      // by its icy-name header when it answers this server and that's a name ("Spoon Acoustic
+      // Rock"), not the server's own label for it ("FM_RMC_aac_segrate": the file's name then).
+      if (!media.site && AUDIO_FILE.test(new URL(link).pathname)) {
+        const stream = fetchAddress(link, media);
+        const named = await readStation(stream).then(st => st.title, () => '');
+        const title = /^[\w.-]*_[\w.-]*$/.test(named) ? '' : named;
+        return { title, streams: [stream] };
+      }
       // rcast.net's own stream address for the station, which sends a player on to the stream.
       if (media.site === 'rcast') return await readStation(`https://stream.rcast.net/${media.id}`);
       if (media.site === 'rmc') return await rmcStation(media.id);
@@ -314,19 +321,22 @@ function isStationStream(url) {
 }
 
 /**
- * A sound file on plain http (a live .mp3 stream, like Q101's on StreamTheWorld) as a station, or
- * null: a page on https can't play it as a file, but as a station it plays from its https address,
- * or through the relay. Its link gets a #radio mark.
+ * A live stream at a sound file's address (a live .mp3 or .aac, like Q101's on StreamTheWorld or
+ * Spoon Radio's) as a station, or null. One on plain http can't play as a file on an https page,
+ * but as a station it plays from its https address, or through the relay; one on https plays as a
+ * station rather than a file with a black picture. Its link gets a #radio mark.
  */
 async function soundStation(link) {
   const m = MediaSources.detect(link);
   const u = MediaSources.parseUrl(link);
-  if (!m || m.type !== 'file' || m.url || !u || u.protocol !== 'http:' || !AUDIO_FILE.test(u.pathname)) return null;
-  // Only a live stream: a recording stays a file, so it can be sought. One that refuses this
-  // server can't be told apart, so it's taken as a station (with REFUSED_NOTE): a viewer's own
-  // device may be let in where this server isn't.
+  if (!m || m.type !== 'file' || m.url || m.archive || m.loc || m.eso || !u || !/^https?:$/.test(u.protocol) || !AUDIO_FILE.test(u.pathname)) return null;
+  // Only a live stream: a recording stays a file, so it can be sought. One on http that refuses
+  // this server can't be told apart, so it's taken as a station (with REFUSED_NOTE): a viewer's own
+  // device may be let in where this server isn't. One on https plays as a file anyway, so it's
+  // only a station when it's surely live: then it plays as one (live, with the station's card on
+  // the screen instead of a black picture, and its song).
   const live = await isLive(u.href);
-  if (!live) return null;
+  if (!live || (live === 'refused' && u.protocol === 'https:')) return null;
   u.hash = 'radio';
   try {
     const item = await resolveLink(u.href);

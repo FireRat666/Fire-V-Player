@@ -364,6 +364,8 @@ async function isLive(url) {
     // private file, not a station turning a country away.
     if ([401, 403, 451].includes(res.status)) return /xml|json/i.test(h.get('content-type') || '') ? false : 'refused';
     if (!res.ok) return false;
+    // A length and byte ranges make it a recording that can be sought, whatever else it sends.
+    if (h.get('content-length') && /bytes/i.test(h.get('accept-ranges') || '')) return false;
     if ([...h.keys()].some(k => /^icy-/i.test(k))) return true;
     // No icy- headers: sound of no length that says it can't be read in parts, and isn't (a
     // request for its first byte doesn't get just that byte).
@@ -1035,13 +1037,14 @@ const SONG_DATE_SLACK_MS = 3 * 60 * 60 * 1000;
  * (and rcast.net's copies of them) send the title they had when they started, and never a new one.
  */
 function songText(raw) {
-  let t = clean(raw, 300);
+  // The whole record (an ICY block is at most 4080 bytes), so its date is read before it's cut short.
+  let t = clean(raw, 4080);
   if (/~/.test(t)) {
     const f = t.split('~').map(x => x.trim());
     const start = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(f[6] || '') ? Date.parse(`${f[6]}Z`) : NaN;
     const secs = Number(f[5]) || 0;
     if (Number.isFinite(start) && (start > Date.now() + SONG_DATE_SLACK_MS || start + secs * 1000 < Date.now() - SONG_DATE_SLACK_MS)) return null;
-    t = f.filter(Boolean).slice(0, 2).join(' - ');
+    t = f.filter(Boolean).slice(0, 2).map(x => x.slice(0, 150)).join(' - ');
   }
   // Placeholders some stations send between songs.
   if (/^(-|unknown|n\/a|null|undefined|\s)*$/i.test(t)) return '';
@@ -1148,6 +1151,9 @@ function nowPlayingKind(link) {
   return m.type === 'file' && !m.url && u && AUDIO_FILE.test(u.pathname) ? 'file' : null;
 }
 
+/** The now-playing lookups still running, by cache key. */
+const nowPlayingLookups = new Map();
+
 /**
  * The song a station (or a live sound file) is playing just now, for the stations that say: one
  * read of its stream's ICY metadata, kept a few seconds for everyone playing it. A station with
@@ -1163,8 +1169,12 @@ async function nowPlaying(link) {
   const key = `np:${link}`;
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
+  // A lookup still running is shared however long it takes (two streams' reads can outlast the
+  // cache's 12 seconds), so a second one never starts beside it and writes over its answer.
+  const running = nowPlayingLookups.get(key);
+  if (running) return running;
   let ttl = NOW_PLAYING_TTL_MS;
-  const found = await cache.remember(key, NOW_PLAYING_TTL_MS, async () => {
+  const lookup = (async () => {
     let streams;
     let name = '';
     try {
@@ -1199,9 +1209,12 @@ async function nowPlaying(link) {
     // may have them, so it's asked again soon.
     if (sawNone && !failed) ttl = NO_SONG_TTL_MS;
     return null;
-  }).catch(() => null);
-  if (ttl !== NOW_PLAYING_TTL_MS) cache.set(key, found, ttl);
-  return found;
+  })().catch(() => null).then(found => {
+    cache.set(key, found, ttl);
+    return found;
+  }).finally(() => nowPlayingLookups.delete(key));
+  nowPlayingLookups.set(key, lookup);
+  return lookup;
 }
 
 // ------------------------------------------------------------------ Radio Monte Carlo

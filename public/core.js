@@ -3372,7 +3372,7 @@ var Core = class {
       // The song the room's radio station says it's playing, for the panel (kept with its link, so
       // it only shows while that station is the current track).
       case Commands.NOW_PLAYING:
-        this.nowPlaying = json.data && typeof json.data.link === 'string' ? { link: json.data.link, text: String(json.data.text || '').slice(0, 200) } : null;
+        this.nowPlaying = json.data && typeof json.data.link === 'string' ? { link: json.data.link, text: String(json.data.text || '').slice(0, 200), start: json.data.start } : null;
         break;
       // The following keep this.player complete so in-world UI (and host checks) stay accurate.
       case Commands.TRACK_CHANGED:
@@ -3381,6 +3381,9 @@ var Core = class {
           this.player.currentTrack = json.data.newTrackIndex;
           this.player.lastStartTime = json.data.newLastStartTime;
           this.player.currentTime = json.data.newCurrentTime || 0;
+          // A new play's song comes from the server on its next tick (as player.js does); one sent
+          // for this very play (before this message) stays.
+          if (this.nowPlaying && this.nowPlaying.start !== json.data.newLastStartTime) this.nowPlaying = null;
           // A time below zero is a countdown to the start (karaoke songs). When it ends, on this
           // device's own clock, for the world's video player (see native-video.js).
           const countdown = -Number(json.data.newCurrentTime);

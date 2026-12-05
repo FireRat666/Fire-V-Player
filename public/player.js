@@ -560,8 +560,10 @@ const YT_ERROR_MEANINGS = {
       // YouTube can answer undefined while it loads. Kept as the last time, nothing after it would
       // count as moving, and a video playing fine would be reloaded again and again.
       if (!Number.isFinite(t)) t = null;
-      if (!watching || t === null || state === YT.PlayerState.ENDED) {
+      // Another track starts its own count: the last one's progress time and stage aren't its.
+      if (!watching || t === null || state === YT.PlayerState.ENDED || s.link !== video.link) {
         s.lastTime = null; s.lastProgress = now; s.stage = 0;
+        s.link = video && video.link;
         return;
       }
       // Only playing counts as moving: a sync seeking a stuck player changes its time too.

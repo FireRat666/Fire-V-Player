@@ -96,8 +96,15 @@
     // offsets from the screen instead of world values, so they move with it. Their gizmos then
     // don't line up, as a gizmo can only show a setting's own value.
     const follow = attr('controls-follow-screen') === 'true';
-    const screenPos = vec(attr('position'), [0, 0, 0]);
-    const screenQ = qEuler(vec(attr('rotation'), [0, 0, 0]));
+    // The screen's own, as core.js setOrDefault reads it: the snippet's, else the page address's
+    // (in the script tag's convention, which convert turns back, as it's its own inverse).
+    const screenVec = (name, kind) => {
+      if (attr(name)) return vec(attr(name), [0, 0, 0]);
+      const q = new URLSearchParams(location.search).get(name);
+      return q ? vec(convert(q, kind), [0, 0, 0]) : [0, 0, 0];
+    };
+    const screenPos = screenVec('position', 'pos');
+    const screenQ = qEuler(screenVec('rotation', 'rot'));
 
     /**
      * Parses a 3D vector and returns it only if at least one component is non-zero (non-default).

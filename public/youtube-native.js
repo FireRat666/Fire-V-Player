@@ -168,7 +168,8 @@ var FireYouTubeResolver = (() => {
       const n = ++this.n;
       const started = performance.now();
       // A retry after a forget is always fresh: the forget's marker may have gone with the first try.
-      const fresh = this.freshIds.delete(id) || !!retried;
+      const marked = this.freshIds.delete(id);
+      const fresh = marked || !!retried;
       const msg = await new Promise(resolve => {
         const timer = setTimeout(() => {
           this.pending.delete(n);
@@ -180,6 +181,7 @@ var FireYouTubeResolver = (() => {
         try { this.component.RunActions(json); } catch (e) {
           clearTimeout(timer);
           this.pending.delete(n);
+          if (marked) this.freshIds.add(id); // never asked: the next lookup still asks YouTube afresh
           resolve({ ok: false, reason: `Couldn't ask the lookup page: ${e && e.message || e}` });
         }
       });

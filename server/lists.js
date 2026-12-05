@@ -679,7 +679,7 @@ function loadList(src, limit = MAX_ITEMS) {
     } catch (e) {
       // The address of a radio stream itself: that station, as one item.
       const station = /media file/.test(e.message) ? await media.sniffRadio(src) : null;
-      if (station) return { title: clean(station.title, 120), items: [station], truncated: false, dropped: 0 };
+      if (station) return { title: clean(station.title, 120), items: [station], truncated: false, dropped: 0, station: true };
       throw e;
     }
     const { text, name, type } = fetched;
@@ -687,7 +687,7 @@ function loadList(src, limit = MAX_ITEMS) {
     // item marked #radio (see server/radio.js).
     if (radio.looksLikeRadio(text, type)) {
       const station = await media.sniffRadio(src);
-      if (station) return { title: clean(station.title, 120), items: [station], truncated: false, dropped: 0 };
+      if (station) return { title: clean(station.title, 120), items: [station], truncated: false, dropped: 0, station: true };
     }
     const parsed = parseLinkList(text);
     const entries = parsed.entries.slice(0, MAX_ITEMS);

@@ -30,6 +30,16 @@ var QR_MODULE_PX = 9;
 var QR_MARGIN = 3;
 // Where the Info view sends people who want the player in their own world.
 var SETUP_GUIDE_URL = 'https://firer.at/fvp'; // redirects to firer.at/pages/FireVPlayer/
+// The Info view's Donate button opens this page (the in-world donate panel) in a window in front of
+// the panel, just for this viewer. It messages back { from: 'donate-panel', action: 'close' | 'open', url }.
+var DONATE_URL = 'https://donate.firer.at/?embed=1';
+var DONATE_PAGE_W = 1200;
+var DONATE_PAGE_H = 760;
+// How many of the log's last lines Info shows (see showLog).
+var LOG_SHOWN = 40;
+// How far in front of the panel the donate window opens, in metres: close, but clear of its surface.
+var DONATE_FRONT_M = 0.15;
+var DONATE_SAFE_HOSTS = /(^|\.)(ko-fi\.com|paypal\.me|paypal\.com|patreon\.com|buymeacoffee\.com|liberapay\.com|firer\.at)$/i;
 // SETUP_GUIDE_URL's QR code (1 = dark), drawn from boxes on the Info view, as a picture there
 // didn't reliably show. Made with: qrencode -t ASCII -m 0 -l Q 'https://firer.at/fvp'
 var SETUP_GUIDE_QR = [
@@ -1307,6 +1317,10 @@ var FirePlaylistPanel = class {
     this.nowTitle = await this.label(nowCard, 'Connecting...', {
       fontSize: '26px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'
     });
+    // The song a radio station says it's playing, for the stations that say (see the server's tickNowPlaying).
+    this.nowSong = await this.label(nowCard, '', {
+      fontSize: '22px', color: '#b3e5fc', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: '2px', display: 'none'
+    });
     const progRow = await this.div(nowCard, { display: 'flex', flexDirection: 'row', alignItems: 'center', marginTop: '4px' });
     this.timeLabel = await this.label(progRow, '', { fontSize: '20px', color: '#cccccc', width: `${TIME_WIDTH}px`, flexShrink: 0, whiteSpace: 'nowrap' });
     // The bar has a fixed width, as a mouse event only says where it is inside the element
@@ -1582,6 +1596,7 @@ var FirePlaylistPanel = class {
     await this.link(guideCol, SETUP_GUIDE_URL.replace(/^https:\/\//, ''), SETUP_GUIDE_URL, { fontSize: '30px', fontWeight: 'bold', color: '#80deea', marginTop: '2px' });
     await colText(guideCol, 'Move this panel by grabbing the bar under it. Scroll down for more.', { fontSize: '19px', color: '#999999', marginTop: '16px', textAlign: 'center' });
     await colText(guideCol, 'Made by FireRat', { fontSize: '19px', color: '#999999', marginTop: '8px', textAlign: 'center' });
+    this.donateBtn = await this.button(guideCol, '♥ Donate', () => this.toggleDonate(), { kitVariant: 'primary', backgroundColor: '#ff7a1a', marginTop: '8px', alignSelf: 'center' });
     this.infoVersionLabel = await colText(guideCol, '', { fontSize: '17px', color: '#888888', marginTop: '4px', textAlign: 'center' });
 
     // What each symbol means, two to a line.
@@ -1637,6 +1652,22 @@ var FirePlaylistPanel = class {
       await this.label(line, this.controlText(level), { fontSize: '20px', whiteSpace: 'normal', flexGrow: 1, flexShrink: 1, marginLeft: '12px' });
     }
     await colText(controlBox, 'When the host leaves the space, Take Over turns on after 42 seconds, so the player is never stuck. A space admin can become the host at any time: press the host button at the top, then Admin Take Over.', { color: '#bbbbbb', fontSize: '19px' });
+
+    // The player's log (core.js FireLog), for viewers without the developer tools: its last lines,
+    // and Share Log, which keeps it on the server at a short address to send to whoever helps.
+    const logBox = await infoBox();
+    await heading(logBox, 'What the player is doing');
+    await colText(logBox, 'The last things the player did, newest at the bottom. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.', { color: '#bbbbbb', fontSize: '19px' });
+    const logButtons = await row(logBox, { marginTop: '8px', alignItems: 'center' });
+    await this.button(logButtons, '↻ Refresh', () => this.showLog());
+    this.shareLogBtn = await this.button(logButtons, 'Share Log', () => this.shareLog(), { kitVariant: 'primary', marginLeft: '8px' });
+    this.logOpenBtn = await this.button(logButtons, 'Open', () => this.logUrl && this.openLink(this.logUrl), { marginLeft: '8px', display: 'none' });
+    this.logLinkLabel = await this.label(logButtons, '', { fontSize: '22px', color: '#80deea', marginLeft: '12px', flexGrow: 1, flexShrink: 1, whiteSpace: 'normal' });
+    this.logLabel = await colText(logBox, '', { fontSize: '16px', color: '#cccccc', marginTop: '10px' });
+    // Not on a panel destroyed while this was being built: destroy has already run, so nothing
+    // would stop the listener.
+    this.checkAlive();
+    if (typeof FireLog !== 'undefined') this.stopLogListen = FireLog.listen(() => this.showLogSoon());
 
     await this.buildKitMore(rootEl, row);
 
@@ -2005,6 +2036,9 @@ var FirePlaylistPanel = class {
     clearTimeout(this.speechTimer);
     clearTimeout(this.pasteCodeTimer);
     if (this.siteBrowser) { this.siteBrowser.destroy(); this.siteBrowser = null; }
+    this.closeDonate();
+    if (this.stopLogListen) { this.stopLogListen(); this.stopLogListen = null; }
+    clearTimeout(this.logTimer);
     if (this.onTranscription) {
       const scene = this.core.banterScene();
       try { if (scene && typeof scene.Off === 'function') scene.Off('transcription', this.onTranscription); } catch (e) {}
@@ -2233,6 +2267,8 @@ var FirePlaylistPanel = class {
       this.resetScroll(); // also back to the top if it was scrolled before closing
     }
     this.render();
+    // Opened on Info: its log has moved on while the panel was hidden (showLogSoon waits then).
+    if (this.view === 'info') this.showLog();
     // Closed, or just built (as after a mode change): it needs a place first.
     if (this.moverHidden && this.placement === 'front') await this.place('front', false);
     if (this.moverHidden && this.placement === 'singer') await this.place('singer', false);
@@ -2250,6 +2286,9 @@ var FirePlaylistPanel = class {
     this.stopPreview(true);
     // The Browse window closes with the panel: on Quest its sound isn't placed, so it would carry on.
     if (this.siteBrowser || this.browseOpening) this.closeBrowse();
+    // So does the donate window, and one still opening is let go (toggleDonate then neither shows
+    // it nor opens the page outside).
+    if (this.donateWindow || this.donateOpening) this.closeDonate();
     if (this.held && this.mover && typeof this.mover.ReleaseGrab === 'function') {
       try { await this.mover.ReleaseGrab(); } catch (e) {}
     }
@@ -2289,7 +2328,58 @@ var FirePlaylistPanel = class {
   setView(view) {
     this.view = view;
     this.render();
-    if (view === 'info') this.showQr();
+    if (view === 'info') { this.showQr(); this.showLog(); }
+  }
+
+  // ---- The player's log, in Info (see core.js FireLog).
+
+  /** Shows the log's last LOG_SHOWN lines, if Info is up. */
+  showLog() {
+    clearTimeout(this.logTimer);
+    this.logTimer = null;
+    if (!this.logLabel || this.view !== 'info' || typeof FireLog === 'undefined') return;
+    const lines = FireLog.lines(LOG_SHOWN);
+    this.setText(this.logLabel, lines.length ? lines.join('\n') : this.tr('Nothing yet.'), true);
+  }
+
+  /** A new line came: shown within a second, while Info is up (lines can come many at once). */
+  showLogSoon() {
+    if (this.logTimer || !this.logLabel || this.view !== 'info' || !this.visible) return;
+    this.logTimer = setTimeout(() => this.showLog(), 1000);
+  }
+
+  /** Shares the log (FireLog.share), and shows its address, to read out or open. */
+  async shareLog() {
+    if (this.sharingLog || typeof FireLog === 'undefined') return;
+    this.sharingLog = true;
+    // An earlier share's address goes, so a failed one doesn't leave Open on the old log.
+    this.logUrl = '';
+    this.display(this.logOpenBtn, false);
+    this.setText(this.logLinkLabel, this.tr('Sharing...'));
+    const core = this.core;
+    let vr = '?';
+    try { vr = typeof core.isVR === 'function' ? ((await core.isVR()) ? 'yes' : 'no') : '?'; } catch (e) {}
+    const about = [
+      'Fire-V-Player log',
+      `Version: ${core.serverVersion || '?'}`,
+      `Mode: ${core.isKaraoke ? 'karaoke' : 'playlist'}, in VR: ${vr}, screen ${typeof core.screenResolution === 'function' ? core.screenResolution() : '?'} wide`,
+      `Space: ${String(location.origin || '')}`,
+      `Browser: ${navigator.userAgent}`
+    ];
+    try {
+      const r = await FireLog.share(`${core.getProtocol()}://${core.hostUrl}`, about);
+      if (this.destroyed) return;
+      if (r.ok) {
+        this.logUrl = r.url;
+        this.setText(this.logLinkLabel, r.url.replace(/^https?:\/\//, ''), true);
+        this.display(this.logOpenBtn, true);
+        console.log(`[PlaylistPanel] The log was shared as ${r.code}.`);
+      } else {
+        this.setText(this.logLinkLabel, this.tr("Couldn't share the log: {reason}", { reason: r.reason }));
+      }
+    } finally {
+      this.sharingLog = false;
+    }
   }
 
   // Draws the setup guide's QR code the first time Info opens.
@@ -2499,11 +2589,26 @@ var FirePlaylistPanel = class {
   askAboutList(text) {
     const found = this.listIn(text);
     if (!found) return false;
+    // A link already read as one radio station is that station (see onListPreview).
+    const known = this.listData.get(found.id);
+    if (known && known.state === 'ready' && known.station && known.items.length === 1 && Date.now() - known.at < LIST_FRESH_MS) {
+      this.showStation(known.items[0]);
+      return true;
+    }
+    // The search it answers: a station found later is only shown while no newer search has started.
+    found.searchId = this.searchId;
     this.pendingList = found;
     this.requestList(found.id, false); // its name and size, for the question
     this.view = 'main';
     this.render();
     return true;
+  }
+
+  // A pasted link that is one radio station, as the search's one result (it isn't kept as a search).
+  showStation(item) {
+    this.pendingList = null;
+    this.pendingSearchKey = null;
+    this.onMessage({ path: Commands.SEARCH_RESULTS, data: [item], searchId: ++this.searchId });
   }
 
   answerListPrompt(choice) {
@@ -2713,6 +2818,61 @@ var FirePlaylistPanel = class {
     this.saveSetting('fvpBrowsePlace', place);
     browser.moveTo(this.browsePosition(place));
     this.setStatus({ right: 'The browser is on the right of the panel.', left: 'The browser is on the left of the panel.', front: 'The browser is in front of the panel.' }[place], 4000);
+  }
+
+  // The donate panel (donate.firer.at) in a window in front of this panel, only for this viewer.
+  // A second press, or the page's own close button, closes it.
+  async toggleDonate() {
+    if (this.donateWindow || this.donateOpening) { this.closeDonate(); return; }
+    if (typeof BS === 'undefined' || (typeof BS.Browser !== 'function' && typeof BS.BanterBrowser !== 'function')) { this.openLink(DONATE_URL.replace('?embed=1', '')); return; }
+    const token = this.donateOpening = {};
+    const core = this.core;
+    let go = null; // once made, so a failure after can take it away again
+    try {
+      // The same size as Browse's window: 1.6 m wide. Level with the panel's middle, just in front
+      // of it (DONATE_FRONT_M), so it covers the panel rather than hanging below it.
+      const k = 1.6 * 1300 / DONATE_PAGE_W;
+      go = await core.makeObject('FireVPlayer_DonateWindow', {
+        parent: this.mover, position: new BS.Vector3(0, this.handleDrop, -DONATE_FRONT_M),
+        rotation: new BS.Vector3(0, 0, 0), scale: new BS.Vector3(k, k, 1), layer: 5
+      });
+      if (this.donateOpening !== token || this.destroyed) { core.destroyObject(go); return; }
+      go.On('browser-message', e => this.onDonateMessage(e));
+      const component = await core.addComponent(go, core.bsComponent('Browser',
+        { url: DONATE_URL, pageWidth: DONATE_PAGE_W, pageHeight: DONATE_PAGE_H, pixelsPerUnit: 1300 },
+        'BanterBrowser', [DONATE_URL, false, 1300, DONATE_PAGE_W, DONATE_PAGE_H, null]));
+      if (this.donateOpening !== token || this.destroyed) { core.destroyObject(go); return; }
+      try { if (typeof component.ToggleInteraction === 'function') component.ToggleInteraction(true); } catch (e) {}
+      this.donateWindow = go;
+      this.donateOpening = false;
+      this.setText(this.donateBtn, '✕ Close Donate');
+    } catch (e) {
+      console.warn('[PlaylistPanel] Could not open the donate window:', e);
+      if (go && go !== this.donateWindow) { try { core.destroyObject(go); } catch (err) {} }
+      // Only for the opening still wanted: closed meanwhile (or the panel gone), nothing opens.
+      if (this.donateOpening !== token || this.destroyed) return;
+      this.donateOpening = false;
+      this.openLink(DONATE_URL.replace('?embed=1', ''));
+    }
+  }
+  onDonateMessage(e) {
+    let msg;
+    try { msg = JSON.parse(e.detail); } catch (err) { return; }
+    if (!msg || msg.from !== 'donate-panel') return;
+    if (msg.action === 'close') this.closeDonate();
+    else if (msg.action === 'open') {
+      try {
+        const url = new URL(String(msg.url));
+        if (url.protocol === 'https:' && DONATE_SAFE_HOSTS.test(url.hostname)) this.openLink(url.href);
+      } catch (err) {}
+    }
+  }
+  closeDonate() {
+    this.donateOpening = false;
+    const go = this.donateWindow;
+    this.donateWindow = null;
+    if (go) { try { this.core.destroyObject(go); } catch (e) {} }
+    if (this.donateBtn) this.setText(this.donateBtn, '♥ Donate');
   }
 
   // Closes the browser window. The panel forgets it first, so Close works even if removing the
@@ -3305,8 +3465,12 @@ var FirePlaylistPanel = class {
       return;
     }
     const items = Array.isArray(data.items) ? data.items : [];
+    // A pasted link the panel asked about as a list that is one radio station (its stream, or its
+    // .m3u): shown as a search result to add, as a station's own link is, not as a list of one.
+    const pl = this.pendingList;
+    if (data.station && items.length === 1 && pl && pl.id === data.id && pl.searchId === this.searchId) this.showStation(items[0]);
     // partial: some of it is missing (a Tubi series' episodes not read in time), so it's asked for again rather than kept fresh.
-    this.listData.set(data.id, { state: 'ready', at: Date.now(), title: data.title || '', items, skipped: data.skipped || 0, truncated: !!data.truncated, partial: !!data.partial });
+    this.listData.set(data.id, { state: 'ready', at: Date.now(), title: data.title || '', items, skipped: data.skipped || 0, truncated: !!data.truncated, partial: !!data.partial, station: !!data.station });
     // A saved list keeps its real name for next time.
     const mine = data.title && this.userLists.find(l => l.id === data.id);
     if (mine && mine.label !== data.title) { mine.label = data.title; this.saveUserLists(); }
@@ -3570,6 +3734,10 @@ var FirePlaylistPanel = class {
     let nowText = current ? current.title : idle;
     if (current && this.karaoke) nowText = this.tr('Now singing: {song}', { song: `${current.user && current.user.name ? current.user.name + ' - ' : ''}${current.title}` });
     this.setText(this.nowTitle, nowText, true);
+    const np = this.core.nowPlaying;
+    const song = current && np && np.link === current.link && !this.karaoke ? np.text : '';
+    this.display(this.nowSong, !!song);
+    if (song) this.setText(this.nowSong, `♪ ${this.tr('On air: {song}', { song })}`, true);
     this.updateTime();
 
     // Controls

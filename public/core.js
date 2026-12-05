@@ -6,6 +6,8 @@ var ADMIN_STATE_KEY = 'fire-v-player-admin';
 // While blacklisted, how often the full volume is put back (in case the page reloaded).
 var BLOCKED_VOLUME_MS = 5000;
 var CAPTIONS_PREF_KEY = 'fire-v-player-captions';
+// How long a notice shows (see notice).
+var NOTICE_MS = 12000;
 // A live YouTube video goes back only 12 hours (the server keeps seeks inside it, see hostHandler's
 // LIVE_WINDOW_S), and within LIVE_NEAR_S of its live point it counts as at it.
 var LIVE_WINDOW_S = 12 * 3600;
@@ -75,6 +77,89 @@ var ASSETS_URL = 'https://firer.at/files/fvp';
 var TUBI_SCRIPT_MS = 20000;
 // A Tubi lookup page that didn't start is made again this long after, at most this many times.
 var TUBI_RESTART_MS = 60000, TUBI_RESTARTS = 2;
+
+// The player's own log, for viewers without the developer tools: the panel's Info view shows its
+// last lines and can share them (see FireLog.share). It keeps only the lines this player's scripts
+// write (by their [Prefix]), and the notices viewers are shown, so other scripts' lines and other
+// people's details stay out of a shared log. Made once, however many players the page has.
+var FireLog = typeof FireLog !== 'undefined' ? FireLog : (() => {
+  const MAX_LINES = 400, MAX_LINE = 600;
+  // The most server/logs.js takes (MAX_BYTES), in UTF-8 bytes: 400 lines of other scripts' text
+  // can be more than that, so a share sends the newest lines that fit.
+  const MAX_SHARE_BYTES = 300 * 1024;
+  const OURS = /^(\[(Core|CORE|PlaylistPanel|NativeScreen|YouTubeNative|TubiNative|SiteBrowser|Screen|Screen share|Twitch|Media|MediaSwitch|Player|PLAYER|i18n|Notice)\]|Websocket |VIDYA: )/;
+  const lines = [];
+  const listeners = new Set();
+  const started = Date.now();
+  const clock = () => {
+    const d = new Date();
+    return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
+  };
+  const text = arg => {
+    if (typeof arg === 'string') return arg;
+    if (arg instanceof Error) return `${arg.name}: ${arg.message}`;
+    if (arg && typeof arg === 'object') { try { return JSON.stringify(arg).slice(0, 200); } catch (e) { return String(arg); } }
+    return String(arg);
+  };
+  // Lines can be shared (see share), so secrets in links (signed addresses' query values) and
+  // people's ids in logged data are taken out first; the address's host and path stay.
+  const SECRET_QUERY = /([?&](?:access_token|accesstoken|token|auth|key|api_key|apikey|sig|signature|secret|password|session|sessionid|x-amz-[a-z-]+|expires|policy|key-pair-id)=)[^&\s"'#]*/gi;
+  const SECRET_FIELD = /("(?:userId|user_id|uid|token|accessToken|access_token|password|secret|session)"\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d+)/gi;
+  const URL_LOGIN = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#@"']+@/gi; // user:password@ in a link
+  const redact = s => s.replace(URL_LOGIN, '$1...@').replace(SECRET_QUERY, '$1...').replace(SECRET_FIELD, '$1"..."');
+  const add = (level, args) => {
+    if (!args.length || typeof args[0] !== 'string' || !OURS.test(args[0])) return;
+    const line = redact(`${clock()} ${level === 'log' ? '' : level.toUpperCase() + ' '}${args.map(text).join(' ')}`).slice(0, MAX_LINE);
+    lines.push(line);
+    if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
+    listeners.forEach(f => { try { f(line); } catch (e) {} });
+  };
+  for (const level of ['log', 'info', 'warn', 'error']) {
+    const original = console[level];
+    if (typeof original !== 'function') continue;
+    console[level] = function (...args) {
+      try { add(level, args); } catch (e) {}
+      return original.apply(this, args);
+    };
+  }
+  return {
+    /** The last `n` lines (all of them by default), oldest first. */
+    lines(n) { return n ? lines.slice(-n) : lines.slice(); },
+    /** Calls f(line) for each line from now on; returns a function that stops it. */
+    listen(f) { listeners.add(f); return () => listeners.delete(f); },
+    /**
+     * Uploads the log to this player's server (server/logs.js), which keeps it a week at a short
+     * address to share. `about` lines go first (the player's version, the client, the screen).
+     * @returns {Promise<{ok: true, code: string, url: string}|{ok: false, reason: string}>}
+     */
+    async share(serverUrl, about) {
+      const head = [...(about || []), `Log started ${Math.round((Date.now() - started) / 1000)}s before it was shared.`, ''].join('\n');
+      const bytes = str => new TextEncoder().encode(str).length;
+      let left = MAX_SHARE_BYTES - bytes(head);
+      let from = lines.length;
+      while (from > 0) {
+        const size = bytes(lines[from - 1]) + 1; // and its newline
+        if (size > left) break;
+        left -= size;
+        from--;
+      }
+      const body = [head, ...lines.slice(from)].join('\n');
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        // Plain text, so the browser sends it straight away, without asking the server first.
+        const r = await fetch(`${serverUrl}/api/logs`, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' }, credentials: 'omit', signal: controller.signal });
+        const answer = await r.json().catch(() => ({}));
+        if (!r.ok || !answer.code) return { ok: false, reason: answer.error || `The server answered ${r.status}.` };
+        return { ok: true, code: String(answer.code), url: `${serverUrl}/log/${answer.code}` };
+      } catch (e) {
+        return { ok: false, reason: e && e.name === 'AbortError' ? "The server didn't answer in time." : "Couldn't reach the server." };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  };
+})();
 
 var Core = class {
     constructor() {
@@ -400,15 +485,36 @@ var Core = class {
     // Why, too: Reload Screen tries the world's player again after a passing failure (see reloadScreen).
     (this.browserFiles = this.browserFiles || new Map()).set(link, why || '');
     const youtube = !!(window.MediaSources && MediaSources.youtubeId(link));
+    // The world's player failing YouTube for this viewer twice in a row (refused, cut off, kept
+    // stalling, not loading or not setting up; a video that plays smoothly in between starts the count again):
+    // the rest of their visit's YouTube videos go straight to the browser, rather than each
+    // failing first. Only until the page loads again (rejoining, or another world), or Reload
+    // Screen, which give the world's player another go.
+    const failed = ['ip mismatch', 'cut off', 'kept stalling', 'not loaded in time', 'setup failed'].includes(why);
+    if (youtube && failed) {
+      this.youtubeRefusals = (this.youtubeRefusals || 0) + 1;
+      // Lower qualities didn't help (it still went to the browser: stalling, cut off, slow to load
+      // or refused at the lower one), so the next video doesn't start at one.
+      this.youtubeQualityCap = null;
+      if (this.youtubeRefusals >= 2 && !this.youtubeNativeOff) {
+        this.youtubeNativeOff = true;
+        console.log('[Core] The world\'s video player failed YouTube twice in a row, so YouTube plays in the browser for the rest of the visit.');
+      }
+    }
     const bilibili = !!(window.MediaSources && MediaSources.detect(link) && MediaSources.detect(link).type === 'bilibili');
     console.log(`[Core] The world's video player couldn't start ${link}${why ? ` (${why})` : ''}, so it plays in the browser.`);
     if (bilibili) {
-      this.showToast("Bilibili's player didn't load as the screen, so it plays inside the player page instead, where its volume can't be turned down.", 7000);
+      this.notice("Bilibili's player didn't load as the screen, so it plays inside the player page instead, where its volume can't be turned down.");
     } else if (youtube) {
-      // Live streams and Shorts always go this way, so they get no toast.
-      if (why !== 'live' && why !== 'shorts') this.showToast("This video can't play on the world's video player, so it plays in the browser instead.", 6000);
+      // Live streams and Shorts always go this way, so they get no notice.
+      const off = this.youtubeNativeOff && failed ? ' YouTube plays in the browser for the rest of your visit.' : '';
+      if (why === 'ip mismatch') this.notice(`YouTube refused the world's video player: your connection mixes IPv4 and IPv6 (often a VPN). It plays in the browser.${off}`);
+      else if (why === 'cut off') this.notice(`YouTube stopped sending the video to the world's video player, so it plays in the browser.${off}`);
+      else if (why === 'not loaded in time') this.notice(`The world's video player didn't start this video in time, so it plays in the browser.${off}`);
+      else if (why === 'kept stalling') this.notice(`The video kept stalling on the world's video player, so it plays in the browser.${off}`);
+      else if (why !== 'live' && why !== 'shorts') this.notice(`This video can't play on the world's video player, so it plays in the browser.${off}`);
     } else {
-      this.showToast("The world's video player can't play this file, so it plays in the browser instead.", 6000);
+      this.notice("The world's video player can't play this file, so it plays in the browser instead.");
     }
     if (this.currentLink() === link) this.updateScreen();
   }
@@ -426,6 +532,7 @@ var Core = class {
     if (typeof BS.Browser !== 'function' && typeof BS.BanterBrowser !== 'function') return false;
     // The lookup page never started here (see youtube-native.js): YouTube's own player for the visit.
     if (this.ytResolver && this.ytResolver.failed && !this.ytResolver.isReady) return false;
+    if (this.youtubeNativeOff) return false; // see playFileInBrowser
     // Once it couldn't play for this viewer, it stays on YouTube's own player for them.
     return !(this.browserFiles && this.browserFiles.has(link));
   }
@@ -504,15 +611,24 @@ var Core = class {
   }
   // The video kept stalling on the world's player at `height`: this viewer gets the next quality
   // down from now on (not below 360p), and the screen starts again at it, where the world is.
+  // Not after the world's player already failed a video this visit: stepping down didn't help
+  // then, so this one goes to the browser (see playFileInBrowser) instead of failing at each step.
   dropYouTubeQuality(height) {
+    if (this.youtubeRefusals >= 1) return false;
     const ladder = [1080, 720, 480, 360];
     const next = ladder.find(q => q < (Number(height) || this.youtubeMaxHeight()));
     if (!next) return false;
     this.youtubeQualityCap = next;
     console.log(`[Core] YouTube kept stalling at ${height}p, so it drops to ${next}p for this viewer.`);
-    this.showToast(`The video kept stalling, so it drops to ${next}p.`, 4000);
+    this.notice(`The video kept stalling, so it drops to ${next}p.`);
     this.rebuildNativeScreen();
     return true;
+  }
+  // A YouTube video played smoothly on the world's player: its failures before don't count
+  // towards turning it off (see playFileInBrowser).
+  youtubeNativePlayed() {
+    if (this.youtubeRefusals) console.log('[Core] YouTube is playing smoothly on the world\'s video player again.');
+    this.youtubeRefusals = 0;
   }
   // The world's video player made again for the same link (a new quality), where the world is.
   // A viewer who skipped away from the room (Auto Sync off) keeps that offset: the new one goes to
@@ -539,9 +655,11 @@ var Core = class {
   }
   // Twitch won't start until someone clicks its player, and the space-page screen can't be clicked
   // (it's a picture of a page nobody can reach), so Twitch gets a BS Browser screen, as on clients
-  // without the space page.
+  // without the space page. YouTube does too for the rest of the visit once it didn't start there
+  // (see Commands.NEEDS_CLICK): it may be asking to confirm the viewer isn't a bot.
   needsClickableScreen(link) {
     const media = link && window.MediaSources ? MediaSources.detect(link) : null;
+    if (media && media.type === 'youtube' && this.youtubeNeedsClick) return true;
     return !!media && (media.type === 'twitch' || media.type === 'twitchclip');
   }
   currentLink() {
@@ -584,11 +702,17 @@ var Core = class {
   // The browser page's address, with the mode, captions, mute and volume as they are now.
   browserUrl() {
     const volume = this.fadesVolume() && Number.isFinite(Number(this.tempVolume)) ? this.tempVolume : this.params.volume;
-    return String(this.initialUrl || '')
+    const url = String(this.initialUrl || '')
       .replace(/([?&]mode=)[^&]*/, `$1${this.getMode()}`)
       .replace(/([?&]captions=)[^&]*/, `$1${this.captions !== false}`)
       .replace(/([?&]mute=)[^&]*/, `$1${this.params.mute}`)
-      .replace(/([?&]volume=)[^&]*/, `$1${volume}`);
+      .replace(/([?&]volume=)[^&]*/, `$1${volume}`)
+      .replace(/&notice=[^&]*/, '').replace(/&notice-until=[^&]*/, '');
+    // A notice the page shows when it loads (a message sent before then would be lost), until it
+    // would have gone (notice-until, ms since 1970), so the page connecting again later doesn't.
+    const notice = this.currentNotice();
+    const until = notice ? Math.round(Date.now() + this.screenNotice.until - performance.now()) : 0;
+    return notice && url ? `${url}${url.includes('?') ? '&' : '?'}notice=${encodeURIComponent(notice.slice(0, 300))}&notice-until=${until}` : url;
   }
   // Puts up whichever screen the current track needs. `json` is the message that changed things.
   updateScreen(json) {
@@ -608,7 +732,7 @@ var Core = class {
         || (countingDown && this.nativeScreen.countdownFor !== countdown && this.nativeScreen.hasPlayed()));
       if (same && !fresh) {
         // The same file again (a restart, a one-song playlist), or the host moved it.
-        if (path === Commands.TRACK_CHANGED || path === Commands.HOST_SEEK || path === Commands.READY_START) this.nativeScreen.resync();
+        if (path === Commands.TRACK_CHANGED || path === Commands.HOST_SEEK || path === Commands.READY_START) this.nativeScreen.resync(path === Commands.TRACK_CHANGED);
         return;
       }
       if (fresh) console.log('[Core] The world\'s video player starts this track again from scratch.');
@@ -649,7 +773,9 @@ var Core = class {
     // A link that went to the browser only because it was slow or its setup failed gets the
     // world's player again; one it can't play (a Short, a live stream, a format) stays in the browser.
     const link = this.currentLink();
-    if (this.browserFiles && ['not loaded in time', 'setup failed', 'kept stalling'].includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
+    if (this.browserFiles && ['not loaded in time', 'setup failed', 'kept stalling', 'ip mismatch', 'cut off'].includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
+    // YouTube on the world's player gets another go; failing again turns it off again.
+    if (this.youtubeNativeOff) { this.youtubeNativeOff = false; this.youtubeRefusals = 1; }
     // Asked for afresh: a kept YouTube lookup's addresses may be what stopped it playing.
     const ytId = window.MediaSources ? MediaSources.youtubeId(link) : null;
     if (ytId && this.ytResolver && typeof this.ytResolver.forget === 'function') this.ytResolver.forget(ytId);
@@ -1006,15 +1132,22 @@ var Core = class {
   // whose Texture is "Fire-V-Player" (the Unity menu Fire-V-Player > Second Screen makes one).
   // Their material follows whichever texture the screen draws: the space
   // page's, the BS Browser's (whose reference is only known once it exists), or the world's video
-  // player's while it plays a file, from its first frame. Until then, and on a client whose video
-  // player shares no texture, they go black. (The Unity video kit's walls and screens take the
+  // player's while it plays a file, from its first frame. While that screen has words over the
+  // file (loading, waiting for everyone, a karaoke countdown), they show the same words as
+  // pictures; on a client whose video player shares no texture, they go black after that. (The Unity video kit's walls and screens take the
   // picture from a second screen.)
 
   // The texture reference the screen draws now, or null when there isn't one to share.
   secondScreenTexture() {
     // A file on the world's video player: the SDK shares its picture under this name (see
-    // native-video.js's textureId), at the video's own size, so nothing is copied.
-    if (this.nativeScreen) return this.destroyed ? null : this.nativeScreen.textureId();
+    // native-video.js's textureId), at the video's own size, so nothing is copied. While the
+    // screen has words over the video (loading, waiting for everyone, a countdown), the same
+    // words as a picture instead (see secondScreenPicture).
+    if (this.nativeScreen) {
+      if (this.destroyed) return null;
+      const picture = this.nativeScreen.secondScreenPicture();
+      return picture ? this.assetUrl(picture) : this.nativeScreen.textureId();
+    }
     const browser = this.browser;
     if (this.destroyed || !browser || browser.removed) return null;
     if (browser.surface) return browser.go ? SPACE_BROWSER_TEXTURE : null;
@@ -1107,7 +1240,8 @@ var Core = class {
     let texture = this.secondScreenTexture();
     // Until the screen has a texture to share, a picture saying the player is loading (instead of
     // the white Unity draws for the "Fire-V-Player" marker). A file on the world's video player
-    // has none until its first frame, so they go black until then.
+    // gives its own pictures while loading (secondScreenTexture), so it's black only when one
+    // has no frame to share once its words have gone.
     if (!texture && !this.nativeScreen && !this.destroyed) texture = this.secondScreenLoadingUrl();
     screens.forEach(material => {
       if (material.__fvpShowing === texture) return;
@@ -1259,27 +1393,60 @@ var Core = class {
     const screenPos = this.vec3(p.position, [0, 0, 0]);
     const yScale = this.vec3(p.scale, [1, 1, 1])[1];
     const under = [screenPos[0], screenPos[1] - yScale * 0.335, screenPos[2]];
-    const position = p["button-position"] === "0 0 0" ? under : this.vec3(p["button-position"], under);
+    const position = p["button-position"] === "0 0 0" && !this.positionIsSet('button-position') ? under : this.vec3(p["button-position"], under);
     const rotation = this.vec3(p["button-rotation"] === "0 0 0" ? p.rotation : p["button-rotation"], [0, 0, 0]);
     // Kept (in Unity values) to work out where the Singers button is.
     this.buttonsTransform = { position: this.toUnityPos(position), rotation: this.toUnityEuler(rotation), scale: this.toVector3(this.vec3(p["button-scale"], [1, 1, 1])) };
     this.playlistContainer = await this.makeObject('FireVPlayer_Buttons', this.buttonsTransform);
-    await this.setupPlaylistButton(this.playlistContainer);
-    await this.setupVolButton(true, this.playlistContainer);
-    await this.setupVolButton(false, this.playlistContainer);
-    await this.setupMuteButton(this.playlistContainer);
-    await this.setupSkipButton(true, this.playlistContainer);
-    await this.setupSkipButton(false, this.playlistContainer);
-    const layout = this.screenButtonLayout();
-    if (layout.Reload !== undefined) {
-      await this.setupButton(this.playlistContainer, 'Reload', layout.Reload, this.params["data-reload-icon-url"], () => this.reloadScreen());
+    const row = await this.fillButtonRow(this.playlistContainer);
+    this.playlistButtonHolder = row.playlistHolder;
+    this.playlistButtonText = row.playlistLabel;
+    this.playlistLabelKaraoke = row.labelKaraoke;
+    this.muteButton = row.muteButton;
+    this.playPauseButton = row.playPauseButton;
+    // More copies of the row (button-2-position, button-3-position, ...; see parseParams), each
+    // with its own place, doing the same as the first.
+    this.extraButtonRows = [];
+    for (const n of this.extraButtonRowNumbers || []) {
+      try {
+        const rot = p[`button-${n}-rotation`];
+        const container = await this.makeObject(`FireVPlayer_Buttons${n}`, {
+          position: this.toUnityPos(this.vec3(p[`button-${n}-position`], under)),
+          rotation: this.toUnityEuler(this.vec3(!rot || rot === "0 0 0" ? p.rotation : rot, [0, 0, 0])),
+          scale: this.toVector3(this.vec3(p[`button-${n}-scale`], [1, 1, 1]))
+        });
+        this.extraButtonRows.push({ container, ...(await this.fillButtonRow(container, n)) });
+      } catch (e) {
+        console.error(`[Core] Could not create button row ${n}:`, e);
+      }
     }
+    // The mode may have changed while the rows were being made, after a row's label was: every
+    // row's label to the mode's now (setPlaylistLabel skips a row it doesn't know yet).
+    if ([this.playlistLabelKaraoke, ...this.extraButtonRows.map(r => r.labelKaraoke)].some(k => k !== !!this.isKaraoke)) {
+      this.setPlaylistLabel(!!this.isKaraoke).catch(e => console.error('[Core] Could not change the Playlist button label:', e));
+    }
+    this.updateScreenButtons();
+  }
+  // Puts the row's buttons in `container` (see setupBrowserUi). `n` tells a copy's objects apart.
+  async fillButtonRow(container, n = '') {
+    const layout = this.screenButtonLayout();
+    const labelKaraoke = !!this.isKaraoke; // the label setupPlaylistButton gives it
+    const playlist = await this.setupPlaylistButton(container, n);
+    await this.setupVolButton(true, container, n);
+    await this.setupVolButton(false, container, n);
+    const muteButton = await this.setupMuteButton(container, n);
+    await this.setupSkipButton(true, container, n);
+    await this.setupSkipButton(false, container, n);
+    if (layout.Reload !== undefined) {
+      await this.setupButton(container, `Reload${n}`, layout.Reload, this.params["data-reload-icon-url"], () => this.reloadScreen());
+    }
+    let playPauseButton = null;
     if (layout.PlayPause !== undefined) {
-      this.playPauseButton = await this.setupSwapButton(this.playlistContainer, 'ButtonPlayPause', new BS.Vector3(layout.PlayPause, 0, 0),
+      playPauseButton = await this.setupSwapButton(container, `ButtonPlayPause${n}`, new BS.Vector3(layout.PlayPause, 0, 0),
         { pause: this.params["data-pause-icon-url"], play: this.params["data-play-icon-url"] },
         () => this.sendMessage({ path: Commands.TOGGLE_PAUSE }));
     }
-    this.updateScreenButtons();
+    return { playlistHolder: playlist.holder, playlistLabel: playlist.label, labelKaraoke, muteButton, playPauseButton };
   }
   // A button with a picture for each state (see showSwapButton). Each picture is its own icon
   // button, and only the one for the current state is active, so it's the one seen and clicked.
@@ -1326,10 +1493,16 @@ var Core = class {
   // The Mute button shows Unmute while muted, and Play/Pause shows what pressing it does, only to the host.
   updateScreenButtons() {
     const mute = this.params.mute === 'true' ? 'unmute' : 'mute';
+    const p = this.player;
+    const play = p && p.paused ? 'play' : 'pause';
+    const host = this.isHost();
     this.showSwapButton(this.muteButton, mute);
     this.showSwapButton(this.handMuteButton, mute);
-    const p = this.player;
-    this.showSwapButton(this.playPauseButton, p && p.paused ? 'play' : 'pause', this.isHost());
+    this.showSwapButton(this.playPauseButton, play, host);
+    (this.extraButtonRows || []).forEach(row => {
+      this.showSwapButton(row.muteButton, mute);
+      this.showSwapButton(row.playPauseButton, play, host);
+    });
   }
   setVolume(isUp, amount) {
     if(isUp) {
@@ -1532,6 +1705,20 @@ var Core = class {
     (this.singerButtonElements || []).forEach(go => this.destroyObject(go));
     this.singerButtonElements = [];
   }
+  // Something a viewer should know (a video moved to the browser, a quality drop): in the log, on
+  // the panel's status line, and on the screen, whichever screen is up or comes next (the world's
+  // player's words over the picture, or the screen page's, which gets it in its address).
+  notice(text, ms = NOTICE_MS) {
+    console.log(`[Notice] ${text}`);
+    this.screenNotice = { text, until: performance.now() + ms };
+    if (this.playlistPanel) this.playlistPanel.setStatus(text, ms);
+    this.showToast(text, ms);
+  }
+  /** The notice the screen should show now, or ''. */
+  currentNotice() {
+    const n = this.screenNotice;
+    return n && performance.now() < n.until ? n.text : '';
+  }
   showToast(text, duration = 3000) {
     if(typeof Toastify !== 'undefined') {
       Toastify({
@@ -1560,28 +1747,36 @@ var Core = class {
    * @param {Object} playlistContainer - Parent container GameObject.
    * @returns {Promise<void>}
    */
-  async setupPlaylistButton(playlistContainer) {
+  async setupPlaylistButton(playlistContainer, n = '') {
     const playlistIconUrl = this.params["data-playlist-icon-url"];
     // Use the isKaraoke flag to provide a context-specific text label
     const buttonText = this.isKaraoke ? 'Singers' : 'Playlist';
-    const button = await this.setupButton(playlistContainer, 'Playlist', this.screenButtonLayout().Playlist, playlistIconUrl, () => this.openPlaylist(), buttonText);
-    // Kept so the label can follow a mode change.
-    this.playlistButtonHolder = button.holder;
-    this.playlistButtonText = button.label;
+    // Its holder and label are kept (by setupBrowserUi) so the label can follow a mode change.
+    return this.setupButton(playlistContainer, `Playlist${n}`, this.screenButtonLayout().Playlist, playlistIconUrl, () => this.openPlaylist(), buttonText);
   }
   // The label under a button, as a picture (assets/<text>Label.png).
   makeButtonLabel(name, holder, text) {
     return this.makeImage(`FireVPlayer_Button${name}Text`, holder, new BS.Vector3(0, -0.15, -0.005), 0.32, 0.08, this.assetUrl(`${text}Label.png`));
   }
-  // Swaps the Playlist button's label for the mode's (Playlist or Singers).
+  // Swaps the Playlist button's label for the mode's (Playlist or Singers), on every row.
   async setPlaylistLabel(karaoke) {
     if (!this.playlistButtonHolder) return;
-    const old = this.playlistButtonText;
     const token = this.playlistLabelToken = {};
-    const label = await this.makeButtonLabel('Playlist', this.playlistButtonHolder, karaoke ? 'Singers' : 'Playlist');
+    const text = karaoke ? 'Singers' : 'Playlist';
+    const old = this.playlistButtonText;
+    const label = await this.makeButtonLabel('Playlist', this.playlistButtonHolder, text);
     if (token !== this.playlistLabelToken || !this.playlistButtonHolder) { this.destroyObject(label); return; }
     this.playlistButtonText = label;
+    this.playlistLabelKaraoke = !!karaoke;
     this.destroyObject(old);
+    for (const row of this.extraButtonRows || []) {
+      const was = row.playlistLabel;
+      const made = await this.makeButtonLabel('Playlist', row.playlistHolder, text);
+      if (token !== this.playlistLabelToken || !this.extraButtonRows || !this.extraButtonRows.includes(row)) { this.destroyObject(made); return; }
+      row.playlistLabel = made;
+      row.labelKaraoke = !!karaoke;
+      this.destroyObject(was);
+    }
   }
 
   /**
@@ -1990,15 +2185,15 @@ var Core = class {
   removeMessageListener(fn) {
     if (this.messageListeners) this.messageListeners = this.messageListeners.filter(f => f !== fn);
   }
-  setupVolButton(isUp, playlistContainer) {
+  setupVolButton(isUp, playlistContainer, n = '') {
     const volIconUrl = isUp ? this.params["data-vol-up-icon-url"] : this.params["data-vol-down-icon-url"];
     const name = isUp ? 'VolumeUp' : 'VolumeDown';
-    return this.setupButton(playlistContainer, name, this.screenButtonLayout()[name], volIconUrl, () => this.volume(isUp));
+    return this.setupButton(playlistContainer, `${name}${n}`, this.screenButtonLayout()[name], volIconUrl, () => this.volume(isUp));
   }
-  setupSkipButton(isBack, playlistContainer) {
+  setupSkipButton(isBack, playlistContainer, n = '') {
     const skipIconUrl = isBack ? this.params["data-skip-backward-icon-url"] : this.params["data-skip-forward-icon-url"];
     const name = isBack ? 'SkipBack' : 'SkipForward';
-    return this.setupButton(playlistContainer, name, this.screenButtonLayout()[name], skipIconUrl, () => (isBack ? this.back() : this.forward()));
+    return this.setupButton(playlistContainer, `${name}${n}`, this.screenButtonLayout()[name], skipIconUrl, () => (isBack ? this.back() : this.forward()));
   }
   volume(isUp) {
     if (this.blocked) return;
@@ -2020,8 +2215,8 @@ var Core = class {
     this.updateScreenButtons();
     if (this.playlistPanel) this.playlistPanel.renderSoon();
   }
-  async setupMuteButton(playlistContainer) {
-    this.muteButton = await this.setupSwapButton(playlistContainer, 'ButtonMute', new BS.Vector3(this.screenButtonLayout().Mute, 0, 0),
+  setupMuteButton(playlistContainer, n = '') {
+    return this.setupSwapButton(playlistContainer, `ButtonMute${n}`, new BS.Vector3(this.screenButtonLayout().Mute, 0, 0),
       { mute: this.params["data-mute-icon-url"], unmute: this.params["data-unmute-icon-url"] }, () => this.mute());
   }
 
@@ -2726,6 +2921,19 @@ var Core = class {
     this.setOrDefault("button-position", `0 0 0`);
     this.setOrDefault("button-rotation", `0 0 0`);
     this.setOrDefault("button-scale", `1 1 1`);
+    // More copies of the button row: button-2-position (and -rotation, -scale), button-3-..., by
+    // consecutive numbers. A row is made when its position is set (empty or "0 0 0" is not set,
+    // as Unity shows an unset one as 0 0 0); the numbers stop at the first one that isn't.
+    this.extraButtonRowNumbers = [];
+    for (let n = 2; n < 100; n++) {
+      this.setOrDefault(`button-${n}-position`, '');
+      const pos = String(this.params[`button-${n}-position`] || '').trim();
+      const v = this.vec3(pos, null);
+      if (!v || (v.every(x => x === 0) && !this.positionIsSet(`button-${n}-position`))) { delete this.params[`button-${n}-position`]; break; }
+      this.setOrDefault(`button-${n}-rotation`, '0 0 0');
+      this.setOrDefault(`button-${n}-scale`, '1 1 1');
+      this.extraButtonRowNumbers.push(n);
+    }
     this.setOrDefault("box-trigger-enter-enabled", 'false');
     this.setOrDefault("box-trigger-exit-enabled", 'false');
     this.setOrDefault("box-trigger-position", '0 0 0');
@@ -2743,6 +2951,9 @@ var Core = class {
     this.setOrDefault("one-for-each-instance", "false");
     // The longest a new playlist track waits for every screen to load it, in seconds (0: no wait).
     this.setOrDefault("ready-delay", '8');
+    // How long in-world changes to the playlist last once nobody is in the room, in hours (or
+    // "30m", "1d"); empty: as long as the server keeps rooms (a week). See server/app.js resetAfterMs.
+    this.setOrDefault("playlist-reset-after", '');
     // The room. Pages the player opens get the finished room in their address (?instance=). Only
     // those pages (on the player's own server) take it from there: a space's own address can have
     // ?instance= too (a private copy of the space), and that's already part of the room.
@@ -2857,6 +3068,12 @@ var Core = class {
     this.params.instance = room;
     this.params['legacy-instance'] = legacy;
   }
+  // Whether a "0 0 0" button position was set on purpose: snippet.js says so when an offset from
+  // the screen (controls-follow-screen) lands exactly at the world's origin.
+  positionIsSet(attr) {
+    const src = this.currentScript;
+    try { return !!(src && typeof src.getAttribute === 'function' && src.getAttribute(`${attr}-is-set`) === 'true'); } catch (e) { return false; }
+  }
   setOrDefault(attr, defaultValue) {
     const value = this.currentScript.getAttribute(attr);
     // A true/false setting from a snippet checkbox may come as "True"/"False", or empty when it's
@@ -2917,6 +3134,26 @@ var Core = class {
         case Commands.TUBI_STREAM:
           this.answerTubiStream(msg.data);
           break;
+        case Commands.NEEDS_CLICK: {
+          // Only from the space-page screen showing this link: a BS Browser screen can be clicked already.
+          const link = msg.data && String(msg.data.link || '');
+          if (this.youtubeNeedsClick || !this.browser || !this.browser.surface || !link || link !== this.currentLink()) break;
+          if (!(window.MediaSources && MediaSources.youtubeId(link))) break;
+          this.youtubeNeedsClick = true;
+          console.log('[Core] YouTube didn\'t start on the space-page screen, which can\'t be clicked, so YouTube gets a screen that can for the rest of the visit.');
+          this.notice("YouTube didn't start. If it asks you to confirm you're not a bot, you can click the screen now.");
+          this.updateScreen();
+          break;
+        }
+        case Commands.SCREEN_LOG: {
+          // The screen page's console isn't the one a viewer watches: its notable lines come here.
+          const text = `[Screen] ${String((msg.data && msg.data.text) || '').slice(0, 500)}`;
+          if (msg.data && msg.data.warn) console.warn(text); else console.log(text);
+          // One a viewer should see (the page shows it on the screen itself): on the panel too.
+          const notice = msg.data && typeof msg.data.notice === 'string' ? msg.data.notice.slice(0, 300) : '';
+          if (notice && this.playlistPanel) this.playlistPanel.setStatus(notice, NOTICE_MS);
+          break;
+        }
       }
     }
   }
@@ -3035,6 +3272,8 @@ var Core = class {
         // Merge new data into the existing player state.
         // This is crucial because the in-world script shares this state object with the UI.
         this.player = Object.assign(this.player || {}, json.data.video);
+        // A song from another play (one before a reconnect) goes; this play's is sent again.
+        if (this.nowPlaying && this.nowPlaying.start !== this.player.lastStartTime) this.nowPlaying = null;
         // Joining while a karaoke song counts down to its start (a time below zero): when it
         // ends, as a track change sets it, so the world's video player waits too.
         if (json.data.type === 'initial-sync') {
@@ -3135,6 +3374,11 @@ var Core = class {
           console.log("[CORE] Player state missing, cannot handle pause change.");
         }
         break;
+      // The song the room's radio station says it's playing, for the panel (kept with its link, so
+      // it only shows while that station is the current track).
+      case Commands.NOW_PLAYING:
+        this.nowPlaying = json.data && typeof json.data.link === 'string' ? { link: json.data.link, text: String(json.data.text || '').slice(0, 200), start: json.data.start } : null;
+        break;
       // The following keep this.player complete so in-world UI (and host checks) stay accurate.
       case Commands.TRACK_CHANGED:
         if (this.player) {
@@ -3142,6 +3386,9 @@ var Core = class {
           this.player.currentTrack = json.data.newTrackIndex;
           this.player.lastStartTime = json.data.newLastStartTime;
           this.player.currentTime = json.data.newCurrentTime || 0;
+          // A new play's song comes from the server on its next tick (as player.js does); one sent
+          // for this very play (before this message) stays.
+          if (this.nowPlaying && this.nowPlaying.start !== json.data.newLastStartTime) this.nowPlaying = null;
           // A time below zero is a countdown to the start (karaoke songs). When it ends, on this
           // device's own clock, for the world's video player (see native-video.js).
           const countdown = -Number(json.data.newCurrentTime);
@@ -3537,6 +3784,7 @@ var Core = class {
     this.playlistButtonHolder = null;
     this.playlistButtonText = null;
     this.muteButton = this.playPauseButton = null;
+    this.extraButtonRows = null;
     this.ws = null;
     if (window.playlistPlayerInstance) {
       window.playlistPlayerInstance = null;

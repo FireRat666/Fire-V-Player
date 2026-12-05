@@ -1013,13 +1013,24 @@ const NO_SONG_TTL_MS = 5 * 60 * 1000;
 const NOW_PLAYING_TIMEOUT_MS = 10000;
 const MAX_METAINT = 128 * 1024;
 
+/** How far a dated StreamTitle's start may be from now and still be the song playing (time zones and clock differences). */
+const SONG_DATE_SLACK_MS = 3 * 60 * 60 * 1000;
+
 /**
  * The song title a StreamTitle gives, tidied: Radio Monte Carlo's (and others on the same
- * software) is "a~b~album~year~...", whose first two are the song and its artist, in either order.
+ * software) is "a~b~album~year~isrc~seconds~start~...", whose first two are the song and its
+ * artist, in either order. null when that start is hours or days from now: its web radios' servers
+ * (and rcast.net's copies of them) send the title they had when they started, and never a new one.
  */
 function songText(raw) {
   let t = clean(raw, 300);
-  if (/~/.test(t)) t = t.split('~').map(x => x.trim()).filter(Boolean).slice(0, 2).join(' - ');
+  if (/~/.test(t)) {
+    const f = t.split('~').map(x => x.trim());
+    const start = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(f[6] || '') ? Date.parse(`${f[6]}Z`) : NaN;
+    const secs = Number(f[5]) || 0;
+    if (Number.isFinite(start) && (start > Date.now() + SONG_DATE_SLACK_MS || start + secs * 1000 < Date.now() - SONG_DATE_SLACK_MS)) return null;
+    t = f.filter(Boolean).slice(0, 2).join(' - ');
+  }
   // Placeholders some stations send between songs.
   if (/^(-|unknown|n\/a|null|undefined|\s)*$/i.test(t)) return '';
   return t.slice(0, 160);
@@ -1028,7 +1039,7 @@ function songText(raw) {
 /**
  * The song a stream is playing, from its ICY metadata (Shoutcast and Icecast servers send it in
  * the stream every icy-metaint bytes when asked with Icy-MetaData: 1): '' when it sends none just
- * now, null when it has none at all (no icy-metaint). Reads at most one block of sound and one of
+ * now, null when it has none at all (no icy-metaint) or only one that's out of date (see songText). Reads at most one block of sound and one of
  * metadata, then hangs up.
  */
 async function icySong(url) {
@@ -1076,6 +1087,46 @@ async function icySong(url) {
   }
 }
 
+/**
+ * Spoon Radio's channels: their streams' hosts (spoonradio<name>.ice.infomaniak.ch, -hd and -sd)
+ * and the ids its site asks its now-playing data by (fetchPlayers.php, as its own players do).
+ */
+const SPOON_PLAYERS = {
+  acousticrock: '5fc8fa038291380019741fc3', alternativerock: '5fc8f9eeb0791f001a98424f', classicrock: '5c48784c1cef2800172ebe69',
+  hardrock: '5fc8f9d05ac635001a994e1d', modernrock: '5fc8fa66b0791f001a98426b', rockballads: '5fc8f8e45ac635001a994dd4'
+};
+/** The most a now-playing answer from a station's own site is read. Spoon Radio's is about 4 KB. */
+const MAX_SONG_INFO_BYTES = 256 * 1024;
+
+/** Spoon Radio's player id for one of its channel's streams, or ''. */
+function spoonPlayer(url) {
+  const m = /^spoonradio([a-z]+)\.ice\.infomaniak\.ch$/i.exec((MediaSources.parseUrl(url) || {}).hostname || '');
+  return m && Object.prototype.hasOwnProperty.call(SPOON_PLAYERS, m[1].toLowerCase()) ? SPOON_PLAYERS[m[1].toLowerCase()] : '';
+}
+
+/**
+ * The song a Spoon Radio channel is playing, from its site's data: its artist and title, and when
+ * it ends (its start_time plus duration_ms), so the next one is asked for then. '' when it says none.
+ */
+async function spoonSong(player) {
+  const res = await fetch(`https://www.spoonradio.com/fetchPlayers.php/?playerid=${player}`,
+    { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(NOW_PLAYING_TIMEOUT_MS) });
+  if (!res.ok) {
+    try { await res.body?.cancel(); } catch (e) {}
+    throw new Error(`Spoon Radio answered ${res.status}.`);
+  }
+  const body = JSON.parse((await readLimited(res, MAX_SONG_INFO_BYTES, "Spoon Radio's answer is too big.")).toString('utf8'));
+  const current = body && body.data && body.data.channel && body.data.channel.playingnow && body.data.channel.playingnow.current;
+  const meta = current && current.metadata;
+  if (!meta) return '';
+  const artist = clean(meta.artist, 120);
+  const title = clean(meta.title, 160);
+  const text = artist && title ? `${artist} - ${title}` : artist || title;
+  if (!text) return '';
+  const ends = Date.parse(current.start_time) + Number(current.duration_ms);
+  return { text: text.slice(0, 160), endsAt: Number.isFinite(ends) ? ends : undefined };
+}
+
 /** Whether a link is a station, or a sound file's address (a live .mp3 or .aac stream played as a file). */
 function nowPlayingKind(link) {
   const m = MediaSources.detect(link);
@@ -1090,7 +1141,9 @@ function nowPlayingKind(link) {
  * read of its stream's ICY metadata, kept a few seconds for everyone playing it. A station with
  * none, or that can't be reached, gives null (and isn't asked again for a while), never an error.
  * @param {string} link - The playlist item's link.
- * @returns {Promise<{text: string}|null>} The song, usually "Artist - Title".
+ * Spoon Radio's channels are asked through its site instead, which says when the song ends.
+ * @returns {Promise<{text: string, endsAt?: number}|null>} The song, usually "Artist - Title", and
+ *   when known, when it ends (ms since 1970): the next one is looked up then (see app.tickNowPlaying).
  */
 async function nowPlaying(link) {
   const kind = nowPlayingKind(link);
@@ -1112,6 +1165,15 @@ async function nowPlaying(link) {
     // An HLS station's playlist has no ICY metadata. The first two of its streams are tried, as
     // its first may not answer this server.
     let sawNone = false;
+    // A station whose site says what it plays, and until when (Spoon Radio's channels).
+    const spoon = streams.map(spoonPlayer).find(Boolean);
+    if (spoon) {
+      try {
+        const song = await spoonSong(spoon);
+        if (song && song.endsAt > Date.now()) ttl = Math.min(Math.max(song.endsAt - Date.now() + 1000, 5000), 10 * 60 * 1000);
+        if (song) return song;
+      } catch (e) {} // its stream's own song title, then
+    }
     for (const url of streams.filter(u => !/\.m3u8($|\?)/i.test(u)).slice(0, 2)) {
       try {
         const song = await icySong(url);

@@ -54,6 +54,8 @@ const LIVE_CHECK_TRIES = 3;
 const MIN_MEDIA_DURATION_S = 1;
 // How often a radio station's song is looked up while a room plays it (see tickNowPlaying).
 const NOW_PLAYING_POLL_S = 15;
+const NOW_PLAYING_MIN_S = 10;
+const NOW_PLAYING_MAX_S = 5 * 60;
 const LIVE_CHECK_GAP_S = 20;
 /** How long a room's saved state is kept after its last change (see cleanupInactiveInstances). */
 const ROOM_KEEP_DAYS = 7;
@@ -1538,7 +1540,8 @@ class App {
 
   /**
    * A radio station's song, for the stations that say (see radio.nowPlaying): looked up every
-   * NOW_PLAYING_POLL_S while a room with someone in it plays a station, and sent to everyone in it
+   * NOW_PLAYING_POLL_S (or when the song ends, where the station says) while a room with someone
+   * in it plays a station, and sent to everyone in it
    * (each socket once per song, so one that joins gets it on the next tick). Nothing waits for the
    * lookup, and one room's is never running twice.
    * @param {Object} player - Room player instance.
@@ -1552,13 +1555,20 @@ class App {
       return;
     }
     const now = Date.now();
-    if (!player.nowPlayingBusy && (!player.nowPlaying || player.nowPlaying.link !== link || now - player.nowPlaying.at >= NOW_PLAYING_POLL_S * 1000)) {
+    if (!player.nowPlayingBusy && (!player.nowPlaying || player.nowPlaying.link !== link || now >= player.nowPlaying.next)) {
       player.nowPlayingBusy = true;
       radio.nowPlaying(link).catch(() => null).then(found => {
         player.nowPlayingBusy = false;
         const current = player.playlist[player.currentTrack];
         if (!current || current.link !== link) return;
-        player.nowPlaying = { link, text: found && found.text || '', at: Date.now() };
+        // A song whose end is known (Spoon Radio's) is looked up again just after it ends, though at
+        // least NOW_PLAYING_MIN_S apart (a site that's late with the next one) and at most
+        // NOW_PLAYING_MAX_S (a song cut short); any other every NOW_PLAYING_POLL_S.
+        const at = Date.now();
+        const next = found && found.endsAt > 0
+          ? Math.min(Math.max(found.endsAt + 2000, at + NOW_PLAYING_MIN_S * 1000), at + NOW_PLAYING_MAX_S * 1000)
+          : at + NOW_PLAYING_POLL_S * 1000;
+        player.nowPlaying = { link, text: found && found.text || '', at, next };
       });
     }
     const np = player.nowPlaying;

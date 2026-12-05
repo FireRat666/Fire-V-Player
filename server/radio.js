@@ -1044,7 +1044,7 @@ function songText(raw) {
     const start = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(f[6] || '') ? Date.parse(`${f[6]}Z`) : NaN;
     const secs = Number(f[5]) || 0;
     if (Number.isFinite(start) && (start > Date.now() + SONG_DATE_SLACK_MS || start + secs * 1000 < Date.now() - SONG_DATE_SLACK_MS)) return null;
-    t = f.filter(Boolean).slice(0, 2).map(x => x.slice(0, 150)).join(' - ');
+    t = f.slice(0, 2).filter(Boolean).map(x => x.slice(0, 150)).join(' - '); // the title and artist fields only
   }
   // Placeholders some stations send between songs.
   if (/^(-|unknown|n\/a|null|undefined|\s)*$/i.test(t)) return '';
@@ -1195,7 +1195,7 @@ async function nowPlaying(link) {
     if (spoon) {
       try {
         const song = await spoonSong(spoon);
-        if (song && song.endsAt > Date.now()) ttl = Math.min(Math.max(song.endsAt - Date.now() + 1000, 5000), 10 * 60 * 1000);
+        if (song && song.endsAt > Date.now()) ttl = Math.min(Math.max(song.endsAt - Date.now() + 1000, 5000), 5 * 60 * 1000); // a room asks again within 5 minutes (app.js NOW_PLAYING_MAX_S)
         if (song) return song;
       } catch (e) {} // its stream's own song title, then
     }

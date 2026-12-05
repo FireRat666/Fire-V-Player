@@ -99,7 +99,7 @@
     // The screen's own, as core.js setOrDefault reads it: the snippet's, else the page address's
     // (in the script tag's convention, which convert turns back, as it's its own inverse).
     const screenVec = (name, kind) => {
-      if (attr(name)) return vec(attr(name), [0, 0, 0]);
+      if (el.getAttribute(name)) return vec(attr(name), [0, 0, 0]); // untrimmed, as core.js sees it
       const q = new URLSearchParams(location.search).get(name);
       return q ? vec(convert(q, kind), [0, 0, 0]) : [0, 0, 0];
     };

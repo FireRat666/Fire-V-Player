@@ -552,8 +552,9 @@ const YT_ERROR_MEANINGS = {
       const p = this.player;
       const d = this.playerData;
       const video = this.currentVideo;
+      // Not while it's held at its start on purpose (a countdown, see holdAtStart): it isn't stuck.
       const watching = p && this.ytReady && this.readyToPlay && !this.pendingYt && !this.previewVideo && video && d && !d.paused
-        && !document.hidden && (!p.isYouTube || p.isYouTube()) && video.link !== this.unplayableLink;
+        && !this.holdTimer && !document.hidden && (!p.isYouTube || p.isYouTube()) && video.link !== this.unplayableLink;
       let t, state;
       try { t = p.getCurrentTime(); state = p.getPlayerState(); } catch (e) { t = null; }
       // YouTube can answer undefined while it loads. Kept as the last time, nothing after it would

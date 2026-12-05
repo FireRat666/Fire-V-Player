@@ -674,7 +674,8 @@ namespace FireVPlayer.EditorTools
         static Vector3? SetVec(XElement e, string name)
         {
             var v = Vec(e, name);
-            return v.HasValue && v.Value != Vector3.zero ? v : null;
+            // Exactly zero, as snippet.js and core.js read it (Unity's != is approximate).
+            return v.HasValue && (v.Value.x != 0f || v.Value.y != 0f || v.Value.z != 0f) ? v : null;
         }
 
         /// <summary>

@@ -66,6 +66,13 @@
   /** Converts quaternion to Euler angles [x, y, z]. */
   const qToEuler = ([x, y, z, w]) => {
     const r = (v) => Math.round(((v / D) % 360 + 360) % 360 * 1000) / 1000;
+    // Pitched straight up or down, Y and Z turn about the same axis and only their sum is known:
+    // all of it goes to Y (Z 0), read from the rotation's first row, as the formulas below lose it.
+    const sx = 2 * (w * x - y * z);
+    if (Math.abs(sx) > 0.999999) {
+      const m00 = 1 - 2 * (y * y + z * z), m01 = 2 * (x * y - w * z);
+      return [r(Math.sign(sx) * Math.PI / 2), r(Math.atan2(Math.sign(sx) * m01, m00)), 0];
+    }
     return [
       r(Math.asin(Math.max(-1, Math.min(1, 2 * (w * x - y * z))))),
       r(Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y))),

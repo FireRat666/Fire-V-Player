@@ -266,6 +266,7 @@ function station(link) {
       if (!media.site && AUDIO_FILE.test(new URL(link).pathname)) return { title: '', streams: [fetchAddress(link, media)] };
       // rcast.net's own stream address for the station, which sends a player on to the stream.
       if (media.site === 'rcast') return await readStation(`https://stream.rcast.net/${media.id}`);
+      if (media.site === 'rmc') return await rmcStation(media.id);
       if (media.site === 'somafm') {
         const s = await readStation(`https://api.somafm.com/${media.id}.pls`);
         // "SomaFM: Groove Salad (#1): A nicely chilled plate of..." is each stream's title.
@@ -294,7 +295,8 @@ async function resolveLink(link) {
     : media.site === 'radiobrowser' ? `https://www.radio-browser.info/history/${media.id}`
       : media.site === 'somafm' ? `https://somafm.com/${media.id}/`
         : media.site === 'internetradio' ? (media.listed ? `${media.id}#internet-radio` : internetRadioLink(media.id))
-          : media.site === 'rcast' ? `https://www.rcast.net/dir/${media.id}` : String(link).trim();
+          : media.site === 'rcast' ? `https://www.rcast.net/dir/${media.id}`
+            : media.site === 'rmc' ? `${RMC}/${media.id}/` : String(link).trim();
   return { title: `${stationTitle(s.title) || MediaSources.nameFromLink(keep)} (radio)`, thumbnail: '', duration: 0, link: keep };
 }
 
@@ -1099,8 +1101,11 @@ async function nowPlaying(link) {
   let ttl = NOW_PLAYING_TTL_MS;
   const found = await cache.remember(key, NOW_PLAYING_TTL_MS, async () => {
     let streams;
+    let name = '';
     try {
-      streams = kind === 'radio' ? (await station(link)).streams : [link.replace(/#.*$/, '')];
+      const s = kind === 'radio' ? await station(link) : { title: '', streams: [link.replace(/#.*$/, '')] };
+      streams = s.streams;
+      name = stationTitle(s.title).toLowerCase();
     } catch (e) {
       return null;
     }
@@ -1111,7 +1116,8 @@ async function nowPlaying(link) {
       try {
         const song = await icySong(url);
         if (song === null) { sawNone = true; continue; }
-        return song ? { text: song } : null;
+        // Only the station's own name (sent between songs) says nothing new.
+        return song && song.toLowerCase() !== name ? { text: song } : null;
       } catch (e) {}
     }
     if (sawNone) ttl = NO_SONG_TTL_MS;
@@ -1119,6 +1125,57 @@ async function nowPlaying(link) {
   }).catch(() => null);
   if (ttl !== NOW_PLAYING_TTL_MS) cache.set(key, found, ttl);
   return found;
+}
+
+// ------------------------------------------------------------------ Radio Monte Carlo
+
+const RMC = 'https://www.radiomontecarlo.net';
+/** Radio Monte Carlo's main station, which its own player plays when its page doesn't name it. */
+const RMC_MAIN_STREAM = 'https://icy.unitedradio.it/RMC.aac';
+
+/**
+ * A page of radiomontecarlo.net, as text (about 250 KB), or null when it isn't there. `exact`: null
+ * too when the site sends it to another page (it guesses one for an address it doesn't have).
+ */
+async function rmcPage(path, exact) {
+  const res = await fetch(`${RMC}/${path}/`, { headers: { 'user-agent': UA, accept: 'text/html' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!res.ok) {
+    try { await res.body?.cancel(); } catch (e) {}
+    if (res.status === 404) return null;
+    throw new Error(`Radio Monte Carlo's site answered ${res.status}.`);
+  }
+  if (exact && res.url && new URL(res.url).pathname.replace(/\/+$/, '') !== `/${path}`) {
+    try { await res.body?.cancel(); } catch (e) {}
+    return null;
+  }
+  return (await readLimited(res, 2 * 1024 * 1024, "Radio Monte Carlo's page is too big.")).toString('utf8');
+}
+
+/** The stream a Radio Monte Carlo page's player plays (on icy.unitedradio.it), or ''. */
+const rmcStream = html => ((/https:\\?\/\\?\/icy\.unitedradio\.it\\?\/[A-Za-z0-9._-]{1,80}/.exec(html || '') || [])[0] || '').replace(/\\/g, '');
+
+/** A Radio Monte Carlo page's name, without the site's own (" - Radio Monte Carlo"). */
+const rmcTitle = html => clean(decodeEntities((/<meta property="og:title" content="([^"]*)"/.exec(html || '') || [])[1] || '')
+  .replace(/\s*-\s*Radio Monte Carlo\s*$/i, ''), 120);
+
+/**
+ * A Radio Monte Carlo station from its site's page: a web radio's (web-radio/<name>), whose page
+ * names its stream, or the main station's (radio-onair). A playlist page (playlist/<name>) is the
+ * web radio of that name's, or else one of the main station's shows, so the main station.
+ */
+async function rmcStation(id) {
+  const [kind, slug] = id.split('/');
+  if (kind === 'web-radio' || kind === 'playlist') {
+    // A playlist's name only counts as a web radio's when that page is there under that very name.
+    const html = await rmcPage(`web-radio/${slug}`, kind === 'playlist');
+    const stream = rmcStream(html);
+    if (stream) return { title: rmcTitle(html) || 'Radio Monte Carlo', streams: [stream] };
+    if (kind === 'web-radio') throw new Error(html ? "That Radio Monte Carlo page has no radio stream in it." : "That Radio Monte Carlo station doesn't exist (any more).");
+  }
+  // The main station: its live page names its stream.
+  let stream = '';
+  try { stream = rmcStream(await rmcPage('radio-onair')); } catch (e) {}
+  return { title: 'Radio Monte Carlo', streams: [stream || RMC_MAIN_STREAM] };
 }
 
 /** What the one adding a station is told when its address refused this server (see soundStation). */

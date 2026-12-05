@@ -2586,11 +2586,24 @@ var FirePlaylistPanel = class {
   askAboutList(text) {
     const found = this.listIn(text);
     if (!found) return false;
+    // A link already read as one radio station is that station (see onListPreview).
+    const known = this.listData.get(found.id);
+    if (known && known.state === 'ready' && known.station && known.items.length === 1) {
+      this.showStation(known.items[0]);
+      return true;
+    }
     this.pendingList = found;
     this.requestList(found.id, false); // its name and size, for the question
     this.view = 'main';
     this.render();
     return true;
+  }
+
+  // A pasted link that is one radio station, as the search's one result (it isn't kept as a search).
+  showStation(item) {
+    this.pendingList = null;
+    this.pendingSearchKey = null;
+    this.onMessage({ path: Commands.SEARCH_RESULTS, data: [item], searchId: ++this.searchId });
   }
 
   answerListPrompt(choice) {
@@ -3447,8 +3460,12 @@ var FirePlaylistPanel = class {
       return;
     }
     const items = Array.isArray(data.items) ? data.items : [];
+    // A pasted link the panel asked about as a list that is one radio station (its stream, or its
+    // .m3u): shown as a search result to add, as a station's own link is, not as a list of one.
+    const pl = this.pendingList;
+    if (data.station && items.length === 1 && pl && pl.id === data.id) this.showStation(items[0]);
     // partial: some of it is missing (a Tubi series' episodes not read in time), so it's asked for again rather than kept fresh.
-    this.listData.set(data.id, { state: 'ready', at: Date.now(), title: data.title || '', items, skipped: data.skipped || 0, truncated: !!data.truncated, partial: !!data.partial });
+    this.listData.set(data.id, { state: 'ready', at: Date.now(), title: data.title || '', items, skipped: data.skipped || 0, truncated: !!data.truncated, partial: !!data.partial, station: !!data.station });
     // A saved list keeps its real name for next time.
     const mine = data.title && this.userLists.find(l => l.id === data.id);
     if (mine && mine.label !== data.title) { mine.label = data.title; this.saveUserLists(); }

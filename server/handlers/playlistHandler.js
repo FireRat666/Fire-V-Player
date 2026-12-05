@@ -452,7 +452,8 @@ async function loadPlaylistSource(ws, id) {
   const allowed = media.allowsMature(ws) ? links : (await screenUnrated(ws, links)).filter(Boolean);
   // Titles for adults are left out where the world doesn't allow them (see media.filterMature).
   const { items } = media.filterMature(ws, allowed);
-  return { title: list.title, items, skipped: list.items.length - items.length + (list.dropped || 0), truncated: !!list.truncated, partial: !!list.partial };
+  // station: the link is one radio station (its stream or its .m3u), not a list of links.
+  return { title: list.title, items, skipped: list.items.length - items.length + (list.dropped || 0), truncated: !!list.truncated, partial: !!list.partial, station: !!list.station };
 }
 
 /** A list's items, each unrated Tubi or Archive one checked (null where it's left out). */
@@ -658,7 +659,7 @@ async function previewList(app, ws, data) {
   ws.listPreviews++;
   try {
     const list = await loadPlaylistSource(ws, id);
-    reply({ title: list.title, items: list.items, skipped: list.skipped, truncated: list.truncated, partial: list.partial });
+    reply({ title: list.title, items: list.items, skipped: list.skipped, truncated: list.truncated, partial: list.partial, station: list.station || undefined });
   } catch (error) {
     console.error(`Error previewing playlist ${id}:`, error.message);
     reply({ error: lists.errorMessage(error) });

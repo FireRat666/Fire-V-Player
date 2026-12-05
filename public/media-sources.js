@@ -19,7 +19,8 @@
  *   page (site 'radiobrowser'), a SomaFM channel (site 'somafm'), an internet-radio.com station
  *   page (site 'internetradio'; a station it only lists, with no page, is its stream's address
  *   marked #internet-radio, with `listed` set and the address as its `id`), an rcast.net station
- *   page (site 'rcast', by its number), a .pls or .xspf playlist
+ *   page (site 'rcast', by its number), a Radio Monte Carlo page (site 'rmc', by its path: a web
+ *   radio's, a playlist's or the live page), a .pls or .xspf playlist
  *   file, or a link the server found to be a station (a radio .m3u, or the stream itself), which it
  *   marks with #radio. The player asks the server for the station's stream when it plays.
  *   'bilibili' is a Bilibili video (www.bilibili.com/video/<BV id>, its /en/ page, or its embed
@@ -50,7 +51,7 @@
  * @property {string} [slug] - For NASA+: the video's name in its address.
  * @property {boolean} [stream] - True when the player gets the stream from the server (/api/stream).
  * @property {boolean} [listed] - For an internet-radio.com station with no page there: `id` is its stream's address.
- * @property {'shoutcast'|'radiobrowser'|'somafm'|'internetradio'|'rcast'} [site] - For 'radio': a station in
+ * @property {'shoutcast'|'radiobrowser'|'somafm'|'internetradio'|'rcast'|'rmc'} [site] - For 'radio': a station in
  *   Shoutcast's, Radio Browser's or internet-radio.com's directory, or a SomaFM channel, by its `id`.
  */
 
@@ -308,6 +309,13 @@ var MediaSources = (() => {
     if (host === 'rcast.net' && parts[0] === 'dir' && /^\d{1,9}$/.test(parts[1] || '') && parts.length <= 3) {
       return { type: 'radio', site: 'rcast', id: parts[1], stream: true };
     }
+    // A Radio Monte Carlo station's page: a web radio's (www.radiomontecarlo.net/web-radio/<name>/),
+    // a playlist's (playlist/<name>/) or the main station's live page (radio-onair/). The server
+    // reads the page for the stream its player plays.
+    if (host === 'radiomontecarlo.net' && ((['web-radio', 'playlist'].includes(parts[0]) && parts.length === 2 && /^[a-z0-9][a-z0-9-]{0,119}$/.test(parts[1]))
+      || (parts[0] === 'radio-onair' && parts.length === 1))) {
+      return { type: 'radio', site: 'rmc', id: parts.join('/'), stream: true };
+    }
     // Its .pls names may end in a quality (groovesalad130.pls); a channel's own digits (7soul, sf1033) stay.
     const pls = host === 'api.somafm.com' && parts.length === 1 ? /^([a-z0-9]{2,40}?)(?:32|64|128|130|256|320)?\.pls$/i.exec(parts[0]) : null;
     if (pls) return { type: 'radio', site: 'somafm', id: pls[1].toLowerCase(), stream: true };
@@ -350,7 +358,7 @@ var MediaSources = (() => {
    * Library of Congress's films (its pages and its tile.loc.gov files), and ESO's and ESA/Hubble's
    * videos (their pages and their own servers' files). Shoutcast's and Radio Browser's stations
    * are too, as they come from their directories (by id) rather than from an address anyone typed,
-   * and SomaFM's channels and internet-radio.com's and rcast.net's stations; other radio links aren't. Bilibili's
+   * and SomaFM's channels, internet-radio.com's and rcast.net's stations and Radio Monte Carlo's; other radio links aren't. Bilibili's
    * videos play in its own embed player, but have no ratings, so they only play where the world
    * allows titles for adults (see needsRating).
    */

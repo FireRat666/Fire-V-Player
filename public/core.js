@@ -105,7 +105,8 @@ var FireLog = typeof FireLog !== 'undefined' ? FireLog : (() => {
   // people's ids in logged data are taken out first; the address's host and path stay.
   const SECRET_QUERY = /([?&](?:access_token|token|auth|key|api_key|apikey|sig|signature|secret|password|session|sessionid|x-amz-[a-z-]+|expires|policy|key-pair-id)=)[^&\s"'#]*/gi;
   const SECRET_FIELD = /("(?:userId|user_id|uid|token|accessToken|access_token|password|secret|session)"\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d+)/gi;
-  const redact = s => s.replace(SECRET_QUERY, '$1...').replace(SECRET_FIELD, '$1"..."');
+  const URL_LOGIN = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#@"']+@/gi; // user:password@ in a link
+  const redact = s => s.replace(URL_LOGIN, '$1...@').replace(SECRET_QUERY, '$1...').replace(SECRET_FIELD, '$1"..."');
   const add = (level, args) => {
     if (!args.length || typeof args[0] !== 'string' || !OURS.test(args[0])) return;
     const line = redact(`${clock()} ${level === 'log' ? '' : level.toUpperCase() + ' '}${args.map(text).join(' ')}`).slice(0, MAX_LINE);

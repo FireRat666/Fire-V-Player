@@ -3269,6 +3269,8 @@ var Core = class {
         // Merge new data into the existing player state.
         // This is crucial because the in-world script shares this state object with the UI.
         this.player = Object.assign(this.player || {}, json.data.video);
+        // A song from another play (one before a reconnect) goes; this play's is sent again.
+        if (this.nowPlaying && this.nowPlaying.start !== this.player.lastStartTime) this.nowPlaying = null;
         // Joining while a karaoke song counts down to its start (a time below zero): when it
         // ends, as a track change sets it, so the world's video player waits too.
         if (json.data.type === 'initial-sync') {

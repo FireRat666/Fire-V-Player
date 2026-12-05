@@ -613,9 +613,11 @@ var FireNativeScreen = (() => {
       if (vp.time !== this.lastRaw) {
         this.trace(`Unity's time ${this.lastRaw} -> ${vp.time}`);
         // How far it has played while meant to play, for SMOOTH_PLAY_MS (see watchStalls): the
-        // video's own time moving on a second or so, not a seek, nor time paused or held.
+        // video's own time moving on, not time paused or held, nor a seek, which jumps further than
+        // the time since the last reading (a late poll's longer step still counts).
         const step = Number(vp.time) - Number(this.lastRaw);
-        if (this.lastRaw != null && step > 0 && step <= 2 && !this.wantPaused && !this.held()) this.playedMs = (this.playedMs || 0) + step * 1000;
+        const since = this.lastTimeAt != null ? (now - this.lastTimeAt) / 1000 : 1;
+        if (this.lastRaw != null && step > 0 && step <= since + 1.5 && !this.wantPaused && !this.held()) this.playedMs = (this.playedMs || 0) + step * 1000;
         this.lastRaw = vp.time;
         this.lastTimeAt = now;
         this.baseTime = Number(vp.time) || 0;
@@ -718,12 +720,15 @@ var FireNativeScreen = (() => {
      */
     async afterStalls(deadStop) {
       const movedAt = this.lastMovedAt, toggledAt = this.lastPlayPauseAt, soughtAt = this.lastSeekAt;
+      const timeWas = this.vp && this.vp.time;
       const mismatch = await this.checkAddresses();
       if (this.destroyed || this.warned) return;
       // The check can take seconds: if it has moved at all meanwhile (even if it has stopped
       // again since, which is a new stall), or the viewer paused or sought, nothing changes, and
       // stalls are watched again from here.
-      const changed = this.lastMovedAt !== movedAt || this.lastPlayPauseAt !== toggledAt || this.lastSeekAt !== soughtAt;
+      // Unity's time is checked too, as a poll may not have read its move yet.
+      const changed = this.lastMovedAt !== movedAt || this.lastPlayPauseAt !== toggledAt || this.lastSeekAt !== soughtAt
+        || (this.vp && this.vp.time) !== timeWas;
       if (changed || this.stuckFor(performance.now()) < STALL_MS) {
         console.log(`[NativeScreen] Moving again at ${this.height}p, so it stays as it is.`);
         this.stallsDone = false;

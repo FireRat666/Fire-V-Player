@@ -102,14 +102,21 @@ class SharedLogs {
       res.set({ 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' })
         .status(err.status || 400).json({ error: err.type === 'entity.too.large' ? 'The log is too big to share.' : "The log didn't arrive whole." });
     });
-    expressApp.post('/api/logs', body, async (req, res) => {
+    // Every attempt counts, before the log is read, so one too big, cut off or empty does too.
+    // req.ip, from the host's proxy (app.js trust proxy), as paste.js's limit: a header the
+    // caller sends, such as cf-connecting-ip, could be changed for each share to dodge it.
+    const limit = (req, res, next) => {
+      if (!this.limited(String(req.ip || 'unknown'))) { next(); return; }
+      res.set({ 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' })
+        .status(429).json({ error: 'Too many logs shared. Wait an hour and try again.' });
+    };
+    expressApp.post('/api/logs', limit, body, async (req, res) => {
       res.set({ 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
       const text = typeof req.body === 'string' ? req.body : '';
       if (!text.trim()) return res.status(400).json({ error: 'The log is empty.' });
-      // req.ip, from the host's proxy (app.js trust proxy), as paste.js's limit: a header the
-      // caller sends, such as cf-connecting-ip, could be changed for each share to dodge it.
-      const ip = String(req.ip || 'unknown');
-      if (this.limited(ip)) return res.status(429).json({ error: 'Too many logs shared. Wait an hour and try again.' });
+      // The limit above is on the bytes that came in: sent in another character set, the text
+      // can come out longer as UTF-8.
+      if (Buffer.byteLength(text) > MAX_BYTES) return res.status(413).json({ error: 'The log is too big to share.' });
       try {
         const code = await this.save(text);
         console.log(`[LOGS] A log was shared as ${code} (${Buffer.byteLength(text)} bytes).`);

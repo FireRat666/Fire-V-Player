@@ -26,6 +26,8 @@
       if (p.length === 1 && !isNaN(p[0])) return fmt([p[0], p[0], p[0]]);
       return value;
     }
+    // One number is all three, as core.js and the Unity preview read it.
+    if (p.length === 1 && !isNaN(p[0])) p.push(p[0], p[0]);
     if (p.length < 3 || p.slice(0, 3).some(isNaN)) return value;
     const [x, y, z] = p;
     return kind === 'pos' ? fmt([x, y, -z]) : fmt([-x, -y, z]);
@@ -76,7 +78,7 @@
     return [p[0], p[1], p[2]];
   };
   /** Parses a 3-element numeric vector from string or falls back to default. */
-  const vec = (str, def) => { const p = parse(str); return p.length >= 3 && !p.slice(0, 3).some(isNaN) ? p.slice(0, 3) : def; };
+  const vec = (str, def) => { const p = parse(str); if (p.length === 1 && !isNaN(p[0])) return [p[0], p[0], p[0]]; return p.length >= 3 && !p.slice(0, 3).some(isNaN) ? p.slice(0, 3) : def; };
   const round = (v) => v.map(n => Math.round(n * 1000) / 1000);
 
   /**

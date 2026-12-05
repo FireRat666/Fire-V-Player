@@ -617,7 +617,11 @@ var FireNativeScreen = (() => {
         // the time since the last reading (a late poll's longer step still counts).
         const step = Number(vp.time) - Number(this.lastRaw);
         const since = this.lastTimeAt != null ? (now - this.lastTimeAt) / 1000 : 1;
-        if (this.lastRaw != null && step > 0 && step <= since + 1.5 && !this.wantPaused && !this.held()) this.playedMs = (this.playedMs || 0) + step * 1000;
+        if (this.lastRaw != null && step > 0 && step <= since + 1.5 && !this.wantPaused && !this.held()) {
+          const before = this.playedMs || 0;
+          this.playedMs = before + step * 1000;
+          if (this.youtubeId && before < SMOOTH_PLAY_MS && this.playedMs >= SMOOTH_PLAY_MS && typeof this.core.youtubeNativePlayed === 'function') this.core.youtubeNativePlayed();
+        }
         this.lastRaw = vp.time;
         this.lastTimeAt = now;
         this.baseTime = Number(vp.time) || 0;

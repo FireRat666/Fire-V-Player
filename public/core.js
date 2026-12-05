@@ -479,14 +479,20 @@ var Core = class {
     // Why, too: Reload Screen tries the world's player again after a passing failure (see reloadScreen).
     (this.browserFiles = this.browserFiles || new Map()).set(link, why || '');
     const youtube = !!(window.MediaSources && MediaSources.youtubeId(link));
-    // YouTube refusing this viewer's player (or cutting it off) twice: the rest of their visit's
-    // YouTube videos go straight to the browser, rather than each failing first. Reload Screen
-    // gives the world's player another go.
-    if (youtube && (why === 'ip mismatch' || why === 'cut off')) {
+    // The world's player failing YouTube for this viewer twice in a row (refused, cut off, kept
+    // stalling or not loading; a video that plays smoothly in between starts the count again):
+    // the rest of their visit's YouTube videos go straight to the browser, rather than each
+    // failing first. Only until the page loads again (rejoining, or another world), or Reload
+    // Screen, which give the world's player another go.
+    const failed = ['ip mismatch', 'cut off', 'kept stalling', 'not loaded in time'].includes(why);
+    if (youtube && failed) {
       this.youtubeRefusals = (this.youtubeRefusals || 0) + 1;
+      // Lower qualities didn't help (it still went to the browser), so the next video doesn't
+      // start at one.
+      if (why === 'kept stalling') this.youtubeQualityCap = null;
       if (this.youtubeRefusals >= 2 && !this.youtubeNativeOff) {
         this.youtubeNativeOff = true;
-        console.log('[Core] YouTube refused the world\'s video player twice, so YouTube plays in the browser for the rest of the visit.');
+        console.log('[Core] The world\'s video player failed YouTube twice in a row, so YouTube plays in the browser for the rest of the visit.');
       }
     }
     const bilibili = !!(window.MediaSources && MediaSources.detect(link) && MediaSources.detect(link).type === 'bilibili');
@@ -495,11 +501,11 @@ var Core = class {
       this.notice("Bilibili's player didn't load as the screen, so it plays inside the player page instead, where its volume can't be turned down.");
     } else if (youtube) {
       // Live streams and Shorts always go this way, so they get no notice.
-      const off = this.youtubeNativeOff && (why === 'ip mismatch' || why === 'cut off') ? ' YouTube plays in the browser for the rest of your visit.' : '';
+      const off = this.youtubeNativeOff && failed ? ' YouTube plays in the browser for the rest of your visit.' : '';
       if (why === 'ip mismatch') this.notice(`YouTube refused the world's video player: your connection mixes IPv4 and IPv6 (often a VPN). It plays in the browser.${off}`);
       else if (why === 'cut off') this.notice(`YouTube stopped sending the video to the world's video player, so it plays in the browser.${off}`);
-      else if (why === 'not loaded in time') this.notice("The world's video player didn't start this video in time, so it plays in the browser.");
-      else if (why === 'kept stalling') this.notice("The video kept stalling on the world's video player, so it plays in the browser.");
+      else if (why === 'not loaded in time') this.notice(`The world's video player didn't start this video in time, so it plays in the browser.${off}`);
+      else if (why === 'kept stalling') this.notice(`The video kept stalling on the world's video player, so it plays in the browser.${off}`);
       else if (why !== 'live' && why !== 'shorts') this.notice("This video can't play on the world's video player, so it plays in the browser.");
     } else {
       this.notice("The world's video player can't play this file, so it plays in the browser instead.");
@@ -599,7 +605,10 @@ var Core = class {
   }
   // The video kept stalling on the world's player at `height`: this viewer gets the next quality
   // down from now on (not below 360p), and the screen starts again at it, where the world is.
+  // Not after the world's player already failed a video this visit: stepping down didn't help
+  // then, so this one goes to the browser (see playFileInBrowser) instead of failing at each step.
   dropYouTubeQuality(height) {
+    if (this.youtubeRefusals >= 1) return false;
     const ladder = [1080, 720, 480, 360];
     const next = ladder.find(q => q < (Number(height) || this.youtubeMaxHeight()));
     if (!next) return false;
@@ -608,6 +617,12 @@ var Core = class {
     this.notice(`The video kept stalling, so it drops to ${next}p.`);
     this.rebuildNativeScreen();
     return true;
+  }
+  // A YouTube video played smoothly on the world's player: its failures before don't count
+  // towards turning it off (see playFileInBrowser).
+  youtubeNativePlayed() {
+    if (this.youtubeRefusals) console.log('[Core] YouTube is playing smoothly on the world\'s video player again.');
+    this.youtubeRefusals = 0;
   }
   // The world's video player made again for the same link (a new quality), where the world is.
   // A viewer who skipped away from the room (Auto Sync off) keeps that offset: the new one goes to

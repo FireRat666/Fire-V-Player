@@ -71,6 +71,7 @@ FVP_STRINGS["zh"] = {
   "Host: {name}": "主持人：{name}",
   "How to use it": "使用说明",
   "I can't let you do that...": "我不能让你这样做……",
+  "Image": "图片",
   "In the browser: \"{title}\"": "在浏览器中：“{title}”",
   "In the browser: \"{title}\" (series)": "在浏览器中：“{title}”（剧集）",
   "In the playlist": "在播放列表中",

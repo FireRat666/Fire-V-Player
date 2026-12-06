@@ -157,6 +157,11 @@ async function resolveMediaLink(link) {
     return { title: `VDO.Ninja: ${media.name}`, thumbnail: '', duration: 0, link };
   }
 
+  // A picture: shown on the screen until the host moves on (it has no length).
+  if (media.type === 'image') {
+    return { title: MediaSources.nameFromLink(link), thumbnail: '', duration: 0, link };
+  }
+
   // A shared screen on screen.sdq.st: added whether or not anyone is sharing yet, as the player
   // waits in the room and shows the screen when it starts.
   if (media.type === 'sdq') {

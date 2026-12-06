@@ -71,6 +71,7 @@ FVP_STRINGS["ja"] = {
   "Host: {name}": "ホスト：{name}",
   "How to use it": "使い方",
   "I can't let you do that...": "その操作はできません…",
+  "Image": "画像",
   "In the browser: \"{title}\"": "ブラウザで表示中：「{title}」",
   "In the browser: \"{title}\" (series)": "ブラウザで表示中：「{title}」（シリーズ）",
   "In the playlist": "プレイリスト内",

@@ -552,6 +552,7 @@ The default icons are Material icons on a round disc, in the UI Kit's colours. T
 | `box-trigger-position` | The `x y z` position of the trigger volume, relative to the in-world buttons. | `0 0 0` |
 | `box-trigger-rotation` | The `x y z` rotation of the trigger volume. | `0 0 0` |
 | `box-trigger-scale` | The `x y z` size of the trigger volume, in metres (it's a 1 m box before scaling). | `1 1 1` |
+| Image | `https://.../picture.jpg` (also .jpeg, .png, .gif, .webp, .avif, .bmp, .svg) | Shown in the browser screen, fitted to it, until someone skips. It has no length, sound or time, so there's nothing to sync, pause or turn down. Each viewer's device loads it from its site. |
 
 ### Miscellaneous Parameters
 

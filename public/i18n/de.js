@@ -71,6 +71,7 @@ FVP_STRINGS["de"] = {
   "Host: {name}": "Host: {name}",
   "How to use it": "Wie man es benutzt",
   "I can't let you do that...": "Ich kann dich das nicht tun lassen...",
+  "Image": "Bild",
   "In the browser: \"{title}\"": "Im Browser: \"{title}\"",
   "In the browser: \"{title}\" (series)": "Im Browser: \"{title}\" (Serie)",
   "In the playlist": "In der Playlist",

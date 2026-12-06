@@ -7,7 +7,7 @@
 
 /**
  * @typedef {Object} DetectedMedia
- * @property {'youtube'|'file'|'hls'|'dash'|'mpegts'|'twitch'|'twitchclip'|'vimeo'|'vdoninja'|'sdq'|'archive'|'loc'|'tubi'|'nasa'|'eso'|'radio'|'bilibili'} type - The detected media stream/source type.
+ * @property {'youtube'|'file'|'hls'|'dash'|'mpegts'|'twitch'|'twitchclip'|'vimeo'|'vdoninja'|'sdq'|'archive'|'loc'|'tubi'|'nasa'|'eso'|'radio'|'bilibili'|'image'} type - The detected media stream/source type.
  *   'tubi' is a Tubi movie, episode or series page, and 'nasa' a NASA+ video page: the player asks the
  *   server for the page's stream when it plays (`stream` is true), as Tubi's stream links expire.
  *   'archive' is an Internet Archive page or item (or a publicdomainmovie.net page) that the server
@@ -59,6 +59,8 @@
 var MediaSources = (() => {
   /** Regular expression matching supported direct media file extensions. */
   const FILE_EXT = /\.(mp4|webm|ogv|ogg|mov|m4v|mp3|m4a|wav|flac|aac|opus)$/i;
+  /** A picture, shown on the screen as it is (see ImageSource in media-players.js). */
+  const IMAGE_EXT = /\.(jpe?g|png|gif|webp|avif|bmp|svg)$/i;
 
   /** somafm.com's pages that aren't channels. */
   const SOMAFM_PAGES = new Set(['about', 'support', 'contact', 'faq', 'news', 'listen', 'player', 'player24', 'merch', 'store',
@@ -334,6 +336,7 @@ var MediaSources = (() => {
     // An MPEG-TS stream over HTTP (VRCDN's .live.ts links); browsers need mpegts.js to play it.
     if (/\.ts$/i.test(u.pathname)) return { type: 'mpegts', live: /\.live\.ts$/i.test(u.pathname) };
     if (FILE_EXT.test(u.pathname)) return { type: 'file' };
+    if (IMAGE_EXT.test(u.pathname)) return { type: 'image' };
     return null;
   }
 

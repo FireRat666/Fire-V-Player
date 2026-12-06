@@ -4282,7 +4282,7 @@ var FirePlaylistPanel = class {
     if (/dropbox/i.test(String(link))) return 'Dropbox';
     if (/archive\.org/i.test(String(link))) return 'archive.org';
     if (m.bilibili) return 'Bilibili';
-    return ({ youtube: 'YouTube', twitch: 'Twitch', twitchclip: 'Twitch clip', vimeo: 'Vimeo', vdoninja: 'VDO.Ninja', sdq: 'Screen share', hls: 'Stream', mpegts: 'Stream', file: 'File', radio: 'Radio', tubi: 'Tubi', bilibili: 'Bilibili' })[m.type] || '';
+    return ({ youtube: 'YouTube', twitch: 'Twitch', twitchclip: 'Twitch clip', vimeo: 'Vimeo', vdoninja: 'VDO.Ninja', sdq: 'Screen share', hls: 'Stream', mpegts: 'Stream', file: 'File', radio: 'Radio', tubi: 'Tubi', bilibili: 'Bilibili', image: 'Image' })[m.type] || '';
   }
 };
 window.FirePlaylistPanel = FirePlaylistPanel;

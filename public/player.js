@@ -530,9 +530,10 @@ const YT_ERROR_MEANINGS = {
       let at = '';
       try {
         const p = this.player;
-        const t = p.getCurrentTime(), loaded = p.getVideoLoadedFraction && p.getVideoLoadedFraction();
+        const yt = (p && p.yt) || this.yt || p; // MediaSwitch has neither of the two below
+        const t = p.getCurrentTime(), loaded = yt.getVideoLoadedFraction && yt.getVideoLoadedFraction();
         if (Number.isFinite(t)) at = ` at ${t.toFixed(1)}s${Number.isFinite(loaded) ? `, ${Math.round(loaded * 100)}% loaded` : ''}`;
-        const q = p.getPlaybackQuality && p.getPlaybackQuality();
+        const q = yt.getPlaybackQuality && yt.getPlaybackQuality();
         if (q) at += `, quality ${q}`;
       } catch (e) {}
       const meaning = YT_ERROR_MEANINGS[event.data] || 'unknown';

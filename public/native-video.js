@@ -707,12 +707,14 @@ var FireNativeScreen = (() => {
       }
       // Only the last minute's stalls decide (this one has gone on a while: older ones may have aged out meanwhile).
       this.stalls = this.stalls.filter(t => now - t < STALL_WINDOW_MS);
-      if (this.stalls.length >= STALLS || still >= LONG_STALL_MS) {
+      // This stall counts even when its own entry has aged out (polls held up for a minute).
+      const count = Math.max(this.stalls.length, 1);
+      if (count >= STALLS || still >= LONG_STALL_MS) {
         this.stallsDone = true;
         // A dead stop only after it has played a while (SMOOTH_PLAY_MS): a first stall straight
         // after loading may be a slow connection, so it gets a lower quality as before.
         const played = (this.playedMs || 0) >= SMOOTH_PLAY_MS;
-        this.afterStalls(this.stalls.length === 1 && still >= LONG_STALL_MS && played);
+        this.afterStalls(count === 1 && still >= LONG_STALL_MS && played);
       }
     }
 

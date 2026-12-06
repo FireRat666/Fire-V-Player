@@ -26,6 +26,8 @@
       if (p.length === 1 && !isNaN(p[0])) return fmt([p[0], p[0], p[0]]);
       return value;
     }
+    // One number is all three, as core.js and the Unity preview read it.
+    if (p.length === 1 && !isNaN(p[0])) p.push(p[0], p[0]);
     if (p.length < 3 || p.slice(0, 3).some(isNaN)) return value;
     const [x, y, z] = p;
     return kind === 'pos' ? fmt([x, y, -z]) : fmt([-x, -y, z]);
@@ -39,6 +41,13 @@
     'playlist-panel-rotation': 'rot',
     'scale': 'scale', 'button-scale': 'scale', 'box-trigger-scale': 'scale'
   };
+  /**
+   * The extra button rows' settings (button-2-position, button-3-rotation, ...) as the first
+   * row's (button-position, ...), which they're read like.
+   * @param {string} name - Attribute name.
+   * @returns {string}
+   */
+  const baseName = (name) => name.replace(/^button-\d+-(position|rotation|scale)$/, 'button-$1');
 
   // Rotations in Unity's convention (Euler degrees applied Z, then X, then Y), for placing the
   // buttons relative to the screen.
@@ -57,6 +66,13 @@
   /** Converts quaternion to Euler angles [x, y, z]. */
   const qToEuler = ([x, y, z, w]) => {
     const r = (v) => Math.round(((v / D) % 360 + 360) % 360 * 1000) / 1000;
+    // Pitched straight up or down, Y and Z turn about the same axis and only their sum is known:
+    // all of it goes to Y (Z 0), read from the rotation's first row, as the formulas below lose it.
+    const sx = 2 * (w * x - y * z);
+    if (Math.abs(sx) > 0.999999) {
+      const m00 = 1 - 2 * (y * y + z * z), m01 = 2 * (x * y - w * z);
+      return [r(Math.sign(sx) * Math.PI / 2), r(Math.atan2(Math.sign(sx) * m01, m00)), 0];
+    }
     return [
       r(Math.asin(Math.max(-1, Math.min(1, 2 * (w * x - y * z))))),
       r(Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y))),
@@ -69,7 +85,7 @@
     return [p[0], p[1], p[2]];
   };
   /** Parses a 3-element numeric vector from string or falls back to default. */
-  const vec = (str, def) => { const p = parse(str); return p.length >= 3 && !p.slice(0, 3).some(isNaN) ? p.slice(0, 3) : def; };
+  const vec = (str, def) => { const p = parse(str); if (p.length === 1 && !isNaN(p[0])) return [p[0], p[0], p[0]]; return p.length >= 3 && !p.slice(0, 3).some(isNaN) ? p.slice(0, 3) : def; };
   const round = (v) => v.map(n => Math.round(n * 1000) / 1000);
 
   /**
@@ -87,8 +103,15 @@
     // offsets from the screen instead of world values, so they move with it. Their gizmos then
     // don't line up, as a gizmo can only show a setting's own value.
     const follow = attr('controls-follow-screen') === 'true';
-    const screenPos = vec(attr('position'), [0, 0, 0]);
-    const screenQ = qEuler(vec(attr('rotation'), [0, 0, 0]));
+    // The screen's own, as core.js setOrDefault reads it: the snippet's, else the page address's
+    // (in the script tag's convention, which convert turns back, as it's its own inverse).
+    const screenVec = (name, kind) => {
+      if (el.getAttribute(name)) return vec(attr(name), [0, 0, 0]); // untrimmed, as core.js sees it
+      const q = new URLSearchParams(location.search).get(name);
+      return q ? vec(convert(q, kind), [0, 0, 0]) : [0, 0, 0];
+    };
+    const screenPos = screenVec('position', 'pos');
+    const screenQ = qEuler(screenVec('rotation', 'rot'));
 
     /**
      * Parses a 3D vector and returns it only if at least one component is non-zero (non-default).
@@ -108,16 +131,24 @@
         const v = attr('playlist-panel-position') || attr('playlist-panel-offset');
         return v ? convert(v, 'pos') : null;
       }
-      if (name === 'button-position') {
-        // "0 0 0" counts as empty (see below), so the buttons go under the screen.
+      const base = baseName(name);
+      if (base === 'button-position') {
+        // "0 0 0" counts as empty (see below), so the buttons go under the screen (the first row)
+        // or the row isn't made (the others, see core.js parseParams).
         const off = setVec(name);
         if (!off) return null;
         const r = qRotate(screenQ, off);
         return convert(fmt(round([screenPos[0] + r[0], screenPos[1] + r[1], screenPos[2] + r[2]])), 'pos');
       }
-      if (name === 'button-rotation') {
+      if (base === 'button-rotation') {
         const rot = vec(attr(name), null);
-        return rot ? convert(fmt(qToEuler(qMul(screenQ, qEuler(rot)))), 'rot') : null;
+        if (!rot) return null;
+        const e = qToEuler(qMul(screenQ, qEuler(rot)));
+        // A row set to undo the screen's turn comes out as no turn at all, "0 0 0", which core.js
+        // reads as unset (and turns the row with the screen): 360 is the same and isn't.
+        // Only for a row with a rotation of its own; "0 0 0" stays the screen's rotation.
+        if (e.every(n => n === 0) && rot.some(n => n !== 0)) e[0] = 360;
+        return convert(fmt(e), 'rot');
       }
       return undefined;
     };
@@ -163,6 +194,10 @@
         if (name === 'instance') return el.getAttribute('room') || null;
         // That per-placement id, for a room of its own in Unity play mode (core.js setRoom).
         if (name === 'placement-id') return el.getAttribute('instance') || null;
+        // Whether a row's offset is set, with controls-follow-screen, for core.js: one set to put
+        // the row exactly at the world's origin comes out as "0 0 0", which alone reads as unset.
+        const isSet = /^(button(?:-\d+)?-position)-is-set$/.exec(name);
+        if (isSet) return follow && setVec(isSet[1]) ? 'true' : null;
         if (name === 'singer-button-space' || name === 'singer-button-position' || name === 'singer-button-rotation') {
           const v = singer(name);
           if (v !== undefined) return v;
@@ -172,8 +207,9 @@
           if (v !== undefined) return v;
         }
         const v = el.getAttribute(name);
-        if (v == null || v === '' || !KIND[name]) return v;
-        return convert(v, KIND[name]);
+        const kind = KIND[baseName(name)];
+        if (v == null || v === '' || !kind) return v;
+        return convert(v, kind);
       }
     };
   };

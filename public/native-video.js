@@ -39,6 +39,18 @@ var FireNativeScreen = (() => {
    * STALLS of them within STALL_WINDOW_MS, or one of LONG_STALL_MS, drops it a quality for this viewer.
    */
   const STALL_MS = 2500, LONG_STALL_MS = 8000, STALLS = 3, STALL_WINDOW_MS = 60000;
+  /**
+   * A long stall counts as a dead stop (YouTube cutting it off) only once the video has played
+   * this long since it loaded: before that, it's as likely a slow connection, which a lower
+   * quality may help.
+   */
+  const SMOOTH_PLAY_MS = 10000;
+  /**
+   * A YouTube video not loaded this long after its player was made (and again later) has the
+   * server asked what the player came over (see checkAddresses): addresses YouTube tied to IPv6,
+   * fetched over IPv4, are refused, so it goes to the browser then instead of at the deadline.
+   */
+  const IP_CHECKS_MS = [4000, 9000];
   /** Not counted as stalls: the time just after it starts, a seek, or a play or pause. */
   const STALL_GRACE_MS = 6000;
   /**
@@ -319,7 +331,9 @@ var FireNativeScreen = (() => {
       this.holdFromCore();
       this.ready = this.create().catch(e => {
         console.error('[NativeScreen] Could not set up the video player.', e);
-        if (this.destroyed) return;
+        // Not twice: the setup's deadline (or the lookup) may have sent it to the browser already.
+        if (this.destroyed || this.wentToBrowser) return;
+        this.wentToBrowser = true;
         // The loading words go, and the browser plays it instead (its own toast says so).
         this.overlayDone = true;
         clearInterval(this.overlayTimer);
@@ -375,7 +389,7 @@ var FireNativeScreen = (() => {
       const home = this.findHome();
       const go = this.go = await core.makeObject('FireVPlayer_VideoScreen', { parent: home || undefined, position: t.position, rotation: t.rotation, scale: t.scale });
       if (this.destroyed || this.warned) { core.destroyObject(go); if (this.go === go) this.go = null; return; }
-      this.overlayTimer = setInterval(() => { this.updateOverlay(); this.updateCaptions(); }, OVERLAY_TICK_MS);
+      this.overlayTimer = setInterval(() => { this.updateOverlay(); this.updateCaptions(); this.updateSecondScreens(); }, OVERLAY_TICK_MS);
       this.updateOverlay();
       const toBrowser = why => this.toBrowser(why);
       if (this.bilibili) {
@@ -396,7 +410,7 @@ var FireNativeScreen = (() => {
           new Promise(resolve => { late = setTimeout(() => resolve(null), Math.max(0, left)); })
         ]);
         clearTimeout(late);
-        if (this.destroyed) return;
+        if (this.destroyed || this.warned) return; // past the setup's deadline: gone to the browser already
         if (!found) {
           this.warned = true;
           console.warn(`[NativeScreen] ${this.link} wasn't looked up after ${YOUTUBE_PREPARE_TIMEOUT_MS / 1000}s.`);
@@ -412,6 +426,7 @@ var FireNativeScreen = (() => {
         }
         this.height = found.height;
         url = found.url;
+        this.m = found.m; // for asking the server what the player came over (see checkAddresses)
         // Its captions, shown over the picture while the viewer has captions on (see updateCaptions).
         this.cues = Array.isArray(found.cues) ? found.cues : [];
         // The lookup they came from: captions that come after it (capsLate) are for this screen.
@@ -428,6 +443,7 @@ var FireNativeScreen = (() => {
       clearTimeout(this.setupTimer);
       if (this.destroyed || this.warned) return;
       this.vp = vp;
+      this.madeAt = performance.now();
       this.trace(`made the player: playOnAwake ${settings.playOnAwake}, volume ${settings.volume}, held ${this.held()}, wantPaused ${this.wantPaused}`);
       // time only reaches the page when watched. The other read-only values (isPrepared,
       // isPlaying, duration) keep their first value unless asked for with GetProperty, which
@@ -441,6 +457,9 @@ var FireNativeScreen = (() => {
 
     /** The world's player can't play it (or didn't set up in time): the browser plays it, and these words go. */
     toBrowser(why) {
+      // Once per screen: a lookup answering after the setup's deadline doesn't send it (and count it) again.
+      if (this.wentToBrowser) return;
+      this.wentToBrowser = true;
       this.overlayDone = true;
       clearInterval(this.overlayTimer);
       this.showOverlay(false);
@@ -598,6 +617,23 @@ var FireNativeScreen = (() => {
       // Unity sends the time once a second, as each second starts, so it is exact when it arrives.
       if (vp.time !== this.lastRaw) {
         this.trace(`Unity's time ${this.lastRaw} -> ${vp.time}`);
+        // How far it has played while meant to play, for SMOOTH_PLAY_MS (see watchStalls): the
+        // video's own time moving on, not time paused or held, nor a seek, which jumps further than
+        // the time since the last reading (a late poll's longer step still counts).
+        const step = Number(vp.time) - Number(this.lastRaw);
+        const since = this.lastTimeAt != null ? (now - this.lastTimeAt) / 1000 : 1;
+        if (this.lastRaw != null && step > 0 && step <= since + 1.5 && !this.wantPaused && !this.held()) {
+          this.playedMs = (this.playedMs || 0) + step * 1000;
+          // Played smoothly: SMOOTH_PLAY_MS in one run, with no stall in it (a stall starts the run again, see watchStalls).
+          // A late poll whose time moved much less than the time since: it stood still meanwhile,
+          // a stall watchStalls didn't see (it reads the time only on polls), so the run starts again.
+          // One meant to play throughout (no pause or play since) only; a late poll that played all along keeps its credit.
+          // The run starts from this reading: what played before the stall isn't part of it (it still counts in playedMs).
+          const stalled = (since - step) * 1000 >= STALL_MS && (this.lastPlayPauseAt || -Infinity) < this.lastTimeAt;
+          const before = stalled ? 0 : this.smoothMs || 0;
+          this.smoothMs = stalled ? 0 : before + step * 1000;
+          if (this.youtubeId && before < SMOOTH_PLAY_MS && this.smoothMs >= SMOOTH_PLAY_MS && typeof this.core.youtubeNativePlayed === 'function') this.core.youtubeNativePlayed();
+        }
         this.lastRaw = vp.time;
         this.lastTimeAt = now;
         this.baseTime = Number(vp.time) || 0;
@@ -627,6 +663,18 @@ var FireNativeScreen = (() => {
         if (typeof this.core.playFileInBrowser === 'function') this.core.playFileInBrowser(this.link, 'not loaded in time');
         else this.core.showToast("This file won't load on the world's video player. The link may be wrong, or the format unsupported.", 8000);
       }
+      // YouTube not loaded yet: asked whether YouTube will refuse the player (see IP_CHECKS_MS).
+      if (this.youtubeId && this.m && !this.prepared && !this.warned && this.madeAt != null) {
+        this.ipChecks = this.ipChecks || 0;
+        if (this.ipChecks < IP_CHECKS_MS.length && now - this.madeAt > IP_CHECKS_MS[this.ipChecks]) {
+          this.ipChecks++;
+          this.checkAddresses().then(mismatch => {
+            if (!mismatch || this.destroyed || this.warned || this.prepared) return;
+            this.warned = true;
+            this.toBrowser('ip mismatch');
+          });
+        }
+      }
       if (this.prepared) {
         if (!this.durationReported) this.reportDuration(); // the length may come later than the first frame
         this.warmUp();
@@ -645,26 +693,95 @@ var FireNativeScreen = (() => {
       if (this.stallsDone) return;
       if (this.preparedAt == null) this.preparedAt = now;
       if (this.lastMovedAt == null) this.lastMovedAt = now;
-      const d = this.duration();
-      const calm = now - Math.max(this.preparedAt, this.lastPlayPauseAt || -Infinity, this.lastSeekAt || -Infinity) > STALL_GRACE_MS;
-      const shouldPlay = calm && !this.wantPaused && !this.held() && this.endedAt == null && !(d && this.localTimeAt(false) >= d - 2);
-      // Since it last moved, or since it was last meant to play again (a pause isn't a stall).
-      const still = now - Math.max(this.lastMovedAt, this.lastPlayPauseAt || -Infinity);
-      if (!shouldPlay || still < STALL_MS) {
+      const still = this.stuckFor(now);
+      if (still < STALL_MS) {
         this.inStall = false;
         return;
       }
       if (!this.inStall) {
         this.inStall = true;
+        this.smoothMs = 0; // a smooth run is one with no stall in it
         this.stalls = (this.stalls || []).filter(t => now - t < STALL_WINDOW_MS);
         this.stalls.push(now);
         console.log(`[NativeScreen] Stalling at ${this.height}p (${this.stalls.length} in the last minute).`);
       }
-      if (this.stalls.length >= STALLS || still >= LONG_STALL_MS) {
+      // Only the last minute's stalls decide (this one has gone on a while: older ones may have aged out meanwhile).
+      this.stalls = this.stalls.filter(t => now - t < STALL_WINDOW_MS);
+      // This stall counts even when its own entry has aged out (polls held up for a minute).
+      const count = Math.max(this.stalls.length, 1);
+      if (count >= STALLS || still >= LONG_STALL_MS) {
         this.stallsDone = true;
-        // No lower quality left: the browser plays it instead (Reload Screen tries this again).
-        if (!this.core.dropYouTubeQuality(this.height)) this.toBrowser('kept stalling');
+        // A dead stop only after it has played a while (SMOOTH_PLAY_MS): a first stall straight
+        // after loading may be a slow connection, so it gets a lower quality as before.
+        const played = (this.playedMs || 0) >= SMOOTH_PLAY_MS;
+        this.afterStalls(count === 1 && still >= LONG_STALL_MS && played);
       }
+    }
+
+    /**
+     * How long the video has stood still while it should be playing (ms), or 0 when it isn't
+     * meant to be playing now (paused, held, ended, or just after loading, a seek or a play or pause).
+     * @param {number} now - performance.now()
+     * @returns {number}
+     */
+    stuckFor(now) {
+      const d = this.duration();
+      const calm = now - Math.max(this.preparedAt, this.lastPlayPauseAt || -Infinity, this.lastSeekAt || -Infinity) > STALL_GRACE_MS;
+      const shouldPlay = calm && !this.wantPaused && !this.held() && this.endedAt == null && !(d && this.localTimeAt(false) >= d - 2);
+      // Since it last moved, or since it was last meant to play again (a pause isn't a stall), or
+      // since a seek's grace ended (its loading isn't a stall).
+      return shouldPlay ? now - Math.max(this.lastMovedAt, this.lastPlayPauseAt || -Infinity, (this.lastSeekAt || -Infinity) + STALL_GRACE_MS) : 0;
+    }
+
+    /**
+     * It kept stalling, or stopped dead. YouTube refusing the player (see checkAddresses), or one
+     * dead stop after playing smoothly (YouTube cutting it off, which a lower quality doesn't
+     * help), go to the browser at the same quality. Otherwise it drops a quality for this viewer,
+     * and with none lower left the browser plays it (Reload Screen tries this again).
+     * @param {boolean} deadStop - One stall only, LONG_STALL_MS or more.
+     */
+    async afterStalls(deadStop) {
+      const movedAt = this.lastMovedAt, toggledAt = this.lastPlayPauseAt, soughtAt = this.lastSeekAt;
+      const timeWas = this.vp && this.vp.time;
+      const run = this.runs;
+      const mismatch = await this.checkAddresses();
+      // A new run meanwhile (see resync) watches its own stalls.
+      if (this.destroyed || this.warned || this.runs !== run) return;
+      // The check can take seconds: if it has moved at all meanwhile (even if it has stopped
+      // again since, which is a new stall), or the viewer paused or sought, nothing changes, and
+      // stalls are watched again from here.
+      // Unity's time is checked too, as a poll may not have read its move yet.
+      const changed = this.lastMovedAt !== movedAt || this.lastPlayPauseAt !== toggledAt || this.lastSeekAt !== soughtAt
+        || (this.vp && this.vp.time) !== timeWas;
+      if (changed || this.stuckFor(performance.now()) < STALL_MS) {
+        console.log(`[NativeScreen] Moving again at ${this.height}p, so it stays as it is.`);
+        this.stallsDone = false;
+        this.inStall = false; // the stalls in the last minute still count toward STALLS
+        return;
+      }
+      if (mismatch) { this.toBrowser('ip mismatch'); return; }
+      if (deadStop) {
+        console.warn(`[NativeScreen] Stopped dead at ${this.height}p after playing smoothly: YouTube likely cut it off, so the browser plays it (no lower quality).`);
+        this.toBrowser('cut off');
+        return;
+      }
+      if (!this.core.dropYouTubeQuality(this.height)) this.toBrowser('kept stalling');
+    }
+
+    /**
+     * Whether YouTube will refuse this viewer's player its addresses: the server saw the player
+     * fetch the playlists over IPv4, and YouTube tied them to IPv6 (see server/youtube/hls.js).
+     * False when it can't tell.
+     * @returns {Promise<boolean>}
+     */
+    async checkAddresses() {
+      if (!this.m || !this.core.ytResolver) return false;
+      const r = await this.core.ytResolver.seen(this.m);
+      if (r && r.mismatch) {
+        console.warn(`[NativeScreen] ${this.link}: the world's player fetches over IPv4, but YouTube tied this lookup to IPv6, so YouTube refuses it (403).`);
+        return true;
+      }
+      return false;
     }
 
     /**
@@ -774,9 +891,36 @@ var FireNativeScreen = (() => {
         const big = left <= COUNTDOWN_NUMBERS_S ? String(Math.max(1, left)) : '';
         return { key: `k|${big}|${title}|${singer || ''}`, karaoke: true, top: singer ? `Now singing: ${singer}` : '', big, bottom: big ? title : `Get ready\n${title}` };
       }
-      if (!this.prepared) return { key: `l|${title}|${karaoke}`, karaoke, top: '', big: 'Loading...', bottom: title };
+      // A notice from the world (core.js notice), such as why it's loading again at a lower quality.
+      const notice = typeof this.core.currentNotice === 'function' ? this.core.currentNotice() : '';
+      if (!this.prepared) return { key: `l|${title}|${karaoke}|${notice}`, karaoke, top: notice, big: 'Loading...', bottom: title };
       if (this.held()) return { key: `w|${title}`, karaoke, top: '', big: 'Starting soon', bottom: 'Waiting for everyone to load it' };
       return null;
+    }
+
+    /**
+     * The picture second screens show instead of the video while words cover this screen (see
+     * overlayState and core.js syncSecondScreens), from the player's pictures (core.assetUrl).
+     * They show the video's own picture, not the words, and behind the words it may be playing
+     * muted before it starts again (warmUp), so they show the same words as pictures. Null when
+     * the video itself should show.
+     * @returns {string|null}
+     */
+    secondScreenPicture() {
+      if (this.overlayDone) return null;
+      const s = this.overlayState();
+      if (!s) return null;
+      if (s.key.startsWith('k|')) return /^[1-3]$/.test(s.big) ? `SecondScreenCount${s.big}.png` : 'SecondScreenGetReady.png';
+      return s.key.startsWith('w|') ? 'SecondScreenStarting.png' : 'SecondScreenLoading.png';
+    }
+
+    /** Has the second screens show the new picture (or the video) when secondScreenPicture changes. */
+    updateSecondScreens() {
+      if (this.destroyed) return;
+      const picture = this.secondScreenPicture();
+      if (picture === this.secondScreenShown) return;
+      this.secondScreenShown = picture;
+      this.core.syncSecondScreens();
     }
 
     /** Puts up, changes or takes down the words over the screen (see overlayState). */
@@ -1127,6 +1271,7 @@ var FireNativeScreen = (() => {
       if (this.startTimer) this.watchStart(performance.now(), this.startKicks || 0);
       this.lastSeekAt = performance.now();
       this.lastRaw = this.vp.time; // the setter keeps the new value until Unity sends its own
+      this.lastTimeAt = this.lastSeekAt; // played time is measured from the seek, not from before a pause
       this.baseTime = t;
       this.baseAt = performance.now();
     }
@@ -1143,8 +1288,23 @@ var FireNativeScreen = (() => {
     }
 
     /** Re-synchronizes after track changes or host seek events. */
-    resync() {
+    resync(newRun) {
       if (this.isPreview()) return;
+      // The same file started again (a restart, a one-song playlist): its played time and stalls
+      // start again, so a long stall early in the new run gets a lower quality, not a dead stop.
+      if (newRun) {
+        this.playedMs = 0;
+        this.smoothMs = 0;
+        this.stalls = [];
+        // A decision still waiting on checkAddresses belongs to the run before (see afterStalls).
+        this.runs = (this.runs || 0) + 1;
+        this.stallsDone = false;
+        this.inStall = false;
+        // Stall time counts from the restart (with its grace), not from when the last run last moved.
+        const now = performance.now();
+        if (this.preparedAt != null) this.preparedAt = now;
+        if (this.lastMovedAt != null) this.lastMovedAt = now;
+      }
       this.localOffset = null; // a track change or host seek moves everyone, the skipper too
       this.autoSync = this.core.autoSync === true;
       if (this.core.player) this.wantPaused = !!this.core.player.paused;

@@ -9,11 +9,19 @@
  *   GET /yt-hls/master.m3u8?m=…   the video and its sound, together
  *   GET /yt-hls/video.m3u8?m=…    the video stream's fragments
  *   GET /yt-hls/audio.m3u8?m=…    the sound's
+ *   GET /yt-hls/seen?m=…          whether the world's player asked for them over the wrong IP
+ *
+ * YouTube ties each address to the IP address that looked it up, IPv4 or IPv6. One looked up over
+ * IPv6 answers 403 to a player that fetches it over IPv4 (one looked up over IPv4 works over
+ * either). The hidden lookup browser and the world's video player can each pick either on a
+ * computer that has both, and neither can be told which. So this notes what the player came
+ * over when it fetches the playlists, and the screen asks (seen) when the video won't load.
  *
  * The three are in one folder, as the master playlist points at the others by relative address.
  * @module server/youtube/hls
  */
 
+const crypto = require('crypto');
 const zlib = require('zlib');
 
 /** The longest `m` taken: about as long as an address can be before Node refuses the request. */
@@ -26,6 +34,9 @@ const MAX_REFS = 6000;
 const MAX_PLAYLIST = 16 * 1024 * 1024;
 /** Per fragment, the playlist lines around its address (#EXTINF and #EXT-X-BYTERANGE), at most. */
 const LINES_PER_REF = 80;
+
+/** How long what the player came over is kept for each `m`, and for how many at most. */
+const SEEN_MS = 10 * 60 * 1000, SEEN_MAX = 2000;
 
 /** The playlists this answers, by file name. */
 const PLAYLISTS = new Map([['master.m3u8', 'master'], ['video.m3u8', 'video'], ['audio.m3u8', 'audio']]);
@@ -148,10 +159,69 @@ function mediaPlaylist(t) {
 }
 
 /**
- * Adds the three playlist routes to the Express app.
+ * 4 or 6 for an IP address (an IPv4 address written as IPv6, ::ffff:1.2.3.4, is 4), 0 for anything else.
+ * @param {string} ip
+ */
+function familyOf(ip) {
+  const s = String(ip || '').trim();
+  if (/^(::ffff:)?\d{1,3}(\.\d{1,3}){3}$/i.test(s)) return 4;
+  return /^[0-9a-f:]+$/i.test(s) && s.includes(':') ? 6 : 0;
+}
+
+/** Which kind of IP address a googlevideo address is tied to (its `ip`), or 0. */
+function boundFamily(u) {
+  try { return familyOf(new URL(u).searchParams.get('ip')); } catch (e) { return 0; }
+}
+
+/**
+ * The address the request came from: Cloudflare's note of it when it's in front (the hop before
+ * this server is then Cloudflare), else Express's (behind Render's proxy, see app.js).
+ * Only this viewer's own screen acts on what this says, so a made-up header fools nobody else.
+ */
+function clientAddress(req) {
+  return String(req.get('cf-connecting-ip') || req.ip || (req.socket && req.socket.remoteAddress) || '');
+}
+
+/** What the world's player came over, by a hash of `m`: { client, bound, at }. */
+const seen = new Map();
+const seenKey = m => crypto.createHash('sha256').update(m).digest('base64url');
+
+function noteSeen(m, spec, req) {
+  const now = Date.now();
+  for (const [k, v] of seen) { if (now - v.at < SEEN_MS) break; seen.delete(k); }
+  const key = seenKey(m);
+  const client = familyOf(clientAddress(req));
+  const prev = seen.get(key);
+  seen.delete(key);
+  // IPv4 once is enough: a player that came over IPv4 for one playlist may well for the video.
+  seen.set(key, { client: prev && prev.client === 4 ? 4 : client, bound: boundFamily(spec.v.u), at: now });
+  while (seen.size > SEEN_MAX) seen.delete(seen.keys().next().value);
+}
+
+/**
+ * Whether the playlists for `m` were fetched, and over IPv4 while the addresses are tied to IPv6:
+ * those the world's player can't play (YouTube answers 403).
+ * @param {string} m
+ * @returns {{seen: boolean, mismatch: boolean, client?: number, bound?: number}}
+ */
+function seenFor(m) {
+  const v = seen.get(seenKey(m));
+  if (!v || Date.now() - v.at >= SEEN_MS) return { seen: false, mismatch: false };
+  return { seen: true, mismatch: v.bound === 6 && v.client === 4, client: v.client, bound: v.bound };
+}
+
+/**
+ * Adds the playlist routes to the Express app.
  * @param {import('express').Express} app
  */
 function setupRoutes(app) {
+  // Asked by the space page, which is on the world's own site.
+  app.get('/yt-hls/seen', (req, res) => {
+    const m = typeof req.query.m === 'string' ? req.query.m : '';
+    res.set({ 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+    if (!unpack(m)) { res.status(400).json({ error: 'Not a YouTube stream this server can describe.' }); return; }
+    res.json(seenFor(m));
+  });
   app.get('/yt-hls/:file', (req, res, next) => {
     const name = PLAYLISTS.get(req.params.file);
     if (!name) { next(); return; }
@@ -162,9 +232,10 @@ function setupRoutes(app) {
       res.status(400).type('text/plain').send('Not a YouTube stream this server can describe.');
       return;
     }
+    noteSeen(m, spec, req);
     const body = name === 'master' ? masterPlaylist(spec, m) : mediaPlaylist(name === 'video' ? spec.v : spec.a);
     res.set('Content-Type', 'application/vnd.apple.mpegurl').send(body);
   });
 }
 
-module.exports = { setupRoutes, unpack, masterPlaylist, mediaPlaylist };
+module.exports = { setupRoutes, unpack, masterPlaylist, mediaPlaylist, familyOf, seenFor };

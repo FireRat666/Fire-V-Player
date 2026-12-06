@@ -7,7 +7,7 @@
 
 /**
  * @typedef {Object} DetectedMedia
- * @property {'youtube'|'file'|'hls'|'dash'|'mpegts'|'twitch'|'twitchclip'|'vimeo'|'vdoninja'|'sdq'|'archive'|'loc'|'tubi'|'nasa'|'eso'|'radio'|'bilibili'} type - The detected media stream/source type.
+ * @property {'youtube'|'file'|'hls'|'dash'|'mpegts'|'twitch'|'twitchclip'|'vimeo'|'vdoninja'|'sdq'|'archive'|'loc'|'tubi'|'nasa'|'eso'|'radio'|'bilibili'|'image'} type - The detected media stream/source type.
  *   'tubi' is a Tubi movie, episode or series page, and 'nasa' a NASA+ video page: the player asks the
  *   server for the page's stream when it plays (`stream` is true), as Tubi's stream links expire.
  *   'archive' is an Internet Archive page or item (or a publicdomainmovie.net page) that the server
@@ -18,7 +18,10 @@
  *   internet radio station: a Shoutcast tune-in link (site 'shoutcast'), a Radio Browser station
  *   page (site 'radiobrowser'), a SomaFM channel (site 'somafm'), an internet-radio.com station
  *   page (site 'internetradio'; a station it only lists, with no page, is its stream's address
- *   marked #internet-radio, with `listed` set and the address as its `id`), a .pls or .xspf playlist
+ *   marked #internet-radio, with `listed` set and the address as its `id`), an rcast.net station
+ *   page (site 'rcast', by its number), a Radio Monte Carlo page (site 'rmc', by its path: a web
+ *   radio's, a playlist's or the live page), an OndaCast station page (site 'ondacast', by its
+ *   name), a .pls or .xspf playlist
  *   file, or a link the server found to be a station (a radio .m3u, or the stream itself), which it
  *   marks with #radio. The player asks the server for the station's stream when it plays.
  *   'bilibili' is a Bilibili video (www.bilibili.com/video/<BV id>, its /en/ page, or its embed
@@ -49,13 +52,15 @@
  * @property {string} [slug] - For NASA+: the video's name in its address.
  * @property {boolean} [stream] - True when the player gets the stream from the server (/api/stream).
  * @property {boolean} [listed] - For an internet-radio.com station with no page there: `id` is its stream's address.
- * @property {'shoutcast'|'radiobrowser'|'somafm'|'internetradio'} [site] - For 'radio': a station in
+ * @property {'shoutcast'|'radiobrowser'|'somafm'|'internetradio'|'rcast'|'rmc'|'ondacast'} [site] - For 'radio': a station in
  *   Shoutcast's, Radio Browser's or internet-radio.com's directory, or a SomaFM channel, by its `id`.
  */
 
 var MediaSources = (() => {
   /** Regular expression matching supported direct media file extensions. */
   const FILE_EXT = /\.(mp4|webm|ogv|ogg|mov|m4v|mp3|m4a|wav|flac|aac|opus)$/i;
+  /** A picture, shown on the screen as it is (see ImageSource in media-players.js). */
+  const IMAGE_EXT = /\.(jpe?g|png|gif|webp|avif|bmp|svg)$/i;
 
   /** somafm.com's pages that aren't channels. */
   const SOMAFM_PAGES = new Set(['about', 'support', 'contact', 'faq', 'news', 'listen', 'player', 'player24', 'merch', 'store',
@@ -303,6 +308,23 @@ var MediaSources = (() => {
     if (host === 'internet-radio.com' && parts[0] === 'station' && parts.length === 2 && /^[a-z0-9][a-z0-9._-]{0,79}$/i.test(parts[1])) {
       return { type: 'radio', site: 'internetradio', id: parts[1].toLowerCase(), stream: true };
     }
+    // An rcast.net station's page (www.rcast.net/dir/<number>/<name>): its stream is stream.rcast.net/<number>.
+    if (host === 'rcast.net' && parts[0] === 'dir' && /^\d{1,9}$/.test(parts[1] || '') && parts.length <= 3) {
+      return { type: 'radio', site: 'rcast', id: parts[1], stream: true };
+    }
+    // A Radio Monte Carlo station's page: a web radio's (www.radiomontecarlo.net/web-radio/<name>/),
+    // a playlist's (playlist/<name>/) or the main station's live page (radio-onair/). The server
+    // reads the page for the stream its player plays.
+    if (host === 'radiomontecarlo.net' && ((['web-radio', 'playlist'].includes(parts[0]) && parts.length === 2 && /^[a-z0-9][a-z0-9-]{0,119}$/.test(parts[1]))
+      || (parts[0] === 'radio-onair' && parts.length === 1))) {
+      return { type: 'radio', site: 'rmc', id: parts.join('/'), stream: true };
+    }
+    // An OndaCast station's page (ondacast.com/station/<name>, or under a language: /fr/station/<name>).
+    // The server asks OndaCast's station data for its stream.
+    if (host === 'ondacast.com') {
+      const p = /^[a-z]{2}$/.test(parts[0] || '') ? parts.slice(1) : parts;
+      if (p[0] === 'station' && p.length === 2 && /^[a-z0-9][a-z0-9-]{0,119}$/.test(p[1])) return { type: 'radio', site: 'ondacast', id: p[1], stream: true };
+    }
     // Its .pls names may end in a quality (groovesalad130.pls); a channel's own digits (7soul, sf1033) stay.
     const pls = host === 'api.somafm.com' && parts.length === 1 ? /^([a-z0-9]{2,40}?)(?:32|64|128|130|256|320)?\.pls$/i.exec(parts[0]) : null;
     if (pls) return { type: 'radio', site: 'somafm', id: pls[1].toLowerCase(), stream: true };
@@ -314,6 +336,7 @@ var MediaSources = (() => {
     // An MPEG-TS stream over HTTP (VRCDN's .live.ts links); browsers need mpegts.js to play it.
     if (/\.ts$/i.test(u.pathname)) return { type: 'mpegts', live: /\.live\.ts$/i.test(u.pathname) };
     if (FILE_EXT.test(u.pathname)) return { type: 'file' };
+    if (IMAGE_EXT.test(u.pathname)) return { type: 'image' };
     return null;
   }
 
@@ -345,7 +368,7 @@ var MediaSources = (() => {
    * Library of Congress's films (its pages and its tile.loc.gov files), and ESO's and ESA/Hubble's
    * videos (their pages and their own servers' files). Shoutcast's and Radio Browser's stations
    * are too, as they come from their directories (by id) rather than from an address anyone typed,
-   * and SomaFM's channels and internet-radio.com's stations; other radio links aren't. Bilibili's
+   * and SomaFM's channels, internet-radio.com's, rcast.net's and OndaCast's stations and Radio Monte Carlo's; other radio links aren't. Bilibili's
    * videos play in its own embed player, but have no ratings, so they only play where the world
    * allows titles for adults (see needsRating).
    */

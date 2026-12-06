@@ -157,13 +157,18 @@ async function resolveMediaLink(link) {
     return { title: `VDO.Ninja: ${media.name}`, thumbnail: '', duration: 0, link };
   }
 
+  // A picture: shown on the screen until the host moves on (it has no length).
+  if (media.type === 'image') {
+    return { title: MediaSources.nameFromLink(link), thumbnail: '', duration: 0, link };
+  }
+
   // A shared screen on screen.sdq.st: added whether or not anyone is sharing yet, as the player
   // waits in the room and shows the screen when it starts.
   if (media.type === 'sdq') {
     return { title: `Screen share: ${media.room}`, thumbnail: '', duration: 0, link };
   }
 
-  // A live stream at a sound file's address on plain http is a station (see radio.soundStation),
+  // A live stream at a sound file's address (http or https) is a station (see radio.soundStation),
   // marked #radio; a recording there stays a file, so it can be sought.
   if (media.type === 'file') {
     const live = await radio.soundStation(link);

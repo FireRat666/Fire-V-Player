@@ -163,9 +163,11 @@ class RadioCard {
    * @param {HTMLMediaElement} el - The element playing the sound.
    */
   constructor(opts, media, el) {
-    const sites = { shoutcast: 'Shoutcast', radiobrowser: 'Radio Browser', somafm: 'SomaFM', internetradio: 'internet-radio.com' };
+    const sites = { shoutcast: 'Shoutcast', radiobrowser: 'Radio Browser', somafm: 'SomaFM', internetradio: 'internet-radio.com', rcast: 'rcast.net', rmc: 'Radio Monte Carlo', ondacast: 'OndaCast' };
     let site = sites[media.site] || '';
     if (!site) { try { site = new URL(opts.link).hostname.replace(/^www\./, ''); } catch (e) {} }
+    // Spoon Radio's channels stream from a host of their own each (spoonradio<name>.ice.infomaniak.ch).
+    if (/^spoonradio[a-z]*\.ice\.infomaniak\.ch$/i.test(site)) site = 'Spoon Radio';
     const name = String(opts.title || '').replace(/\s*\(radio\)\s*$/i, '').trim()
       || (window.MediaSources ? MediaSources.nameFromLink(opts.link) : '') || 'Radio station';
     if (!document.getElementById('fvp-radio-style')) {
@@ -201,6 +203,11 @@ class RadioCard {
     title.textContent = name;
     Object.assign(title.style, { font: 'bold 5.5vw sans-serif', lineHeight: '1.15', maxHeight: '13vw', overflow: 'hidden', wordBreak: 'break-word' });
     card.appendChild(title);
+    // The song the station says it's playing, for the stations that say (see setSong).
+    const song = this.song = document.createElement('div');
+    Object.assign(song.style, { marginTop: '2vw', font: '3.6vw sans-serif', color: '#fff59d', lineHeight: '1.2',
+      maxHeight: '9vw', overflow: 'hidden', wordBreak: 'break-word', display: 'none' });
+    card.appendChild(song);
     const sub = this.sub = document.createElement('div');
     Object.assign(sub.style, { marginTop: '2vw', color: '#b3e5fc' });
     card.appendChild(sub);
@@ -217,6 +224,13 @@ class RadioCard {
     this.bars.classList.toggle('on', playing);
     const state = failed ? "Couldn't play this station" : playing ? 'Live radio' : paused ? 'Paused' : 'Tuning in...';
     this.sub.textContent = this.site ? `${state}  ·  ${this.site}` : state;
+  }
+
+  /** Shows the song the station says it's playing ('' hides it). */
+  setSong(text) {
+    text = String(text || '').trim();
+    this.song.textContent = text ? `♪ ${text}` : '';
+    this.song.style.display = text ? 'block' : 'none';
   }
 
   destroy() { this.el.remove(); }
@@ -1511,6 +1525,37 @@ class NoticeSource extends BaseMediaSource {
 }
 
 /**
+ * A picture (a .jpg, .png, .gif...), shown on the screen until the host moves on. It has no
+ * length, sound or time, so it shows as a live stream does: nothing to sync, pause or turn down.
+ * @class ImageSource
+ * @extends {BaseMediaSource}
+ */
+class ImageSource extends BaseMediaSource {
+  /** @param {Object} opts - Source configuration options. */
+  constructor(opts) {
+    super(opts);
+    this.live = true;
+    const img = this.el = document.createElement('img');
+    // Not saying which page it's shown on: many sites refuse their pictures to other sites' pages.
+    img.referrerPolicy = 'no-referrer';
+    img.alt = '';
+    Object.assign(img.style, { width: '100%', height: '100%', objectFit: 'contain', background: '#000', display: 'block' });
+    img.addEventListener('load', () => { this.ready = true; });
+    img.addEventListener('error', () => { if (!this.destroyed) opts.onError("Couldn't show this image. The link may be wrong, or the site may not allow it here."); });
+    img.src = opts.link;
+    opts.container.appendChild(img);
+  }
+  play() {}
+  pause() {}
+  seek() {}
+  time() { return 0; }
+  state() { return this.ready ? MEDIA_STATE.PLAYING : MEDIA_STATE.BUFFERING; }
+  setVolume() {}
+  setMuted() {}
+  destroy() { this.destroyed = true; this.el.remove(); }
+}
+
+/**
  * Controller class that transparently switches between YouTube and alternative media player sources.
  * Implements the standard YouTube player interface (`playVideo`, `pauseVideo`, `seekTo`, etc.)
  * so the player controller operates seamlessly with any media provider.
@@ -1583,6 +1628,7 @@ class MediaSwitch {
     else if (media.type === 'vimeo') this.source = new VimeoSource(opts, media);
     else if (media.type === 'vdoninja') this.source = new VdoNinjaSource(opts, media);
     else if (media.type === 'sdq') this.source = new SdqSource(opts, media);
+    else if (media.type === 'image') this.source = new ImageSource(opts);
     else if (media.type === 'bilibili') {
       // Bilibili's videos have no rating, so they only play where the world allows titles for adults.
       if (this.opts.allowMature && this.opts.allowMature()) this.source = new BilibiliSource(opts, media);
@@ -1592,6 +1638,25 @@ class MediaSwitch {
       }
     }
     else this.source = new VideoElementSource(opts, media);
+    this.showNowPlaying();
+  }
+
+  /**
+   * The song a radio station says it's playing (the server's NOW_PLAYING), shown on the station's
+   * card while that station plays. Kept with its link, as it may come before the card is made.
+   * @param {string} link - The station's playlist link.
+   * @param {string} text - The song, or '' for none.
+   */
+  setNowPlaying(link, text) {
+    this.nowPlaying = { link: String(link || ''), text: String(text || '') };
+    this.showNowPlaying();
+  }
+
+  showNowPlaying() {
+    const card = this.source && this.source.radioCard;
+    if (!card) return;
+    const np = this.nowPlaying;
+    card.setSong(np && this.source.opts && np.link === this.source.opts.link ? np.text : '');
   }
 
   /** Destroys the active non-YouTube player source instance. */

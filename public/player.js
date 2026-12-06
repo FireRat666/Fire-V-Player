@@ -63,9 +63,18 @@ const STALL_REBUILD_MS = 15000;
 const STALL_RETRY_MS = 60000; // after a new player, the wait before trying again from the start
 // YouTube errors that mean the video can't play here at all, so waiting or reloading won't help.
 const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
+// What YouTube's error numbers mean. 5 partway through a video that was playing is usually
+// YouTube no longer sending it (the page shows "Something went wrong"), not a broken decoder.
+const YT_ERROR_MEANINGS = {
+  2: 'a bad video id', 5: "YouTube's HTML5 player couldn't go on with it", 100: 'removed or private',
+  101: "its owner doesn't allow it embedded", 150: "its owner doesn't allow it embedded", 153: 'YouTube wants the page it is embedded in'
+};
 
 (() => {
   const playerScript = document.currentScript;
+  // How long a notice shows (as core.js NOTICE_MS). In here, as core.js's own is a global on
+  // this page too (base-player.js loads it), and a second top-level one would stop core.js loading.
+  const NOTICE_MS = 12000;
 
   // In Altspace this page can run in an iframe on the space page instead of in a browser of its
   // own (core.js, the `space-screen` setting). The space page then says so in the address
@@ -138,6 +147,12 @@ const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
         // We pass it to setupYoutubeScript to ensure it's used when the player is created.
         const start = this.core.params.start || 0;
         this.setupYoutubeScript(start);
+        // A notice from the world (why the screen is this page now, see core.js notice).
+        // Only until it would have gone (notice-until): this runs again each time it reconnects.
+        const notice = this.core.urlParams && this.core.urlParams.get('notice');
+        const until = Number(this.core.urlParams && this.core.urlParams.get('notice-until'));
+        const left = Number.isFinite(until) && until > 0 ? until - Date.now() : NOTICE_MS;
+        if (notice && left > 0) this.core.showToast(notice.slice(0, 300), Math.min(NOTICE_MS, left));
         // The room's old code as well: this page can join before the space page does.
         // Whether the world allows titles for adults (mature-links, from the space page's URL).
         this.core.sendMessage({path: "instance", data: this.core.params.instance, u: window.user,
@@ -181,6 +196,19 @@ const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
         spaceFrame.listener = message => onMessage({ detail: { message } });
         spaceFrame.buffer.splice(0).forEach(spaceFrame.listener);
       }
+    }
+
+    /**
+     * Logs a line here and in the space page's console (core.js), which is the one a viewer sees.
+     * @param {string} text
+     * @param {boolean} [warn]
+     * @param {string} [notice] - Words for the viewer, shown on the screen and the panel.
+     */
+    worldLog(text, warn, notice) {
+      if (warn) console.warn(text); else console.log(text);
+      // One a viewer should see: on this screen, and the world puts it on the panel too.
+      if (notice) this.core.showToast(notice, NOTICE_MS);
+      this.sendBrowserMessage({ path: Commands.SCREEN_LOG, data: { text, warn: !!warn, notice: notice || undefined } });
     }
 
     /**
@@ -352,6 +380,7 @@ const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
         }
       });
       // this.player takes the same calls as the YouTube player, and plays non-YouTube links itself.
+      // A radio song that came before it was made is passed on once it is (see applyNowPlaying).
       this.player = window.MediaSwitch ? new MediaSwitch(this.yt, {
         getId: link => this.core.getId(link),
         onDuration: (link, seconds) => this.reportMediaDuration(link, seconds),
@@ -385,6 +414,7 @@ const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
         deviceStream: link => this.askWorldForTubiStream(link)
       }) : this.yt;
       if (this.player.setCaptions) this.player.setCaptions(this.core.captions !== false);
+      if (this.nowPlaying) this.applyNowPlaying(this.nowPlaying);
     }
 
     /**
@@ -495,7 +525,18 @@ const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
         // A video that can't play here isn't reloaded by the stall watch.
         if (YT_PERMANENT_ERRORS.includes(event.data) && currentVideo) this.unplayableLink = currentVideo.link;
       }
-      console.log("YT Player Error:", event.data);
+      // Where it was, for telling a video that won't play from one YouTube stopped partway.
+      let at = '';
+      try {
+        const p = this.player;
+        const t = p.getCurrentTime(), loaded = p.getVideoLoadedFraction && p.getVideoLoadedFraction();
+        if (Number.isFinite(t)) at = ` at ${t.toFixed(1)}s${Number.isFinite(loaded) ? `, ${Math.round(loaded * 100)}% loaded` : ''}`;
+      } catch (e) {}
+      const meaning = YT_ERROR_MEANINGS[event.data] || 'unknown';
+      const id = this.currentVideo ? this.core.getId(this.currentVideo.link) : '';
+      // 5 partway through: YouTube stopped sending it, which the stall watch then reloads.
+      const notice = event.data === 5 && this.readyToPlay ? 'YouTube stopped sending this video (error 5). It will be loaded again. On a VPN, YouTube often does this.' : '';
+      this.worldLog(`[PLAYER] YouTube's player gave error ${event.data} (${meaning})${id ? ` for ${id}` : ''}${at}.`, true, notice);
       // The default video failed (YouTube may want this viewer to sign in): go on to the
       // world's track anyway, or the screen would stay on the error.
       this.startPlaying();
@@ -514,20 +555,27 @@ const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
       const p = this.player;
       const d = this.playerData;
       const video = this.currentVideo;
+      // Not while it's held at its start on purpose (a countdown, see holdAtStart): it isn't stuck.
       const watching = p && this.ytReady && this.readyToPlay && !this.pendingYt && !this.previewVideo && video && d && !d.paused
-        && !document.hidden && (!p.isYouTube || p.isYouTube()) && video.link !== this.unplayableLink;
+        && !this.holdTimer && !document.hidden && (!p.isYouTube || p.isYouTube()) && video.link !== this.unplayableLink;
       let t, state;
       try { t = p.getCurrentTime(); state = p.getPlayerState(); } catch (e) { t = null; }
       // YouTube can answer undefined while it loads. Kept as the last time, nothing after it would
       // count as moving, and a video playing fine would be reloaded again and again.
       if (!Number.isFinite(t)) t = null;
-      if (!watching || t === null || state === YT.PlayerState.ENDED) {
+      // Another track starts its own count: the last one's progress time and stage aren't its.
+      if (!watching || t === null || state === YT.PlayerState.ENDED || s.link !== video.link) {
         s.lastTime = null; s.lastProgress = now; s.stage = 0;
+        // A new link may ask for a clickable screen again (one asked for before may have come too
+        // late, after the room moved on, and been dropped, see core.js NEEDS_CLICK).
+        if (video && s.link !== video.link) s.askedClick = null;
+        s.link = video && video.link;
         return;
       }
       // Only playing counts as moving: a sync seeking a stuck player changes its time too.
       if (state === YT.PlayerState.PLAYING && s.lastTime !== null && t > s.lastTime) {
-        if (s.stage) console.log('[PLAYER] YouTube is playing again.');
+        if (s.stage) this.worldLog('[PLAYER] YouTube is playing again.');
+        s.playedLink = video.link;
         s.lastTime = t; s.lastProgress = now; s.stage = 0;
         return;
       }
@@ -537,17 +585,25 @@ const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
       if (s.lastTime === null) s.lastTime = t;
       const stalled = now - s.lastProgress;
       const id = this.core.getId(video.link);
+      // On the space-page screen, which can't be clicked: YouTube's "confirm you're not a bot"
+      // shows no error, only a video that never starts (or stops for good). The world gives
+      // YouTube a screen that can be clicked (core.js needsClickableScreen), once per link.
+      if (spaceFrame && s.askedClick !== video.link && ((s.stage === 0 && stalled > STALL_RELOAD_MS && s.playedLink !== video.link) || (s.stage === 1 && stalled > STALL_REBUILD_MS))) {
+        s.askedClick = video.link;
+        this.worldLog(`[PLAYER] YouTube ${s.playedLink === video.link ? 'still isn\'t playing' : 'never started'} (state ${state}) on the space-page screen, which can't be clicked: asking for a screen that can.`, true);
+        this.sendBrowserMessage({ path: Commands.NEEDS_CLICK, data: { link: video.link } });
+      }
       if (s.stage === 0 && stalled > STALL_RELOAD_MS) {
         s.stage = 1; s.lastProgress = now;
         const at = this.worldTime();
-        console.log(`[PLAYER] YouTube hasn't moved for ${Math.round(stalled / 1000)}s (at ${t.toFixed(1)}s, state ${state}), loading it again at ${at.toFixed(1)}s.`);
-        this.core.showToast("YouTube stopped, reloading the video...");
+        this.worldLog(`[PLAYER] YouTube hasn't moved for ${Math.round(stalled / 1000)}s (at ${t.toFixed(1)}s, state ${state}), loading it again at ${at.toFixed(1)}s.`, true,
+          'YouTube stopped, reloading the video...');
         p.loadVideoById(id, this.startAt(video, at));
         p.playVideo();
       } else if (s.stage === 1 && stalled > STALL_REBUILD_MS) {
         s.stage = 2; s.lastProgress = now;
-        console.log(`[PLAYER] YouTube still isn't playing (state ${state}), starting a new YouTube player.`);
-        this.core.showToast("YouTube still stopped, restarting the player...");
+        this.worldLog(`[PLAYER] YouTube still isn't playing (state ${state}), starting a new YouTube player.`, true,
+          'YouTube still stopped, restarting the player...');
         this.rebuildYouTube();
       } else if (s.stage === 2 && stalled > STALL_RETRY_MS) {
         s.stage = 0; s.lastProgress = now - STALL_RELOAD_MS; // the next check loads it again
@@ -831,6 +887,11 @@ const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
      * Parses and dispatches incoming WebSocket and host messages to appropriate handlers.
      * @param {string} msg - Raw JSON message payload.
      */
+    /** The room's radio song (or null for none), for the player's station card, now or once it's made. */
+    applyNowPlaying(np) {
+      this.nowPlaying = np;
+      if (this.player && typeof this.player.setNowPlaying === 'function') this.player.setNowPlaying(np ? np.link : '', np ? np.text : '');
+    }
     parseMessage(msg) {
       let json;
       try { json = JSON.parse(msg); } catch { return; }
@@ -912,6 +973,8 @@ const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
           // This prevents the playlist from being wiped out on updates that don't include it.
           this.playerData = Object.assign(this.playerData || {}, json.data.video);
         }
+        // A song from another play (one before a reconnect) goes, as in core.js; this play's is sent again.
+        if (this.nowPlaying && this.playerData && this.nowPlaying.start !== this.playerData.lastStartTime) this.applyNowPlaying(null);
         // How far this device's clock is from the server's, for working out the live position later.
         if (json.data.video && Number.isFinite(Number(json.data.video.lastStartTime)) && Number.isFinite(Number(json.data.video.currentTime)) && !json.data.video.paused) {
           this.clockSkew = (Date.now() / 1000) - (Number(json.data.video.lastStartTime) + Number(json.data.video.currentTime));
@@ -967,7 +1030,15 @@ const YT_PERMANENT_ERRORS = [2, 100, 101, 150, 153];
           }
         }
         break;
+      case Commands.NOW_PLAYING:
+        // The song the room's radio station says it's playing, for its card on the screen. Kept
+        // until the player is made, if it isn't yet (see applyNowPlaying).
+        if (json.data) this.applyNowPlaying({ link: String(json.data.link || ''), text: String(json.data.text || ''), start: json.data.start });
+        break;
       case Commands.TRACK_CHANGED:
+        // A song from an earlier play isn't shown again: the server sends the new play's (see the
+        // server's tickNowPlaying), which comes after this. One for this same play stays.
+        if (this.nowPlaying && !(json.data && json.data.newLastStartTime === this.nowPlaying.start)) this.applyNowPlaying(null);
         // This is the new authoritative command for changing tracks.
         // A countdown (a time below zero) says what the server's clock reads now, so one applied
         // later (below, or after a preview) still ends when the server's does.

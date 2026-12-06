@@ -1219,8 +1219,8 @@ async function nowPlaying(link) {
       } catch (e) { failed = true; }
     }
     // The long wait only when every stream tried said it has no titles: one that couldn't be read
-    // may have them, so it's asked again soon.
-    if (sawNone && !failed) ttl = NO_SONG_TTL_MS;
+    // may have them, so it's asked again soon. Nor for Spoon Radio, whose site may name the next song soon.
+    if (sawNone && !failed && !spoon) ttl = NO_SONG_TTL_MS;
     return null;
   })().catch(() => null).then(found => {
     cache.set(key, found, ttl);

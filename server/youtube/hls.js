@@ -10,6 +10,8 @@
  *   GET /yt-hls/video.m3u8?m=…    the video stream's fragments
  *   GET /yt-hls/audio.m3u8?m=…    the sound's
  *   GET /yt-hls/seen?m=…          whether the world's player asked for them over the wrong IP
+ *   GET /yt-hls/keep?m=…          a short name (k) for `m`, for the playlists' addresses (?k=…) in
+ *                                 place of ?m=…, for players that refuse a long address (see KEEP_MS)
  *
  * YouTube ties each address to the IP address that looked it up, IPv4 or IPv6. One looked up over
  * IPv6 answers 403 to a player that fetches it over IPv4 (one looked up over IPv4 works over
@@ -37,6 +39,14 @@ const LINES_PER_REF = 80;
 
 /** How long what the player came over is kept for each `m`, and for how many at most. */
 const SEEN_MS = 10 * 60 * 1000, SEEN_MAX = 2000;
+
+/**
+ * How long a short name for `m` (see keep) is kept since it was last used, and for how many at most.
+ * Some players refuse a long address (the AltspaceVR client's takes 4,096 characters at most), and
+ * `m` can be 14,000, so the page asks for a short name when the address would be too long. Longer
+ * than the longest video (MAX_REFS), as the name is used again for each playlist and each seek.
+ */
+const KEEP_MS = 9 * 60 * 60 * 1000, KEEP_MAX = 1000;
 
 /** The playlists this answers, by file name. */
 const PLAYLISTS = new Map([['master.m3u8', 'master'], ['video.m3u8', 'video'], ['audio.m3u8', 'audio']]);
@@ -119,16 +129,18 @@ function peakBandwidth(t) {
  * The master playlist: the video stream, with the sound as its audio group.
  * @param {Object} spec
  * @param {string} m - The parameter, as it came (the other two playlists get it too).
+ * @param {string} [ref] - What the other two playlists' addresses carry: `m=…`, or `k=…` when it
+ *   came by its short name.
  */
-function masterPlaylist(spec, m) {
+function masterPlaylist(spec, m, ref = `m=${m}`) {
   const { v, a } = spec;
   return [
     '#EXTM3U',
     '#EXT-X-VERSION:7',
     '#EXT-X-INDEPENDENT-SEGMENTS',
-    `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Audio",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8?m=${m}"`,
+    `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Audio",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8?${ref}"`,
     `#EXT-X-STREAM-INF:BANDWIDTH=${peakBandwidth(v) + peakBandwidth(a)},CODECS="${v.codecs},${a.codecs}",RESOLUTION=${v.w}x${v.h},AUDIO="a"`,
-    `video.m3u8?m=${m}`,
+    `video.m3u8?${ref}`,
     ''
   ].join('\n');
 }
@@ -210,6 +222,38 @@ function seenFor(m) {
   return { seen: true, mismatch: v.bound === 6 && v.client === 4, client: v.client, bound: v.bound };
 }
 
+/** Short names for `m` (see KEEP_MS), by the same hash as `seen`: { m, at }. */
+const kept = new Map();
+
+/** A short name for `m`, kept KEEP_MS since it was last used. */
+function keep(m) {
+  const now = Date.now();
+  for (const [k, v] of kept) { if (now - v.at < KEEP_MS) break; kept.delete(k); }
+  const key = seenKey(m);
+  kept.delete(key);
+  kept.set(key, { m, at: now });
+  while (kept.size > KEEP_MAX) kept.delete(kept.keys().next().value);
+  return key;
+}
+
+/**
+ * The `m` a playlist request is for, and what its playlists' addresses carry: by its short name
+ * (?k=, see keep), which counts as using it, or as it came (?m=). m is '' for a name not kept.
+ */
+function requested(req) {
+  const k = typeof req.query.k === 'string' ? req.query.k : '';
+  if (k) {
+    const v = /^[A-Za-z0-9_-]{43}$/.test(k) ? kept.get(k) : null;
+    if (!v || Date.now() - v.at >= KEEP_MS) return { m: '', ref: '' };
+    kept.delete(k);
+    v.at = Date.now();
+    kept.set(k, v);
+    return { m: v.m, ref: `k=${k}` };
+  }
+  const m = typeof req.query.m === 'string' ? req.query.m : '';
+  return { m, ref: `m=${m}` };
+}
+
 /**
  * Adds the playlist routes to the Express app.
  * @param {import('express').Express} app
@@ -222,10 +266,17 @@ function setupRoutes(app) {
     if (!unpack(m)) { res.status(400).json({ error: 'Not a YouTube stream this server can describe.' }); return; }
     res.json(seenFor(m));
   });
+  // Asked by the space page too, before giving the world's player a playlist address that would be too long.
+  app.get('/yt-hls/keep', (req, res) => {
+    const m = typeof req.query.m === 'string' ? req.query.m : '';
+    res.set({ 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+    if (!unpack(m)) { res.status(400).json({ error: 'Not a YouTube stream this server can describe.' }); return; }
+    res.json({ k: keep(m) });
+  });
   app.get('/yt-hls/:file', (req, res, next) => {
     const name = PLAYLISTS.get(req.params.file);
     if (!name) { next(); return; }
-    const m = typeof req.query.m === 'string' ? req.query.m : '';
+    const { m, ref } = requested(req);
     const spec = unpack(m);
     res.set('Cache-Control', 'no-store');
     if (!spec) {
@@ -233,7 +284,7 @@ function setupRoutes(app) {
       return;
     }
     noteSeen(m, spec, req);
-    const body = name === 'master' ? masterPlaylist(spec, m) : mediaPlaylist(name === 'video' ? spec.v : spec.a);
+    const body = name === 'master' ? masterPlaylist(spec, m, ref) : mediaPlaylist(name === 'video' ? spec.v : spec.a);
     res.set('Content-Type', 'application/vnd.apple.mpegurl').send(body);
   });
 }

@@ -26,6 +26,10 @@ var FireYouTubeResolver = (() => {
   const CACHE_MS = 60 * 60 * 1000;
   /** The most lookups kept (each with its captions): the oldest go first. */
   const CACHE_MAX = 40;
+  // The longest playlist address given to the world's player: the AltspaceVR client's refuses one
+  // over 4,096 characters ("the address isn't an http or https URL"), and the packed `m` can be
+  // 14,000. A longer one goes by the server's short name for it (server/youtube/hls.js keep).
+  const MAX_PLAYER_URL = 4000;
 
   return class {
     /** @param {Object} core - The Core. */
@@ -195,7 +199,14 @@ var FireYouTubeResolver = (() => {
         console.log(`[YouTubeNative] ${id}: forgotten while it was looked up, so asked again.`);
         return retried ? { ok: false, reason: 'The lookup was out of date.' } : this.ask(id, maxHeight, key, true);
       }
-      const url = `${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/master.m3u8?m=${msg.m}`;
+      const base = `${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/master.m3u8`;
+      let url = `${base}?m=${msg.m}`;
+      // Too long for the world's player (see MAX_PLAYER_URL): the server's short name for it instead.
+      if (url.length > MAX_PLAYER_URL) {
+        const k = await this.shortName(String(msg.m));
+        if (k) url = `${base}?k=${k}`;
+        else console.warn(`[YouTubeNative] ${id}: its playlist's address is ${url.length} characters, which some players refuse, and the server gave no shorter one.`);
+      }
       // Its captions, [startMs, durMs, text] each (see yt-resolve.js), for the world's player to show.
       const cues = this.cleanCues(msg.cues);
       // n: which lookup it was, so captions that come later find it (see lateCaptions).
@@ -255,6 +266,21 @@ var FireYouTubeResolver = (() => {
         return r.ok ? await r.json() : null;
       } catch (e) {
         return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    /** The server's short name for a lookup's packed streams (see MAX_PLAYER_URL), or '' when it gave none. */
+    async shortName(m) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      try {
+        const r = await fetch(`${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/keep?m=${encodeURIComponent(m)}`, { signal: controller.signal, credentials: 'omit' });
+        const k = r.ok ? (await r.json()).k : '';
+        return typeof k === 'string' && /^[A-Za-z0-9_-]{43}$/.test(k) ? k : '';
+      } catch (e) {
+        return '';
       } finally {
         clearTimeout(timer);
       }

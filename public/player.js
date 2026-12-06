@@ -359,6 +359,7 @@ const YT_ERROR_MEANINGS = {
         events: {
           onStateChange: event => this.onYouTubeState(event),
           onError: event => this.onYouTubeError(event),
+          onPlaybackQualityChange: event => this.onYouTubeQuality(event),
           onApiChange: async event => {
           },
           onReady: event => {
@@ -531,6 +532,8 @@ const YT_ERROR_MEANINGS = {
         const p = this.player;
         const t = p.getCurrentTime(), loaded = p.getVideoLoadedFraction && p.getVideoLoadedFraction();
         if (Number.isFinite(t)) at = ` at ${t.toFixed(1)}s${Number.isFinite(loaded) ? `, ${Math.round(loaded * 100)}% loaded` : ''}`;
+        const q = p.getPlaybackQuality && p.getPlaybackQuality();
+        if (q) at += `, quality ${q}`;
       } catch (e) {}
       const meaning = YT_ERROR_MEANINGS[event.data] || 'unknown';
       const id = this.currentVideo ? this.core.getId(this.currentVideo.link) : '';
@@ -540,6 +543,20 @@ const YT_ERROR_MEANINGS = {
       // The default video failed (YouTube may want this viewer to sign in): go on to the
       // world's track anyway, or the screen would stay on the error.
       this.startPlaying();
+    }
+
+    /**
+     * YouTube changed the quality it plays at (it picks it itself). Logged with the time, as a
+     * video that goes black partway may be the browser failing on the new quality's stream.
+     */
+    onYouTubeQuality(event) {
+      let at = '';
+      try {
+        const t = this.player.getCurrentTime();
+        if (Number.isFinite(t)) at = ` at ${t.toFixed(1)}s`;
+      } catch (e) {}
+      const id = this.currentVideo ? this.core.getId(this.currentVideo.link) : '';
+      console.log(`[PLAYER] YouTube now plays${id ? ` ${id}` : ''} at quality ${event.data}${at}.`);
     }
 
     /** Checks every few seconds that a playing YouTube track is moving (see STALL_RELOAD_MS). */
@@ -732,6 +749,7 @@ const YT_ERROR_MEANINGS = {
         events: {
           onStateChange: event => { if (this.yt === yt) this.onYouTubeState(event); },
           onError: event => { if (this.yt === yt) this.onYouTubeError(event); },
+          onPlaybackQualityChange: event => { if (this.yt === yt) this.onYouTubeQuality(event); },
           onReady: () => {
             if (this.pendingYt !== yt) return;
             this.pendingYt = null;

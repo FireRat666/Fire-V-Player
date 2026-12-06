@@ -726,8 +726,9 @@ var FireNativeScreen = (() => {
       const d = this.duration();
       const calm = now - Math.max(this.preparedAt, this.lastPlayPauseAt || -Infinity, this.lastSeekAt || -Infinity) > STALL_GRACE_MS;
       const shouldPlay = calm && !this.wantPaused && !this.held() && this.endedAt == null && !(d && this.localTimeAt(false) >= d - 2);
-      // Since it last moved, or since it was last meant to play again (a pause isn't a stall).
-      return shouldPlay ? now - Math.max(this.lastMovedAt, this.lastPlayPauseAt || -Infinity) : 0;
+      // Since it last moved, or since it was last meant to play again (a pause isn't a stall), or
+      // since a seek's grace ended (its loading isn't a stall).
+      return shouldPlay ? now - Math.max(this.lastMovedAt, this.lastPlayPauseAt || -Infinity, (this.lastSeekAt || -Infinity) + STALL_GRACE_MS) : 0;
     }
 
     /**

@@ -973,6 +973,8 @@ const YT_ERROR_MEANINGS = {
           // This prevents the playlist from being wiped out on updates that don't include it.
           this.playerData = Object.assign(this.playerData || {}, json.data.video);
         }
+        // A song from another play (one before a reconnect) goes, as in core.js; this play's is sent again.
+        if (this.nowPlaying && this.playerData && this.nowPlaying.start !== this.playerData.lastStartTime) this.applyNowPlaying(null);
         // How far this device's clock is from the server's, for working out the live position later.
         if (json.data.video && Number.isFinite(Number(json.data.video.lastStartTime)) && Number.isFinite(Number(json.data.video.currentTime)) && !json.data.video.paused) {
           this.clockSkew = (Date.now() / 1000) - (Number(json.data.video.lastStartTime) + Number(json.data.video.currentTime));

@@ -32,7 +32,7 @@ var QR_MARGIN = 3;
 var SETUP_GUIDE_URL = 'https://firer.at/fvp'; // redirects to firer.at/pages/FireVPlayer/
 // The Info view's Donate button opens this page (the in-world donate panel) in a window in front of
 // the panel, just for this viewer. It messages back { from: 'donate-panel', action: 'close' | 'open', url }.
-var DONATE_URL = 'https://donate.firer.at/?embed=1';
+var DONATE_URL = 'https://firer.at/donate/?embed=1';
 var DONATE_PAGE_W = 1200;
 var DONATE_PAGE_H = 760;
 // How many of the log's last lines Info shows (see showLog).
@@ -2820,7 +2820,7 @@ var FirePlaylistPanel = class {
     this.setStatus({ right: 'The browser is on the right of the panel.', left: 'The browser is on the left of the panel.', front: 'The browser is in front of the panel.' }[place], 4000);
   }
 
-  // The donate panel (donate.firer.at) in a window in front of this panel, only for this viewer.
+  // The donate panel (firer.at/donate) in a window in front of this panel, only for this viewer.
   // A second press, or the page's own close button, closes it.
   async toggleDonate() {
     if (this.donateWindow || this.donateOpening) { this.closeDonate(); return; }

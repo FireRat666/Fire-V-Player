@@ -178,14 +178,32 @@
     return refs.length && refs.length === count ? { first: idxStart + off + boxSize + firstOffset, refs: refs } : null;
   }
 
+  // The stream's address on its next server, as YouTube's own player falls back to it: the server
+  // named second in `mn`, as rr<fvip>---<server>, marked fallback_count=1. Null when it names none.
+  function fallbackUrl(url) {
+    try {
+      var u = new URL(url), p = u.searchParams;
+      var next = String(p.get('mn') || '').split(',')[1], fvip = p.get('fvip');
+      if (!next || !/^[a-z0-9-]+$/i.test(next) || !/^\d+$/.test(fvip || '') || p.get('fallback_count')) return null;
+      u.hostname = 'rr' + fvip + '---' + next + '.googlevideo.com';
+      p.set('fallback_count', '1');
+      return u.href;
+    } catch (e) { return null; }
+  }
+
   // A stream's index, asked for again once if it fails quickly: YouTube sometimes sends the request
-  // on to another of its servers, which the browser may not let this page read. One that was slow
-  // (timed out) isn't asked again, and neither is one with no time left before `deadline`.
+  // on to another of its servers, which the browser doesn't let this page read (the request loses
+  // its origin on the way), so the second try asks that next server itself, and the stream plays
+  // from there if it answers. One that was slow (timed out) isn't asked again, and neither is one
+  // with no time left before `deadline`.
   function readIndex(f, deadline, retried) {
     return readIndexOnce(f, deadline).catch(function (e) {
       if (retried || (e && e.name === 'AbortError') || deadline - Date.now() < INDEX_MIN_MS + 400) throw e;
-      log('The stream index failed (' + ((e && e.message) || e) + '), asking again.');
-      return new Promise(function (r) { setTimeout(r, 400); }).then(function () { return readIndex(f, deadline, true); });
+      var next = fallbackUrl(f.url);
+      log('The stream index failed (' + ((e && e.message) || e) + '), asking ' + (next ? 'its next server' : 'again') + '.');
+      if (!next) return new Promise(function (r) { setTimeout(r, 400); }).then(function () { return readIndex(f, deadline, true); });
+      var g = Object.assign({}, f, { url: next });
+      return readIndex(g, deadline, true).then(function (sidx) { f.url = next; return sidx; });
     });
   }
 

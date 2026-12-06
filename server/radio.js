@@ -1206,7 +1206,8 @@ async function nowPlaying(link) {
       try {
         const song = await spoonSong(spoon);
         if (song && song.endsAt > Date.now()) ttl = Math.min(Math.max(song.endsAt - Date.now() + 1000, 5000), 5 * 60 * 1000); // a room asks again within 5 minutes (app.js NOW_PLAYING_MAX_S)
-        if (song) return song;
+        // One that has ended (the site hasn't moved on yet) is no song: the stream's own title says.
+        if (song && !(song.endsAt <= Date.now())) return song;
       } catch (e) {} // its stream's own song title, then
     }
     for (const url of streams.filter(u => !/\.m3u8($|\?)/i.test(u)).slice(0, 2)) {

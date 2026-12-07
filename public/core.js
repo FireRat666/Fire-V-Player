@@ -738,7 +738,9 @@ var Core = class {
       if (fresh) console.log('[Core] The world\'s video player starts this track again from scratch.');
       this.removeBrowser();
       if (this.nativeScreen) this.nativeScreen.destroy();
-      console.log('[Core] This track plays on the world\'s video player, so it takes the browser\'s place.');
+      // With the link and the message that brought it, as a run of these (the track changing many
+      // times in a row) makes and drops the player each time.
+      console.log(`[Core] This track plays on the world's video player, so it takes the browser's place: ${link}${path ? ` (${path})` : ''}.`);
       this.nativeScreen = new FireNativeScreen(this, link);
       this.nativeScreen.countdownFor = countdown;
       this.audioBusyUntil = Date.now() + 20000; // its speakers appear as it starts (see applyAudio)
@@ -3157,19 +3159,17 @@ var Core = class {
       }
     }
   }
-  // Closed captions are per viewer: each person's screen is their own browser. The choice is
-  // remembered on this device, over the snippet's captions setting.
+  // Closed captions are per viewer: each person's screen is their own browser. Each visit starts
+  // with the room's choice (the snippet's captions): a viewer's own CC choice lasts for the visit
+  // only. Older versions remembered it on the device, which then overrode a room that had them
+  // off, so that is cleared.
   loadCaptionsPref() {
-    try {
-      const saved = localStorage.getItem(CAPTIONS_PREF_KEY);
-      if (saved === 'true' || saved === 'false') this.captions = saved === 'true';
-    } catch (e) {}
+    try { localStorage.removeItem(CAPTIONS_PREF_KEY); } catch (e) {}
     return this.captions;
   }
   setCaptions(on) {
     if (this.blocked) return;
-    this.captions = !!on;
-    try { localStorage.setItem(CAPTIONS_PREF_KEY, String(this.captions)); } catch (e) {}
+    this.captions = !!on; // for this visit (see loadCaptionsPref)
     Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTIONS, data: this.captions })).catch(() => {});
     this.showToast(this.captions ? 'Captions on' : 'Captions off');
   }

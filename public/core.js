@@ -2171,7 +2171,7 @@ var Core = class {
       if (this.playlistPanel) this.playlistPanel.view = view;
       if (wasOpen && this.playlistPanel && this.getMode() === mode) {
         await this.playlistPanel.build();
-        if (this.playlistPanel && !this.playlistPanel.failed) await this.playlistPanel.open();
+        if (this.playlistPanel && !this.playlistPanel.failed) await this.playlistPanel.open(true);
       }
     }
     this.showToast(karaoke ? 'Switched to Karaoke mode' : 'Switched to Playlist mode');

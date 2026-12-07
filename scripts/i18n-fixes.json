@@ -33,7 +33,9 @@
     "Fire-V-Player log": "Fire-V-Player-Protokoll",
     "Couldn't share the log: {reason}": "Das Protokoll konnte nicht geteilt werden: {reason}",
     "On air: {song}": "Auf Sendung: {song}",
-    "Image": "Bild"
+    "Image": "Bild",
+    "Settings": "Einstellungen",
+    "Back": "Zurück"
   },
   "fr": {
     "Save for Me": "Enregistrer pour moi",
@@ -53,7 +55,9 @@
     "Close Donate": "Fermer les dons",
     "Fire-V-Player log": "Journal de Fire-V-Player",
     "On air: {song}": "À l’antenne : {song}",
-    "Image": "Image"
+    "Image": "Image",
+    "Settings": "Paramètres",
+    "Back": "Retour"
   },
   "ja": {
     "\"{title}\" can't play here.": "「{title}」はここでは再生できません。",
@@ -362,7 +366,9 @@
     "Still reading this series. Try again in a moment.": "このシリーズをまだ読み込み中です。少ししてからもう一度お試しください。",
     "incomplete: + All adds the ones listed": "不完全: + すべて は表示されているものだけを追加します",
     "On air: {song}": "放送中：{song}",
-    "Image": "画像"
+    "Image": "画像",
+    "Settings": "設定",
+    "Back": "戻る"
   },
   "es": {
     "Season {n}": "Temporada {n}",
@@ -478,7 +484,9 @@
     "Couldn't share the log: {reason}": "No se pudo compartir el registro: {reason}",
     "Still reading this series. Try again in a moment.": "Todavía leyendo esta serie. Inténtalo de nuevo en un momento.",
     "On air: {song}": "Al aire: {song}",
-    "Image": "Imagen"
+    "Image": "Imagen",
+    "Settings": "Ajustes",
+    "Back": "Volver"
   },
   "pt": {
     "The episodes are in Lists: add the ones you want, or + All.": "Os episódios estão em Listas: adicione os que você deseja, ou + Tudo.",
@@ -572,7 +580,9 @@
     "Close Donate": "Fechar doação",
     "Fire-V-Player log": "Registro do Fire-V-Player",
     "On air: {song}": "No ar: {song}",
-    "Image": "Imagem"
+    "Image": "Imagem",
+    "Settings": "Configurações",
+    "Back": "Voltar"
   },
   "zh": {
     "\"{title}\" can't play here.": "“{title}”无法在这里播放。",
@@ -881,6 +891,8 @@
     "incomplete: + All adds the ones listed": "不完整：“+ 全部”会添加列出的剧集",
     "incomplete: some episodes may be missing": "不完整：可能缺少部分剧集",
     "On air: {song}": "正在播放：{song}",
-    "Image": "图片"
+    "Image": "图片",
+    "Settings": "设置",
+    "Back": "返回"
   }
 }

@@ -660,6 +660,7 @@ var FireNativeScreen = (() => {
       if (!this.prepared && now - this.startedAt > timeout && !this.warned) {
         this.warned = true;
         console.warn(`[NativeScreen] ${this.link} hasn't loaded after ${timeout / 1000}s.`);
+        if (this.youtubeId && this.m) this.logSeen();
         if (typeof this.core.playFileInBrowser === 'function') this.core.playFileInBrowser(this.link, 'not loaded in time');
         else this.core.showToast("This file won't load on the world's video player. The link may be wrong, or the format unsupported.", 8000);
       }
@@ -782,6 +783,20 @@ var FireNativeScreen = (() => {
         return true;
       }
       return false;
+    }
+
+    /**
+     * For the log, once a YouTube video hasn't loaded: whether the world's player fetched its
+     * playlists from this server, and over which IP, so a player that never asked (or couldn't
+     * reach the server) is told apart from one YouTube refused the video to.
+     */
+    async logSeen() {
+      const r = this.core.ytResolver ? await this.core.ytResolver.seen(this.m) : null;
+      const ip = n => (n === 4 || n === 6 ? `IPv${n}` : 'an unknown IP');
+      const what = !r ? "the server couldn't be asked whether the world's player fetched its playlists"
+        : !r.seen ? "the world's player never fetched its playlists from the server"
+        : `the world's player fetched its playlists over ${ip(r.client)} (the lookup is tied to ${ip(r.bound)}), but the video never loaded from YouTube`;
+      console.warn(`[NativeScreen] ${this.youtubeId}: ${what}.`);
     }
 
     /**

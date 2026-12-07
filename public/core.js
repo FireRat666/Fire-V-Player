@@ -678,9 +678,21 @@ var Core = class {
   defaultLink() {
     const p = this.player;
     if (this.previewVideo || !p || !Array.isArray(p.playlist) || p.playlist.length) return '';
-    let id = '';
-    try { id = this.getId(decodeURIComponent(String(this.params.youtube || ''))) || ''; } catch (e) { id = ''; }
-    return id ? `https://www.youtube.com/watch?v=${id}` : '';
+    let raw = '', id = '';
+    try { raw = decodeURIComponent(String(this.params.youtube || '')).trim(); id = this.getId(raw) || ''; } catch (e) { id = ''; }
+    if (!id) return '';
+    // A Shorts link stays one, so it plays in the browser as Shorts do (see wantsNativeYouTube).
+    const u = window.MediaSources && MediaSources.parseUrl ? MediaSources.parseUrl(raw) : null;
+    return u && /^\/shorts\//i.test(u.pathname) ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`;
+  }
+  // The browser page asks the server to load the snippet's playlist into an empty room as it
+  // starts (player.js playPlaylist). With the default video on the world's video player there is
+  // no browser page, so the space page asks instead, under the same rules: the server takes it
+  // only from the host, into an empty room, and never in karaoke, where an empty room is the
+  // normal idle state (nobody singing), so it isn't asked then.
+  askDefaultPlaylist() {
+    if (this.isKaraoke || !this.params.playlist) return;
+    this.sendMessage({ path: Commands.FROM_PLAYLIST, data: { id: this.params.playlist, fromPlayer: true } });
   }
   // What the screen shows: the room's track (or a preview), else the default video.
   screenLink() {
@@ -764,6 +776,7 @@ var Core = class {
       // times in a row) makes and drops the player each time.
       console.log(`[Core] This ${isDefault ? 'default video' : 'track'} plays on the world's video player, so it takes the browser's place: ${link}${path ? ` (${path})` : ''}.`);
       this.nativeScreen = new FireNativeScreen(this, link, isDefault ? { isDefault: true, start: this.params.start } : undefined);
+      if (isDefault) this.askDefaultPlaylist();
       this.nativeScreen.countdownFor = countdown;
       this.audioBusyUntil = Date.now() + 20000; // its speakers appear as it starts (see applyAudio)
       this.syncSecondScreens();
@@ -834,10 +847,16 @@ var Core = class {
     if (this.nativeRetried.has(link)) return;
     const why = this.browserFiles && this.browserFiles.get(link);
     if (!(this.youtubeNativeOff || NATIVE_PASSING_FAILURES.includes(why))) return;
+    const before = { off: this.youtubeNativeOff, refusals: this.youtubeRefusals, why };
     this.nativeAnotherGo(link);
     // Counted only when the world's player can take it: one that still can't (YouTube on it is off
-    // in this snippet, say) doesn't use up the video's one go.
-    if (!this.wantsNativeScreen(link)) return;
+    // in this snippet, say) doesn't use up the video's one go, and the visit's fallback stays as it was.
+    if (!this.wantsNativeScreen(link)) {
+      this.youtubeNativeOff = before.off;
+      this.youtubeRefusals = before.refusals;
+      if (before.why !== undefined) (this.browserFiles = this.browserFiles || new Map()).set(link, before.why);
+      return;
+    }
     this.nativeRetried.add(link);
     console.log(`[Core] YouTube's own player is stuck on ${link} in the browser too, so the world's video player tries it again.`);
     this.notice("YouTube stopped in the browser, so the world's video player tries this video again.");

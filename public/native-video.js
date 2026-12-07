@@ -293,9 +293,18 @@ var FireNativeScreen = (() => {
      * @param {Object} core - Core FirePlayer instance.
      * @param {string} link - Direct video file or stream URL.
      */
-    constructor(core, link) {
+    /**
+     * @param {Object} core
+     * @param {string} link
+     * @param {{isDefault?: boolean, start?: number}} [opts] - isDefault: the snippet's default video,
+     *   played while the playlist is empty, which isn't the room's track: like a preview, it plays
+     *   from `start` for this viewer alone, unsynced, and reports nothing to the room.
+     */
+    constructor(core, link, opts) {
       this.core = core;
       this.link = link;
+      this.isDefault = !!(opts && opts.isDefault);
+      this.defaultStart = this.isDefault ? Math.max(0, Number(opts.start) || 0) : 0;
       // A YouTube video plays from the HLS playlists this viewer's own lookup gives (see create).
       this.youtubeId = typeof MediaSources !== 'undefined' ? MediaSources.youtubeId(link) || null : null;
       // A Bilibili video plays as the screen's own page instead: Bilibili's embed page in a BS
@@ -324,7 +333,7 @@ var FireNativeScreen = (() => {
       this.seekLead = Number(core.nativeSeekLead) || 0; // kept on the core, so the next file starts with it
       this.lastJumpAt = -Infinity;
       // Played as a viewer's preview: back on the room's track it's made again (see core.js updateScreen).
-      this.previewed = this.isPreview();
+      this.previewed = !this.isDefault && this.isPreview();
       this.startedAt = performance.now(); // a YouTube video's deadline counts its lookup too (see create)
       this.traceFrom = performance.now();
       this.traceUntil = this.traceFrom + TRACE_MS;
@@ -650,6 +659,8 @@ var FireNativeScreen = (() => {
         this.reportDuration();
         this.requestSync(true); // start where everyone else is
         this.reportReadySoon();
+        // The default video starts at the snippet's start, as the browser's does (nobody to sync with).
+        if (this.isDefault && this.defaultStart > 0) this.seek(this.defaultStart);
       }
       // Not loaded in time: the browser tries it instead (it plays more formats). WebM gets less
       // time, as Unity's player takes only VP8 WebM on PC, and most WebM now is VP9.
@@ -834,9 +845,12 @@ var FireNativeScreen = (() => {
       return d ? Math.min(t, d) : t;
     }
 
-    /** True when this screen is playing a viewer's local karaoke preview rather than the room's track. */
+    /**
+     * True when this screen plays for this viewer alone rather than the room's track: a karaoke
+     * preview, or the default video while the playlist is empty (see isDefault).
+     */
     isPreview() {
-      return !!(this.core.previewVideo && this.core.previewVideo.link === this.link);
+      return this.isDefault || !!(this.core.previewVideo && this.core.previewVideo.link === this.link);
     }
 
     /** Reports media duration to server via MEDIA_DURATION command. */

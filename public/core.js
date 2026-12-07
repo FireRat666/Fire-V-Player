@@ -6,6 +6,9 @@ var ADMIN_STATE_KEY = 'fire-v-player-admin';
 // While blacklisted, how often the full volume is put back (in case the page reloaded).
 var BLOCKED_VOLUME_MS = 5000;
 var CAPTIONS_PREF_KEY = 'fire-v-player-captions';
+// Why a link went to the browser that the world's video player may try again (see nativeAnotherGo):
+// it was slow or failed in passing, not a link it can't play.
+var NATIVE_PASSING_FAILURES = ['not loaded in time', 'setup failed', 'kept stalling', 'ip mismatch', 'cut off'];
 // How long a notice shows (see notice).
 var NOTICE_MS = 12000;
 // A live YouTube video goes back only 12 hours (the server keeps seeks inside it, see hostHandler's
@@ -516,7 +519,7 @@ var Core = class {
     } else {
       this.notice("The world's video player can't play this file, so it plays in the browser instead.");
     }
-    if (this.currentLink() === link) this.updateScreen();
+    if (this.screenLink() === link) this.updateScreen();
   }
 
   // ------------------------------------------------------------- YouTube on the world's player
@@ -668,6 +671,20 @@ var Core = class {
     const track = p && Array.isArray(p.playlist) && p.playlist.length ? p.playlist[p.currentTrack] : null;
     return track && track.link ? track.link : '';
   }
+  // The snippet's default video (`youtube`), as a link, while the room's playlist is empty and no
+  // preview plays: the browser page plays it then, and so can the world's video player (see
+  // updateScreen). '' otherwise, and before the room's state has come.
+  defaultLink() {
+    const p = this.player;
+    if (this.previewVideo || !p || !Array.isArray(p.playlist) || p.playlist.length) return '';
+    let id = '';
+    try { id = this.getId(decodeURIComponent(String(this.params.youtube || ''))) || ''; } catch (e) { id = ''; }
+    return id ? `https://www.youtube.com/watch?v=${id}` : '';
+  }
+  // What the screen shows: the room's track (or a preview), else the default video.
+  screenLink() {
+    return this.currentLink() || this.defaultLink();
+  }
   // Plays `video` on this viewer's screen only (karaoke song preview), or goes back to the room's
   // track when stopped.
   startPreview(video) {
@@ -717,10 +734,14 @@ var Core = class {
   // Puts up whichever screen the current track needs. `json` is the message that changed things.
   updateScreen(json) {
     if (!this.screenReady) return;
-    const link = this.currentLink();
+    // The default video while the playlist is empty: it plays for this viewer alone (see
+    // native-video.js isDefault), so it's a different screen from the same video as the room's track.
+    const room = this.currentLink();
+    const isDefault = !room && !!this.defaultLink();
+    const link = room || this.defaultLink();
     const path = json && json.path;
     if (this.wantsNativeScreen(link)) {
-      const same = this.nativeScreen && this.nativeScreen.link === link;
+      const same = this.nativeScreen && this.nativeScreen.link === link && !!this.nativeScreen.isDefault === isDefault;
       // Back on the room's track from a preview of it, or counting down to a start again after it
       // has played: made anew, as Unity's player on Quest plays the sound over a black picture
       // when it's taken back to its start and held there (see native-video.js hasPlayed).
@@ -740,8 +761,8 @@ var Core = class {
       if (this.nativeScreen) this.nativeScreen.destroy();
       // With the link and the message that brought it, as a run of these (the track changing many
       // times in a row) makes and drops the player each time.
-      console.log(`[Core] This track plays on the world's video player, so it takes the browser's place: ${link}${path ? ` (${path})` : ''}.`);
-      this.nativeScreen = new FireNativeScreen(this, link);
+      console.log(`[Core] This ${isDefault ? 'default video' : 'track'} plays on the world's video player, so it takes the browser's place: ${link}${path ? ` (${path})` : ''}.`);
+      this.nativeScreen = new FireNativeScreen(this, link, isDefault ? { isDefault: true, start: this.params.start } : undefined);
       this.nativeScreen.countdownFor = countdown;
       this.audioBusyUntil = Date.now() + 20000; // its speakers appear as it starts (see applyAudio)
       this.syncSecondScreens();
@@ -774,13 +795,8 @@ var Core = class {
     console.log('[Core] Reloading this viewer\'s screen.');
     // A link that went to the browser only because it was slow or its setup failed gets the
     // world's player again; one it can't play (a Short, a live stream, a format) stays in the browser.
-    const link = this.currentLink();
-    if (this.browserFiles && ['not loaded in time', 'setup failed', 'kept stalling', 'ip mismatch', 'cut off'].includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
-    // YouTube on the world's player gets another go; failing again turns it off again.
-    if (this.youtubeNativeOff) { this.youtubeNativeOff = false; this.youtubeRefusals = 1; }
-    // Asked for afresh: a kept YouTube lookup's addresses may be what stopped it playing.
-    const ytId = window.MediaSources ? MediaSources.youtubeId(link) : null;
-    if (ytId && this.ytResolver && typeof this.ytResolver.forget === 'function') this.ytResolver.forget(ytId);
+    const link = this.screenLink();
+    this.nativeAnotherGo(link);
     // A YouTube lookup page that never started gets another go (it's made again when wanted).
     if (this.ytResolver && this.ytResolver.failed && !this.ytResolver.isReady) {
       this.ytResolver.destroy();
@@ -793,6 +809,36 @@ var Core = class {
     this.removeBrowser();
     this.updateScreen();
     this.showToast('Reloading the video for you');
+  }
+  // The world's video player gets another go at `link` (Reload Screen, or YouTube's own player
+  // stuck on it in the browser): a link that went to the browser only because the world's player
+  // was slow or failed in passing is let back, YouTube on the world's player is on again for the
+  // visit (failing once more turns it off again), and YouTube is asked afresh, as a kept lookup's
+  // addresses may be what stopped it. One the world's player can't play (a Short, a live stream,
+  // a format) stays in the browser.
+  nativeAnotherGo(link) {
+    if (this.browserFiles && NATIVE_PASSING_FAILURES.includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
+    if (this.youtubeNativeOff) { this.youtubeNativeOff = false; this.youtubeRefusals = 1; }
+    const ytId = link && window.MediaSources ? MediaSources.youtubeId(link) : null;
+    if (ytId && this.ytResolver && typeof this.ytResolver.forget === 'function') this.ytResolver.forget(ytId);
+  }
+  // The browser page says YouTube's own player is stuck on `link` even after reloading it (error 5
+  // partway, often YouTube cutting off its embedded player): the world's video player gets it back
+  // if it gave it up only in passing or after turning itself off for the visit, once per link, so a
+  // video that fails in both doesn't go back and forth.
+  browserYouTubeStuck(link) {
+    if (!link || link !== this.screenLink() || this.nativeScreen) return;
+    if (!(window.MediaSources && MediaSources.youtubeId(link))) return;
+    this.nativeRetried = this.nativeRetried || new Set();
+    if (this.nativeRetried.has(link)) return;
+    const why = this.browserFiles && this.browserFiles.get(link);
+    if (!(this.youtubeNativeOff || NATIVE_PASSING_FAILURES.includes(why))) return;
+    this.nativeRetried.add(link);
+    this.nativeAnotherGo(link);
+    if (!this.wantsNativeScreen(link)) return;
+    console.log(`[Core] YouTube's own player is stuck on ${link} in the browser too, so the world's video player tries it again.`);
+    this.notice("YouTube stopped in the browser, so the world's video player tries this video again.");
+    this.updateScreen();
   }
   removeBrowser() {
     const browser = this.browser;
@@ -3147,6 +3193,9 @@ var Core = class {
           this.updateScreen();
           break;
         }
+        case Commands.BROWSER_YOUTUBE_STUCK:
+          this.browserYouTubeStuck(msg.data && String(msg.data.link || ''));
+          break;
         case Commands.SCREEN_LOG: {
           // The screen page's console isn't the one a viewer watches: its notable lines come here.
           const text = `[Screen] ${String((msg.data && msg.data.text) || '').slice(0, 500)}`;

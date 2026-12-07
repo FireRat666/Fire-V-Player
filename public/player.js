@@ -622,6 +622,9 @@ const YT_ERROR_MEANINGS = {
         s.stage = 2; s.lastProgress = now;
         this.worldLog(`[PLAYER] YouTube still isn't playing (state ${state}), starting a new YouTube player.`, true,
           'YouTube still stopped, restarting the player...');
+        // Reloading didn't help: the world's video player may take it back (core.js browserYouTubeStuck),
+        // which replaces this page; until it does, a new YouTube player tries here.
+        this.sendBrowserMessage({ path: Commands.BROWSER_YOUTUBE_STUCK, data: { link: video.link } });
         this.rebuildYouTube();
       } else if (s.stage === 2 && stalled > STALL_RETRY_MS) {
         s.stage = 0; s.lastProgress = now - STALL_RELOAD_MS; // the next check loads it again

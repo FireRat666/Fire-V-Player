@@ -66,6 +66,7 @@ var Commands = {
   ERROR:'error',
   NEEDS_CLICK: 'needs-click', // player page -> its in-world script: { link }, YouTube may be asking something only a click answers
   SCREEN_LOG: 'screen-log', // player page -> its in-world script: { text, warn }, a line for the space page's console, where it's seen
+  BROWSER_YOUTUBE_STUCK: 'browser-youtube-stuck', // player page -> its in-world script: { link }, YouTube's own player is stuck on it even after a reload
   LINK_ME: 'link-me',
   PLAYERS: 'players',
   CLICK_BROWSER: 'click-browser',

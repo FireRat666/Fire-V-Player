@@ -242,11 +242,14 @@ function debugLog(req, name, ref, spec, bytes, refused) {
     return;
   }
   const t = name === 'audio' ? spec.a : spec.v;
-  const bound = boundFamily(spec.v.u);
+  const ipName = n => (n ? `IPv${n}` : 'no IP');
+  // Each stream's own: the master playlist names both when they differ.
+  const bv = boundFamily(spec.v.u), ba = boundFamily(spec.a.u);
+  const bound = name === 'master' ? (bv === ba ? ipName(bv) : `${ipName(bv)} (video) and ${ipName(ba)} (audio)`) : ipName(boundFamily(t.u));
   const what = name === 'master'
     ? `${spec.v.w}x${spec.v.h}, ${spec.v.codecs} + ${spec.a.codecs}`
     : `${t.refs.length} fragments, ${Math.round(t.refs.reduce((s, r) => s + r[1], 0) / 1000)}s, from ${new URL(t.u).hostname}`;
-  console.log(`[yt-hls] ${name}.m3u8 ${via} ${from}, tied to ${bound ? `IPv${bound}` : 'no IP'}: ${what}, ${bytes} bytes sent.`);
+  console.log(`[yt-hls] ${name}.m3u8 ${via} ${from}, tied to ${bound}: ${what}, ${bytes} bytes sent.`);
 }
 
 /** Short names for `m` (see KEEP_MS), by the same hash as `seen`: { m, at }. */

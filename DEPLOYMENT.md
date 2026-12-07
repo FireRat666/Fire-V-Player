@@ -179,3 +179,7 @@ Most radio stations (Shoutcast's among them) stream over plain `http://`, which 
 
 -   `RADIO_RELAY=on` turns the relay on. The hourly `[TRAFFIC]` log line shows what it sent, under `/api/radio`. Each report counts the data streams sent since the last one, including streams still playing. A stream is counted as a request only when it ends (the listener leaves, or 8 hours pass), so one still playing shows its data but not yet its request.
 -   `RADIO_RELAY_MAX` is the most relayed streams at once (40 by default). Each address can have 3 at once.
+
+#### Debugging YouTube on the world's video player
+
+-   `FVP_HLS_DEBUG=1` logs a `[yt-hls]` line for each playlist the world's video player asks for (`master.m3u8`, then `video.m3u8` and `audio.m3u8`): by its long address (`?m=`) or its short name (`?k=`), over IPv4 or IPv6 (never the address itself), what YouTube tied the stream to, the player's user agent, and what was sent back, or why it was refused (such as a short name the server no longer has, after a restart). A video that never loads with no line for it means the player never reached the server; a `master.m3u8` line with no `video.m3u8` after it means it gave up on the master playlist. Off by default, as it's a line per request; remove it when done.

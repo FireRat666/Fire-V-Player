@@ -222,6 +222,29 @@ function seenFor(m) {
   return { seen: true, mismatch: v.bound === 6 && v.client === 4, client: v.client, bound: v.bound };
 }
 
+/**
+ * FVP_HLS_DEBUG=1 logs each playlist the world's player asks for: which one, by ?m= or ?k=, over
+ * IPv4 or IPv6 (never the address itself), what the stream's addresses are tied to, its player's
+ * user agent, and what was sent back, or why it was refused. Off by default: it's a line per request.
+ */
+const DEBUG = process.env.FVP_HLS_DEBUG === '1';
+
+function debugLog(req, name, ref, spec, bytes, refused) {
+  const family = familyOf(clientAddress(req));
+  const via = `${ref.startsWith('k=') ? '?k=' : '?m='} (${ref.length} characters)`;
+  const from = `over ${family ? `IPv${family}` : 'an unknown IP'}, user agent ${JSON.stringify(String(req.get('user-agent') || '').slice(0, 120))}`;
+  if (refused) {
+    console.warn(`[yt-hls] ${name}.m3u8 ${via} ${from}: refused, ${refused}.`);
+    return;
+  }
+  const t = name === 'audio' ? spec.a : spec.v;
+  const bound = boundFamily(spec.v.u);
+  const what = name === 'master'
+    ? `${spec.v.w}x${spec.v.h}, ${spec.v.codecs} + ${spec.a.codecs}`
+    : `${t.refs.length} fragments, ${Math.round(t.refs.reduce((s, r) => s + r[1], 0) / 1000)}s, from ${new URL(t.u).hostname}`;
+  console.log(`[yt-hls] ${name}.m3u8 ${via} ${from}, tied to ${bound ? `IPv${bound}` : 'no IP'}: ${what}, ${bytes} bytes sent.`);
+}
+
 /** Short names for `m` (see KEEP_MS), by the same hash as `seen`: { m, at }. */
 const kept = new Map();
 
@@ -280,11 +303,13 @@ function setupRoutes(app) {
     const spec = unpack(m);
     res.set('Cache-Control', 'no-store');
     if (!spec) {
+      if (DEBUG) debugLog(req, name, ref, null, 0, typeof req.query.k === 'string' && !m ? 'a short name this server no longer has' : 'not a stream it can describe');
       res.status(400).type('text/plain').send('Not a YouTube stream this server can describe.');
       return;
     }
     noteSeen(m, spec, req);
     const body = name === 'master' ? masterPlaylist(spec, m, ref) : mediaPlaylist(name === 'video' ? spec.v : spec.a);
+    if (DEBUG) debugLog(req, name, ref, spec, Buffer.byteLength(body), '');
     res.set('Content-Type', 'application/vnd.apple.mpegurl').send(body);
   });
 }

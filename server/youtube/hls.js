@@ -233,7 +233,9 @@ function debugLog(req, name, ref, spec, bytes, refused) {
   const family = familyOf(clientAddress(req));
   // By the request, not ref, which is empty for a short name this server doesn't have.
   const k = typeof req.query.k === 'string' && req.query.k;
-  const via = k ? `?k=${k.slice(0, 8)}...` : `?m= (${String(req.query.m || '').length} characters)`;
+  // Only a well-formed name is shown (its start): anything else, a line break included, isn't.
+  const via = k ? (/^[A-Za-z0-9_-]{43}$/.test(k) ? `?k=${k.slice(0, 8)}...` : '?k= (not a valid name)')
+    : `?m= (${String(req.query.m || '').length} characters)`;
   const from = `over ${family ? `IPv${family}` : 'an unknown IP'}, user agent ${JSON.stringify(String(req.get('user-agent') || '').slice(0, 120))}`;
   if (refused) {
     console.warn(`[yt-hls] ${name}.m3u8 ${via} ${from}: refused, ${refused}.`);

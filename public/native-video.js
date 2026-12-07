@@ -796,7 +796,9 @@ var FireNativeScreen = (() => {
       const r = this.core.ytResolver ? await this.core.ytResolver.seen(this.m) : null;
       const ip = n => (n === 4 || n === 6 ? `IPv${n}` : 'an unknown IP');
       const what = !r ? "the server couldn't be asked whether this lookup's playlists were fetched"
-        : !r.seen ? "this lookup's playlists were never fetched from the server, so the world's player never asked for them"
+        // The server notes only playlists it sent: one it refused (a short name it no longer has,
+        // after a restart) leaves no note either.
+        : !r.seen ? "the server has no playlist for this lookup on record as sent: the world's player didn't ask, or the server refused it"
         : `this lookup's playlists were fetched over ${ip(r.client)} (by this player, or an earlier one of the same video; the lookup is tied to ${ip(r.bound)}), but the video never loaded from YouTube`;
       console.warn(`[NativeScreen] ${this.youtubeId}: ${what}.`);
     }

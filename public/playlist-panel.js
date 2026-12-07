@@ -1312,7 +1312,7 @@ var FirePlaylistPanel = class {
     this.backBtn = await this.button(header, '↩ Back', () => this.setView('main'), { kitSize: 'lg', kitVariant: 'primary', marginLeft: '6px' });
     this.display(this.backBtn, false);
     this.infoBtn = await this.button(header, 'ⓘ', () => this.setView(this.view === 'info' ? 'main' : 'info'), Object.assign({}, headIcon, { kitVariant: 'secondary' }));
-    this.moreBtn = await this.button(header, '☰', () => this.setView(this.view === 'more' ? 'main' : 'more'), Object.assign({}, headIcon, { backgroundColor: '#2e7d32', kitVariant: 'secondary' }));
+    this.moreBtn = await this.button(header, '@settings', () => this.setView(this.view === 'more' ? 'main' : 'more'), Object.assign({}, headIcon, { backgroundColor: '#2e7d32', kitVariant: 'secondary' }));
     await this.button(header, '✕', () => this.close(), Object.assign({}, headIcon, { marginLeft: '14px', kitVariant: 'ghost' }));
 
     // Now playing

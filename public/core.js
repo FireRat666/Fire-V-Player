@@ -651,8 +651,9 @@ var Core = class {
       offset = old.localOffset;
     }
     old.destroy();
-    this.nativeScreen = new FireNativeScreen(this, link);
-    if (offset != null) this.nativeScreen.localOffset = offset;
+    // The default video stays the default video (from its start, unsynced: see updateScreen).
+    this.nativeScreen = new FireNativeScreen(this, link, old.isDefault ? { isDefault: true, start: old.defaultStart } : undefined);
+    if (offset != null && !old.isDefault) this.nativeScreen.localOffset = offset;
     this.audioBusyUntil = Date.now() + 20000;
     this.syncSecondScreens();
   }
@@ -797,11 +798,6 @@ var Core = class {
     // world's player again; one it can't play (a Short, a live stream, a format) stays in the browser.
     const link = this.screenLink();
     this.nativeAnotherGo(link);
-    // A YouTube lookup page that never started gets another go (it's made again when wanted).
-    if (this.ytResolver && this.ytResolver.failed && !this.ytResolver.isReady) {
-      this.ytResolver.destroy();
-      this.ytResolver = null;
-    }
     if (this.nativeScreen) {
       this.nativeScreen.destroy();
       this.nativeScreen = null;
@@ -821,6 +817,11 @@ var Core = class {
     if (this.youtubeNativeOff) { this.youtubeNativeOff = false; this.youtubeRefusals = 1; }
     const ytId = link && window.MediaSources ? MediaSources.youtubeId(link) : null;
     if (ytId && this.ytResolver && typeof this.ytResolver.forget === 'function') this.ytResolver.forget(ytId);
+    // A YouTube lookup page that never started gets another go (it's made again when wanted).
+    if (this.ytResolver && this.ytResolver.failed && !this.ytResolver.isReady) {
+      this.ytResolver.destroy();
+      this.ytResolver = null;
+    }
   }
   // The browser page says YouTube's own player is stuck on `link` even after reloading it (error 5
   // partway, often YouTube cutting off its embedded player): the world's video player gets it back
@@ -833,9 +834,11 @@ var Core = class {
     if (this.nativeRetried.has(link)) return;
     const why = this.browserFiles && this.browserFiles.get(link);
     if (!(this.youtubeNativeOff || NATIVE_PASSING_FAILURES.includes(why))) return;
-    this.nativeRetried.add(link);
     this.nativeAnotherGo(link);
+    // Counted only when the world's player can take it: one that still can't (YouTube on it is off
+    // in this snippet, say) doesn't use up the video's one go.
     if (!this.wantsNativeScreen(link)) return;
+    this.nativeRetried.add(link);
     console.log(`[Core] YouTube's own player is stuck on ${link} in the browser too, so the world's video player tries it again.`);
     this.notice("YouTube stopped in the browser, so the world's video player tries this video again.");
     this.updateScreen();

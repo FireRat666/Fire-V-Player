@@ -231,7 +231,9 @@ const DEBUG = process.env.FVP_HLS_DEBUG === '1';
 
 function debugLog(req, name, ref, spec, bytes, refused) {
   const family = familyOf(clientAddress(req));
-  const via = `${ref.startsWith('k=') ? '?k=' : '?m='} (${ref.length} characters)`;
+  // By the request, not ref, which is empty for a short name this server doesn't have.
+  const k = typeof req.query.k === 'string' && req.query.k;
+  const via = k ? `?k=${k.slice(0, 8)}...` : `?m= (${String(req.query.m || '').length} characters)`;
   const from = `over ${family ? `IPv${family}` : 'an unknown IP'}, user agent ${JSON.stringify(String(req.get('user-agent') || '').slice(0, 120))}`;
   if (refused) {
     console.warn(`[yt-hls] ${name}.m3u8 ${via} ${from}: refused, ${refused}.`);

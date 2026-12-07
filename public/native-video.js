@@ -786,16 +786,18 @@ var FireNativeScreen = (() => {
     }
 
     /**
-     * For the log, once a YouTube video hasn't loaded: whether the world's player fetched its
-     * playlists from this server, and over which IP, so a player that never asked (or couldn't
-     * reach the server) is told apart from one YouTube refused the video to.
+     * For the log, once a YouTube video hasn't loaded: whether this lookup's playlists were
+     * fetched from this server, and over which IP, so a player that never asked (or couldn't
+     * reach the server) is told apart from one YouTube refused the video to. The server keeps
+     * this by lookup, which a kept lookup shares with earlier players of the same video in the
+     * last few minutes, so a fetch may be theirs rather than this player's.
      */
     async logSeen() {
       const r = this.core.ytResolver ? await this.core.ytResolver.seen(this.m) : null;
       const ip = n => (n === 4 || n === 6 ? `IPv${n}` : 'an unknown IP');
-      const what = !r ? "the server couldn't be asked whether the world's player fetched its playlists"
-        : !r.seen ? "the world's player never fetched its playlists from the server"
-        : `the world's player fetched its playlists over ${ip(r.client)} (the lookup is tied to ${ip(r.bound)}), but the video never loaded from YouTube`;
+      const what = !r ? "the server couldn't be asked whether this lookup's playlists were fetched"
+        : !r.seen ? "this lookup's playlists were never fetched from the server, so the world's player never asked for them"
+        : `this lookup's playlists were fetched over ${ip(r.client)} (by this player, or an earlier one of the same video; the lookup is tied to ${ip(r.bound)}), but the video never loaded from YouTube`;
       console.warn(`[NativeScreen] ${this.youtubeId}: ${what}.`);
     }
 

@@ -40,6 +40,7 @@ var FireYouTubeResolver = (() => {
       this.cache = new Map();   // `${id}@${maxHeight}` -> { at, answer }
       this.freshIds = new Set(); // videos whose next lookup asks YouTube again (see forget)
       this.generations = new Map(); // id -> how many times it's been forgotten (see forget)
+      this.awaitingName = new Map(); // n -> captions that came while its short name was asked for (see ask)
       this.readyWaiters = [];
       this.isReady = false;
       this.failed = null;       // why the hidden page never became ready, once it hasn't
@@ -158,7 +159,18 @@ var FireYouTubeResolver = (() => {
       const fresh = cached && Date.now() - cached.at < CACHE_MS ? cached.answer : null;
       // One whose captions came too late is looked up again (quick: the page keeps what it found),
       // so they come this time; that answer is kept if this one fails (unless it's been forgotten since).
-      if (fresh && !fresh.capsLate) return fresh;
+      if (fresh && !fresh.capsLate) {
+        // A short name (?k=) lives only in the server's memory, which a restart empties: named
+        // again before it's used (the same name comes back), else YouTube is asked afresh.
+        if (!/[?&]k=/.test(fresh.url)) return fresh;
+        const k = await this.shortName(fresh.m);
+        if (k && this.generation(id) === gen) {
+          fresh.url = `${this.playlistBase()}?k=${k}`;
+          return fresh;
+        }
+        this.cache.delete(key);
+        return this.ask(id, maxHeight, key);
+      }
       const found = await this.ask(id, maxHeight, key);
       return !found.ok && fresh && this.generation(id) === gen ? fresh : found;
     }
@@ -199,16 +211,28 @@ var FireYouTubeResolver = (() => {
         console.log(`[YouTubeNative] ${id}: forgotten while it was looked up, so asked again.`);
         return retried ? { ok: false, reason: 'The lookup was out of date.' } : this.ask(id, maxHeight, key, true);
       }
-      const base = `${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/master.m3u8`;
+      const base = this.playlistBase();
       let url = `${base}?m=${msg.m}`;
+      let late = null; // captions for this lookup that come while the short name is asked for
       // Too long for the world's player (see MAX_PLAYER_URL): the server's short name for it instead.
       if (url.length > MAX_PLAYER_URL) {
-        const k = await this.shortName(String(msg.m));
+        this.awaitingName.set(n, null);
+        let k;
+        try { k = await this.shortName(String(msg.m)); } finally {
+          late = this.awaitingName.get(n);
+          this.awaitingName.delete(n);
+        }
+        // Forgotten meanwhile: as above.
+        if (this.generation(id) !== gen) {
+          console.log(`[YouTubeNative] ${id}: forgotten while it was looked up, so asked again.`);
+          return retried ? { ok: false, reason: 'The lookup was out of date.' } : this.ask(id, maxHeight, key, true);
+        }
         if (k) url = `${base}?k=${k}`;
         else console.warn(`[YouTubeNative] ${id}: its playlist's address is ${url.length} characters, which some players refuse, and the server gave no shorter one.`);
       }
       // Its captions, [startMs, durMs, text] each (see yt-resolve.js), for the world's player to show.
-      const cues = this.cleanCues(msg.cues);
+      const cues = late ? late : this.cleanCues(msg.cues);
+      if (late) msg.capsLate = false;
       // n: which lookup it was, so captions that come later find it (see lateCaptions).
       // m: the packed streams, for asking the server what the world's player came over (see native-video.js).
       const answer = { ok: true, n, url, m: String(msg.m), height: Number(msg.height) || 0, title: String(msg.title || ''), cues, capsLate: !!msg.capsLate };
@@ -225,6 +249,8 @@ var FireYouTubeResolver = (() => {
     lateCaptions(msg) {
       const id = String(msg.id || '');
       const cues = this.cleanCues(msg.cues);
+      // Its lookup is still waiting for its short name, so it isn't kept yet: ask() takes them.
+      if (this.awaitingName.has(msg.n)) { this.awaitingName.set(msg.n, cues); return; }
       for (const v of this.cache.values()) {
         if (v.answer && v.answer.n === msg.n) { v.answer.cues = cues; v.answer.capsLate = false; }
       }
@@ -269,6 +295,11 @@ var FireYouTubeResolver = (() => {
       } finally {
         clearTimeout(timer);
       }
+    }
+
+    /** The master playlist's address on this player's server, without its query. */
+    playlistBase() {
+      return `${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/master.m3u8`;
     }
 
     /** The server's short name for a lookup's packed streams (see MAX_PLAYER_URL), or '' when it gave none. */

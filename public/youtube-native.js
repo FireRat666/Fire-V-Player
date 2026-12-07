@@ -307,7 +307,11 @@ var FireYouTubeResolver = (() => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 4000);
       try {
-        const r = await fetch(`${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/keep?m=${encodeURIComponent(m)}`, { signal: controller.signal, credentials: 'omit' });
+        // In the body, not the address: a proxy in front of the server may refuse an address this
+        // long. Plain text keeps it a simple request (no preflight).
+        const r = await fetch(`${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/keep`, {
+          method: 'POST', body: m, headers: { 'Content-Type': 'text/plain' }, signal: controller.signal, credentials: 'omit'
+        });
         const k = r.ok ? (await r.json()).k : '';
         return typeof k === 'string' && /^[A-Za-z0-9_-]{43}$/.test(k) ? k : '';
       } catch (e) {

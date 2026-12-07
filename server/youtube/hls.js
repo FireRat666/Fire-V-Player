@@ -10,8 +10,9 @@
  *   GET /yt-hls/video.m3u8?m=…    the video stream's fragments
  *   GET /yt-hls/audio.m3u8?m=…    the sound's
  *   GET /yt-hls/seen?m=…          whether the world's player asked for them over the wrong IP
- *   GET /yt-hls/keep?m=…          a short name (k) for `m`, for the playlists' addresses (?k=…) in
- *                                 place of ?m=…, for players that refuse a long address (see KEEP_MS)
+ *   POST /yt-hls/keep (body: m)   a short name (k) for `m`, for the playlists' addresses (?k=…) in
+ *                                 place of ?m=…, for players that refuse a long address (see KEEP_MS);
+ *                                 also GET /yt-hls/keep?m=…, for older pages
  *
  * YouTube ties each address to the IP address that looked it up, IPv4 or IPv6. One looked up over
  * IPv6 answers 403 to a player that fetches it over IPv4 (one looked up over IPv4 works over
@@ -25,6 +26,7 @@
 
 const crypto = require('crypto');
 const zlib = require('zlib');
+const express = require('express');
 
 /** The longest `m` taken: about as long as an address can be before Node refuses the request. */
 const MAX_PARAM = 14000;
@@ -297,11 +299,22 @@ function setupRoutes(app) {
     res.json(seenFor(m));
   });
   // Asked by the space page too, before giving the world's player a playlist address that would be too long.
-  app.get('/yt-hls/keep', (req, res) => {
-    const m = typeof req.query.m === 'string' ? req.query.m : '';
+  // POSTed, `m` as the plain-text body (a simple request, so no preflight): `m` is long, and a proxy
+  // in front of this server may refuse an address that long (nginx's default is 8 KB). GET with
+  // ?m= stays for pages from before that.
+  const answerKeep = (m, res) => {
     res.set({ 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
     if (!unpack(m)) { res.status(400).json({ error: 'Not a YouTube stream this server can describe.' }); return; }
     res.json({ k: keep(m) });
+  };
+  app.get('/yt-hls/keep', (req, res) => answerKeep(typeof req.query.m === 'string' ? req.query.m : '', res));
+  app.post('/yt-hls/keep', express.text({ type: () => true, limit: MAX_PARAM + 1024 }), (req, res) =>
+    answerKeep(typeof req.body === 'string' ? req.body.trim() : '', res),
+  // A body too big or unreadable is refused quietly, without Express's stack trace in the log.
+  // eslint-disable-next-line no-unused-vars
+  (err, req, res, next) => {
+    res.set({ 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+    res.status(err && err.status === 413 ? 413 : 400).json({ error: 'Not a YouTube stream this server can describe.' });
   });
   app.get('/yt-hls/:file', (req, res, next) => {
     const name = PLAYLISTS.get(req.params.file);

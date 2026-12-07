@@ -32,7 +32,7 @@ var QR_MARGIN = 3;
 var SETUP_GUIDE_URL = 'https://firer.at/fvp'; // redirects to firer.at/pages/FireVPlayer/
 // The Info view's Donate button opens this page (the in-world donate panel) in a window in front of
 // the panel, just for this viewer. It messages back { from: 'donate-panel', action: 'close' | 'open', url }.
-var DONATE_URL = 'https://donate.firer.at/?embed=1';
+var DONATE_URL = 'https://firer.at/donate/?embed=1';
 var DONATE_PAGE_W = 1200;
 var DONATE_PAGE_H = 760;
 // How many of the log's last lines Info shows (see showLog).
@@ -1296,6 +1296,8 @@ var FirePlaylistPanel = class {
     const header = await row(rootEl);
     await this.label(header, this.karaoke ? 'Fire-V-Player Karaoke' : 'Fire-V-Player', { fontSize: '30px', fontWeight: 'bold' });
     // The server's build (see server/version.js), so people can tell an old version from a new one.
+    // On Settings and Info it names the page instead, big and in the accent colour, so it's plain
+    // which page is up (Info still shows the version).
     this.versionLabel = await this.label(header, '', { fontSize: '18px', color: '#888888', marginLeft: '12px', flexGrow: 1 });
     // Who runs the player: a padlock and the host's name, in the look for who may control it (see
     // controlLevel and render). Pressing it opens More, where that's set, and Take Over and Admin
@@ -1305,8 +1307,12 @@ var FirePlaylistPanel = class {
     });
     // The kit's round buttons: info, settings (More) and close.
     const headIcon = { backgroundColor: GREY, round: true, kitSize: 'lg', marginLeft: '6px' };
+    // On Settings and Info: a Back pill in the accent colour, easier to find than a round arrow.
+    // It takes the place of the open page's own round button (see render).
+    this.backBtn = await this.button(header, '↩ Back', () => this.setView('main'), { kitSize: 'lg', kitVariant: 'primary', marginLeft: '6px' });
+    this.display(this.backBtn, false);
     this.infoBtn = await this.button(header, 'ⓘ', () => this.setView(this.view === 'info' ? 'main' : 'info'), Object.assign({}, headIcon, { kitVariant: 'secondary' }));
-    this.moreBtn = await this.button(header, '☰', () => this.setView(this.view === 'more' ? 'main' : 'more'), Object.assign({}, headIcon, { backgroundColor: '#2e7d32', kitVariant: 'secondary' }));
+    this.moreBtn = await this.button(header, '@settings', () => this.setView(this.view === 'more' ? 'main' : 'more'), Object.assign({}, headIcon, { backgroundColor: '#2e7d32', kitVariant: 'secondary' }));
     await this.button(header, '✕', () => this.close(), Object.assign({}, headIcon, { marginLeft: '14px', kitVariant: 'ghost' }));
 
     // Now playing
@@ -2256,10 +2262,18 @@ var FirePlaylistPanel = class {
    * Reveals the panel, triggers render, and starts the playback ticker timer.
    * @returns {Promise<void>}
    */
-  async open() {
+  async open(keepView) {
     if (this.destroyed) return;
     this.visible = true;
     this.refresh(false);
+    // Opens on the main page's playlist, where the Search tab is plain to see, not on Settings,
+    // Info or a tab left open last time. Not a panel built again on the same view (a mode change),
+    // nor Search that something opened while the panel was closed (a link from the phone).
+    if (!keepView) {
+      this.view = 'main';
+      if (this.tab !== 'playlist' && !this.searchWhileClosed) { this.tab = 'playlist'; this.resetScroll(); }
+    }
+    this.searchWhileClosed = false;
     // Start at the current track.
     const player = this.core.player;
     if (this.tab === 'playlist' && !this.karaoke && player && typeof player.currentTrack === 'number') {
@@ -2691,6 +2705,7 @@ var FirePlaylistPanel = class {
   // Search covers the whole panel; Back returns to where it was opened from.
   openSearch() {
     if (this.tab !== 'search') this.tabBeforeSearch = this.tab;
+    if (!this.visible) this.searchWhileClosed = true; // opening the panel shows it (see open)
     this.view = 'main';
     this.setTab('search');
     if (this.searchField && typeof this.searchField.Focus === 'function' && !this.searchResults.length) {
@@ -2820,7 +2835,7 @@ var FirePlaylistPanel = class {
     this.setStatus({ right: 'The browser is on the right of the panel.', left: 'The browser is on the left of the panel.', front: 'The browser is in front of the panel.' }[place], 4000);
   }
 
-  // The donate panel (donate.firer.at) in a window in front of this panel, only for this viewer.
+  // The donate panel (firer.at/donate) in a window in front of this panel, only for this viewer.
   // A second press, or the page's own close button, closes it.
   async toggleDonate() {
     if (this.donateWindow || this.donateOpening) { this.closeDonate(); return; }
@@ -3725,7 +3740,12 @@ var FirePlaylistPanel = class {
     // Red while anyone can take over, so it's plain to see.
     this.kitVariant(this.hostChip, !player.host ? 'secondary' : level === 'host' ? 'primary' : level === 'everyone' ? 'warning' : 'danger');
     const version = this.core.serverVersion || '';
-    this.setText(this.versionLabel, version ? `v${version.split(' ')[0]}` : '');
+    const pageName = this.view === 'more' ? 'Settings' : this.view === 'info' ? 'How to use it' : '';
+    if (pageName) this.setText(this.versionLabel, this.tr(pageName).toLocaleUpperCase(), true);
+    else this.setText(this.versionLabel, version ? `v${version.split(' ')[0]}` : '');
+    this.setStyle(this.versionLabel, 'fontSize', pageName ? '28px' : '18px');
+    this.setStyle(this.versionLabel, 'fontWeight', pageName ? 'bold' : 'normal');
+    this.setStyle(this.versionLabel, 'color', pageName ? '#80deea' : '#888888');
     this.setText(this.infoVersionLabel, version ? this.tr('Version {version}', { version }) : '');
 
     // Now playing
@@ -3768,9 +3788,11 @@ var FirePlaylistPanel = class {
     this.display(this.mainView, !more && !info);
     this.display(this.moreView, more);
     this.display(this.infoView, info);
-    // While open, ☰ and ⓘ go back (↩).
-    this.setText(this.moreBtn, more ? '↩' : '@settings');
-    this.setText(this.infoBtn, info ? '↩' : 'ⓘ');
+    // While one is open, Back goes back, in place of its own round button; the other stays, to go
+    // straight there.
+    this.display(this.backBtn, more || info);
+    this.display(this.moreBtn, !more);
+    this.display(this.infoBtn, !info);
 
     // Replacement suggestion
     const r = this.pendingReplacement;

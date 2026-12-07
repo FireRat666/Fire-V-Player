@@ -359,6 +359,7 @@ const YT_ERROR_MEANINGS = {
         events: {
           onStateChange: event => this.onYouTubeState(event),
           onError: event => this.onYouTubeError(event),
+          onPlaybackQualityChange: event => this.onYouTubeQuality(event),
           onApiChange: async event => {
           },
           onReady: event => {
@@ -529,8 +530,11 @@ const YT_ERROR_MEANINGS = {
       let at = '';
       try {
         const p = this.player;
-        const t = p.getCurrentTime(), loaded = p.getVideoLoadedFraction && p.getVideoLoadedFraction();
+        const yt = (p && p.yt) || this.yt || p; // MediaSwitch has neither of the two below
+        const t = p.getCurrentTime(), loaded = yt.getVideoLoadedFraction && yt.getVideoLoadedFraction();
         if (Number.isFinite(t)) at = ` at ${t.toFixed(1)}s${Number.isFinite(loaded) ? `, ${Math.round(loaded * 100)}% loaded` : ''}`;
+        const q = yt.getPlaybackQuality && yt.getPlaybackQuality();
+        if (q) at += `, quality ${q}`;
       } catch (e) {}
       const meaning = YT_ERROR_MEANINGS[event.data] || 'unknown';
       const id = this.currentVideo ? this.core.getId(this.currentVideo.link) : '';
@@ -540,6 +544,20 @@ const YT_ERROR_MEANINGS = {
       // The default video failed (YouTube may want this viewer to sign in): go on to the
       // world's track anyway, or the screen would stay on the error.
       this.startPlaying();
+    }
+
+    /**
+     * YouTube changed the quality it plays at (it picks it itself). Logged with the time, as a
+     * video that goes black partway may be the browser failing on the new quality's stream.
+     */
+    onYouTubeQuality(event) {
+      let at = '';
+      try {
+        const t = this.player.getCurrentTime();
+        if (Number.isFinite(t)) at = ` at ${t.toFixed(1)}s`;
+      } catch (e) {}
+      const id = this.currentVideo ? this.core.getId(this.currentVideo.link) : '';
+      console.log(`[PLAYER] YouTube now plays${id ? ` ${id}` : ''} at quality ${event.data}${at}.`);
     }
 
     /** Checks every few seconds that a playing YouTube track is moving (see STALL_RELOAD_MS). */
@@ -604,6 +622,9 @@ const YT_ERROR_MEANINGS = {
         s.stage = 2; s.lastProgress = now;
         this.worldLog(`[PLAYER] YouTube still isn't playing (state ${state}), starting a new YouTube player.`, true,
           'YouTube still stopped, restarting the player...');
+        // Reloading didn't help: the world's video player may take it back (core.js browserYouTubeStuck),
+        // which replaces this page; until it does, a new YouTube player tries here.
+        this.sendBrowserMessage({ path: Commands.BROWSER_YOUTUBE_STUCK, data: { link: video.link } });
         this.rebuildYouTube();
       } else if (s.stage === 2 && stalled > STALL_RETRY_MS) {
         s.stage = 0; s.lastProgress = now - STALL_RELOAD_MS; // the next check loads it again
@@ -732,6 +753,7 @@ const YT_ERROR_MEANINGS = {
         events: {
           onStateChange: event => { if (this.yt === yt) this.onYouTubeState(event); },
           onError: event => { if (this.yt === yt) this.onYouTubeError(event); },
+          onPlaybackQualityChange: event => { if (this.yt === yt) this.onYouTubeQuality(event); },
           onReady: () => {
             if (this.pendingYt !== yt) return;
             this.pendingYt = null;

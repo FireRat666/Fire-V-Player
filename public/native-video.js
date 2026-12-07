@@ -293,9 +293,18 @@ var FireNativeScreen = (() => {
      * @param {Object} core - Core FirePlayer instance.
      * @param {string} link - Direct video file or stream URL.
      */
-    constructor(core, link) {
+    /**
+     * @param {Object} core
+     * @param {string} link
+     * @param {{isDefault?: boolean, start?: number}} [opts] - isDefault: the snippet's default video,
+     *   played while the playlist is empty, which isn't the room's track: like a preview, it plays
+     *   from `start` for this viewer alone, unsynced, and reports nothing to the room.
+     */
+    constructor(core, link, opts) {
       this.core = core;
       this.link = link;
+      this.isDefault = !!(opts && opts.isDefault);
+      this.defaultStart = this.isDefault ? Math.max(0, Number(opts.start) || 0) : 0;
       // A YouTube video plays from the HLS playlists this viewer's own lookup gives (see create).
       this.youtubeId = typeof MediaSources !== 'undefined' ? MediaSources.youtubeId(link) || null : null;
       // A Bilibili video plays as the screen's own page instead: Bilibili's embed page in a BS
@@ -324,7 +333,7 @@ var FireNativeScreen = (() => {
       this.seekLead = Number(core.nativeSeekLead) || 0; // kept on the core, so the next file starts with it
       this.lastJumpAt = -Infinity;
       // Played as a viewer's preview: back on the room's track it's made again (see core.js updateScreen).
-      this.previewed = this.isPreview();
+      this.previewed = !this.isDefault && this.isPreview();
       this.startedAt = performance.now(); // a YouTube video's deadline counts its lookup too (see create)
       this.traceFrom = performance.now();
       this.traceUntil = this.traceFrom + TRACE_MS;
@@ -650,6 +659,8 @@ var FireNativeScreen = (() => {
         this.reportDuration();
         this.requestSync(true); // start where everyone else is
         this.reportReadySoon();
+        // The default video starts at the snippet's start, as the browser's does (nobody to sync with).
+        if (this.isDefault && this.defaultStart > 0) this.seek(this.defaultStart);
       }
       // Not loaded in time: the browser tries it instead (it plays more formats). WebM gets less
       // time, as Unity's player takes only VP8 WebM on PC, and most WebM now is VP9.
@@ -660,6 +671,7 @@ var FireNativeScreen = (() => {
       if (!this.prepared && now - this.startedAt > timeout && !this.warned) {
         this.warned = true;
         console.warn(`[NativeScreen] ${this.link} hasn't loaded after ${timeout / 1000}s.`);
+        if (this.youtubeId && this.m) this.logSeen();
         if (typeof this.core.playFileInBrowser === 'function') this.core.playFileInBrowser(this.link, 'not loaded in time');
         else this.core.showToast("This file won't load on the world's video player. The link may be wrong, or the format unsupported.", 8000);
       }
@@ -785,6 +797,24 @@ var FireNativeScreen = (() => {
     }
 
     /**
+     * For the log, once a YouTube video hasn't loaded: whether this lookup's playlists were
+     * fetched from this server, and over which IP, so a player that never asked (or couldn't
+     * reach the server) is told apart from one YouTube refused the video to. The server keeps
+     * this by lookup, which a kept lookup shares with earlier players of the same video in the
+     * last few minutes, so a fetch may be theirs rather than this player's.
+     */
+    async logSeen() {
+      const r = this.core.ytResolver ? await this.core.ytResolver.seen(this.m) : null;
+      const ip = n => (n === 4 || n === 6 ? `IPv${n}` : 'an unknown IP');
+      const what = !r ? "the server couldn't be asked whether this lookup's playlists were fetched"
+        // The server notes only playlists it sent: one it refused (a short name it no longer has,
+        // after a restart) leaves no note either.
+        : !r.seen ? "the server has no playlist for this lookup on record as sent: the world's player didn't ask, or the server refused it"
+        : `this lookup's playlists were fetched over ${ip(r.client)} (by this player, or an earlier one of the same video; the lookup is tied to ${ip(r.bound)}), but the video never loaded from YouTube`;
+      console.warn(`[NativeScreen] ${this.youtubeId}: ${what}.`);
+    }
+
+    /**
      * The SDK's name for this video's picture as a texture other materials can show (see
      * core.js's second screens): "asset_video_" and the video player's id, from its first frame
      * on. Null before that, and on a client whose video player has no such texture.
@@ -815,9 +845,12 @@ var FireNativeScreen = (() => {
       return d ? Math.min(t, d) : t;
     }
 
-    /** True when this screen is playing a viewer's local karaoke preview rather than the room's track. */
+    /**
+     * True when this screen plays for this viewer alone rather than the room's track: a karaoke
+     * preview, or the default video while the playlist is empty (see isDefault).
+     */
     isPreview() {
-      return !!(this.core.previewVideo && this.core.previewVideo.link === this.link);
+      return this.isDefault || !!(this.core.previewVideo && this.core.previewVideo.link === this.link);
     }
 
     /** Reports media duration to server via MEDIA_DURATION command. */

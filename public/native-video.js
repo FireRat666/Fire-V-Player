@@ -415,7 +415,7 @@ var FireNativeScreen = (() => {
         let late;
         const left = YOUTUBE_PREPARE_TIMEOUT_MS - (performance.now() - this.startedAt);
         const found = await Promise.race([
-          core.youtubeResolver().resolve(this.youtubeId, this.maxHeight),
+          core.youtubeResolver().resolve(this.youtubeId, this.maxHeight, this.startedAt + YOUTUBE_PREPARE_TIMEOUT_MS),
           new Promise(resolve => { late = setTimeout(() => resolve(null), Math.max(0, left)); })
         ]);
         clearTimeout(late);

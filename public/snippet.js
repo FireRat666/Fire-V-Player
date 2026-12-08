@@ -39,15 +39,20 @@
     'audio-position-left': 'pos', 'audio-position-right': 'pos',
     'rotation': 'rot', 'button-rotation': 'rot', 'box-trigger-rotation': 'rot', 'singer-button-rotation': 'rot',
     'playlist-panel-rotation': 'rot',
-    'scale': 'scale', 'button-scale': 'scale', 'box-trigger-scale': 'scale'
+    'scale': 'scale', 'button-scale': 'scale', 'box-trigger-scale': 'scale',
+    'own-panel-position': 'pos', 'own-panel-rotation': 'rot'
   };
   /**
    * The extra button rows' settings (button-2-position, button-3-rotation, ...) as the first
-   * row's (button-position, ...), which they're read like.
+   * row's (button-position, ...), which they're read like; and the panel's places for other
+   * buttons (playlist-panel-2-position, singer-panel-rotation, ...) as own-panel-position and
+   * own-panel-rotation.
    * @param {string} name - Attribute name.
    * @returns {string}
    */
-  const baseName = (name) => name.replace(/^button-\d+-(position|rotation|scale)$/, 'button-$1');
+  const baseName = (name) => name
+    .replace(/^button-\d+-(position|rotation|scale)$/, 'button-$1')
+    .replace(/^(?:playlist-panel-\d+|singer-panel)-(position|rotation)$/, 'own-panel-$1');
 
   // Rotations in Unity's convention (Euler degrees applied Z, then X, then Y), for placing the
   // buttons relative to the screen.
@@ -132,7 +137,8 @@
         return v ? convert(v, 'pos') : null;
       }
       const base = baseName(name);
-      if (base === 'button-position') {
+      // A panel's place for another button follows the screen like a row of buttons does.
+      if (base === 'button-position' || base === 'own-panel-position') {
         // "0 0 0" counts as empty (see below), so the buttons go under the screen (the first row)
         // or the row isn't made (the others, see core.js parseParams).
         const off = setVec(name);
@@ -140,9 +146,11 @@
         const r = qRotate(screenQ, off);
         return convert(fmt(round([screenPos[0] + r[0], screenPos[1] + r[1], screenPos[2] + r[2]])), 'pos');
       }
-      if (base === 'button-rotation') {
+      if (base === 'button-rotation' || base === 'own-panel-rotation') {
         const rot = vec(attr(name), null);
         if (!rot) return null;
+        // A panel's unset turn is its row's (core's default), not the screen's.
+        if (base === 'own-panel-rotation' && rot.every(n => n === 0)) return null;
         const e = qToEuler(qMul(screenQ, qEuler(rot)));
         // A row set to undo the screen's turn comes out as no turn at all, "0 0 0", which core.js
         // reads as unset (and turns the row with the screen): 360 is the same and isn't.
@@ -196,7 +204,7 @@
         if (name === 'placement-id') return el.getAttribute('instance') || null;
         // Whether a row's offset is set, with controls-follow-screen, for core.js: one set to put
         // the row exactly at the world's origin comes out as "0 0 0", which alone reads as unset.
-        const isSet = /^(button(?:-\d+)?-position)-is-set$/.exec(name);
+        const isSet = /^(button(?:-\d+)?-position|playlist-panel-\d+-position|singer-panel-position)-is-set$/.exec(name);
         if (isSet) return follow && setVec(isSet[1]) ? 'true' : null;
         if (name === 'singer-button-space' || name === 'singer-button-position' || name === 'singer-button-rotation') {
           const v = singer(name);

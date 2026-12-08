@@ -119,6 +119,7 @@ namespace FireVPlayer.EditorTools
             // More copies of the row (button-2-position, button-3-...), by consecutive numbers, as
             // core.js parseParams reads them: a row is there while its position is set. Each gets
             // a drag handle (OnSceneGui), as the SDK has none unless the snippet adds a <bs-gizmo>.
+            var rowRots = new List<KeyValuePair<int, Quaternion>>();
             for (int n = 2; n < 100; n++)
             {
                 var xp = SetVec(e, $"button-{n}-position");
@@ -128,6 +129,7 @@ namespace FireVPlayer.EditorTools
                 var xRot = xr.HasValue ? (follow ? sRot * Quaternion.Euler(xr.Value) : Quaternion.Euler(xr.Value)) : sRot;
                 var xScale = Vec(e, $"button-{n}-scale") ?? Vector3.one;
                 DrawButtonRow(frame * Matrix4x4.TRS(xPos, xRot, xScale), buttonX, $"Buttons {n}");
+                rowRots.Add(new KeyValuePair<int, Quaternion>(n, xRot));
                 if (used)
                     _extraRows.Add(new RowSpot { instanceId = snippet.InstanceId, n = n, pos = xPos, rot = xRot, follow = follow, sPos = sPos, sRot = sRot });
             }
@@ -156,6 +158,24 @@ namespace FireVPlayer.EditorTools
             }
             Rect(frame, pPos, pRot, Vector3.one, pSize, Outline, Fill, "Playlist panel");
             WallGap(frame, pPos, pRot, pSize);
+
+            // The panel's own places for the other rows' Playlist buttons (playlist-panel-N-position)
+            // and karaoke's Singers button (singer-panel-position), as playlist-panel.js fixedPlace
+            // reads them: a world position (from the screen with controls-follow-screen), turned
+            // like the row (or the screen, for the Singers button) unless a rotation is set.
+            void OwnPanel(string key, Quaternion defRot, string label)
+            {
+                var op = SetVec(e, key + "-position");
+                if (!op.HasValue) return;
+                var oe = SetVec(e, key + "-rotation");
+                var oPos = follow ? sPos + sRot * op.Value : op.Value;
+                var oRot = oe.HasValue ? (follow ? sRot * Quaternion.Euler(oe.Value) : Quaternion.Euler(oe.Value)) : defRot;
+                Rect(frame, oPos, oRot, Vector3.one, pSize, Outline, Color.clear, label);
+                WallGap(frame, oPos, oRot, pSize);
+            }
+            foreach (var row in rowRots)
+                OwnPanel($"playlist-panel-{row.Key}", row.Value, $"Playlist panel (Buttons {row.Key})");
+            OwnPanel("singer-panel", sRot, karaoke ? "Playlist panel (Singers button)" : "Playlist panel (Singers button, karaoke only)");
 
             // Karaoke's Singers button. With a position it's placed in the world (or from the
             // screen, with controls-follow-screen); otherwise it hangs off the buttons.

@@ -1827,7 +1827,7 @@ var Core = class {
     // Use the isKaraoke flag to provide a context-specific text label
     const buttonText = this.isKaraoke ? 'Singers' : 'Playlist';
     // Its holder and label are kept (by setupBrowserUi) so the label can follow a mode change.
-    return this.setupButton(playlistContainer, `Playlist${n}`, this.screenButtonLayout().Playlist, playlistIconUrl, () => this.openPlaylist(), buttonText);
+    return this.setupButton(playlistContainer, `Playlist${n}`, this.screenButtonLayout().Playlist, playlistIconUrl, () => this.openPlaylist(n ? `row${n}` : undefined), buttonText);
   }
   // The label under a button, as a picture (assets/<text>Label.png).
   makeButtonLabel(name, holder, text) {
@@ -1856,7 +1856,7 @@ var Core = class {
 
   /**
    * Toggles or opens the playlist panel or web interface.
-   * @param {'front'|'singer'|undefined} [where] - Where to place the panel ('front' in front of player, 'singer' above karaoke button, or undefined for beside screen).
+   * @param {'front'|'singer'|string|undefined} [where] - Where to place the panel ('front' in front of player, 'singer' above karaoke button or at singer-panel-position, 'rowN' at playlist-panel-N-position, or undefined for beside screen).
    */
   openPlaylist(where) {
     if (this.blocked) return;
@@ -3000,6 +3000,9 @@ var Core = class {
     // "world": the singer button's position and rotation are world values (set by snippet.js),
     // not offsets from the buttons.
     this.setOrDefault("singer-button-space", "");
+    // Where karaoke's Singers button opens the panel, in the world; empty: just above the button.
+    this.setOrDefault("singer-panel-position", "");
+    this.setOrDefault("singer-panel-rotation", "");
     this.setOrDefault("button-position", `0 0 0`);
     this.setOrDefault("button-rotation", `0 0 0`);
     this.setOrDefault("button-scale", `1 1 1`);
@@ -3014,6 +3017,10 @@ var Core = class {
       if (!v || (v.every(x => x === 0) && !this.positionIsSet(`button-${n}-position`))) { delete this.params[`button-${n}-position`]; break; }
       this.setOrDefault(`button-${n}-rotation`, '0 0 0');
       this.setOrDefault(`button-${n}-scale`, '1 1 1');
+      // Where this row's Playlist button opens the panel (see PlaylistPanel.fixedPlace); empty:
+      // where the first row's does.
+      this.setOrDefault(`playlist-panel-${n}-position`, '');
+      this.setOrDefault(`playlist-panel-${n}-rotation`, '');
       this.extraButtonRowNumbers.push(n);
     }
     this.setOrDefault("box-trigger-enter-enabled", 'false');

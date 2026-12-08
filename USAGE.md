@@ -155,8 +155,16 @@ Settings are the same as the script attributes below, except:
   ```
 
   An empty or `0 0 0` rotation uses the screen's, as for the first row. With `controls-follow-screen="true"` they're offsets from the screen too. The [live preview](#in-unity) outlines each row and gives it a drag handle; for the SDK's own blue handle add `<bs-gizmo type="position" attribute="button-2-position"/>` inside the snippet.
+
+  A row's Playlist button opens the panel where the first row's does, unless `playlist-panel-2-position` (for row 2, and so on) gives it a place of its own: the panel's middle, a Unity world position. `playlist-panel-2-rotation` turns it there; empty or `0 0 0` turns it like row 2. Pressing that row's button again closes the panel, and the first row's brings it back beside the screen. For example:
+
+  ```html
+  playlist-panel-2-position="5.5 1.5 1"
+  playlist-panel-2-rotation="0 90 0"
+  ```
+- `singer-panel-position` and `singer-panel-rotation` (karaoke): where the Singers button opens the panel, a Unity world position (the panel's middle) and rotation, instead of just above the button. An empty or `0 0 0` rotation uses the screen's. Add them by hand like the rows above. The [live preview](#in-unity) outlines these places (`playlist-panel-2-position`, `singer-panel-position`) at the panel's size.
 - `playlist-reset-after` makes changes made in the world to the playlist last only that long once everyone has gone. See [How long a room remembers its playlist](#how-long-a-room-remembers-its-playlist).
-- `controls-follow-screen="true"` makes `button-position`, `playlist-panel-position`, `singer-button-position` and their rotations offsets from the screen (in the screen's own axes) instead of world values, so the buttons and panel move and turn with the screen. Their drag handles then don't show where they'll be, as a gizmo can only show a setting's own value. For example `button-position="0 -0.67 0"` puts the buttons 0.67 m below the screen's centre.
+- `controls-follow-screen="true"` makes `button-position`, `playlist-panel-position`, `singer-button-position`, `playlist-panel-2-position`, `singer-panel-position` and their rotations offsets from the screen (in the screen's own axes) instead of world values, so the buttons and panel move and turn with the screen. Their drag handles then don't show where they'll be, as a gizmo can only show a setting's own value. For example `button-position="0 -0.67 0"` puts the buttons 0.67 m below the screen's centre.
 - An empty `youtube` uses the default silent video.
 - The section between the two comments is read as XML by Unity: quote every attribute, close every element, and write `&` as `&amp;`.
 
@@ -519,6 +527,7 @@ Whether the sound gets quieter with distance is the separate `spatial` setting, 
 | `button-rotation` | The `x y z` rotation of the in-world UI buttons. `0 0 0` (or empty) means "the same as the screen's rotation", not zero, so for a true zero on a turned screen use something like `0.001 0 0`. | `0 0 0` |
 | `button-scale` | The `x y z` scale of the in-world UI buttons. | `1 1 1` |
 | `button-2-position`, `button-2-rotation`, `button-2-scale` (and `button-3-...`, and so on) | Another copy of the row of buttons, placed like the first with these three; each number makes one more row, while the numbers run on without a gap. Every row does the same as the first. An empty or `0 0 0` position means no row (and none after it). See [More rows of buttons](#sidequest--altspace-creator-sdk-snippet). | *(none)* |
+| `playlist-panel-2-position`, `playlist-panel-2-rotation` (and `playlist-panel-3-...`, and so on) | Where row 2's Playlist (Singers) button opens the in-world panel: its middle, in the same units as `position`, and a world rotation (empty or `0 0 0`: the row's). Empty or `0 0 0` position: where the first row's button opens it. | *(none)* |
 | `reload-button` | Adds a Reload button to the row under the screen, after Playlist, which reloads only that player's screen (see [Reloading your screen](#reloading-your-screen)). `false` leaves it out. | `true` |
 | `play-pause-button` | Adds a Play/Pause button to the row under the screen, before the skip buttons. Only the host sees it, and it shows Pause while playing and Play while paused. While the host has paused, everyone stays paused: a viewer's own skip moves their screen but doesn't start it, and when the host plays again everyone goes to the same point. `false` leaves it out. With both this and `reload-button` off, the row is laid out as before they existed. | `true` |
 | `playlist-ui` | What the Playlist (or, in karaoke mode, Singers) button opens. `panel`: an in-world panel (UI Toolkit) with controls, the playlist or singer queue, and search. `page`: the 2D playlist page in the client's menu browser. `auto`: `panel` whenever the client has the UI system with its UI Kit (the SideQuest/Altspace Creator SDK), otherwise `page`. | `auto` |
@@ -548,6 +557,7 @@ The default icons are Material icons on a round disc, in the UI Kit's colours. T
 | :--- | :--- | :--- |
 | `singer-button-position` | The `x y z` position of the "Join/Leave Queue" button. | `0 ${-yScale*0.335} 3` |
 | `singer-button-rotation` | The `x y z` rotation of the "Join/Leave Queue" button. | `-30 180 0` |
+| `singer-panel-position`, `singer-panel-rotation` | Where the Singers button opens the in-world panel: its middle, in the same units as `position`, and a world rotation (empty or `0 0 0`: the screen's). Empty or `0 0 0` position: just above the button. | *(none)* |
 | `box-trigger-enter-enabled` | Set to `true` to automatically start the next singer's song when they enter a trigger volume. | `false` |
 | `box-trigger-exit-enabled` | Set to `true` to automatically stop the song and remove the singer when they leave a trigger volume (5 seconds after the last of their body, head and hands is out). | `false` |
 | `box-trigger-position` | The `x y z` position of the trigger volume, relative to the in-world buttons. | `0 0 0` |

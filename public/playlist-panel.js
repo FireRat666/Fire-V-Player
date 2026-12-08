@@ -245,7 +245,9 @@ var FirePlaylistPanel = class {
     // instance of the world.
     this.userListsKey = `fvpSavedLists:${(core.params && (core.params['world-instance'] || core.params.instance)) || ''}`;
     // Where they were kept before the room took in the space's address (core.js setRoom).
-    this.legacyListsKey = core.params && core.params['legacy-instance'] ? `fvpSavedLists:${core.params['legacy-instance']}` : null;
+    // In a private instance, the world's old code (core.js joinInstanceRoom), not the room's (none).
+    const legacyLists = core.params && (core.params['world-legacy-instance'] || core.params['legacy-instance']);
+    this.legacyListsKey = legacyLists ? `fvpSavedLists:${legacyLists}` : null;
     this.userLists = this.loadUserLists();
     // A pasted playlist waiting for its Replace / Add All / Save choice.
     this.pendingList = null;

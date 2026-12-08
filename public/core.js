@@ -231,6 +231,7 @@ var Core = class {
       }
       // Before anything uses the room: a private (or event) instance has a room of its own.
       await this.joinInstanceRoom();
+      if (this.destroyed) return; // cleaned up while waiting for the room
 
       this.setupSpatial();
       this.trackHead();
@@ -3049,6 +3050,12 @@ var Core = class {
       this.params['legacy-instance'] = this.urlParams.get('legacy-instance') || '';
       // The world's room without the instance's part (joinInstanceRoom), for saved lists.
       this.params['world-instance'] = String(this.params.instance || '').replace(/ (?:private|event):\S+/g, '');
+      // And its old code, which a private instance's page isn't sent: what follows " room:" in the
+      // world's room, as the server reads it (server/app.js createVideoPlayer). Not in Unity play
+      // mode, whose rooms (" snippet:") have no old code.
+      const world = this.params['world-instance'], at = world.indexOf(' room:');
+      this.params['world-legacy-instance'] = this.params['legacy-instance']
+        || (at !== -1 && world.indexOf(' snippet:') === -1 ? world.slice(at + 6) : '');
     }
     this.setOrDefault("playlist", "");
     this.setOrDefault("volume", '40');
@@ -3161,7 +3168,8 @@ var Core = class {
    * (a space admin only in there) could otherwise Admin Take Over the public instance's playlist.
    * The room is joined a moment after the page loads, so this waits for it (scene.GetRoomInfo, or
    * the "instances" "room" host-ext event). An app without private instances answers
-   * app_unavailable and keeps the space's room. If the room never comes, the space's room is
+   * app_unavailable and keeps the space's room, as does one without GetRoomInfo: the SDK added
+   * private instances and GetRoomInfo together, so an app without it has no private instances. If the room never comes, the space's room is
    * kept too, but Admin Take Over is refused (see adminTakeOver), as this may be a private one.
    */
   async joinInstanceRoom() {
@@ -3185,9 +3193,14 @@ var Core = class {
         if (r.roomKind) finish(r);
       };
       const ask = () => {
-        // GetRoomInfo resolves through the app; never wait on it longer than the poll.
-        Promise.race([scene.GetRoomInfo(), new Promise(r => setTimeout(r, 3000))])
-          .then(take, e => console.warn('[Core] GetRoomInfo failed:', e));
+        if (this.destroyed) return finish(null);
+        try {
+          // GetRoomInfo resolves through the app; never wait on it longer than the poll.
+          Promise.race([scene.GetRoomInfo(), new Promise(r => setTimeout(r, 3000))])
+            .then(take, e => console.warn('[Core] GetRoomInfo failed:', e));
+        } catch (e) {
+          console.warn('[Core] GetRoomInfo failed:', e);
+        }
       };
       const onRoom = e => {
         const d = e && e.detail;
@@ -3206,6 +3219,7 @@ var Core = class {
       poll = setInterval(ask, 2000);
       giveUp = setTimeout(() => finish(null), INSTANCE_ROOM_WAIT_MS);
     });
+    if (this.destroyed) return;
     if (!info) {
       this.instanceRoomUnknown = true;
       console.warn("[Core] The app didn't say which instance this is, so using the world's room. Admin Take Over is off until the page reloads.");
@@ -3228,7 +3242,13 @@ var Core = class {
       }
       suffix = ` private:${String(info.key).replace(/\s+/g, '')}`;
     } else if (info.isEventInstance || info.roomKind === 'event') {
-      suffix = ` event:${info.eventsV2Id || info.key || 'unknown'}`;
+      const id = String(info.eventsV2Id || info.key || '').replace(/\s+/g, '');
+      if (!id || id === '0') {
+        this.instanceRoomUnknown = true;
+        console.warn("[Core] An event's instance without an id: using the world's room; Admin Take Over is off.");
+        return;
+      }
+      suffix = ` event:${id}`;
     }
     if (!suffix) return;
     this.instanceRoomJoined = true;
@@ -3236,6 +3256,8 @@ var Core = class {
     this.params['world-instance'] = this.params.instance;
     this.params.instance += suffix;
     // Only the world's room copies a saved playlist from the code's old room; this one starts new.
+    // The old code is kept apart for the lists a viewer saved under it (playlist-panel.js).
+    this.params['world-legacy-instance'] = this.params['legacy-instance'];
     this.params['legacy-instance'] = '';
   }
 

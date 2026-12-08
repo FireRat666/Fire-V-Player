@@ -2108,6 +2108,7 @@ var Core = class {
   // back, the named person's player asks the server for control (Commands.ADMIN_TAKE_OVER). The
   // time in the value makes every press a change. A write from anyone else is refused, which may
   // arrive as a space-state-error or as nothing at all, as for the mode.
+  // True when asked, false without the SDK (or a user), null when refused here with a reason shown.
   adminTakeOver() {
     const scene = this.banterScene();
     const uid = window.user && window.user.id;
@@ -2117,7 +2118,7 @@ var Core = class {
       const msg = "Admin Take Over isn't available: the app didn't say which instance this is. Rejoin and try again.";
       this.showToast(msg);
       if (this.playlistPanel) this.playlistPanel.setStatus(msg);
-      return false;
+      return null; // refused, with its reason shown (not false: the app lacks the SDK)
     }
     this.watchModeOverride();
     clearTimeout(this.adminWriteTimer);

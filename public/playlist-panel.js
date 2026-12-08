@@ -3232,8 +3232,10 @@ var FirePlaylistPanel = class {
   }
 
   adminTakeOver() {
-    if (this.core.adminTakeOver()) this.setStatus('Taking control as a space admin...', 0);
-    else this.setStatus('Admin Take Over only works in a Creator SDK world.');
+    const asked = this.core.adminTakeOver();
+    if (asked) this.setStatus('Taking control as a space admin...', 0);
+    // null: refused with its own reason, already shown (Core.adminTakeOver).
+    else if (asked === false) this.setStatus('Admin Take Over only works in a Creator SDK world.');
   }
 
   useDefaultMode() {

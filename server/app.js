@@ -12,6 +12,7 @@ const http = require('http');
 const path = require('path');
 const { searchVideos, videoById } = require('./youtube/search.js');
 const youtubeHls = require('./youtube/hls.js');
+const { getInnertube } = require('./youtube/youtubeiService.js');
 const archive = require('./archive.js');
 const streaming = require('./streaming.js');
 const eso = require('./eso.js');
@@ -2184,6 +2185,10 @@ async function start() {
       // Attach the connection handlers only AFTER the server is successfully listening.
       app.attachWebsocketListeners();
       console.log(`Video Player started and listening on port ${port}.${VERSION ? ` Version ${VERSION}.` : ''}`);
+      // YouTube.js now, not when the first room needs it: getting it ready takes a while (19 s
+      // seen), and while it did, a first visitor's short name for the world's video player
+      // (/yt-hls/keep) came too late and their video fell back to the browser. A failure is logged there, and the next use tries again.
+      setTimeout(() => getInnertube().catch(() => {}), 1000);
     });
   } catch (err) {
     console.error("Failed to start application:", err);

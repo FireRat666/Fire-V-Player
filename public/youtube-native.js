@@ -30,6 +30,11 @@ var FireYouTubeResolver = (() => {
   // over 4,096 characters ("the address isn't an http or https URL"), and the packed `m` can be
   // 14,000. A longer one goes by the server's short name for it (server/youtube/hls.js keep).
   const MAX_PLAYER_URL = 4000;
+  /**
+   * How long each ask for a short name waits for the server (see shortName). Together well inside
+   * the world's player's 20 s for a YouTube video's lookup and loading (native-video.js).
+   */
+  const SHORT_NAME_WAITS_MS = [4000, 6000];
 
   return class {
     /** @param {Object} core - The Core. */
@@ -238,7 +243,8 @@ var FireYouTubeResolver = (() => {
       const answer = { ok: true, n, url, m: String(msg.m), height: Number(msg.height) || 0, title: String(msg.title || ''), cues, capsLate: !!msg.capsLate };
       const ipv = Number(msg.ipv) === 4 || Number(msg.ipv) === 6 ? `, tied to IPv${msg.ipv}` : '';
       console.log(`[YouTubeNative] ${id}: ${answer.height}p${ipv}, ${fresh ? 'asked afresh' : 'looked up'} in ${Math.round(performance.now() - started)} ms.`);
-      this.remember(key, answer);
+      // Not kept without its short name: the next play asks the server for one again.
+      if (url.length <= MAX_PLAYER_URL) this.remember(key, answer);
       return answer;
     }
 
@@ -302,23 +308,46 @@ var FireYouTubeResolver = (() => {
       return `${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/master.m3u8`;
     }
 
-    /** The server's short name for a lookup's packed streams (see MAX_PLAYER_URL), or '' when it gave none. */
+    /**
+     * The server's short name for a lookup's packed streams (see MAX_PLAYER_URL), or '' when it gave
+     * none. Asked again, waiting longer each time (SHORT_NAME_WAITS_MS), when the server doesn't
+     * answer or fails: a server that has just started can be busy for a while (it gets YouTube
+     * ready the first time a room needs it), and without the name the world's player can't load
+     * the video. Not when it refuses `m` (a 4xx answer), which asking again won't change.
+     */
     async shortName(m) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4000);
-      try {
-        // In the body, not the address: a proxy in front of the server may refuse an address this
-        // long. Plain text keeps it a simple request (no preflight).
-        const r = await fetch(`${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/keep`, {
-          method: 'POST', body: m, headers: { 'Content-Type': 'text/plain' }, signal: controller.signal, credentials: 'omit'
-        });
-        const k = r.ok ? (await r.json()).k : '';
-        return typeof k === 'string' && /^[A-Za-z0-9_-]{43}$/.test(k) ? k : '';
-      } catch (e) {
-        return '';
-      } finally {
-        clearTimeout(timer);
+      for (let i = 0; i < SHORT_NAME_WAITS_MS.length; i++) {
+        if (this.destroyed) return '';
+        const wait = SHORT_NAME_WAITS_MS[i];
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), wait);
+        let why;
+        try {
+          // In the body, not the address: a proxy in front of the server may refuse an address this
+          // long. Plain text keeps it a simple request (no preflight).
+          const r = await fetch(`${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/keep`, {
+            method: 'POST', body: m, headers: { 'Content-Type': 'text/plain' }, signal: controller.signal, credentials: 'omit'
+          });
+          if (r.ok) {
+            const k = (await r.json()).k;
+            if (typeof k === 'string' && /^[A-Za-z0-9_-]{43}$/.test(k)) return k;
+            why = 'an answer without a name';
+          } else {
+            why = `HTTP ${r.status}`;
+            if (r.status >= 400 && r.status < 500) {
+              console.warn(`[YouTubeNative] The server refused a short name (${why}).`);
+              return '';
+            }
+          }
+        } catch (e) {
+          why = controller.signal.aborted ? `no answer in ${wait / 1000}s` : String(e && e.message || e);
+        } finally {
+          clearTimeout(timer);
+        }
+        const again = i + 1 < SHORT_NAME_WAITS_MS.length;
+        console.warn(`[YouTubeNative] No short name from the server (${why})${again ? ', asking again.' : '.'}`);
       }
+      return '';
     }
 
     /** Keeps a lookup: expired ones go, and the oldest past CACHE_MAX (captions and all). */

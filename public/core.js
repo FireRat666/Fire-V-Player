@@ -3214,6 +3214,10 @@ var Core = class {
         const d = e && e.detail;
         if (d && d.command === 'instances' && d.evt === 'room') take(Object.assign({ ok: true }, d.data));
       };
+      // The timers first, so a finish() from the first ask() or the listener (a player removed
+      // meanwhile) clears them, rather than their being made after it and never cleared.
+      poll = setInterval(ask, 2000);
+      giveUp = setTimeout(() => finish(null), INSTANCE_ROOM_WAIT_MS);
       try {
         if (typeof scene.On === 'function') {
           const r = scene.On('host-ext', onRoom);
@@ -3224,8 +3228,6 @@ var Core = class {
         }
       } catch (e) {}
       ask();
-      poll = setInterval(ask, 2000);
-      giveUp = setTimeout(() => finish(null), INSTANCE_ROOM_WAIT_MS);
     });
     if (this.destroyed) return;
     if (!info) {

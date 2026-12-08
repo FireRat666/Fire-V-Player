@@ -241,7 +241,9 @@ var FirePlaylistPanel = class {
     this.pendingSearchKey = null;
     this.restoreLastSearch();
     // Lists this viewer saved from a link, kept on this device for this world.
-    this.userListsKey = `fvpSavedLists:${(core.params && core.params.instance) || ''}`;
+    // The world's room, not a private instance's (core.js joinInstanceRoom): the same lists in every
+    // instance of the world.
+    this.userListsKey = `fvpSavedLists:${(core.params && (core.params['world-instance'] || core.params.instance)) || ''}`;
     // Where they were kept before the room took in the space's address (core.js setRoom).
     this.legacyListsKey = core.params && core.params['legacy-instance'] ? `fvpSavedLists:${core.params['legacy-instance']}` : null;
     this.userLists = this.loadUserLists();

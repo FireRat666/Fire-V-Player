@@ -3,6 +3,8 @@ var MODE_STATE_KEY = 'fire-v-player-mode';
 var MODE_WRITE_TIMEOUT_MS = 6000;
 // Protected space state key a space admin writes to take control of the player (see adminTakeOver).
 var ADMIN_STATE_KEY = 'fire-v-player-admin';
+// How long the space page waits for the app to say which instance it is in (core.js joinInstanceRoom).
+var INSTANCE_ROOM_WAIT_MS = 15000;
 // While blacklisted, how often the full volume is put back (in case the page reloaded).
 var BLOCKED_VOLUME_MS = 5000;
 var CAPTIONS_PREF_KEY = 'fire-v-player-captions';
@@ -227,6 +229,8 @@ var Core = class {
       } catch (e) {
         console.warn('[Core] Could not get user from the scene:', e);
       }
+      // Before anything uses the room: a private (or event) instance has a room of its own.
+      await this.joinInstanceRoom();
 
       this.setupSpatial();
       this.trackHead();
@@ -2107,6 +2111,13 @@ var Core = class {
     const scene = this.banterScene();
     const uid = window.user && window.user.id;
     if (!scene || typeof scene.SetProtectedSpaceProps !== 'function' || !uid) return false;
+    if (this.instanceRoomUnknown) {
+      // This may be a private instance whose creator is an admin only in there (joinInstanceRoom).
+      const msg = "Admin Take Over isn't available: the app didn't say which instance this is. Rejoin and try again.";
+      this.showToast(msg);
+      if (this.playlistPanel) this.playlistPanel.setStatus(msg);
+      return false;
+    }
     this.watchModeOverride();
     clearTimeout(this.adminWriteTimer);
     this.adminWriteTimer = setTimeout(() => this.adminWriteRefused(), MODE_WRITE_TIMEOUT_MS);
@@ -3029,11 +3040,16 @@ var Core = class {
     // ?instance= too (a private copy of the space), and that's already part of the room.
     const ownPage = !!this.hostUrl && location.host === this.hostUrl;
     const roomFromAddress = ownPage && !this.currentScript.getAttribute('instance') && this.urlParams.has('instance');
+    this.roomFromAddress = roomFromAddress;
     if (ownPage) this.setOrDefault("instance", "");
     else this.params.instance = this.currentScript.getAttribute('instance') || '';
     if (!roomFromAddress) this.setRoom(this.params.instance);
     // A page the player opens gets the room's old code too, so whichever page joins first copies it.
-    else this.params['legacy-instance'] = this.urlParams.get('legacy-instance') || '';
+    else {
+      this.params['legacy-instance'] = this.urlParams.get('legacy-instance') || '';
+      // The world's room without the instance's part (joinInstanceRoom), for saved lists.
+      this.params['world-instance'] = String(this.params.instance || '').replace(/ (?:private|event):\S+/g, '');
+    }
     this.setOrDefault("playlist", "");
     this.setOrDefault("volume", '40');
     this.setOrDefault("mute", 'false');
@@ -3138,6 +3154,91 @@ var Core = class {
     this.params.instance = room;
     this.params['legacy-instance'] = legacy;
   }
+  /**
+   * Gives a private instance, or an event's instance, a room of its own: the space's room with
+   * " private:<key>" (or " event:<id>") after it. The app strips the query from a space's
+   * address, so every instance of a world has the same address, and a private instance's creator
+   * (a space admin only in there) could otherwise Admin Take Over the public instance's playlist.
+   * The room is joined a moment after the page loads, so this waits for it (scene.GetRoomInfo, or
+   * the "instances" "room" host-ext event). An app without private instances answers
+   * app_unavailable and keeps the space's room. If the room never comes, the space's room is
+   * kept too, but Admin Take Over is refused (see adminTakeOver), as this may be a private one.
+   */
+  async joinInstanceRoom() {
+    this.instanceRoomUnknown = false;
+    if (this.roomFromAddress || this.instanceRoomJoined) return;
+    const scene = this.banterScene();
+    if (!scene || typeof scene.GetRoomInfo !== 'function') return;
+    const info = await new Promise(resolve => {
+      let done = false, poll = null, giveUp = null, off = null;
+      const finish = v => {
+        if (done) return;
+        done = true;
+        clearInterval(poll);
+        clearTimeout(giveUp);
+        try { if (off) off(); } catch (e) {}
+        resolve(v);
+      };
+      const take = r => {
+        if (!r) return;
+        if (r.ok === false && r.error !== 'loading' && r.error !== 'unavailable') return finish(r);
+        if (r.roomKind) finish(r);
+      };
+      const ask = () => {
+        // GetRoomInfo resolves through the app; never wait on it longer than the poll.
+        Promise.race([scene.GetRoomInfo(), new Promise(r => setTimeout(r, 3000))])
+          .then(take, e => console.warn('[Core] GetRoomInfo failed:', e));
+      };
+      const onRoom = e => {
+        const d = e && e.detail;
+        if (d && d.command === 'instances' && d.evt === 'room') take(Object.assign({ ok: true }, d.data));
+      };
+      try {
+        if (typeof scene.On === 'function') {
+          const r = scene.On('host-ext', onRoom);
+          off = typeof r === 'function' ? r : () => scene.removeEventListener && scene.removeEventListener('host-ext', onRoom);
+        } else if (typeof scene.addEventListener === 'function') {
+          scene.addEventListener('host-ext', onRoom);
+          off = () => scene.removeEventListener('host-ext', onRoom);
+        }
+      } catch (e) {}
+      ask();
+      poll = setInterval(ask, 2000);
+      giveUp = setTimeout(() => finish(null), INSTANCE_ROOM_WAIT_MS);
+    });
+    if (!info) {
+      this.instanceRoomUnknown = true;
+      console.warn("[Core] The app didn't say which instance this is, so using the world's room. Admin Take Over is off until the page reloads.");
+      return;
+    }
+    if (info.ok === false) {
+      if (info.error !== 'app_unavailable' && info.error !== 'not_a_world') {
+        this.instanceRoomUnknown = true;
+        console.warn('[Core] Could not tell which instance this is:', info.error, info.message, "- using the world's room; Admin Take Over is off.");
+      }
+      return;
+    }
+    console.log('[Core] Room kind:', info.roomKind, info.isPrivateInstance ? `(private instance ${info.key})` : info.isEventInstance ? `(event ${info.eventsV2Id})` : '');
+    let suffix = '';
+    if (info.isPrivateInstance || info.roomKind === 'private') {
+      if (!info.key) {
+        this.instanceRoomUnknown = true;
+        console.warn("[Core] A private instance without a key: using the world's room; Admin Take Over is off.");
+        return;
+      }
+      suffix = ` private:${String(info.key).replace(/\s+/g, '')}`;
+    } else if (info.isEventInstance || info.roomKind === 'event') {
+      suffix = ` event:${info.eventsV2Id || info.key || 'unknown'}`;
+    }
+    if (!suffix) return;
+    this.instanceRoomJoined = true;
+    // The world's own room, for what a viewer keeps across instances (saved lists).
+    this.params['world-instance'] = this.params.instance;
+    this.params.instance += suffix;
+    // Only the world's room copies a saved playlist from the code's old room; this one starts new.
+    this.params['legacy-instance'] = '';
+  }
+
   // Whether a "0 0 0" button position was set on purpose: snippet.js says so when an offset from
   // the screen (controls-follow-screen) lands exactly at the world's origin.
   positionIsSet(attr) {

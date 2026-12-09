@@ -231,7 +231,12 @@ var Core = class {
       }
       // Before anything uses the room: a private (or event) instance has a room of its own.
       await this.joinInstanceRoom();
-      if (this.destroyed) return; // cleaned up while waiting for the room
+      // Cleaned up while waiting for the room: the player's start stops too (no websocket after it).
+      if (this.destroyed) {
+        const e = new Error('The player was removed while it was starting.');
+        e.cancelled = true;
+        throw e;
+      }
 
       this.setupSpatial();
       this.trackHead();

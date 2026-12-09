@@ -115,7 +115,11 @@
     const Player = class extends BasePlayer {
       constructor() {
         super(source);
-        this.ready = this.init().catch(e => console.error(`Vidya: ${defaultMode} player failed to start.`, e));
+        this.ready = this.init().catch(e => {
+          // Removed while starting (Core.init): not a failure.
+          if (e && e.cancelled) console.log(`Vidya: ${defaultMode} player removed before it finished starting.`);
+          else console.error(`Vidya: ${defaultMode} player failed to start.`, e);
+        });
       }
 
       async init() {

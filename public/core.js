@@ -3259,7 +3259,8 @@ var Core = class {
       }
       return;
     }
-    console.log('[Core] Room kind:', info.roomKind, info.isPrivateInstance ? `(private instance ${info.key})` : info.isEventInstance ? `(event ${info.eventsV2Id})` : '');
+    // Not the private instance's key: it lets anyone in, and logs can be shared.
+    console.log('[Core] Room kind:', info.roomKind, info.isPrivateInstance ? `(private instance${info.key ? ', key [redacted]' : ', no key'})` : info.isEventInstance ? `(event ${info.eventsV2Id})` : '');
     let suffix = '';
     if (info.isPrivateInstance || info.roomKind === 'private') {
       if (!info.key) {

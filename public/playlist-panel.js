@@ -3229,8 +3229,10 @@ var FirePlaylistPanel = class {
 
   switchMode() {
     const next = this.karaoke ? 'playlist' : 'karaoke';
-    if (this.core.setModeOverride(next)) this.setStatus(`Switching everyone to ${this.modeName(next)} mode...`, 0);
-    else this.setStatus('The mode can only be changed in a Creator SDK world.');
+    const asked = this.core.setModeOverride(next);
+    if (asked) this.setStatus(`Switching everyone to ${this.modeName(next)} mode...`, 0);
+    // null: refused with its own reason, already shown (Core.setModeOverride).
+    else if (asked === false) this.setStatus('The mode can only be changed in a Creator SDK world.');
   }
 
   adminTakeOver() {
@@ -3241,8 +3243,9 @@ var FirePlaylistPanel = class {
   }
 
   useDefaultMode() {
-    if (this.core.setModeOverride(null)) this.setStatus(`Going back to the snippet's ${this.modeName(this.core.defaultMode)} mode...`, 0);
-    else this.setStatus('The mode can only be changed in a Creator SDK world.');
+    const asked = this.core.setModeOverride(null);
+    if (asked) this.setStatus(`Going back to the snippet's ${this.modeName(this.core.defaultMode)} mode...`, 0);
+    else if (asked === false) this.setStatus('The mode can only be changed in a Creator SDK world.');
   }
 
   // Speech to text through the SDK: StartTTS starts listening, StopTTS(id) stops, and the client

@@ -2086,9 +2086,18 @@ var Core = class {
   // (isSpaceAdmin can read false for a real one). The server refuses other players' writes: that
   // may arrive as a space-state-error, or as nothing at all, so a switch that hasn't come back
   // after a few seconds is reported as refused too.
+  // True when asked, false without the SDK, null when refused here with a reason shown.
   setModeOverride(mode) {
     const scene = this.banterScene();
     if (!scene || typeof scene.SetProtectedSpaceProps !== 'function') return false;
+    if (this.instanceRoomUnknown) {
+      // As for Admin Take Over: this may be a private instance whose creator is an admin only in
+      // there, while this player is in the world's room (joinInstanceRoom).
+      const msg = "The mode can't be changed: the app didn't say which instance this is. Rejoin and try again.";
+      this.showToast(msg);
+      if (this.playlistPanel) this.playlistPanel.setStatus(msg);
+      return null;
+    }
     clearTimeout(this.modeWriteTimer);
     this.modeWriteTimer = setTimeout(() => this.modeWriteRefused(), MODE_WRITE_TIMEOUT_MS);
     scene.SetProtectedSpaceProps({ [MODE_STATE_KEY]: mode || 'default' });
@@ -2242,8 +2251,11 @@ var Core = class {
     this.stopPreview();
     this.isKaraoke = karaoke;
     // Without forEveryone the server only uses this when nobody else is in the space (see
-    // App.requestInstanceMode).
-    this.sendMessage({ path: Commands.SET_INSTANCE_MODE, data: mode, switch: forEveryone === true });
+    // App.requestInstanceMode). Not for everyone while the instance is unknown: the admin's
+    // change may come from a private instance whose creator is an admin only in there, and this
+    // player is in the world's room (see setModeOverride).
+    const everyone = forEveryone === true && !this.instanceRoomUnknown;
+    this.sendMessage({ path: Commands.SET_INSTANCE_MODE, data: mode, switch: everyone });
     // The video page only uses the mode for its skip times, and every message to it carries the
     // mode (see sendBrowserMessage), so it needs no message of its own.
     this.setPlaylistLabel(karaoke).catch(e => console.error('[Core] Could not change the Playlist button label:', e));

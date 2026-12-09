@@ -6,6 +6,7 @@
  */
 
 const Commands = require('../../public/commands.js');
+const { roomForLog } = require('../room-log.js');
 
 /** Jump increment in seconds when skipping in playlist mode. */
 const SkipJumpTimePlaylist = 5;
@@ -170,7 +171,7 @@ async function adminTakeOver(app, ws) {
   player.hostConnected = player.sockets.some(s => s.u && s.u.id === ws.u.id && s.type === 'space');
   // Only a host who is in the space can keep others out (as for toggleCanTakeOver).
   player.canTakeOver = !player.hostConnected;
-  console.log(`[ADMIN] Space admin ${ws.u.name} (${ws.u.id}) took control from ${oldHostName} in ${ws.i}. Locked: ${player.locked}, Can Take Over: ${player.canTakeOver}`);
+  console.log(`[ADMIN] Space admin ${ws.u.name} (${ws.u.id}) took control from ${oldHostName} in ${roomForLog(ws.i)}. Locked: ${player.locked}, Can Take Over: ${player.canTakeOver}`);
   app.updateClients(ws.i, 'host-changed');
   await app.savePlayerState(ws.i);
 }
@@ -475,7 +476,7 @@ async function toggleVote(app, ws) {
  * @returns {Promise<void>}
  */
 async function togglePause(app, ws) {
-  console.log(`[PAUSE] Toggle request from ${ws.u ? ws.u.name : 'unknown'} (${ws.u ? ws.u.id : 'N/A'}) for instance ${ws.i}`);
+  console.log(`[PAUSE] Toggle request from ${ws.u ? ws.u.name : 'unknown'} (${ws.u ? ws.u.id : 'N/A'}) for instance ${roomForLog(ws.i)}`);
   app.onlyIfHost(ws, async () => {
     const player = app.videoPlayers[ws.i];
     console.log(`[PAUSE] Host ID: ${player.host.id}, Requester ID: ${ws.u.id}`);
@@ -486,7 +487,7 @@ async function togglePause(app, ws) {
 
     const now = new Date().getTime() / 1000;
     player.paused = !player.paused;
-    console.log(`[PAUSE] Instance ${ws.i} is now ${player.paused ? 'PAUSED' : 'RESUMED'}`);
+    console.log(`[PAUSE] Instance ${roomForLog(ws.i)} is now ${player.paused ? 'PAUSED' : 'RESUMED'}`);
 
     if (player.paused) {
       player.currentTime = now - player.lastStartTime;

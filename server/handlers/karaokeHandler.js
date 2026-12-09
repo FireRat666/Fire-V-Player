@@ -6,6 +6,7 @@
  */
 
 const Commands = require('../../public/commands.js');
+const { roomForLog } = require('../room-log.js');
 const hostHandler = require('./hostHandler.js');
 const media = require('../media.js');
 const { videoById } = require('../youtube/search.js');
@@ -140,7 +141,7 @@ async function removeFromPlayers(app, ws, uid) {
     // If the person removed was the one currently singing, stop the main player.
     // This must be checked first and independently of the singer queue.
     if (isCurrentSinger) {
-      console.log(`Current singer was removed. Stopping player for instance ${ws.i}.`);
+      console.log(`Current singer was removed. Stopping player for instance ${roomForLog(ws.i)}.`);
       await hostHandler.internalStop(app, ws.i);
     }
 
@@ -242,7 +243,7 @@ async function playNextKaraokeSong(app, instanceId) {
   // Remove the singer from the upcoming queue *after* getting their info.
   player.singers.splice(index, 1);
   
-  console.log(`Karaoke track started for ${nextSinger.user.name} in instance ${instanceId}`);
+  console.log(`Karaoke track started for ${nextSinger.user.name} in instance ${roomForLog(instanceId)}`);
 
   // --- Granular WebSocket Updates ---
   // 1. Send a TRACK_CHANGED message to start the new song on all clients.

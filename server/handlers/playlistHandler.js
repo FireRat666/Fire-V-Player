@@ -6,6 +6,7 @@
  */
 
 const Commands = require('../../public/commands.js');
+const { roomForLog } = require('../room-log.js');
 const { videoById } = require('../youtube/search.js');
 const media = require('../media.js');
 const lists = require('../lists.js');
@@ -305,7 +306,7 @@ async function suggestVideo(app, ws, v, isYoutubeWebsite, room = ws.i) {
   // A title that isn't text (a client can send anything) is no title, here and in what follows.
   const title = typeof resolvedV.title === 'string' ? resolvedV.title : '';
   player.waiting.push({ video: app._createVideoObject({ ...resolvedV, title }, user, 'scraper', isYoutubeWebsite), user, timestamp: Date.now() });
-  console.log(`${ws.u.name} asked to add "${title}" in ${room}; it waits for the host.`);
+  console.log(`${ws.u.name} asked to add "${title}" in ${roomForLog(room)}; it waits for the host.`);
   broadcastWaiting(app, room);
   app.send(ws, Commands.ERROR, { message: `"${title || 'The video'}" waits for the host to approve it.${resolvedV.refused ? ` ${REFUSED_NOTE}` : ''}` });
   await app.savePlayerState(room);
@@ -520,7 +521,7 @@ async function fromPlaylist(app, ws, data) {
   }
   const player = app.videoPlayers[ws.i];
   if (!player) return;
-  console.log(`fromPlaylist: user=${ws.u && ws.u.name}, instance=${ws.i}, id=${id}${data.append ? ' (append)' : ''}`);
+  console.log(`fromPlaylist: user=${ws.u && ws.u.name}, instance=${roomForLog(ws.i)}, id=${id}${data.append ? ' (append)' : ''}`);
 
   // The room, its player and its playlist when this was asked: a list that loads after any of them
   // changed (the socket moved, the playlist was cleared or replaced) isn't put in.
@@ -750,7 +751,7 @@ async function removeList(app, ws, data) {
 async function clearPlaylist(app, ws, skipUpdate) {
   if (app.videoPlayers[ws.i]) {
     app.onlyIfHost(ws, async () => {
-      console.log("clearPlaylist", ws.i, ws.u);
+      console.log("clearPlaylist", roomForLog(ws.i), ws.u);
       app.resetPlaylist(ws);
       if (!skipUpdate) {
         app.videoPlayers[ws.i].sockets.forEach(socket => {

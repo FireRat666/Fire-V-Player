@@ -2267,11 +2267,13 @@ var Core = class {
     this.stopPreview();
     this.isKaraoke = karaoke;
     // Without forEveryone the server only uses this when nobody else is in the space (see
-    // App.requestInstanceMode). Not for everyone while the instance is unknown: the admin's
-    // change may come from a private instance whose creator is an admin only in there, and this
-    // player is in the world's room (see setModeOverride).
-    const everyone = forEveryone === true && !this.instanceRoomUnknown;
-    this.sendMessage({ path: Commands.SET_INSTANCE_MODE, data: mode, switch: everyone });
+    // App.requestInstanceMode). An admin's change while the instance is unknown isn't sent at all:
+    // space state belongs to the instance, so it may come from a private one (whose creator is an
+    // admin only in there) while this player is in the world's room, which it mustn't change, even
+    // with nobody else in it. Only the players in that instance, who saw the change, switch.
+    if (!(forEveryone === true && this.instanceRoomUnknown)) {
+      this.sendMessage({ path: Commands.SET_INSTANCE_MODE, data: mode, switch: forEveryone === true });
+    }
     // The video page only uses the mode for its skip times, and every message to it carries the
     // mode (see sendBrowserMessage), so it needs no message of its own.
     this.setPlaylistLabel(karaoke).catch(e => console.error('[Core] Could not change the Playlist button label:', e));

@@ -1070,7 +1070,7 @@ var Core = class {
       return null; // not a client that can share its space page (Banter)
     }
     if (window.__vpSurfaceOwner) {
-      console.log(`[Core] Another player (${window.__vpSurfaceOwner}) has the space page, so this one uses a browser for its screen.`);
+      console.log(`[Core] Another player (${this.roomForLog(window.__vpSurfaceOwner)}) has the space page, so this one uses a browser for its screen.`);
       return null;
     }
     const owner = window.__vpSurfaceOwner = `fire-v-player:${this.params.instance}`;
@@ -1916,6 +1916,10 @@ var Core = class {
     console.warn(`[Core] No openPage API available. Playlist URL: ${shown}`);
     return false;
   }
+  // A room (or text with one in it) as the console shows it: a private instance's key hidden.
+  roomForLog(room) {
+    return typeof room === 'string' ? room.replace(/ private:\S+/g, ' private:[redacted]') : room;
+  }
   // A page address as the console shows it: a private instance's key in its room (instance=,
   // see joinInstanceRoom) hidden, as it lets anyone in and logs can be shared.
   urlForLog(url) {
@@ -1923,7 +1927,7 @@ var Core = class {
       const u = new URL(url);
       const room = u.searchParams.get('instance');
       if (room && / private:\S/.test(room)) {
-        u.searchParams.set('instance', room.replace(/ private:\S+/g, ' private:[redacted]'));
+        u.searchParams.set('instance', this.roomForLog(room));
         return u.toString();
       }
       return url;

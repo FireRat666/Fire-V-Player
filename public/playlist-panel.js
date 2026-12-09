@@ -1242,9 +1242,11 @@ var FirePlaylistPanel = class {
     // button (singer-panel-position, turned like the screen unless set). Keyed by what
     // Core.openPlaylist is given.
     this.places = {};
+    // The row's turn exactly as Core.setupBrowserUi works it out: the screen's only for an empty
+    // or exactly "0 0 0" setting; any other zero (or unreadable) value is a world zero there too.
     const rowRot = n => {
-      const r = this.vec3(p[`button-${n}-rotation`], null);
-      return r && r.some(x => x !== 0) ? r : screenRot;
+      const raw = p[`button-${n}-rotation`];
+      return this.vec3(!raw || raw === "0 0 0" ? p.rotation : raw, [0, 0, 0]);
     };
     for (const n of this.core.extraButtonRowNumbers || []) {
       const place = this.fixedPlace(`playlist-panel-${n}-position`, `playlist-panel-${n}-rotation`, rowRot(n));

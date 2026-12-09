@@ -1903,17 +1903,33 @@ var Core = class {
   // Old Banter exposed a global window.openPage. Some clients have window.banter.openPage or the
   // scene's OpenPage() instead.
   openPage(url) {
+    const shown = this.urlForLog(url);
     try {
-      if (typeof window.openPage === 'function') { console.log('[Core] Opening page with window.openPage:', url); window.openPage(url); return true; }
-      if (window.banter && typeof window.banter.openPage === 'function') { console.log('[Core] Opening page with banter.openPage:', url); window.banter.openPage(url); return true; }
+      if (typeof window.openPage === 'function') { console.log('[Core] Opening page with window.openPage:', shown); window.openPage(url); return true; }
+      if (window.banter && typeof window.banter.openPage === 'function') { console.log('[Core] Opening page with banter.openPage:', shown); window.banter.openPage(url); return true; }
       const scene = this.banterScene();
-      if (scene && typeof scene.OpenPage === 'function') { console.log('[Core] Opening page with the scene\'s OpenPage:', url); scene.OpenPage(url); return true; }
+      if (scene && typeof scene.OpenPage === 'function') { console.log('[Core] Opening page with the scene\'s OpenPage:', shown); scene.OpenPage(url); return true; }
     } catch (e) {
       console.error('[Core] Failed to open page:', e);
       return false;
     }
-    console.warn(`[Core] No openPage API available. Playlist URL: ${url}`);
+    console.warn(`[Core] No openPage API available. Playlist URL: ${shown}`);
     return false;
+  }
+  // A page address as the console shows it: a private instance's key in its room (instance=,
+  // see joinInstanceRoom) hidden, as it lets anyone in and logs can be shared.
+  urlForLog(url) {
+    try {
+      const u = new URL(url);
+      const room = u.searchParams.get('instance');
+      if (room && / private:\S/.test(room)) {
+        u.searchParams.set('instance', room.replace(/ private:\S+/g, ' private:[redacted]'));
+        return u.toString();
+      }
+      return url;
+    } catch (e) {
+      return String(url).replace(/(private(?::|%3A))[^&\s]+/gi, '$1[redacted]');
+    }
   }
 
   // "panel" = in-world UI Toolkit panel, "page" = 2D menu browser page,

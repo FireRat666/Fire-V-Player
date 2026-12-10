@@ -854,14 +854,17 @@ var Core = class {
   // `unavailable` (101 or 150) and that the world's player doesn't take back is reported to the
   // room (VIDEO_UNAVAILABLE, which offers the host another version), as the page would without a world.
   browserYouTubeStuck(link, { embed = false, unavailable = false, title = '' } = {}) {
-    if (!link || link !== this.screenLink() || this.nativeScreen) return;
-    if (!(window.MediaSources && MediaSources.youtubeId(link))) return;
+    if (!link || !(window.MediaSources && MediaSources.youtubeId(link))) return;
     const report = () => {
       if (!unavailable) return;
       this.showToast(`Video unavailable in your region: ${title || link}`);
       (this.unsentUnavailable = this.unsentUnavailable || new Set()).add(link);
       this.sendUnavailable();
     };
+    // The screen moved on before this came: nothing to take back, but it's still unavailable here
+    // (the server ignores it if it's left the playlist). One the world's player already plays isn't.
+    if (link !== this.screenLink()) return report();
+    if (this.nativeScreen) return;
     this.nativeRetried = this.nativeRetried || new Set();
     if (this.nativeRetried.has(link)) return report();
     const why = this.browserFiles && this.browserFiles.get(link);

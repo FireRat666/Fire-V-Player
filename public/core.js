@@ -860,7 +860,7 @@ var Core = class {
       // On the screen too: the screen's page leaves it to this, as the world's player may take it back.
       const text = `Video unavailable in your region: ${title || link}`;
       this.showToast(text);
-      if (this.browser) Promise.resolve(this.sendBrowserMessage({ path: Commands.SCREEN_NOTICE, data: { text } })).catch(() => {});
+      if (this.browser) Promise.resolve(this.sendBrowserMessage({ path: Commands.SCREEN_NOTICE, data: { text } }, true)).catch(() => {});
       (this.unsentUnavailable = this.unsentUnavailable || new Set()).add(link);
       this.sendUnavailable();
     };

@@ -378,7 +378,8 @@ class App {
             console.log(messageString);
           }
         } catch (e) {
-          console.log("Parse error: ", e, msg);
+          // Not the message itself: it may carry a private instance's key, people's ids and links.
+          console.log(`Parse error in ${typeof msg.path === 'string' ? msg.path.slice(0, 40) : 'a message'} from ${App.who(ws.u || null)} for instance ${roomForLog(ws.i || 'unset')}:`, errorForLog(e));
         }
       });
       ws.on('close', (code, reason) => {

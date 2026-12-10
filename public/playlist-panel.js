@@ -241,9 +241,13 @@ var FirePlaylistPanel = class {
     this.pendingSearchKey = null;
     this.restoreLastSearch();
     // Lists this viewer saved from a link, kept on this device for this world.
-    this.userListsKey = `fvpSavedLists:${(core.params && core.params.instance) || ''}`;
+    // The world's room, not a private instance's (core.js joinInstanceRoom): the same lists in every
+    // instance of the world.
+    this.userListsKey = `fvpSavedLists:${(core.params && (core.params['world-instance'] || core.params.instance)) || ''}`;
     // Where they were kept before the room took in the space's address (core.js setRoom).
-    this.legacyListsKey = core.params && core.params['legacy-instance'] ? `fvpSavedLists:${core.params['legacy-instance']}` : null;
+    // In a private instance, the world's old code (core.js joinInstanceRoom), not the room's (none).
+    const legacyLists = core.params && (core.params['world-legacy-instance'] || core.params['legacy-instance']);
+    this.legacyListsKey = legacyLists ? `fvpSavedLists:${legacyLists}` : null;
     this.userLists = this.loadUserLists();
     // A pasted playlist waiting for its Replace / Add All / Save choice.
     this.pendingList = null;
@@ -1233,9 +1237,26 @@ var FirePlaylistPanel = class {
       moverPos: new BS.Vector3(centre.x + down[0], centre.y + down[1], centre.z + down[2]),
       moverRot
     };
+    // Places of their own for the other buttons that open the panel: an extra row's Playlist
+    // button (playlist-panel-N-position, turned like its row unless set) and karaoke's Singers
+    // button (singer-panel-position, turned like the screen unless set). Keyed by what
+    // Core.openPlaylist is given.
+    this.places = {};
+    // The row's turn exactly as Core.setupBrowserUi works it out: the screen's only for an empty
+    // or exactly "0 0 0" setting; any other zero (or unreadable) value is a world zero there too.
+    const rowRot = n => {
+      const raw = p[`button-${n}-rotation`];
+      return this.vec3(!raw || raw === "0 0 0" ? p.rotation : raw, [0, 0, 0]);
+    };
+    for (const n of this.core.extraButtonRowNumbers || []) {
+      const place = this.fixedPlace(`playlist-panel-${n}-position`, `playlist-panel-${n}-rotation`, rowRot(n));
+      if (place) this.places[`row${n}`] = place;
+    }
+    const singerPlace = this.fixedPlace('singer-panel-position', 'singer-panel-rotation', screenRot);
+    if (singerPlace) this.places.singer = singerPlace;
     this.moverHidden = true;
     // 'home' (by the screen) | 'front' (in front of the player) | 'singer' (above karaoke's Singers
-    // button) | 'moved' (carried)
+    // button, or its own place) | 'rowN' (an extra row's own place) | 'moved' (carried)
     this.placement = 'home';
     this.shownPos = new BS.Vector3(0, this.handleDrop, 0);
     this.hiddenPos = new BS.Vector3(0, -1000, 0);
@@ -2066,7 +2087,7 @@ var FirePlaylistPanel = class {
 
   /**
    * Toggles the visibility of the in-world playlist panel or positions it.
-   * @param {'front'|'singer'|undefined} [where] - Where to place the panel ('front' in front of player, 'singer' above karaoke button, or undefined for beside screen).
+   * @param {'front'|'singer'|string|undefined} [where] - Where to place the panel ('front' in front of player, 'singer' above karaoke button or at singer-panel-position, 'rowN' at playlist-panel-N-position, or undefined for beside screen).
    * @returns {Promise<void>}
    */
   async toggle(where) {
@@ -2078,7 +2099,8 @@ var FirePlaylistPanel = class {
       return;
     }
     let want = 'home';
-    if (where === 'front' && this.frontPose(true)) want = 'front';
+    if (where && this.places && this.places[where]) want = where;
+    else if (where === 'front' && this.frontPose(true)) want = 'front';
     else if (where === 'singer' && this.singerPose()) want = 'singer';
     if (this.visible && this.placement === want && want !== 'front') return this.close();
     // In front, a press while it's open in front closes it only when the player hasn't turned
@@ -2100,6 +2122,25 @@ var FirePlaylistPanel = class {
   }
 
   // ---------------------------------------------------------------- placement
+
+  /**
+   * A place of its own for the panel, in the world, from a position setting and a rotation
+   * setting (A-Frame values, like playlist-panel-position). The position sets the panel's middle.
+   * @param {string} posAttr - Position setting; empty or "0 0 0" (as Unity shows an unset one) is unset.
+   * @param {string} rotAttr - Rotation setting; empty or "0 0 0" uses defRot.
+   * @param {number[]} defRot - Rotation when rotAttr is unset.
+   * @returns {{moverPos: Object, moverRot: Object}|null} Null when the position isn't set.
+   */
+  fixedPlace(posAttr, rotAttr, defRot) {
+    const p = this.core.params;
+    const pos = this.vec3(p[posAttr], null);
+    if (!pos || (pos.every(x => x === 0) && !this.core.positionIsSet(posAttr))) return null;
+    const r = this.vec3(p[rotAttr], null);
+    const moverRot = this.toUnityEuler(r && r.some(x => x !== 0) ? r : defRot);
+    const centre = this.toUnityPos(pos);
+    const down = this.qRotate(this.qEuler(moverRot), [0, -this.handleDrop, 0]);
+    return { moverPos: new BS.Vector3(centre.x + down[0], centre.y + down[1], centre.z + down[2]), moverRot };
+  }
 
   /**
    * Calculates the target world position and yaw angle to place the panel directly in front of the local player.
@@ -2189,14 +2230,19 @@ var FirePlaylistPanel = class {
 
   /**
    * Positions and orients the playlist panel root and mover GameObjects.
-   * @param {'front'|'singer'|'home'} where - Destination anchor location.
+   * @param {'front'|'singer'|'home'|string} where - Destination anchor location ('rowN': an extra row's own place).
    * @param {boolean} [fromHand] - Whether triggered from wrist controls.
    * @returns {Promise<void>}
    */
   async place(where, fromHand) {
     const root = this.root, mover = this.mover;
     if (!root || !mover) return;
-    if (where === 'front') {
+    const fixed = this.places && this.places[where];
+    if (fixed) {
+      // The root at the world's origin, so the mover's values are world ones.
+      await this.setLocal(root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0));
+      await this.setLocal(mover, fixed.moverPos, fixed.moverRot);
+    } else if (where === 'front') {
       await this.core.freshHeadPose(); // where the player looks now, not at the last report
       const pose = this.frontPose(fromHand);
       if (!pose) return;
@@ -2284,6 +2330,7 @@ var FirePlaylistPanel = class {
     // Opened on Info: its log has moved on while the panel was hidden (showLogSoon waits then).
     if (this.view === 'info') this.showLog();
     // Closed, or just built (as after a mode change): it needs a place first.
+    if (this.moverHidden && this.places && this.places[this.placement]) await this.place(this.placement, false);
     if (this.moverHidden && this.placement === 'front') await this.place('front', false);
     if (this.moverHidden && this.placement === 'singer') await this.place('singer', false);
     if (this.moverHidden) await this.place('home', false); // also when the head isn't known
@@ -3182,18 +3229,23 @@ var FirePlaylistPanel = class {
 
   switchMode() {
     const next = this.karaoke ? 'playlist' : 'karaoke';
-    if (this.core.setModeOverride(next)) this.setStatus(`Switching everyone to ${this.modeName(next)} mode...`, 0);
-    else this.setStatus('The mode can only be changed in a Creator SDK world.');
+    const asked = this.core.setModeOverride(next);
+    if (asked) this.setStatus(`Switching everyone to ${this.modeName(next)} mode...`, 0);
+    // null: refused with its own reason, already shown (Core.setModeOverride).
+    else if (asked === false) this.setStatus('The mode can only be changed in a Creator SDK world.');
   }
 
   adminTakeOver() {
-    if (this.core.adminTakeOver()) this.setStatus('Taking control as a space admin...', 0);
-    else this.setStatus('Admin Take Over only works in a Creator SDK world.');
+    const asked = this.core.adminTakeOver();
+    if (asked) this.setStatus('Taking control as a space admin...', 0);
+    // null: refused with its own reason, already shown (Core.adminTakeOver).
+    else if (asked === false) this.setStatus('Admin Take Over only works in a Creator SDK world.');
   }
 
   useDefaultMode() {
-    if (this.core.setModeOverride(null)) this.setStatus(`Going back to the snippet's ${this.modeName(this.core.defaultMode)} mode...`, 0);
-    else this.setStatus('The mode can only be changed in a Creator SDK world.');
+    const asked = this.core.setModeOverride(null);
+    if (asked) this.setStatus(`Going back to the snippet's ${this.modeName(this.core.defaultMode)} mode...`, 0);
+    else if (asked === false) this.setStatus('The mode can only be changed in a Creator SDK world.');
   }
 
   // Speech to text through the SDK: StartTTS starts listening, StopTTS(id) stops, and the client

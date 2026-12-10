@@ -6,12 +6,14 @@
  */
 
 const { WebSocketServer } = require('ws');
+const { roomForLog, errorForLog } = require('./room-log.js');
 const express = require('express');
 const compression = require('compression');
 const http = require('http');
 const path = require('path');
 const { searchVideos, videoById } = require('./youtube/search.js');
 const youtubeHls = require('./youtube/hls.js');
+const { getInnertube } = require('./youtube/youtubeiService.js');
 const archive = require('./archive.js');
 const streaming = require('./streaming.js');
 const eso = require('./eso.js');
@@ -195,12 +197,12 @@ class App {
         await models.sequelize.query('UPDATE "player_state" SET "updatedAt" = NOW() WHERE "instance_id" = :id',
           { replacements: { id: instanceId } });
       } catch (err) {
-        console.warn(`Couldn't note when instance ${instanceId} was saved:`, err.message);
+        console.warn(`Couldn't note when instance ${roomForLog(instanceId)} was saved:`, err.message);
       }
-      console.log(`[DEBOUNCED SAVE] Persisted state for instance ${instanceId}.`);
+      console.log(`[DEBOUNCED SAVE] Persisted state for instance ${roomForLog(instanceId)}.`);
       return true;
     } catch (err) {
-      console.error(`Error saving state for instance ${instanceId}:`, err);
+      console.error(`Error saving state for instance ${roomForLog(instanceId)}:`, errorForLog(err));
       return false;
     }
   }
@@ -365,7 +367,7 @@ class App {
           // the socket doesn't know them yet.
           const who = ws.u || (msg.path === 'instance' && msg.u) || null;
           const where = ws.i || (msg.path === 'instance' && msg.data) || 'unset';
-          console.log(`[CMD] ${msg.path} from ${App.who(who)} for instance ${where}`);
+          console.log(`[CMD] ${msg.path} from ${App.who(who)} for instance ${roomForLog(where)}`);
         }
         try {
           // Using Buffer.from to handle different message types gracefully.
@@ -376,7 +378,8 @@ class App {
             console.log(messageString);
           }
         } catch (e) {
-          console.log("Parse error: ", e, msg);
+          // Not the message itself: it may carry a private instance's key, people's ids and links.
+          console.log(`Parse error in ${typeof msg.path === 'string' ? msg.path.slice(0, 40) : 'a message'} from ${App.who(ws.u || null)} for instance ${roomForLog(ws.i || 'unset')}:`, errorForLog(e));
         }
       });
       ws.on('close', (code, reason) => {
@@ -491,10 +494,10 @@ class App {
       // before the cleanup below (an earlier save, such as the host's takeover timer, may have
       // noted a time when others were still here).
       this.savePlayerState(instanceId);
-      console.log(`Instance ${instanceId} is empty. Scheduling cleanup in 3 minutes.`);
+      console.log(`Instance ${roomForLog(instanceId)} is empty. Scheduling cleanup in 3 minutes.`);
       clearTimeout(videoPlayer.deleteTimeout);
       const timer = videoPlayer.deleteTimeout = setTimeout(async () => {
-        console.log(`Cleaning up inactive instance: ${instanceId}`);
+        console.log(`Cleaning up inactive instance: ${roomForLog(instanceId)}`);
         // Saved before the player goes, not debounced: a debounced save would run after the
         // delete below, find no player and save nothing.
         clearTimeout(videoPlayer.saveStateTimeout);
@@ -521,7 +524,7 @@ class App {
   send(socket, path, data, extra) {
     const payload = JSON.stringify(extra ? { path, data, ...extra } : { path, data });
     if (process.env.NODE_ENV !== 'production') {
-      console.log(`[SEND] user: ${socket.u ? socket.u.name : 'N/A'}, instance: ${socket.i || 'N/A'}, type: ${socket.type || 'N/A'}, path: ${path}, payload_size: ${payload.length}`);
+      console.log(`[SEND] user: ${socket.u ? socket.u.name : 'N/A'}, instance: ${roomForLog(socket.i) || 'N/A'}, type: ${socket.type || 'N/A'}, path: ${path}, payload_size: ${payload.length}`);
     }
     traffic.message(path, payload);
     socket.send(payload);
@@ -539,7 +542,7 @@ class App {
    */
   async parseMessage(msg, ws) {
     if (process.env.NODE_ENV !== 'production') {
-      console.log(`[RECV] user: ${ws.u ? ws.u.name : 'N/A'}, instance: ${ws.i || 'N/A'}, type: ${ws.type || 'N/A'}, path: ${msg.path}`);
+      console.log(`[RECV] user: ${ws.u ? ws.u.name : 'N/A'}, instance: ${roomForLog(ws.i) || 'N/A'}, type: ${ws.type || 'N/A'}, path: ${msg.path}`);
     }
     // Blacklisted: every control is ignored without a reply, so the player just looks frozen.
     if (this.blacklist.refuses(msg, ws)) {
@@ -569,7 +572,7 @@ class App {
           this.blacklist.seen(msg.u, msg.data);
           // Always, so a player that missed an unblock while disconnected is unfrozen.
           this.blacklist.tell(ws);
-          console.log(`${App.who(msg.u)} connected ${msg.data} host: ${App.who(this.videoPlayers[msg.data].host)}`);
+          console.log(`${App.who(msg.u)} connected ${roomForLog(msg.data)} host: ${App.who(this.videoPlayers[msg.data].host)}`);
           this.getUserVideoPlayer(ws);
           // Takeover cancellation logic is now handled in SET_WS_TYPE,
           // as the socket type is not known at this point in the connection lifecycle.
@@ -1156,14 +1159,14 @@ class App {
     if (start >= player.lastStartTime) return;
     player.lastStartTime = start;
     player.currentTime = now - start;
-    console.log(`[READY] Every screen loaded "${track.title || track.link}" in ${(now - gate.since).toFixed(1)}s; starting it in ${(start - now).toFixed(1)}s for ${instanceId}.`);
+    console.log(`[READY] Every screen loaded "${track.title || track.link}" in ${(now - gate.since).toFixed(1)}s; starting it in ${(start - now).toFixed(1)}s for ${roomForLog(instanceId)}.`);
     player.sockets.forEach(socket => {
       this.send(socket, Commands.READY_START, {
         link: track.link, newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime
       });
     });
     // The saved start was the wait's end (see holdForReady), so a restart would be that far out.
-    this.savePlayerState(instanceId).catch(e => console.error(`[READY] Could not save ${instanceId}:`, e));
+    this.savePlayerState(instanceId).catch(e => console.error(`[READY] Could not save ${roomForLog(instanceId)}:`, e));
   }
 
   /**
@@ -1410,7 +1413,7 @@ class App {
         // The callbacks are async and nothing waits for them, so an error in one is caught and
         // logged here: an unhandled rejection would stop the whole server, not just this action.
         const failed = (err) => {
-          console.error(`[ERROR] Action by ${App.who(ws.u)} in ${ws.i} failed:`, err);
+          console.error(`[ERROR] Action by ${App.who(ws.u)} in ${roomForLog(ws.i)} failed:`, err);
           try { this.send(ws, Commands.ERROR, { message: "That didn't work. Try again." }); } catch (e) { /* socket gone */ }
         };
         // The action's promise, for a caller that waits for it (nothing when it isn't allowed).
@@ -1793,7 +1796,7 @@ class App {
                 existingState.host = { id: existingState.hostId, name: userMap[existingState.hostId] };
               }
             }
-            console.log(`Loaded state for instance: ${instanceId}`);
+            console.log(`Loaded state for instance: ${roomForLog(instanceId)}`);
             // The snippet's playlist-reset-after: nobody has been here for that long, so the room
             // starts afresh, as a new one would, with the snippet's own playlist (player.js
             // playPlaylist). The room's saved lists stay; they're saved on purpose.
@@ -1808,7 +1811,7 @@ class App {
             // next time everyone leaves, the departure is saved, and it counts from then.
             const departed = existingState.lastSeenOccupied !== true;
             if (resetMs && departed && away > resetMs) {
-              console.log(`Instance ${instanceId}: nobody here for ${Math.round(away / 60000)} min (playlist-reset-after ${Math.round(resetMs / 60000)} min). Starting afresh.`);
+              console.log(`Instance ${roomForLog(instanceId)}: nobody here for ${Math.round(away / 60000)} min (playlist-reset-after ${Math.round(resetMs / 60000)} min). Starting afresh.`);
               keptLists = Array.isArray(existingState.lists) ? existingState.lists : [];
               keptResetMs = resetMs; // the setting stays, though the rest of the state goes
               existingState = null;
@@ -1816,7 +1819,7 @@ class App {
             }
           }
         } catch (err) {
-          console.error('Error loading player state:', err);
+          console.error(`Error loading player state for instance ${roomForLog(instanceId)}:`, errorForLog(err));
         }
       }
 
@@ -1875,9 +1878,9 @@ class App {
         // Saved now, not after the usual delay, so the new room has its own record from the start.
         // If that fails the old room is still there, and the next join copies it again.
         if (await this._performSave(instanceId)) {
-          console.log(`Instance ${instanceId} started from the saved state of ${copiedFrom}, and saved it.`);
+          console.log(`Instance ${roomForLog(instanceId)} started from the saved state of ${roomForLog(copiedFrom)}, and saved it.`);
         } else {
-          console.warn(`Instance ${instanceId} started from the saved state of ${copiedFrom}, but couldn't save it; the copy will be tried again next time.`);
+          console.warn(`Instance ${roomForLog(instanceId)} started from the saved state of ${roomForLog(copiedFrom)}, but couldn't save it; the copy will be tried again next time.`);
         }
       }
 
@@ -1886,7 +1889,7 @@ class App {
       // there is no automatic trigger to re -enable it. This check fixes that.
       // A blacklisted host (blocked while this room was unloaded) can't keep others out.
       if (existingState && player.canTakeOver === false && player.host && this.blacklist.has(player.host.id)) {
-        console.log(`Instance ${instanceId} loaded with a blacklisted host. Enabling takeover.`);
+        console.log(`Instance ${roomForLog(instanceId)} loaded with a blacklisted host. Enabling takeover.`);
         player.canTakeOver = true;
         this.savePlayerState(instanceId);
       }
@@ -1896,10 +1899,10 @@ class App {
         // `handleClose` uses. If the host joins the space within this time, the `SET_WS_TYPE`
         // handler will correctly cancel this timeout.
         if (player.host) {
-          console.log(`Instance ${instanceId} loaded with takeover disabled. Starting 42s timer for host ${player.host.name}.`);
+          console.log(`Instance ${roomForLog(instanceId)} loaded with takeover disabled. Starting 42s timer for host ${player.host.name}.`);
           player.takeoverTimeout = setTimeout(async () => {
             if (!player.hostConnected) {
-              console.log(`Host for ${instanceId} did not return. Enabling takeover.`);
+              console.log(`Host for ${roomForLog(instanceId)} did not return. Enabling takeover.`);
               player.canTakeOver = true;
               this.updateClients(instanceId, 'takeover-enabled');
               await this.savePlayerState(instanceId);
@@ -1916,7 +1919,7 @@ class App {
       const wasEmpty = this.videoPlayers[instanceId].emptySince != null;
       // If a user reconnects to an instance that was scheduled for deletion, cancel the deletion.
       if (this.videoPlayers[instanceId].deleteTimeout) {
-        console.log(`User reconnected to instance ${instanceId}. Cancelling cleanup.`);
+        console.log(`User reconnected to instance ${roomForLog(instanceId)}. Cancelling cleanup.`);
         clearTimeout(this.videoPlayers[instanceId].deleteTimeout);
         this.videoPlayers[instanceId].deleteTimeout = null;
       }
@@ -2064,7 +2067,7 @@ class App {
     if (msg.switch !== true) {
       const othersHere = player.sockets.some(s => s !== ws && s.type === 'space' && s.u && (!ws.u || s.u.id !== ws.u.id));
       if (othersHere) {
-        console.log(`[MODE] ${App.who(ws.u)} is in ${karaoke ? 'karaoke' : 'playlist'} mode; ${ws.i} stays in ${player.isKaraoke ? 'karaoke' : 'playlist'} mode.`);
+        console.log(`[MODE] ${App.who(ws.u)} is in ${karaoke ? 'karaoke' : 'playlist'} mode; ${roomForLog(ws.i)} stays in ${player.isKaraoke ? 'karaoke' : 'playlist'} mode.`);
         return;
       }
     }
@@ -2074,7 +2077,7 @@ class App {
   async setInstanceMode(instanceId, karaoke) {
     const player = this.videoPlayers[instanceId];
     if (!player || !!player.isKaraoke === karaoke) return;
-    console.log(`Instance ${instanceId} switching to ${karaoke ? 'karaoke' : 'playlist'} mode.`);
+    console.log(`Instance ${roomForLog(instanceId)} switching to ${karaoke ? 'karaoke' : 'playlist'} mode.`);
     // Adds still waiting from the other mode are dropped (see addToPlaylist).
     player.gen = (player.gen || 0) + 1;
     player.votes = [];
@@ -2184,6 +2187,10 @@ async function start() {
       // Attach the connection handlers only AFTER the server is successfully listening.
       app.attachWebsocketListeners();
       console.log(`Video Player started and listening on port ${port}.${VERSION ? ` Version ${VERSION}.` : ''}`);
+      // YouTube.js now, not when the first room needs it: getting it ready takes a while (19 s
+      // seen), and while it did, a first visitor's short name for the world's video player
+      // (/yt-hls/keep) came too late and their video fell back to the browser. A failure is logged there, and the next use tries again.
+      setTimeout(() => getInnertube().catch(() => {}), 1000);
     });
   } catch (err) {
     console.error("Failed to start application:", err);

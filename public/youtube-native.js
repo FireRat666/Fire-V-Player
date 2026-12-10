@@ -30,6 +30,20 @@ var FireYouTubeResolver = (() => {
   // over 4,096 characters ("the address isn't an http or https URL"), and the packed `m` can be
   // 14,000. A longer one goes by the server's short name for it (server/youtube/hls.js keep).
   const MAX_PLAYER_URL = 4000;
+  /** The client's own limit: with no time to ask for a short name, an address up to it is still tried. */
+  const PLAYER_URL_LIMIT = 4096;
+  /**
+   * How long each ask for a short name waits for the server (see shortName). Together well inside
+   * the world's player's 20 s for a YouTube video's lookup and loading (native-video.js).
+   */
+  const SHORT_NAME_WAITS_MS = [4000, 6000];
+  /**
+   * With a deadline (resolve's), the time kept after the last ask for a short name for the world's
+   * player to load the video, and the shortest ask worth making: a lookup that took long leaves
+   * less, and the asks are cut to fit, or not made.
+   */
+  const SHORT_NAME_LOAD_RESERVE_MS = 4000;
+  const SHORT_NAME_MIN_WAIT_MS = 1000;
 
   return class {
     /** @param {Object} core - The Core. */
@@ -150,9 +164,11 @@ var FireYouTubeResolver = (() => {
      * Looks a video up for this viewer: the master playlist to play, or why it can't.
      * @param {string} id - The 11-character video id.
      * @param {number} maxHeight - The sharpest quality wanted (1080, 720, 480, 360 or 240).
+     * @param {number} [deadline] - performance.now() by which the world's player must have loaded
+     *   it (native-video.js): asking for a short name stops in time for that.
      * @returns {Promise<{ok: true, url: string, height: number, title: string, cues: Array<[number, number, string]>}|{ok: false, reason: string, unplayable?: boolean, live?: boolean, shorts?: boolean}>}
      */
-    async resolve(id, maxHeight) {
+    async resolve(id, maxHeight, deadline) {
       const key = `${id}@${maxHeight}`;
       const gen = this.generation(id);
       const cached = this.cache.get(key);
@@ -163,22 +179,38 @@ var FireYouTubeResolver = (() => {
         // A short name (?k=) lives only in the server's memory, which a restart empties: named
         // again before it's used (the same name comes back), else YouTube is asked afresh.
         if (!/[?&]k=/.test(fresh.url)) return fresh;
-        const k = await this.shortName(fresh.m);
+        const k = await this.shortName(fresh.m, deadline);
+        // Forgotten while it was named (YouTube refused its addresses): looked up afresh below.
+        if (k === null && this.generation(id) === gen) {
+          const direct = `${this.playlistBase()}?m=${fresh.m}`;
+          return direct.length <= PLAYER_URL_LIMIT ? Object.assign({}, fresh, { url: direct }) : this.noTimeToShorten();
+        }
         if (k && this.generation(id) === gen) {
           fresh.url = `${this.playlistBase()}?k=${k}`;
           return fresh;
         }
         this.cache.delete(key);
-        return this.ask(id, maxHeight, key);
+        return this.ask(id, maxHeight, key, false, deadline);
       }
-      const found = await this.ask(id, maxHeight, key);
-      return !found.ok && fresh && this.generation(id) === gen ? fresh : found;
+      const found = await this.ask(id, maxHeight, key, false, deadline);
+      if (found.ok || !fresh || this.generation(id) !== gen) return found;
+      // The kept answer instead; one by a short name only once it's named again (see above).
+      if (!/[?&]k=/.test(fresh.url)) return fresh;
+      const k = await this.shortName(fresh.m, deadline);
+      if (this.generation(id) !== gen) return found;
+      if (!k) {
+        // Not named again: its own address, if the client takes one that long.
+        const direct = `${this.playlistBase()}?m=${fresh.m}`;
+        return direct.length <= PLAYER_URL_LIMIT ? Object.assign({}, fresh, { url: direct }) : found;
+      }
+      fresh.url = `${this.playlistBase()}?k=${k}`;
+      return fresh;
     }
 
     /** How many times a video has been forgotten: a lookup from before the last forget is stale. */
     generation(id) { return this.generations.get(id) || 0; }
 
-    async ask(id, maxHeight, key, retried) {
+    async ask(id, maxHeight, key, retried, deadline) {
       const gen = this.generation(id);
       if (!(await this.whenReady())) return { ok: false, reason: this.failed || 'The YouTube lookup page is gone.' };
       const n = ++this.n;
@@ -209,7 +241,7 @@ var FireYouTubeResolver = (() => {
       // addresses, so it isn't kept or used, and YouTube is asked afresh (once).
       if (this.generation(id) !== gen) {
         console.log(`[YouTubeNative] ${id}: forgotten while it was looked up, so asked again.`);
-        return retried ? { ok: false, reason: 'The lookup was out of date.' } : this.ask(id, maxHeight, key, true);
+        return retried ? { ok: false, reason: 'The lookup was out of date.' } : this.ask(id, maxHeight, key, true, deadline);
       }
       const base = this.playlistBase();
       let url = `${base}?m=${msg.m}`;
@@ -218,17 +250,18 @@ var FireYouTubeResolver = (() => {
       if (url.length > MAX_PLAYER_URL) {
         this.awaitingName.set(n, null);
         let k;
-        try { k = await this.shortName(String(msg.m)); } finally {
+        try { k = await this.shortName(String(msg.m), deadline); } finally {
           late = this.awaitingName.get(n);
           this.awaitingName.delete(n);
         }
         // Forgotten meanwhile: as above.
         if (this.generation(id) !== gen) {
           console.log(`[YouTubeNative] ${id}: forgotten while it was looked up, so asked again.`);
-          return retried ? { ok: false, reason: 'The lookup was out of date.' } : this.ask(id, maxHeight, key, true);
+          return retried ? { ok: false, reason: 'The lookup was out of date.' } : this.ask(id, maxHeight, key, true, deadline);
         }
+        if (k === null && url.length > PLAYER_URL_LIMIT) return this.noTimeToShorten();
         if (k) url = `${base}?k=${k}`;
-        else console.warn(`[YouTubeNative] ${id}: its playlist's address is ${url.length} characters, which some players refuse, and the server gave no shorter one.`);
+        else console.warn(`[YouTubeNative] ${id}: its playlist's address is ${url.length} characters, which some players refuse, and the server gave no shorter one${k === null ? ' in time' : ''}.`);
       }
       // Its captions, [startMs, durMs, text] each (see yt-resolve.js), for the world's player to show.
       const cues = late ? late : this.cleanCues(msg.cues);
@@ -238,7 +271,8 @@ var FireYouTubeResolver = (() => {
       const answer = { ok: true, n, url, m: String(msg.m), height: Number(msg.height) || 0, title: String(msg.title || ''), cues, capsLate: !!msg.capsLate };
       const ipv = Number(msg.ipv) === 4 || Number(msg.ipv) === 6 ? `, tied to IPv${msg.ipv}` : '';
       console.log(`[YouTubeNative] ${id}: ${answer.height}p${ipv}, ${fresh ? 'asked afresh' : 'looked up'} in ${Math.round(performance.now() - started)} ms.`);
-      this.remember(key, answer);
+      // Not kept without its short name: the next play asks the server for one again.
+      if (url.length <= MAX_PLAYER_URL) this.remember(key, answer);
       return answer;
     }
 
@@ -302,23 +336,66 @@ var FireYouTubeResolver = (() => {
       return `${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/master.m3u8`;
     }
 
-    /** The server's short name for a lookup's packed streams (see MAX_PLAYER_URL), or '' when it gave none. */
-    async shortName(m) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4000);
-      try {
-        // In the body, not the address: a proxy in front of the server may refuse an address this
-        // long. Plain text keeps it a simple request (no preflight).
-        const r = await fetch(`${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/keep`, {
-          method: 'POST', body: m, headers: { 'Content-Type': 'text/plain' }, signal: controller.signal, credentials: 'omit'
-        });
-        const k = r.ok ? (await r.json()).k : '';
-        return typeof k === 'string' && /^[A-Za-z0-9_-]{43}$/.test(k) ? k : '';
-      } catch (e) {
-        return '';
-      } finally {
-        clearTimeout(timer);
+    /**
+     * The server's short name for a lookup's packed streams (see MAX_PLAYER_URL), or '' when it gave
+     * none. Asked again, waiting longer each time (SHORT_NAME_WAITS_MS), when the server doesn't
+     * answer or fails: a server that has just started can be busy for a while (it gets YouTube
+     * ready the first time a room needs it), and without the name the world's player can't load
+     * the video. Not when it refuses `m` (a 4xx answer), which asking again won't change.
+     * With a deadline, each ask waits only as long as leaves the world's player time to load the
+     * video before it (SHORT_NAME_LOAD_RESERVE_MS), and none is made once too little is left:
+     * then it's null, as the address is too long to play and there's no time to ask for a name.
+     * @returns {Promise<string|null>}
+     */
+    async shortName(m, deadline) {
+      for (let i = 0; i < SHORT_NAME_WAITS_MS.length; i++) {
+        if (this.destroyed) return '';
+        let wait = SHORT_NAME_WAITS_MS[i];
+        if (Number.isFinite(deadline)) {
+          const left = deadline - performance.now() - SHORT_NAME_LOAD_RESERVE_MS;
+          if (left < SHORT_NAME_MIN_WAIT_MS) {
+            console.warn(`[YouTubeNative] No time left to ask the server for a short name${i ? ' again' : ''}.`);
+            return null;
+          }
+          wait = Math.min(wait, left);
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), wait);
+        let why;
+        try {
+          // In the body, not the address: a proxy in front of the server may refuse an address this
+          // long. Plain text keeps it a simple request (no preflight).
+          const r = await fetch(`${this.core.getProtocol()}://${this.core.hostUrl}/yt-hls/keep`, {
+            method: 'POST', body: m, headers: { 'Content-Type': 'text/plain' }, signal: controller.signal, credentials: 'omit'
+          });
+          if (r.ok) {
+            const k = (await r.json()).k;
+            if (typeof k === 'string' && /^[A-Za-z0-9_-]{43}$/.test(k)) return k;
+            why = 'an answer without a name';
+          } else {
+            why = `HTTP ${r.status}`;
+            if (r.status >= 400 && r.status < 500) {
+              console.warn(`[YouTubeNative] The server refused a short name (${why}).`);
+              return '';
+            }
+          }
+        } catch (e) {
+          why = controller.signal.aborted ? `no answer in ${Math.round(wait / 100) / 10}s` : String(e && e.message || e);
+        } finally {
+          clearTimeout(timer);
+        }
+        const again = i + 1 < SHORT_NAME_WAITS_MS.length;
+        console.warn(`[YouTubeNative] No short name from the server (${why})${again ? ', asking again.' : '.'}`);
       }
+      return '';
+    }
+
+    /**
+     * No short name for an address too long for the world's player (see MAX_PLAYER_URL) and no time
+     * left to ask: a passing failure, so the screen's browser plays it (native-video.js).
+     */
+    noTimeToShorten() {
+      return { ok: false, reason: "No time left to shorten the playlist's address." };
     }
 
     /** Keeps a lookup: expired ones go, and the oldest past CACHE_MAX (captions and all). */

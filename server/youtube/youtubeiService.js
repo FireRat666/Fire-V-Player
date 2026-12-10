@@ -28,14 +28,34 @@ async function getLibrary() {
 }
 
 /**
- * Initializes and returns a singleton instance of the Innertube client.
+ * Returns the singleton Innertube client. A call that joins an initialization already under way
+ * (such as the server's warmup at start, see app.js) starts a fresh one, once, if that one fails:
+ * YouTube may be reachable again by then, and the request shouldn't fail with the warmup. One that
+ * succeeds is shared as before.
+ *
+ * @returns {Promise<any>} The initialized Innertube client instance.
+ * @throws {Error} If initialization fails or exceeds timeout.
+ */
+async function getInnertube() {
+  const joined = innertubePromise;
+  if (!joined) return startInnertube();
+  try {
+    return await joined;
+  } catch (err) {
+    // Its catch has cleared innertubePromise: the first caller here starts the new one, the rest join it.
+    return startInnertube();
+  }
+}
+
+/**
+ * Initializes (or joins the initialization of) the singleton Innertube client.
  * Registers custom node parsers (`ContinuationItemView`, `VerticalProductCard`), applies
  * prototype patches for playlist items and continuations, and configures authentication cookies.
  *
  * @returns {Promise<any>} The initialized Innertube client instance.
  * @throws {Error} If initialization fails or exceeds timeout.
  */
-async function getInnertube() {
+function startInnertube() {
   if (!innertubePromise) {
     innertubePromise = (async () => {
       console.log("Loading youtubei.js dynamically...");

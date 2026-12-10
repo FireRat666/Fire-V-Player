@@ -3,6 +3,8 @@ var MODE_STATE_KEY = 'fire-v-player-mode';
 var MODE_WRITE_TIMEOUT_MS = 6000;
 // Protected space state key a space admin writes to take control of the player (see adminTakeOver).
 var ADMIN_STATE_KEY = 'fire-v-player-admin';
+// How long the space page waits for the app to say which instance it is in (core.js joinInstanceRoom).
+var INSTANCE_ROOM_WAIT_MS = 15000;
 // While blacklisted, how often the full volume is put back (in case the page reloaded).
 var BLOCKED_VOLUME_MS = 5000;
 var CAPTIONS_PREF_KEY = 'fire-v-player-captions';
@@ -227,6 +229,14 @@ var Core = class {
       } catch (e) {
         console.warn('[Core] Could not get user from the scene:', e);
       }
+      // Before anything uses the room: a private (or event) instance has a room of its own.
+      await this.joinInstanceRoom();
+      // Cleaned up while waiting for the room: the player's start stops too (no websocket after it).
+      if (this.destroyed) {
+        const e = new Error('The player was removed while it was starting.');
+        e.cancelled = true;
+        throw e;
+      }
 
       this.setupSpatial();
       this.trackHead();
@@ -271,7 +281,7 @@ var Core = class {
       document.body.appendChild(iframe);
 
       const proto = this.getProtocol();
-      const playlistUrl = `${proto}://${this.hostUrl}/playlist/?instance=${encodeURIComponent(this.params.instance)}&legacy-instance=${encodeURIComponent(this.params['legacy-instance'] || '')}&user=${window.user.id}-_-${encodeURIComponent(window.user.name)}&mature-links=${this.allowMature === true}&untrusted-links=${this.allowUntrusted === true}`;
+      const playlistUrl = `${proto}://${this.hostUrl}/playlist/?instance=${encodeURIComponent(this.params.instance)}&legacy-instance=${encodeURIComponent(this.params['legacy-instance'] || '')}${this.worldRoomQuery()}&user=${window.user.id}-_-${encodeURIComponent(window.user.name)}&mature-links=${this.allowMature === true}&untrusted-links=${this.allowUntrusted === true}`;
       this.showToast(`Player is in 2D mode. See console for playlist URL.`, 5000);
       console.log(`Player is in 2D mode. Open the playlist controls here: ${playlistUrl}`);
       return;
@@ -839,14 +849,29 @@ var Core = class {
   // The browser page says YouTube's own player is stuck on `link` even after reloading it (error 5
   // partway, often YouTube cutting off its embedded player): the world's video player gets it back
   // if it gave it up only in passing or after turning itself off for the visit, once per link, so a
-  // video that fails in both doesn't go back and forth.
-  browserYouTubeStuck(link) {
-    if (!link || link !== this.screenLink() || this.nativeScreen) return;
-    if (!(window.MediaSources && MediaSources.youtubeId(link))) return;
+  // video that fails in both doesn't go back and forth. The same when YouTube refuses it to
+  // embedded players (`embed`, error 101, 150 or 153), which the world's player isn't. One that's
+  // `unavailable` (101 or 150) and that the world's player doesn't take back is reported to the
+  // room (VIDEO_UNAVAILABLE, which offers the host another version), as the page would without a world.
+  browserYouTubeStuck(link, { embed = false, unavailable = false, title = '' } = {}) {
+    if (!link || !(window.MediaSources && MediaSources.youtubeId(link))) return;
+    const report = () => {
+      if (!unavailable) return;
+      // On the screen too: the screen's page leaves it to this, as the world's player may take it back.
+      const text = `Video unavailable in your region: ${title || link}`;
+      this.showToast(text);
+      if (this.browser) Promise.resolve(this.sendBrowserMessage({ path: Commands.SCREEN_NOTICE, data: { text } }, true)).catch(() => {});
+      (this.unsentUnavailable = this.unsentUnavailable || new Set()).add(link);
+      this.sendUnavailable();
+    };
+    // The screen moved on before this came: nothing to take back, but it's still unavailable here
+    // (the server ignores it if it's left the playlist). One the world's player already plays isn't.
+    if (link !== this.screenLink()) return report();
+    if (this.nativeScreen) return;
     this.nativeRetried = this.nativeRetried || new Set();
-    if (this.nativeRetried.has(link)) return;
+    if (this.nativeRetried.has(link)) return report();
     const why = this.browserFiles && this.browserFiles.get(link);
-    if (!(this.youtubeNativeOff || NATIVE_PASSING_FAILURES.includes(why))) return;
+    if (!(this.youtubeNativeOff || NATIVE_PASSING_FAILURES.includes(why))) return report();
     const before = { off: this.youtubeNativeOff, refusals: this.youtubeRefusals, why };
     this.nativeAnotherGo(link);
     // Counted only when the world's player can take it: one that still can't (YouTube on it is off
@@ -855,12 +880,24 @@ var Core = class {
       this.youtubeNativeOff = before.off;
       this.youtubeRefusals = before.refusals;
       if (before.why !== undefined) (this.browserFiles = this.browserFiles || new Map()).set(link, before.why);
-      return;
+      return report();
     }
     this.nativeRetried.add(link);
-    console.log(`[Core] YouTube's own player is stuck on ${link} in the browser too, so the world's video player tries it again.`);
-    this.notice("YouTube stopped in the browser, so the world's video player tries this video again.");
+    console.log(`[Core] YouTube's own player ${embed ? "isn't allowed to play" : 'is stuck on'} ${link} in the browser${embed ? '' : ' too'}, so the world's video player tries it again.`);
+    this.notice(embed ? "YouTube doesn't allow this video in the browser, so the world's video player tries it again."
+      : "YouTube stopped in the browser, so the world's video player tries this video again.");
     this.updateScreen();
+  }
+  // Tells the room about videos YouTube won't play here (VIDEO_UNAVAILABLE, the host's offer of
+  // another version). Only once this connection is in the room (its initial-sync has come): the
+  // server joins it while loading the room, and drops a report that comes before it's loaded. One
+  // that can't go now waits for that, after a reconnect too.
+  sendUnavailable() {
+    if (!this.roomJoined) return;
+    for (const link of [...(this.unsentUnavailable || [])]) {
+      if (!this.sendMessage({ path: Commands.VIDEO_UNAVAILABLE, data: { link } })) return;
+      this.unsentUnavailable.delete(link);
+    }
   }
   removeBrowser() {
     const browser = this.browser;
@@ -1060,7 +1097,7 @@ var Core = class {
       return null; // not a client that can share its space page (Banter)
     }
     if (window.__vpSurfaceOwner) {
-      console.log(`[Core] Another player (${window.__vpSurfaceOwner}) has the space page, so this one uses a browser for its screen.`);
+      console.log(`[Core] Another player (${this.roomForLog(window.__vpSurfaceOwner)}) has the space page, so this one uses a browser for its screen.`);
       return null;
     }
     const owner = window.__vpSurfaceOwner = `fire-v-player:${this.params.instance}`;
@@ -1822,7 +1859,7 @@ var Core = class {
     // Use the isKaraoke flag to provide a context-specific text label
     const buttonText = this.isKaraoke ? 'Singers' : 'Playlist';
     // Its holder and label are kept (by setupBrowserUi) so the label can follow a mode change.
-    return this.setupButton(playlistContainer, `Playlist${n}`, this.screenButtonLayout().Playlist, playlistIconUrl, () => this.openPlaylist(), buttonText);
+    return this.setupButton(playlistContainer, `Playlist${n}`, this.screenButtonLayout().Playlist, playlistIconUrl, () => this.openPlaylist(n ? `row${n}` : undefined), buttonText);
   }
   // The label under a button, as a picture (assets/<text>Label.png).
   makeButtonLabel(name, holder, text) {
@@ -1851,7 +1888,7 @@ var Core = class {
 
   /**
    * Toggles or opens the playlist panel or web interface.
-   * @param {'front'|'singer'|undefined} [where] - Where to place the panel ('front' in front of player, 'singer' above karaoke button, or undefined for beside screen).
+   * @param {'front'|'singer'|string|undefined} [where] - Where to place the panel ('front' in front of player, 'singer' above karaoke button or at singer-panel-position, 'rowN' at playlist-panel-N-position, or undefined for beside screen).
    */
   openPlaylist(where) {
     if (this.blocked) return;
@@ -1878,7 +1915,7 @@ var Core = class {
     const proto = this.getProtocol();
     // The room's old code too, so the old room is copied even when this page joins first.
     const legacy = this.params['legacy-instance'] ? `&legacy-instance=${encodeURIComponent(this.params['legacy-instance'])}` : '';
-    return `${proto}://${this.hostUrl}/${mode}/?instance=${encodeURIComponent(this.params.instance)}${legacy}${playlistParam}&user=${window.user.id}-_-${encodeURIComponent(window.user.name)}&mode=${mode}&mature-links=${this.allowMature === true}&untrusted-links=${this.allowUntrusted === true}`;
+    return `${proto}://${this.hostUrl}/${mode}/?instance=${encodeURIComponent(this.params.instance)}${legacy}${this.worldRoomQuery()}${playlistParam}&user=${window.user.id}-_-${encodeURIComponent(window.user.name)}&mode=${mode}&mature-links=${this.allowMature === true}&untrusted-links=${this.allowUntrusted === true}`;
   }
 
   // Opens the 2D playlist page in the client's menu browser.
@@ -1893,17 +1930,37 @@ var Core = class {
   // Old Banter exposed a global window.openPage. Some clients have window.banter.openPage or the
   // scene's OpenPage() instead.
   openPage(url) {
+    const shown = this.urlForLog(url);
     try {
-      if (typeof window.openPage === 'function') { console.log('[Core] Opening page with window.openPage:', url); window.openPage(url); return true; }
-      if (window.banter && typeof window.banter.openPage === 'function') { console.log('[Core] Opening page with banter.openPage:', url); window.banter.openPage(url); return true; }
+      if (typeof window.openPage === 'function') { console.log('[Core] Opening page with window.openPage:', shown); window.openPage(url); return true; }
+      if (window.banter && typeof window.banter.openPage === 'function') { console.log('[Core] Opening page with banter.openPage:', shown); window.banter.openPage(url); return true; }
       const scene = this.banterScene();
-      if (scene && typeof scene.OpenPage === 'function') { console.log('[Core] Opening page with the scene\'s OpenPage:', url); scene.OpenPage(url); return true; }
+      if (scene && typeof scene.OpenPage === 'function') { console.log('[Core] Opening page with the scene\'s OpenPage:', shown); scene.OpenPage(url); return true; }
     } catch (e) {
       console.error('[Core] Failed to open page:', e);
       return false;
     }
-    console.warn(`[Core] No openPage API available. Playlist URL: ${url}`);
+    console.warn(`[Core] No openPage API available. Playlist URL: ${shown}`);
     return false;
+  }
+  // A room (or text with one in it) as the console shows it: a private instance's key hidden.
+  roomForLog(room) {
+    return typeof room === 'string' ? room.replace(/ private:\S+/g, ' private:[redacted]') : room;
+  }
+  // A page address as the console shows it: a private instance's key in its room (instance=,
+  // see joinInstanceRoom) hidden, as it lets anyone in and logs can be shared.
+  urlForLog(url) {
+    try {
+      const u = new URL(url);
+      const room = u.searchParams.get('instance');
+      if (room && / private:\S/.test(room)) {
+        u.searchParams.set('instance', this.roomForLog(room));
+        return u.toString();
+      }
+      return url;
+    } catch (e) {
+      return String(url).replace(/(private(?::|%3A))[^&\s]+/gi, '$1[redacted]');
+    }
   }
 
   // "panel" = in-world UI Toolkit panel, "page" = 2D menu browser page,
@@ -2076,9 +2133,18 @@ var Core = class {
   // (isSpaceAdmin can read false for a real one). The server refuses other players' writes: that
   // may arrive as a space-state-error, or as nothing at all, so a switch that hasn't come back
   // after a few seconds is reported as refused too.
+  // True when asked, false without the SDK, null when refused here with a reason shown.
   setModeOverride(mode) {
     const scene = this.banterScene();
     if (!scene || typeof scene.SetProtectedSpaceProps !== 'function') return false;
+    if (this.instanceRoomUnknown) {
+      // As for Admin Take Over: this may be a private instance whose creator is an admin only in
+      // there, while this player is in the world's room (joinInstanceRoom).
+      const msg = "The mode can't be changed: the app didn't say which instance this is. Rejoin and try again.";
+      this.showToast(msg);
+      if (this.playlistPanel) this.playlistPanel.setStatus(msg);
+      return null;
+    }
     clearTimeout(this.modeWriteTimer);
     this.modeWriteTimer = setTimeout(() => this.modeWriteRefused(), MODE_WRITE_TIMEOUT_MS);
     scene.SetProtectedSpaceProps({ [MODE_STATE_KEY]: mode || 'default' });
@@ -2103,10 +2169,18 @@ var Core = class {
   // back, the named person's player asks the server for control (Commands.ADMIN_TAKE_OVER). The
   // time in the value makes every press a change. A write from anyone else is refused, which may
   // arrive as a space-state-error or as nothing at all, as for the mode.
+  // True when asked, false without the SDK (or a user), null when refused here with a reason shown.
   adminTakeOver() {
     const scene = this.banterScene();
     const uid = window.user && window.user.id;
     if (!scene || typeof scene.SetProtectedSpaceProps !== 'function' || !uid) return false;
+    if (this.instanceRoomUnknown) {
+      // This may be a private instance whose creator is an admin only in there (joinInstanceRoom).
+      const msg = "Admin Take Over isn't available: the app didn't say which instance this is. Rejoin and try again.";
+      this.showToast(msg);
+      if (this.playlistPanel) this.playlistPanel.setStatus(msg);
+      return null; // refused, with its reason shown (not false: the app lacks the SDK)
+    }
     this.watchModeOverride();
     clearTimeout(this.adminWriteTimer);
     this.adminWriteTimer = setTimeout(() => this.adminWriteRefused(), MODE_WRITE_TIMEOUT_MS);
@@ -2124,6 +2198,12 @@ var Core = class {
     const uid = String(value == null ? '' : value).trim().replace(/^"|"$/g, '').split(':')[0];
     const me = window.user && String(window.user.id).replace(/[|§¶:]/g, '');
     if (!uid || uid !== me) return;
+    // As adminTakeOver: space state is the instance's, so with the instance unknown this may be a
+    // private one's admin while this player is in the world's room.
+    if (this.instanceRoomUnknown) {
+      console.warn("[Core] Not taking control: the app didn't say which instance this is.");
+      return;
+    }
     // Without a type on the change, check it's in the local copy of the protected state.
     if (c.isPublic !== false && c.type !== 'protected' && !this.protectedValueHas(ADMIN_STATE_KEY, uid)) return;
     clearTimeout(this.adminWriteTimer);
@@ -2224,8 +2304,13 @@ var Core = class {
     this.stopPreview();
     this.isKaraoke = karaoke;
     // Without forEveryone the server only uses this when nobody else is in the space (see
-    // App.requestInstanceMode).
-    this.sendMessage({ path: Commands.SET_INSTANCE_MODE, data: mode, switch: forEveryone === true });
+    // App.requestInstanceMode). While the instance is unknown nothing is sent: this player is in
+    // the world's room, and the mode (an admin's change in space state included) may be a private
+    // instance's, which mustn't change the world's room, even with nobody else in it. This player
+    // still switches.
+    if (!this.instanceRoomUnknown) {
+      this.sendMessage({ path: Commands.SET_INSTANCE_MODE, data: mode, switch: forEveryone === true });
+    }
     // The video page only uses the mode for its skip times, and every message to it carries the
     // mode (see sendBrowserMessage), so it needs no message of its own.
     this.setPlaylistLabel(karaoke).catch(e => console.error('[Core] Could not change the Playlist button label:', e));
@@ -2988,6 +3073,9 @@ var Core = class {
     // "world": the singer button's position and rotation are world values (set by snippet.js),
     // not offsets from the buttons.
     this.setOrDefault("singer-button-space", "");
+    // Where karaoke's Singers button opens the panel, in the world; empty: just above the button.
+    this.setOrDefault("singer-panel-position", "");
+    this.setOrDefault("singer-panel-rotation", "");
     this.setOrDefault("button-position", `0 0 0`);
     this.setOrDefault("button-rotation", `0 0 0`);
     this.setOrDefault("button-scale", `1 1 1`);
@@ -3002,6 +3090,10 @@ var Core = class {
       if (!v || (v.every(x => x === 0) && !this.positionIsSet(`button-${n}-position`))) { delete this.params[`button-${n}-position`]; break; }
       this.setOrDefault(`button-${n}-rotation`, '0 0 0');
       this.setOrDefault(`button-${n}-scale`, '1 1 1');
+      // Where this row's Playlist button opens the panel (see PlaylistPanel.fixedPlace); empty:
+      // where the first row's does.
+      this.setOrDefault(`playlist-panel-${n}-position`, '');
+      this.setOrDefault(`playlist-panel-${n}-rotation`, '');
       this.extraButtonRowNumbers.push(n);
     }
     this.setOrDefault("box-trigger-enter-enabled", 'false');
@@ -3029,11 +3121,25 @@ var Core = class {
     // ?instance= too (a private copy of the space), and that's already part of the room.
     const ownPage = !!this.hostUrl && location.host === this.hostUrl;
     const roomFromAddress = ownPage && !this.currentScript.getAttribute('instance') && this.urlParams.has('instance');
+    this.roomFromAddress = roomFromAddress;
     if (ownPage) this.setOrDefault("instance", "");
     else this.params.instance = this.currentScript.getAttribute('instance') || '';
     if (!roomFromAddress) this.setRoom(this.params.instance);
     // A page the player opens gets the room's old code too, so whichever page joins first copies it.
-    else this.params['legacy-instance'] = this.urlParams.get('legacy-instance') || '';
+    else {
+      this.params['legacy-instance'] = this.urlParams.get('legacy-instance') || '';
+      // The world's room without the instance's part (joinInstanceRoom), for saved lists.
+      // The space page sends it (worldRoomQuery); without it (an older page), the instance's part
+      // is the room's ending, which joinInstanceRoom adds last.
+      this.params['world-instance'] = this.urlParams.has('world-instance') ? this.urlParams.get('world-instance')
+        : String(this.params.instance || '').replace(/ (?:private|event):\S+$/, '');
+      // And its old code, which a private instance's page isn't sent: what follows " room:" in the
+      // world's room, as the server reads it (server/app.js createVideoPlayer). Not in Unity play
+      // mode, whose rooms (" snippet:") have no old code.
+      const world = this.params['world-instance'], at = world.indexOf(' room:');
+      this.params['world-legacy-instance'] = this.params['legacy-instance'] || this.urlParams.get('world-legacy-instance')
+        || (at !== -1 && world.indexOf(' snippet:') === -1 ? world.slice(at + 6) : '');
+    }
     this.setOrDefault("playlist", "");
     this.setOrDefault("volume", '40');
     this.setOrDefault("mute", 'false');
@@ -3138,6 +3244,115 @@ var Core = class {
     this.params.instance = room;
     this.params['legacy-instance'] = legacy;
   }
+  /**
+   * Gives a private instance, or an event's instance, a room of its own: the space's room with
+   * " private:<key>" (or " event:<id>") after it. The app strips the query from a space's
+   * address, so every instance of a world has the same address, and a private instance's creator
+   * (a space admin only in there) could otherwise Admin Take Over the public instance's playlist.
+   * The room is joined a moment after the page loads, so this waits for it (scene.GetRoomInfo, or
+   * the "instances" "room" host-ext event). An app without private instances answers
+   * app_unavailable and keeps the space's room, as does one without GetRoomInfo: the SDK added
+   * private instances and GetRoomInfo together, so an app without it has no private instances. If the room never comes, the space's room is
+   * kept too, but Admin Take Over is refused (see adminTakeOver), as this may be a private one.
+   */
+  /** For a page the player opens in a private or event instance: the world's own room (see above). */
+  worldRoomQuery() {
+    if (!this.instanceRoomJoined) return '';
+    return `&world-instance=${encodeURIComponent(this.params['world-instance'] || '')}`
+      + `&world-legacy-instance=${encodeURIComponent(this.params['world-legacy-instance'] || '')}`;
+  }
+  async joinInstanceRoom() {
+    this.instanceRoomUnknown = false;
+    if (this.roomFromAddress || this.instanceRoomJoined) return;
+    const scene = this.banterScene();
+    if (!scene || typeof scene.GetRoomInfo !== 'function') return;
+    const info = await new Promise(resolve => {
+      let done = false, poll = null, giveUp = null, off = null;
+      const finish = v => {
+        if (done) return;
+        done = true;
+        clearInterval(poll);
+        clearTimeout(giveUp);
+        try { if (off) off(); } catch (e) {}
+        resolve(v);
+      };
+      const take = r => {
+        if (!r) return;
+        if (r.ok === false && r.error !== 'loading' && r.error !== 'unavailable') return finish(r);
+        if (r.roomKind) finish(r);
+      };
+      const ask = () => {
+        if (this.destroyed) return finish(null);
+        try {
+          // GetRoomInfo resolves through the app; never wait on it longer than the poll.
+          Promise.race([scene.GetRoomInfo(), new Promise(r => setTimeout(r, 3000))])
+            .then(take, e => console.warn('[Core] GetRoomInfo failed:', e));
+        } catch (e) {
+          console.warn('[Core] GetRoomInfo failed:', e);
+        }
+      };
+      const onRoom = e => {
+        const d = e && e.detail;
+        if (d && d.command === 'instances' && d.evt === 'room') take(Object.assign({ ok: true }, d.data));
+      };
+      // The timers first, so a finish() from the first ask() or the listener (a player removed
+      // meanwhile) clears them, rather than their being made after it and never cleared.
+      poll = setInterval(ask, 2000);
+      giveUp = setTimeout(() => finish(null), INSTANCE_ROOM_WAIT_MS);
+      try {
+        if (typeof scene.On === 'function') {
+          const r = scene.On('host-ext', onRoom);
+          off = typeof r === 'function' ? r : () => scene.removeEventListener && scene.removeEventListener('host-ext', onRoom);
+        } else if (typeof scene.addEventListener === 'function') {
+          scene.addEventListener('host-ext', onRoom);
+          off = () => scene.removeEventListener('host-ext', onRoom);
+        }
+      } catch (e) {}
+      ask();
+    });
+    if (this.destroyed) return;
+    if (!info) {
+      this.instanceRoomUnknown = true;
+      console.warn("[Core] The app didn't say which instance this is, so using the world's room. Admin Take Over is off until the page reloads.");
+      return;
+    }
+    if (info.ok === false) {
+      if (info.error !== 'app_unavailable' && info.error !== 'not_a_world') {
+        this.instanceRoomUnknown = true;
+        console.warn('[Core] Could not tell which instance this is:', info.error, info.message, "- using the world's room; Admin Take Over is off.");
+      }
+      return;
+    }
+    // Not the private instance's key: it lets anyone in, and logs can be shared.
+    console.log('[Core] Room kind:', info.roomKind, info.isPrivateInstance ? `(private instance${info.key ? ', key [redacted]' : ', no key'})` : info.isEventInstance ? `(event ${info.eventsV2Id})` : '');
+    let suffix = '';
+    if (info.isPrivateInstance || info.roomKind === 'private') {
+      if (!info.key) {
+        this.instanceRoomUnknown = true;
+        console.warn("[Core] A private instance without a key: using the world's room; Admin Take Over is off.");
+        return;
+      }
+      suffix = ` private:${String(info.key).replace(/\s+/g, '')}`;
+    } else if (info.isEventInstance || info.roomKind === 'event') {
+      const id = String(info.eventsV2Id || info.key || '').replace(/\s+/g, '');
+      if (!id || id === '0') {
+        this.instanceRoomUnknown = true;
+        console.warn("[Core] An event's instance without an id: using the world's room; Admin Take Over is off.");
+        return;
+      }
+      suffix = ` event:${id}`;
+    }
+    if (!suffix) return;
+    this.instanceRoomJoined = true;
+    // The world's own room, for what a viewer keeps across instances (saved lists).
+    this.params['world-instance'] = this.params.instance;
+    this.params.instance += suffix;
+    // Only the world's room copies a saved playlist from the code's old room; this one starts new.
+    // The old code is kept apart for the lists a viewer saved under it (playlist-panel.js).
+    this.params['world-legacy-instance'] = this.params['legacy-instance'];
+    this.params['legacy-instance'] = '';
+  }
+
   // Whether a "0 0 0" button position was set on purpose: snippet.js says so when an offset from
   // the screen (controls-follow-screen) lands exactly at the world's origin.
   positionIsSet(attr) {
@@ -3172,6 +3387,7 @@ var Core = class {
       }
       this.ws.onclose =  (event) => {
         console.log("Websocket closed...");
+        this.roomJoined = false; // until the room's initial-sync on the next connection (see sendUnavailable)
         setTimeout(() => {
           if(closeCallback) {
             closeCallback();
@@ -3216,7 +3432,11 @@ var Core = class {
           break;
         }
         case Commands.BROWSER_YOUTUBE_STUCK:
-          this.browserYouTubeStuck(msg.data && String(msg.data.link || ''));
+          this.browserYouTubeStuck(msg.data && String(msg.data.link || ''), {
+            embed: !!(msg.data && msg.data.embed === true),
+            unavailable: !!(msg.data && msg.data.unavailable === true),
+            title: msg.data && typeof msg.data.title === 'string' ? msg.data.title.slice(0, 200) : ''
+          });
           break;
         case Commands.SCREEN_LOG: {
           // The screen page's console isn't the one a viewer watches: its notable lines come here.
@@ -3348,6 +3568,8 @@ var Core = class {
         // Joining while a karaoke song counts down to its start (a time below zero): when it
         // ends, as a track change sets it, so the world's video player waits too.
         if (json.data.type === 'initial-sync') {
+          this.roomJoined = true;
+          if (this.unsentUnavailable && this.unsentUnavailable.size) this.sendUnavailable();
           const video = json.data.video || {};
           const countdown = -Number(video.currentTime);
           this.countdownUntil = countdown > 0 && video.paused !== true ? performance.now() + countdown * 1000 : 0;

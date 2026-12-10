@@ -525,6 +525,11 @@ const YT_ERROR_MEANINGS = {
         }
         // A video that can't play here isn't reloaded by the stall watch.
         if (YT_PERMANENT_ERRORS.includes(event.data) && currentVideo) this.unplayableLink = currentVideo.link;
+        // Refused only to embedded players: the world's video player, which isn't one, may take it
+        // back (core.js browserYouTubeStuck), if it gave it up only in passing.
+        if ([101, 150, 153].includes(event.data) && currentVideo && (!this.player.isYouTube || this.player.isYouTube())) {
+          this.sendBrowserMessage({ path: Commands.BROWSER_YOUTUBE_STUCK, data: { link: currentVideo.link, embed: true } });
+        }
       }
       // Where it was, for telling a video that won't play from one YouTube stopped partway.
       let at = '';

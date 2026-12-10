@@ -849,8 +849,9 @@ var Core = class {
   // The browser page says YouTube's own player is stuck on `link` even after reloading it (error 5
   // partway, often YouTube cutting off its embedded player): the world's video player gets it back
   // if it gave it up only in passing or after turning itself off for the visit, once per link, so a
-  // video that fails in both doesn't go back and forth.
-  browserYouTubeStuck(link) {
+  // video that fails in both doesn't go back and forth. The same when YouTube refuses it to
+  // embedded players (`embed`, error 101, 150 or 153), which the world's player isn't.
+  browserYouTubeStuck(link, embed = false) {
     if (!link || link !== this.screenLink() || this.nativeScreen) return;
     if (!(window.MediaSources && MediaSources.youtubeId(link))) return;
     this.nativeRetried = this.nativeRetried || new Set();
@@ -868,8 +869,9 @@ var Core = class {
       return;
     }
     this.nativeRetried.add(link);
-    console.log(`[Core] YouTube's own player is stuck on ${link} in the browser too, so the world's video player tries it again.`);
-    this.notice("YouTube stopped in the browser, so the world's video player tries this video again.");
+    console.log(`[Core] YouTube's own player ${embed ? "isn't allowed to play" : 'is stuck on'} ${link} in the browser${embed ? '' : ' too'}, so the world's video player tries it again.`);
+    this.notice(embed ? "YouTube doesn't allow this video in the browser, so the world's video player tries it again."
+      : "YouTube stopped in the browser, so the world's video player tries this video again.");
     this.updateScreen();
   }
   removeBrowser() {
@@ -3389,7 +3391,7 @@ var Core = class {
           break;
         }
         case Commands.BROWSER_YOUTUBE_STUCK:
-          this.browserYouTubeStuck(msg.data && String(msg.data.link || ''));
+          this.browserYouTubeStuck(msg.data && String(msg.data.link || ''), !!(msg.data && msg.data.embed === true));
           break;
         case Commands.SCREEN_LOG: {
           // The screen page's console isn't the one a viewer watches: its notable lines come here.

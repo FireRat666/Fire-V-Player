@@ -187,7 +187,13 @@ var FireYouTubeResolver = (() => {
         return this.ask(id, maxHeight, key, false, deadline);
       }
       const found = await this.ask(id, maxHeight, key, false, deadline);
-      return !found.ok && fresh && this.generation(id) === gen ? fresh : found;
+      if (found.ok || !fresh || this.generation(id) !== gen) return found;
+      // The kept answer instead; one by a short name only once it's named again (see above).
+      if (!/[?&]k=/.test(fresh.url)) return fresh;
+      const k = await this.shortName(fresh.m, deadline);
+      if (!k || this.generation(id) !== gen) return found;
+      fresh.url = `${this.playlistBase()}?k=${k}`;
+      return fresh;
     }
 
     /** How many times a video has been forgotten: a lookup from before the last forget is stale. */

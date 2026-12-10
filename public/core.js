@@ -859,7 +859,8 @@ var Core = class {
     const report = () => {
       if (!unavailable) return;
       this.showToast(`Video unavailable in your region: ${title || link}`);
-      this.sendMessage({ path: Commands.VIDEO_UNAVAILABLE, data: { link } });
+      (this.unsentUnavailable = this.unsentUnavailable || new Set()).add(link);
+      this.sendUnavailable();
     };
     this.nativeRetried = this.nativeRetried || new Set();
     if (this.nativeRetried.has(link)) return report();
@@ -880,6 +881,14 @@ var Core = class {
     this.notice(embed ? "YouTube doesn't allow this video in the browser, so the world's video player tries it again."
       : "YouTube stopped in the browser, so the world's video player tries this video again.");
     this.updateScreen();
+  }
+  // Tells the room about videos YouTube won't play here (VIDEO_UNAVAILABLE, the host's offer of
+  // another version); one that can't go now (disconnected) goes after reconnecting.
+  sendUnavailable() {
+    for (const link of [...(this.unsentUnavailable || [])]) {
+      if (!this.sendMessage({ path: Commands.VIDEO_UNAVAILABLE, data: { link } })) return;
+      this.unsentUnavailable.delete(link);
+    }
   }
   removeBrowser() {
     const browser = this.browser;
@@ -2180,6 +2189,12 @@ var Core = class {
     const uid = String(value == null ? '' : value).trim().replace(/^"|"$/g, '').split(':')[0];
     const me = window.user && String(window.user.id).replace(/[|§¶:]/g, '');
     if (!uid || uid !== me) return;
+    // As adminTakeOver: space state is the instance's, so with the instance unknown this may be a
+    // private one's admin while this player is in the world's room.
+    if (this.instanceRoomUnknown) {
+      console.warn("[Core] Not taking control: the app didn't say which instance this is.");
+      return;
+    }
     // Without a type on the change, check it's in the local copy of the protected state.
     if (c.isPublic !== false && c.type !== 'protected' && !this.protectedValueHas(ADMIN_STATE_KEY, uid)) return;
     clearTimeout(this.adminWriteTimer);
@@ -3346,6 +3361,9 @@ var Core = class {
         resolve();
         connectedCallback();
         this.sendMessage({path: Commands.SET_WS_TYPE, data: type})
+        // Reports that couldn't go while it was down (see browserYouTubeStuck), once the server
+        // has had time to load the room (it joins it with the instance message above).
+        if (this.unsentUnavailable && this.unsentUnavailable.size) setTimeout(() => this.sendUnavailable(), 2000);
       };
       this.ws.onmessage = (event) => {
         if(typeof event.data === 'string'){

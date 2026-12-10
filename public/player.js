@@ -931,6 +931,10 @@ const YT_ERROR_MEANINGS = {
         this.applyCaptions(true);
       }
       switch(json.path) {
+      // Words from the world (a video YouTube won't play here, which its player didn't take back).
+      case Commands.SCREEN_NOTICE:
+        if (json.data && typeof json.data.text === 'string') this.core.showToast(json.data.text.slice(0, 300), NOTICE_MS);
+        break;
       case Commands.SET_VOLUME:
         if(json.data >= 0 && json.data <= 100) {
           this.core.params.volume = Number(json.data);

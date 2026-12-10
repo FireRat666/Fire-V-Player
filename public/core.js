@@ -281,7 +281,7 @@ var Core = class {
       document.body.appendChild(iframe);
 
       const proto = this.getProtocol();
-      const playlistUrl = `${proto}://${this.hostUrl}/playlist/?instance=${encodeURIComponent(this.params.instance)}&legacy-instance=${encodeURIComponent(this.params['legacy-instance'] || '')}&user=${window.user.id}-_-${encodeURIComponent(window.user.name)}&mature-links=${this.allowMature === true}&untrusted-links=${this.allowUntrusted === true}`;
+      const playlistUrl = `${proto}://${this.hostUrl}/playlist/?instance=${encodeURIComponent(this.params.instance)}&legacy-instance=${encodeURIComponent(this.params['legacy-instance'] || '')}${this.worldRoomQuery()}&user=${window.user.id}-_-${encodeURIComponent(window.user.name)}&mature-links=${this.allowMature === true}&untrusted-links=${this.allowUntrusted === true}`;
       this.showToast(`Player is in 2D mode. See console for playlist URL.`, 5000);
       console.log(`Player is in 2D mode. Open the playlist controls here: ${playlistUrl}`);
       return;
@@ -857,7 +857,10 @@ var Core = class {
     if (!link || !(window.MediaSources && MediaSources.youtubeId(link))) return;
     const report = () => {
       if (!unavailable) return;
-      this.showToast(`Video unavailable in your region: ${title || link}`);
+      // On the screen too: the screen's page leaves it to this, as the world's player may take it back.
+      const text = `Video unavailable in your region: ${title || link}`;
+      this.showToast(text);
+      if (this.browser) Promise.resolve(this.sendBrowserMessage({ path: Commands.SCREEN_NOTICE, data: { text } })).catch(() => {});
       (this.unsentUnavailable = this.unsentUnavailable || new Set()).add(link);
       this.sendUnavailable();
     };
@@ -1912,7 +1915,7 @@ var Core = class {
     const proto = this.getProtocol();
     // The room's old code too, so the old room is copied even when this page joins first.
     const legacy = this.params['legacy-instance'] ? `&legacy-instance=${encodeURIComponent(this.params['legacy-instance'])}` : '';
-    return `${proto}://${this.hostUrl}/${mode}/?instance=${encodeURIComponent(this.params.instance)}${legacy}${playlistParam}&user=${window.user.id}-_-${encodeURIComponent(window.user.name)}&mode=${mode}&mature-links=${this.allowMature === true}&untrusted-links=${this.allowUntrusted === true}`;
+    return `${proto}://${this.hostUrl}/${mode}/?instance=${encodeURIComponent(this.params.instance)}${legacy}${this.worldRoomQuery()}${playlistParam}&user=${window.user.id}-_-${encodeURIComponent(window.user.name)}&mode=${mode}&mature-links=${this.allowMature === true}&untrusted-links=${this.allowUntrusted === true}`;
   }
 
   // Opens the 2D playlist page in the client's menu browser.
@@ -3126,12 +3129,15 @@ var Core = class {
     else {
       this.params['legacy-instance'] = this.urlParams.get('legacy-instance') || '';
       // The world's room without the instance's part (joinInstanceRoom), for saved lists.
-      this.params['world-instance'] = String(this.params.instance || '').replace(/ (?:private|event):\S+/g, '');
+      // The space page sends it (worldRoomQuery); without it (an older page), the instance's part
+      // is the room's ending, which joinInstanceRoom adds last.
+      this.params['world-instance'] = this.urlParams.has('world-instance') ? this.urlParams.get('world-instance')
+        : String(this.params.instance || '').replace(/ (?:private|event):\S+$/, '');
       // And its old code, which a private instance's page isn't sent: what follows " room:" in the
       // world's room, as the server reads it (server/app.js createVideoPlayer). Not in Unity play
       // mode, whose rooms (" snippet:") have no old code.
       const world = this.params['world-instance'], at = world.indexOf(' room:');
-      this.params['world-legacy-instance'] = this.params['legacy-instance']
+      this.params['world-legacy-instance'] = this.params['legacy-instance'] || this.urlParams.get('world-legacy-instance')
         || (at !== -1 && world.indexOf(' snippet:') === -1 ? world.slice(at + 6) : '');
     }
     this.setOrDefault("playlist", "");
@@ -3249,6 +3255,12 @@ var Core = class {
    * private instances and GetRoomInfo together, so an app without it has no private instances. If the room never comes, the space's room is
    * kept too, but Admin Take Over is refused (see adminTakeOver), as this may be a private one.
    */
+  /** For a page the player opens in a private or event instance: the world's own room (see above). */
+  worldRoomQuery() {
+    if (!this.instanceRoomJoined) return '';
+    return `&world-instance=${encodeURIComponent(this.params['world-instance'] || '')}`
+      + `&world-legacy-instance=${encodeURIComponent(this.params['world-legacy-instance'] || '')}`;
+  }
   async joinInstanceRoom() {
     this.instanceRoomUnknown = false;
     if (this.roomFromAddress || this.instanceRoomJoined) return;

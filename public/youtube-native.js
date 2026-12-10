@@ -178,6 +178,7 @@ var FireYouTubeResolver = (() => {
         // again before it's used (the same name comes back), else YouTube is asked afresh.
         if (!/[?&]k=/.test(fresh.url)) return fresh;
         const k = await this.shortName(fresh.m, deadline);
+        if (k === null) return this.noTimeToShorten();
         if (k && this.generation(id) === gen) {
           fresh.url = `${this.playlistBase()}?k=${k}`;
           return fresh;
@@ -241,6 +242,7 @@ var FireYouTubeResolver = (() => {
           console.log(`[YouTubeNative] ${id}: forgotten while it was looked up, so asked again.`);
           return retried ? { ok: false, reason: 'The lookup was out of date.' } : this.ask(id, maxHeight, key, true, deadline);
         }
+        if (k === null) return this.noTimeToShorten();
         if (k) url = `${base}?k=${k}`;
         else console.warn(`[YouTubeNative] ${id}: its playlist's address is ${url.length} characters, which some players refuse, and the server gave no shorter one.`);
       }
@@ -324,7 +326,9 @@ var FireYouTubeResolver = (() => {
      * ready the first time a room needs it), and without the name the world's player can't load
      * the video. Not when it refuses `m` (a 4xx answer), which asking again won't change.
      * With a deadline, each ask waits only as long as leaves the world's player time to load the
-     * video before it (SHORT_NAME_LOAD_RESERVE_MS), and none is made once too little is left.
+     * video before it (SHORT_NAME_LOAD_RESERVE_MS), and none is made once too little is left:
+     * then it's null, as the address is too long to play and there's no time to ask for a name.
+     * @returns {Promise<string|null>}
      */
     async shortName(m, deadline) {
       for (let i = 0; i < SHORT_NAME_WAITS_MS.length; i++) {
@@ -334,7 +338,7 @@ var FireYouTubeResolver = (() => {
           const left = deadline - performance.now() - SHORT_NAME_LOAD_RESERVE_MS;
           if (left < SHORT_NAME_MIN_WAIT_MS) {
             console.warn(`[YouTubeNative] No time left to ask the server for a short name${i ? ' again' : ''}.`);
-            return '';
+            return null;
           }
           wait = Math.min(wait, left);
         }
@@ -367,6 +371,14 @@ var FireYouTubeResolver = (() => {
         console.warn(`[YouTubeNative] No short name from the server (${why})${again ? ', asking again.' : '.'}`);
       }
       return '';
+    }
+
+    /**
+     * No short name for an address too long for the world's player (see MAX_PLAYER_URL) and no time
+     * left to ask: a passing failure, so the screen's browser plays it (native-video.js).
+     */
+    noTimeToShorten() {
+      return { ok: false, reason: "No time left to shorten the playlist's address." };
     }
 
     /** Keeps a lookup: expired ones go, and the oldest past CACHE_MAX (captions and all). */

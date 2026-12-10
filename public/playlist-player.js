@@ -140,8 +140,9 @@
             legacy: core.params['legacy-instance'] || undefined, readyDelay: core.params['ready-delay'],
             // How long the room keeps in-world changes once everyone has gone (server/app.js resetAfterMs).
             resetAfter: core.params['playlist-reset-after'] || ''});
-          // The current mode, which may have changed since the player started.
-          core.sendMessage({path: Commands.SET_INSTANCE_MODE, data: core.getMode()});
+          // The current mode, which may have changed since the player started. Not while the
+          // instance is unknown (see Core._switchMode): it may be a private instance's.
+          if (!core.instanceRoomUnknown) core.sendMessage({path: Commands.SET_INSTANCE_MODE, data: core.getMode()});
         });
         // Pass the mode to the player iframe so it knows which skip time to use.
         const proto = this.core.hostProtocol || (this.core.hostUrl.startsWith('localhost') || this.core.hostUrl.startsWith('127.0.0.1') ? 'http' : 'https');

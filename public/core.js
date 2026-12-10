@@ -883,8 +883,11 @@ var Core = class {
     this.updateScreen();
   }
   // Tells the room about videos YouTube won't play here (VIDEO_UNAVAILABLE, the host's offer of
-  // another version); one that can't go now (disconnected) goes after reconnecting.
+  // another version). Only once this connection is in the room (its initial-sync has come): the
+  // server joins it while loading the room, and drops a report that comes before it's loaded. One
+  // that can't go now waits for that, after a reconnect too.
   sendUnavailable() {
+    if (!this.roomJoined) return;
     for (const link of [...(this.unsentUnavailable || [])]) {
       if (!this.sendMessage({ path: Commands.VIDEO_UNAVAILABLE, data: { link } })) return;
       this.unsentUnavailable.delete(link);
@@ -3361,9 +3364,6 @@ var Core = class {
         resolve();
         connectedCallback();
         this.sendMessage({path: Commands.SET_WS_TYPE, data: type})
-        // Reports that couldn't go while it was down (see browserYouTubeStuck), once the server
-        // has had time to load the room (it joins it with the instance message above).
-        if (this.unsentUnavailable && this.unsentUnavailable.size) setTimeout(() => this.sendUnavailable(), 2000);
       };
       this.ws.onmessage = (event) => {
         if(typeof event.data === 'string'){
@@ -3372,6 +3372,7 @@ var Core = class {
       }
       this.ws.onclose =  (event) => {
         console.log("Websocket closed...");
+        this.roomJoined = false; // until the room's initial-sync on the next connection (see sendUnavailable)
         setTimeout(() => {
           if(closeCallback) {
             closeCallback();
@@ -3552,6 +3553,8 @@ var Core = class {
         // Joining while a karaoke song counts down to its start (a time below zero): when it
         // ends, as a track change sets it, so the world's video player waits too.
         if (json.data.type === 'initial-sync') {
+          this.roomJoined = true;
+          if (this.unsentUnavailable && this.unsentUnavailable.size) this.sendUnavailable();
           const video = json.data.video || {};
           const countdown = -Number(video.currentTime);
           this.countdownUntil = countdown > 0 && video.paused !== true ? performance.now() + countdown * 1000 : 0;

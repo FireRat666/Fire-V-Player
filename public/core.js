@@ -850,14 +850,21 @@ var Core = class {
   // partway, often YouTube cutting off its embedded player): the world's video player gets it back
   // if it gave it up only in passing or after turning itself off for the visit, once per link, so a
   // video that fails in both doesn't go back and forth. The same when YouTube refuses it to
-  // embedded players (`embed`, error 101, 150 or 153), which the world's player isn't.
-  browserYouTubeStuck(link, embed = false) {
+  // embedded players (`embed`, error 101, 150 or 153), which the world's player isn't. One that's
+  // `unavailable` (101 or 150) and that the world's player doesn't take back is reported to the
+  // room (VIDEO_UNAVAILABLE, which offers the host another version), as the page would without a world.
+  browserYouTubeStuck(link, { embed = false, unavailable = false, title = '' } = {}) {
     if (!link || link !== this.screenLink() || this.nativeScreen) return;
     if (!(window.MediaSources && MediaSources.youtubeId(link))) return;
+    const report = () => {
+      if (!unavailable) return;
+      this.showToast(`Video unavailable in your region: ${title || link}`);
+      this.sendMessage({ path: Commands.VIDEO_UNAVAILABLE, data: { link } });
+    };
     this.nativeRetried = this.nativeRetried || new Set();
-    if (this.nativeRetried.has(link)) return;
+    if (this.nativeRetried.has(link)) return report();
     const why = this.browserFiles && this.browserFiles.get(link);
-    if (!(this.youtubeNativeOff || NATIVE_PASSING_FAILURES.includes(why))) return;
+    if (!(this.youtubeNativeOff || NATIVE_PASSING_FAILURES.includes(why))) return report();
     const before = { off: this.youtubeNativeOff, refusals: this.youtubeRefusals, why };
     this.nativeAnotherGo(link);
     // Counted only when the world's player can take it: one that still can't (YouTube on it is off
@@ -866,7 +873,7 @@ var Core = class {
       this.youtubeNativeOff = before.off;
       this.youtubeRefusals = before.refusals;
       if (before.why !== undefined) (this.browserFiles = this.browserFiles || new Map()).set(link, before.why);
-      return;
+      return report();
     }
     this.nativeRetried.add(link);
     console.log(`[Core] YouTube's own player ${embed ? "isn't allowed to play" : 'is stuck on'} ${link} in the browser${embed ? '' : ' too'}, so the world's video player tries it again.`);
@@ -3391,7 +3398,11 @@ var Core = class {
           break;
         }
         case Commands.BROWSER_YOUTUBE_STUCK:
-          this.browserYouTubeStuck(msg.data && String(msg.data.link || ''), !!(msg.data && msg.data.embed === true));
+          this.browserYouTubeStuck(msg.data && String(msg.data.link || ''), {
+            embed: !!(msg.data && msg.data.embed === true),
+            unavailable: !!(msg.data && msg.data.unavailable === true),
+            title: msg.data && typeof msg.data.title === 'string' ? msg.data.title.slice(0, 200) : ''
+          });
           break;
         case Commands.SCREEN_LOG: {
           // The screen page's console isn't the one a viewer watches: its notable lines come here.

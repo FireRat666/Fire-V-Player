@@ -515,20 +515,21 @@ const YT_ERROR_MEANINGS = {
       // Until the world's track starts, an error is the default video's, not the track's.
       if (this.readyToPlay) {
         const currentVideo = this.currentVideo || (this.playerData && this.playerData.playlist && this.playerData.playlist[this.playerData.currentTrack]);
+        const youtube = !this.player.isYouTube || this.player.isYouTube();
         // Error 150: The video owner has not made this video available in your country.
         // Error 101 is a variation of this.
-        if ((event.data === 150 || event.data === 101) && (!this.player.isYouTube || this.player.isYouTube())) {
-          if (currentVideo) {
-            this.core.showToast(`Video unavailable in your region: ${currentVideo.title}`);
-            this.core.sendMessage({ path: Commands.VIDEO_UNAVAILABLE, data: { link: currentVideo.link } });
-          }
-        }
+        const unavailable = (event.data === 150 || event.data === 101) && youtube && !!currentVideo;
         // A video that can't play here isn't reloaded by the stall watch.
         if (YT_PERMANENT_ERRORS.includes(event.data) && currentVideo) this.unplayableLink = currentVideo.link;
         // Refused only to embedded players: the world's video player, which isn't one, may take it
-        // back (core.js browserYouTubeStuck), if it gave it up only in passing.
-        if ([101, 150, 153].includes(event.data) && currentVideo && (!this.player.isYouTube || this.player.isYouTube())) {
-          this.sendBrowserMessage({ path: Commands.BROWSER_YOUTUBE_STUCK, data: { link: currentVideo.link, embed: true } });
+        // back (core.js browserYouTubeStuck), if it gave it up only in passing. The world says it's
+        // unavailable only if it doesn't; with no world to ask, this page says so.
+        const world = !!(spaceFrame || (window.O && typeof window.O.sendMessage === 'function') || window.bantermessage);
+        if ([101, 150, 153].includes(event.data) && currentVideo && youtube && world) {
+          this.sendBrowserMessage({ path: Commands.BROWSER_YOUTUBE_STUCK, data: { link: currentVideo.link, embed: true, unavailable, title: currentVideo.title } });
+        } else if (unavailable) {
+          this.core.showToast(`Video unavailable in your region: ${currentVideo.title}`);
+          this.core.sendMessage({ path: Commands.VIDEO_UNAVAILABLE, data: { link: currentVideo.link } });
         }
       }
       // Where it was, for telling a video that won't play from one YouTube stopped partway.

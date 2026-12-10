@@ -196,7 +196,12 @@ var FireYouTubeResolver = (() => {
       // The kept answer instead; one by a short name only once it's named again (see above).
       if (!/[?&]k=/.test(fresh.url)) return fresh;
       const k = await this.shortName(fresh.m, deadline);
-      if (!k || this.generation(id) !== gen) return found;
+      if (this.generation(id) !== gen) return found;
+      if (!k) {
+        // Not named again: its own address, if the client takes one that long.
+        const direct = `${this.playlistBase()}?m=${fresh.m}`;
+        return direct.length <= PLAYER_URL_LIMIT ? Object.assign({}, fresh, { url: direct }) : found;
+      }
       fresh.url = `${this.playlistBase()}?k=${k}`;
       return fresh;
     }

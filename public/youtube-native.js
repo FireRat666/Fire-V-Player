@@ -180,7 +180,8 @@ var FireYouTubeResolver = (() => {
         // again before it's used (the same name comes back), else YouTube is asked afresh.
         if (!/[?&]k=/.test(fresh.url)) return fresh;
         const k = await this.shortName(fresh.m, deadline);
-        if (k === null) {
+        // Forgotten while it was named (YouTube refused its addresses): looked up afresh below.
+        if (k === null && this.generation(id) === gen) {
           const direct = `${this.playlistBase()}?m=${fresh.m}`;
           return direct.length <= PLAYER_URL_LIMIT ? Object.assign({}, fresh, { url: direct }) : this.noTimeToShorten();
         }

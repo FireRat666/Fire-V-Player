@@ -6,7 +6,7 @@
  */
 
 const { WebSocketServer } = require('ws');
-const { roomForLog } = require('./room-log.js');
+const { roomForLog, errorForLog } = require('./room-log.js');
 const express = require('express');
 const compression = require('compression');
 const http = require('http');
@@ -202,7 +202,7 @@ class App {
       console.log(`[DEBOUNCED SAVE] Persisted state for instance ${roomForLog(instanceId)}.`);
       return true;
     } catch (err) {
-      console.error(`Error saving state for instance ${roomForLog(instanceId)}:`, err);
+      console.error(`Error saving state for instance ${roomForLog(instanceId)}:`, errorForLog(err));
       return false;
     }
   }
@@ -1818,7 +1818,7 @@ class App {
             }
           }
         } catch (err) {
-          console.error('Error loading player state:', err);
+          console.error(`Error loading player state for instance ${roomForLog(instanceId)}:`, errorForLog(err));
         }
       }
 

@@ -30,6 +30,8 @@ var FireYouTubeResolver = (() => {
   // over 4,096 characters ("the address isn't an http or https URL"), and the packed `m` can be
   // 14,000. A longer one goes by the server's short name for it (server/youtube/hls.js keep).
   const MAX_PLAYER_URL = 4000;
+  /** The client's own limit: with no time to ask for a short name, an address up to it is still tried. */
+  const PLAYER_URL_LIMIT = 4096;
   /**
    * How long each ask for a short name waits for the server (see shortName). Together well inside
    * the world's player's 20 s for a YouTube video's lookup and loading (native-video.js).
@@ -178,7 +180,10 @@ var FireYouTubeResolver = (() => {
         // again before it's used (the same name comes back), else YouTube is asked afresh.
         if (!/[?&]k=/.test(fresh.url)) return fresh;
         const k = await this.shortName(fresh.m, deadline);
-        if (k === null) return this.noTimeToShorten();
+        if (k === null) {
+          const direct = `${this.playlistBase()}?m=${fresh.m}`;
+          return direct.length <= PLAYER_URL_LIMIT ? Object.assign({}, fresh, { url: direct }) : this.noTimeToShorten();
+        }
         if (k && this.generation(id) === gen) {
           fresh.url = `${this.playlistBase()}?k=${k}`;
           return fresh;
@@ -248,9 +253,9 @@ var FireYouTubeResolver = (() => {
           console.log(`[YouTubeNative] ${id}: forgotten while it was looked up, so asked again.`);
           return retried ? { ok: false, reason: 'The lookup was out of date.' } : this.ask(id, maxHeight, key, true, deadline);
         }
-        if (k === null) return this.noTimeToShorten();
+        if (k === null && url.length > PLAYER_URL_LIMIT) return this.noTimeToShorten();
         if (k) url = `${base}?k=${k}`;
-        else console.warn(`[YouTubeNative] ${id}: its playlist's address is ${url.length} characters, which some players refuse, and the server gave no shorter one.`);
+        else console.warn(`[YouTubeNative] ${id}: its playlist's address is ${url.length} characters, which some players refuse, and the server gave no shorter one${k === null ? ' in time' : ''}.`);
       }
       // Its captions, [startMs, durMs, text] each (see yt-resolve.js), for the world's player to show.
       const cues = late ? late : this.cleanCues(msg.cues);

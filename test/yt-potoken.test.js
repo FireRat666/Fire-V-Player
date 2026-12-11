@@ -16,9 +16,11 @@ function fakeEnv(opts = {}) {
     now: () => env.clock,
     loadScript(url) {
       calls.push({ script: url });
+      if (opts.scriptLate) env.clock += opts.scriptLate;
       if (opts.scriptFails) return Promise.reject(new Error('no script'));
       env.global.vmName = {
         a(program, cb) {
+          env.vmStarted = true;
           assert.equal(program, 'PROGRAM');
           if (opts.vmHangs) return [() => {}];
           setTimeout(() => cb((done, args) => {
@@ -137,4 +139,12 @@ test('base64 helpers read YouTube websafe base64 with dot padding', () => {
   assert.doesNotMatch(s, /[+/]/);
   assert.deepEqual([...PoTokens.b64ToBytes(s)], [...bytes]);
   assert.deepEqual([...PoTokens.b64ToBytes('-_8.')], [251, 255]);
+});
+
+test("doesn't start BotGuard's VM when its script loads after the deadline", async () => {
+  const env = fakeEnv({ scriptLate: 5000 });
+  const pt = PoTokens.create(env);
+  await assert.rejects(pt.token('dQw4w9WgXcQ', 'VISITOR', env.clock + 4000));
+  await new Promise(r => setTimeout(r, 5));
+  assert.equal(env.vmStarted, undefined);
 });

@@ -99,6 +99,8 @@
     // Runs the challenge: its BotGuard response and the minter factory.
     function runBotGuard(c, deadline) {
       return env.loadScript(c.url).then(function () {
+        // Loaded after the try gave up (by() has already answered): the VM isn't started for nothing.
+        if (!(deadline - now() > 0)) throw new Error('No time left for a PO token.');
         var vm = env.global[c.globalName];
         if (!vm || typeof vm.a !== 'function') throw new Error("BotGuard didn't start.");
         return new Promise(function (resolve, reject) {

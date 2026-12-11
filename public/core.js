@@ -47,6 +47,9 @@ var AUDIO_CHECK_MS = 1500;
 var HAND_PLACE_PREF_KEY = 'fire-v-player-hand-place';
 // Whether each viewer has folded their hand controls away to just the show/hide button.
 var HAND_COLLAPSED_PREF_KEY = 'fire-v-player-hand-collapsed';
+// The quick options under karaoke's search (karaoke-search-options): words to add to the search,
+// and "silence", a search for a silent track (see PlaylistPanel.searchOption).
+var DEFAULT_KARAOKE_SEARCH_OPTIONS = ['karaoke', 'lyrics', 'zoom karaoke', 'silence'];
 // The places the hand controls can go, in the order the panel's button steps through them.
 // attach is the SDK's LegacyAttachmentPosition (HEAD 0, LEFT_HAND 2, RIGHT_HAND 3); position and
 // rotation are in that attachment's own Unity axes. On a hand, -X is the back of the left hand
@@ -3194,6 +3197,10 @@ var Core = class {
 
     // Saved playlists for the Lists view: comma separated YouTube playlists and list links.
     this.setOrDefault("playlists", "");
+    // The quick options under karaoke's search, comma separated: words each adds to the search,
+    // and "silence", which searches for a silent track. Empty: the default list; "none": no options.
+    this.setOrDefault("karaoke-search-options", "");
+    this.karaokeSearchOptions = this.parseSearchOptions(this.params["karaoke-search-options"]);
 
     if (this.params.playlist) {
       // A YouTube playlist, or a link to a list of links (a .txt or .m3u file, a Google Doc, a
@@ -3358,6 +3365,19 @@ var Core = class {
     this.params['legacy-instance'] = '';
   }
 
+  // karaoke-search-options as a list (see parseParams): each entry trimmed, repeats left out.
+  parseSearchOptions(value) {
+    const text = String(value == null ? '' : value).trim();
+    if (!text) return DEFAULT_KARAOKE_SEARCH_OPTIONS.slice();
+    if (text.toLowerCase() === 'none') return [];
+    const seen = new Set();
+    return text.split(',').map(s => s.trim().replace(/\s+/g, ' ')).filter(s => {
+      const key = s.toLowerCase();
+      if (!s || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
   // Whether a "0 0 0" button position was set on purpose: snippet.js says so when an offset from
   // the screen (controls-follow-screen) lands exactly at the world's origin.
   positionIsSet(attr) {

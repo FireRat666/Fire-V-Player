@@ -1017,10 +1017,23 @@ var FirePlaylistPanel = class {
     }
   }
 
+  // One of karaoke's quick search options: "silence" searches for a silent track (to sing over
+  // nothing, or for a pause between songs); any other adds its words to the search.
+  searchOption(option) {
+    if (String(option).trim().toLowerCase() === 'silence') {
+      this.setSearchText('silence');
+      this.doSearch();
+      return;
+    }
+    this.addSearchWord(option);
+  }
+
   // Karaoke's helper words: adds one to the end of the search, once.
   addSearchWord(word) {
     const q = (this.searchQuery || '').trim();
-    if (new RegExp(`(^|\\s)${word}(\\s|$)`, 'i').test(q)) return;
+    // The words may be the space owner's (karaoke-search-options), so taken as plain text.
+    const escaped = String(word).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(^|\\s)${escaped}(\\s|$)`, 'i').test(q)) return;
     this.setSearchText(q ? `${q} ${word}` : word);
     if (this.searchField && typeof this.searchField.Focus === 'function') {
       try { this.searchField.Focus(); } catch (e) {}
@@ -1525,8 +1538,10 @@ var FirePlaylistPanel = class {
     // Search helpers: karaoke's words to add to the search, then recent searches, as the kit's
     // chips (as its filter rows have). They wrap onto a second line rather than squeeze together.
     this.searchToolsRow = await row(this.mainView, { flexWrap: 'wrap', overflow: 'hidden' });
+    // The space's owner picks them with karaoke-search-options (see core.js parseParams).
     if (this.karaoke) {
-      for (const word of ['karaoke', 'lyrics', 'zoom karaoke']) this.kitChip(this.searchToolsRow, word, () => this.addSearchWord(word), 'add', 'add');
+      const options = Array.isArray(this.core.karaokeSearchOptions) ? this.core.karaokeSearchOptions : ['karaoke', 'lyrics', 'zoom karaoke', 'silence'];
+      for (const option of options) this.kitChip(this.searchToolsRow, option, () => this.searchOption(option), 'add', 'add');
     }
     this.recentLabel = await this.label(this.searchToolsRow, 'Recent:', { fontSize: '18px', color: '#bbbbbb', marginLeft: '8px', marginRight: '2px', flexShrink: 0 });
     this.recentBtns = [];

@@ -220,6 +220,7 @@ var Karaoke = class {
     const lyricsButton = document.querySelector('.lyrics-search-btn');
     const karaokeButton = document.querySelector('.karaoke-search-btn');
     const zoomKaraokeButton = document.querySelector('.zoom-search-btn');
+    const silenceButton = document.querySelector('.silence-search-btn');
 
     if (lyricsButton) {
       lyricsButton.addEventListener('click', () => {
@@ -237,6 +238,15 @@ var Karaoke = class {
       zoomKaraokeButton.addEventListener('click', () => {
           this.searchInputOverlay.value += ' zoom karaoke ';
           this.searchInputOverlay.focus();
+      });
+    }
+    // A silent track: searches for one straight away.
+    if (silenceButton) {
+      silenceButton.addEventListener('click', () => {
+          this.searchInputOverlay.value = 'silence';
+          const submit = document.getElementById('submit-search-btn');
+          if (submit) submit.click();
+          else this.searchInputOverlay.focus();
       });
     }
   }

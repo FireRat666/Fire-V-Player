@@ -50,6 +50,12 @@ var HAND_COLLAPSED_PREF_KEY = 'fire-v-player-hand-collapsed';
 // The quick options under karaoke's search (karaoke-search-options): words to add to the search,
 // and "silence", a search for a silent track (see PlaylistPanel.searchOption).
 var DEFAULT_KARAOKE_SEARCH_OPTIONS = ['karaoke', 'lyrics', 'zoom karaoke', 'silence'];
+// How far each press of a volume button moves the volume, pressed again and again quickly the
+// same way (see volumeStep): the first press, the second, the third, and every one after that.
+var VOLUME_STEPS_UP = [1, 3, 5, 10];
+var VOLUME_STEPS_DOWN = [3, 5, 10];
+var VOLUME_STREAK_MS = 700;
+var VOLUME_SAME_PRESS_MS = 60;
 // How many blocks the hand controls' volume bar has (see handVolumeStep).
 var HAND_VOLUME_STEPS = 10;
 // The places the hand controls can go, in the order the panel's button steps through them.
@@ -2373,7 +2379,7 @@ var Core = class {
   }
   volume(isUp) {
     if (this.blocked) return;
-    this.setVolume(isUp);
+    this.setVolume(isUp, this.volumeStep(isUp));
     if(isUp && this.params.mute == 'true') {
       this.params.mute = 'false';
       this.sendBrowserMessage({path: Commands.MUTE, data: this.params.mute});
@@ -2382,6 +2388,20 @@ var Core = class {
     this.sendVolume();
     // The panel shows the volume, and the buttons under the screen change it too.
     if (this.playlistPanel) this.playlistPanel.renderSoon();
+  }
+  // How far a press of a volume button moves the volume: a small step at first, and a bigger one
+  // for each quick press after it the same way (VOLUME_STEPS_UP / VOLUME_STEPS_DOWN). A pause of
+  // VOLUME_STREAK_MS, or a press the other way, starts again from the small step. A second press
+  // within VOLUME_SAME_PRESS_MS is the same press arriving twice (pointer and trigger), so it
+  // moves the volume as far as the first but doesn't make the next step bigger.
+  volumeStep(isUp) {
+    const now = Date.now();
+    const s = this.volumeStreak;
+    const steps = isUp ? VOLUME_STEPS_UP : VOLUME_STEPS_DOWN;
+    let n = 0;
+    if (s && s.up === isUp && now - s.at < VOLUME_STREAK_MS) n = now - s.at < VOLUME_SAME_PRESS_MS ? s.n : s.n + 1;
+    this.volumeStreak = { up: isUp, at: now, n };
+    return steps[Math.min(n, steps.length - 1)];
   }
   // This viewer's volume from a slider (the panel's, the hand controls' bar), 0 to 100. Turning it
   // up while muted unmutes, as the volume up button does.

@@ -3568,6 +3568,7 @@ var Core = class {
         if (reconnecting) return;
         reconnecting = true;
         clearInterval(this.heartbeatTimer);
+        clearTimeout(this.silenceTimer);
         this.roomJoined = false; // until the room's initial-sync on the next connection (see sendUnavailable)
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = setTimeout(() => {
@@ -3595,16 +3596,27 @@ var Core = class {
         clearInterval(this.heartbeatTimer);
         this.heartbeatTimer = setInterval(() => {
           if (this.ws !== ws) { clearInterval(this.heartbeatTimer); return; }
-          if ((answered || !heard) && performance.now() - this.lastHeard > HEARTBEAT_DEAD_MS) {
-            console.warn(`[Core] Nothing from the server for ${Math.round((performance.now() - this.lastHeard) / 1000)}s, so connecting again.`);
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ path: Commands.HEARTBEAT }));
+        }, HEARTBEAT_EVERY_MS);
+        // Its own timer, due HEARTBEAT_DEAD_MS after the last thing heard (not at the next
+        // heartbeat, up to HEARTBEAT_EVERY_MS later): when it comes due with something heard since,
+        // it waits again for the rest.
+        const checkSilence = () => {
+          if (this.ws !== ws) return;
+          const quiet = performance.now() - this.lastHeard;
+          if (quiet >= HEARTBEAT_DEAD_MS && (answered || !heard)) {
+            console.warn(`[Core] Nothing from the server for ${Math.round(quiet / 1000)}s, so connecting again.`);
             ws.onclose = null;
             ws.onmessage = null;
             try { ws.close(); } catch (e) {}
             reconnect();
             return;
           }
-          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ path: Commands.HEARTBEAT }));
-        }, HEARTBEAT_EVERY_MS);
+          // Not yet due, or an older server (heard, but no heartbeat answer): looked at again later.
+          this.silenceTimer = setTimeout(checkSilence, quiet < HEARTBEAT_DEAD_MS ? Math.max(1000, HEARTBEAT_DEAD_MS - quiet) : HEARTBEAT_DEAD_MS);
+        };
+        clearTimeout(this.silenceTimer);
+        this.silenceTimer = setTimeout(checkSilence, HEARTBEAT_DEAD_MS);
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ path: Commands.HEARTBEAT }));
       };
       ws.onmessage = (event) => {
@@ -4241,6 +4253,7 @@ var Core = class {
     }
 
     clearInterval(this.heartbeatTimer);
+    clearTimeout(this.silenceTimer);
     clearTimeout(this.reconnectTimer);
     if (this.ws) {
       this.ws.onclose = null; // prevent reconnection logic

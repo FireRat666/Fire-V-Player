@@ -3115,10 +3115,18 @@ var Core = class {
   // The hand controls' volume bar: HAND_VOLUME_STEPS blocks, each setting this viewer's volume to
   // its share of 100 (the fifth of ten: 50). The first, pressed again at its own volume or below,
   // turns it right down. The blocks up to the volume are lit in the panel's accent (grey while muted).
+  // A second press of the same block within VOLUME_SAME_PRESS_MS is the same press arriving twice
+  // (pointer and trigger), as in volumeStep, so it is ignored: otherwise the first
+  // block's second delivery, finding the volume already down, would turn it back up.
   handVolumeStep(k) {
+    const now = Date.now();
+    const last = this.handVolumePress;
+    if (last && last.k === k && now - last.at < VOLUME_SAME_PRESS_MS) return;
     const per = 100 / HAND_VOLUME_STEPS;
     const v = Math.round(k * per);
-    this.setOwnVolume(k === 1 && this.params.volume > 0 && this.params.volume <= v ? 0 : v);
+    const volume = k === 1 && this.params.volume > 0 && this.params.volume <= v ? 0 : v;
+    this.handVolumePress = { k, at: now };
+    this.setOwnVolume(volume);
   }
   handVolumeColour(lit, muted) {
     if (!lit) return new BS.Vector4(0.22, 0.22, 0.24, 1);

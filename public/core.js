@@ -3510,14 +3510,18 @@ var Core = class {
   }
   setupWebsocket(type, messageCallback, connectedCallback, closeCallback){
     return new Promise(resolve => {
+      if (this.destroyed) return resolve();
       const ws = this.ws = new WebSocket(`${this.getWsProtocol()}://${this.hostUrl}/`);
       let reconnecting = false;
+      let answered = false; // this connection's server answers heartbeats
       const reconnect = () => {
         if (reconnecting) return;
         reconnecting = true;
         clearInterval(this.heartbeatTimer);
         this.roomJoined = false; // until the room's initial-sync on the next connection (see sendUnavailable)
-        setTimeout(() => {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = setTimeout(() => {
+          if (this.destroyed) return;
           if(closeCallback) {
             closeCallback();
           }
@@ -3533,12 +3537,13 @@ var Core = class {
         // change): sending still works, but nothing comes back, so the page shows an old room and
         // its controls do nothing. The server answers a heartbeat at once; with nothing heard for
         // HEARTBEAT_DEAD_MS this one is dropped and a new one made. Only once this server has
-        // answered one, so a server without heartbeats doesn't have its pages reconnect forever.
+        // answered one on this connection, so a server without heartbeats doesn't have its pages
+        // reconnect forever.
         this.lastHeard = performance.now();
         clearInterval(this.heartbeatTimer);
         this.heartbeatTimer = setInterval(() => {
           if (this.ws !== ws) { clearInterval(this.heartbeatTimer); return; }
-          if (this.heartbeatAnswered && performance.now() - this.lastHeard > HEARTBEAT_DEAD_MS) {
+          if (answered && performance.now() - this.lastHeard > HEARTBEAT_DEAD_MS) {
             console.warn(`[Core] Nothing from the server for ${Math.round((performance.now() - this.lastHeard) / 1000)}s, so connecting again.`);
             ws.onclose = null;
             ws.onmessage = null;
@@ -3552,7 +3557,7 @@ var Core = class {
       ws.onmessage = (event) => {
         this.lastHeard = performance.now();
         if(typeof event.data === 'string'){
-          if (event.data === HEARTBEAT_REPLY) { this.heartbeatAnswered = true; return; }
+          if (event.data === HEARTBEAT_REPLY) { answered = true; return; }
           messageCallback ? messageCallback(event.data) : this.parseMessage(event.data);
         }
       }
@@ -4185,6 +4190,7 @@ var Core = class {
     }
 
     clearInterval(this.heartbeatTimer);
+    clearTimeout(this.reconnectTimer);
     if (this.ws) {
       this.ws.onclose = null; // prevent reconnection logic
       this.ws.close();

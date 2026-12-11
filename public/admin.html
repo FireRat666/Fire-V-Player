@@ -242,8 +242,12 @@
 
   const size = (n) => n < 1024 ? n + ' B' : (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';
   let openLog = '';
+  // Counts each opening and closing: only the latest request's answer is shown, even when the
+  // same log was opened again (or closed and opened) while an earlier one was still loading.
+  let logGen = 0;
   const showLog = async (code) => {
     openLog = code;
+    const gen = ++logGen;
     document.querySelectorAll('tr.log').forEach(tr => tr.classList.toggle('open', tr.dataset.code === code));
     $('log-view').hidden = false;
     $('log-title').textContent = code;
@@ -254,10 +258,11 @@
       const res = await fetch('/log/' + encodeURIComponent(code), { cache: 'no-store' });
       text = await res.text();
     } catch (e) { text = "Couldn't load the log."; }
-    if (openLog === code) $('log-text').textContent = text;
+    if (gen === logGen && openLog === code) $('log-text').textContent = text;
   };
   const closeLog = () => {
     openLog = '';
+    logGen++;
     $('log-view').hidden = true;
     $('log-text').textContent = '';
     document.querySelectorAll('tr.log.open').forEach(tr => tr.classList.remove('open'));

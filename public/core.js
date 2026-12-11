@@ -2414,8 +2414,11 @@ var Core = class {
     const now = Date.now();
     const s = this.volumeStreak;
     const steps = isUp ? VOLUME_STEPS_UP : VOLUME_STEPS_DOWN;
+    // The same press again keeps the streak as the first left it, its time too, so duplicates
+    // don't stretch it past VOLUME_STREAK_MS.
+    if (s && s.up === isUp && now - s.at < VOLUME_SAME_PRESS_MS) return steps[Math.min(s.n, steps.length - 1)];
     let n = 0;
-    if (s && s.up === isUp && now - s.at < VOLUME_STREAK_MS) n = now - s.at < VOLUME_SAME_PRESS_MS ? s.n : s.n + 1;
+    if (s && s.up === isUp && now - s.at < VOLUME_STREAK_MS) n = s.n + 1;
     this.volumeStreak = { up: isUp, at: now, n };
     return steps[Math.min(n, steps.length - 1)];
   }

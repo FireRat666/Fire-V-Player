@@ -50,6 +50,8 @@ var HAND_COLLAPSED_PREF_KEY = 'fire-v-player-hand-collapsed';
 // The quick options under karaoke's search (karaoke-search-options): words to add to the search,
 // and "silence", a search for a silent track (see PlaylistPanel.searchOption).
 var DEFAULT_KARAOKE_SEARCH_OPTIONS = ['karaoke', 'lyrics', 'zoom karaoke', 'silence'];
+// How many blocks the hand controls' volume bar has (see handVolumeStep).
+var HAND_VOLUME_STEPS = 10;
 // The places the hand controls can go, in the order the panel's button steps through them.
 // attach is the SDK's LegacyAttachmentPosition (HEAD 0, LEFT_HAND 2, RIGHT_HAND 3); position and
 // rotation are in that attachment's own Unity axes. On a hand, -X is the back of the left hand
@@ -1618,6 +1620,7 @@ var Core = class {
     const host = this.isHost();
     this.showSwapButton(this.muteButton, mute);
     this.showSwapButton(this.handMuteButton, mute);
+    this.updateHandVolume();
     this.showSwapButton(this.playPauseButton, play, host);
     (this.extraButtonRows || []).forEach(row => {
       this.showSwapButton(row.muteButton, mute);
@@ -1646,6 +1649,7 @@ var Core = class {
   // on a press changes the faded volume; sending the setting itself was louder until the next
   // head movement faded it again, which sounded like the volume dropping by itself.
   sendVolume() {
+    this.updateHandVolume();
     this.tempVolume = this.heardVolume();
     return this.sendBrowserMessage({path: Commands.SET_VOLUME, data: this.tempVolume});
   }
@@ -2379,6 +2383,23 @@ var Core = class {
     // The panel shows the volume, and the buttons under the screen change it too.
     if (this.playlistPanel) this.playlistPanel.renderSoon();
   }
+  // This viewer's volume from a slider (the panel's, the hand controls' bar), 0 to 100. Turning it
+  // up while muted unmutes, as the volume up button does.
+  setOwnVolume(value) {
+    if (this.blocked) return;
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n)) return;
+    const volume = Math.max(0, Math.min(100, n));
+    const up = volume > this.params.volume;
+    this.params.volume = volume;
+    if (up && this.params.mute == 'true') {
+      this.params.mute = 'false';
+      this.sendBrowserMessage({path: Commands.MUTE, data: this.params.mute});
+      this.updateScreenButtons();
+    }
+    this.sendVolume();
+    if (this.playlistPanel) this.playlistPanel.renderSoon();
+  }
   
   mute() {
     if (this.blocked) return;
@@ -2998,6 +3019,18 @@ var Core = class {
         await this.makeIconButton(`FireVPlayer_Hand${button}`, group, at, 0.36, this.params[icon], click, undefined, alive);
       }
     }
+    // The volume bar under the buttons (see handVolumeStep).
+    const blocks = [];
+    for (let k = 1; k <= HAND_VOLUME_STEPS; k++) {
+      if (stale()) return;
+      const x = -0.68 + (k - 1) * 1.36 / (HAND_VOLUME_STEPS - 1);
+      const block = await this.makeBlock(`FireVPlayer_HandVolume${k}`, group, new BS.Vector3(x, -0.39, -0.3), 0.125, 0.13,
+        this.handVolumeColour(false), () => this.handVolumeStep(k), alive);
+      if (stale()) return;
+      blocks.push(block);
+    }
+    this.handVolumeBlocks = blocks;
+    this.updateHandVolume();
     if (stale()) return;
     if (place.attach === undefined) {
       console.log('[Core] Hand controls put in front of the player.');
@@ -3050,12 +3083,57 @@ var Core = class {
   removeHandControls() {
     this.handPose = null;
     this.handMuteButton = null;
+    this.handVolumeBlocks = null;
     this.handToggleButton = null;
     this.handButtonGroup = null;
     if (!this.handControls) return;
     console.log('[Core] Removing the hand controls.');
     this.destroyObject(this.handControls);
     this.handControls = null;
+  }
+
+  // The hand controls' volume bar: HAND_VOLUME_STEPS blocks, each setting this viewer's volume to
+  // its share of 100 (the fifth of ten: 50). The first, pressed again at its own volume or below,
+  // turns it right down. The blocks up to the volume are lit in the panel's accent (grey while muted).
+  handVolumeStep(k) {
+    const per = 100 / HAND_VOLUME_STEPS;
+    const v = Math.round(k * per);
+    this.setOwnVolume(k === 1 && this.params.volume > 0 && this.params.volume <= v ? 0 : v);
+  }
+  handVolumeColour(lit, muted) {
+    if (!lit) return new BS.Vector4(0.22, 0.22, 0.24, 1);
+    return muted ? new BS.Vector4(0.55, 0.55, 0.58, 1) : this.accentTint();
+  }
+  updateHandVolume() {
+    const blocks = this.handVolumeBlocks;
+    if (!blocks || typeof BS === 'undefined') return;
+    const lit = Math.round(this.params.volume / (100 / HAND_VOLUME_STEPS));
+    const muted = this.params.mute === 'true';
+    blocks.forEach((go, i) => {
+      const on = i < lit;
+      const look = `${on}:${on && muted}:${this.playlistPanel && this.playlistPanel.accent}`;
+      if (!go || go.destroyed || !go.fvpMaterial || go.fvpLook === look) return;
+      go.fvpLook = look;
+      try { go.fvpMaterial.color = this.handVolumeColour(on, muted); } catch (e) {}
+    });
+  }
+  // A flat block of one colour (no picture), seen from -Z, pressed like an icon button when
+  // `onClick` is given. Stops early once `alive` says the build is no longer wanted, as makeIconButton does.
+  async makeBlock(name, parent, position, width, height, colour, onClick, alive) {
+    const go = await this.makeObject(name, { parent, position, layer: LAYER_UI });
+    if (alive && !alive()) return go;
+    await this.addComponent(go, this.bsComponent('Plane', { width, height }, 'BanterPlane', [width, height]));
+    if (alive && !alive()) return go;
+    const shader = 'Unlit/DiffuseTransparent';
+    go.fvpMaterial = await this.addComponent(go, this.bsComponent('Material', { shaderName: shader, color: colour },
+      'BanterMaterial', [shader, undefined, colour, 0, true]));
+    if (!onClick || (alive && !alive())) return go;
+    await this.addColliderBox(go, new BS.Vector3(width, height, 0.01), true);
+    go.On('click', () => {
+      if (this.blocked) return;
+      onClick();
+    });
+    return go;
   }
 
   // One of the buttons under the screen, with an optional label below it.

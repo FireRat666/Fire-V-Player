@@ -414,6 +414,8 @@ var FirePlaylistPanel = class {
     this.accent = accent;
     this.saveSetting('fvpPanelAccent', accent);
     this.applyTheme();
+    // The hand controls' volume bar is lit in the accent too.
+    if (typeof this.core.updateHandVolume === 'function') this.core.updateHandVolume();
   }
 
   // ---------------------------------------------------------------- UI Kit controls
@@ -655,6 +657,35 @@ var FirePlaylistPanel = class {
       onChange(v);
     });
     return t;
+  }
+
+  // The kit's slider for 0 to 100 in whole steps, its value shown beside it, or null on a client
+  // without it. onChange gets the value the viewer drags it to (setting it from here sends none).
+  kitSlider(parent, onChange) {
+    if (typeof this.ui.CreateKitSlider !== 'function') return null;
+    let slider;
+    try {
+      slider = this.ui.CreateKitSlider(parent);
+      slider.minValue = 0;
+      slider.maxValue = 100;
+      slider.step = 1;
+      slider.showValue = true;
+      slider.tone = 'accent';
+      slider.value = this.core.params.volume;
+      slider.SetStyles({ width: '190px', flexShrink: 0, marginLeft: '6px', marginRight: '6px' });
+    } catch (e) {
+      console.warn('[Panel] Could not make the volume slider:', e);
+      return null;
+    }
+    this.cache.set(slider, { value: this.core.params.volume });
+    slider.OnChange(e => {
+      if (!e || e.value == null || this.core.blocked) return;
+      const v = Math.round(Number(e.value));
+      if (!Number.isFinite(v)) return;
+      this._changed(slider, 'value', v);
+      onChange(v);
+    });
+    return slider;
   }
 
   // A kit chip (recent searches, words to add to a search). variant: filter, add or danger.
@@ -1401,6 +1432,10 @@ var FirePlaylistPanel = class {
     const vol = { backgroundColor: GREY, kitSize: 'lg', kitIconSize: 'lg' };
     await this.button(controls, '@fvp:volume-down', () => { this.core.volume(false); this.renderSoon(); }, vol);
     this.volLabel = await this.label(controls, '', { fontSize: '24px', width: '56px', textAlign: 'center' });
+    // A slider between the buttons, with the volume beside it, in place of the number alone (on a
+    // client with the kit's slider).
+    this.volSlider = this.kitSlider(controls, v => this.core.setOwnVolume(v));
+    if (this.volSlider) this.display(this.volLabel, false);
     await this.button(controls, '@volume-up', () => { this.core.volume(true); this.renderSoon(); }, vol);
     this.muteBtn = await this.button(controls, '@volume-off', () => { this.core.mute(); this.renderSoon(); }, vol);
 
@@ -3845,6 +3880,9 @@ var FirePlaylistPanel = class {
     this.display(this.ffBtn, hasPlaylist);
     const muted = this.core.params.mute === 'true';
     this.setText(this.volLabel, `${this.core.params.volume}`);
+    if (this.volSlider && this._changed(this.volSlider, 'value', this.core.params.volume)) {
+      try { this.volSlider.value = this.core.params.volume; } catch (e) {}
+    }
     // The mute button keeps its crossed-out speaker (volume up is the button beside it), red while
     // muted.
     this.setStyle(this.muteBtn, 'backgroundColor', muted ? '#c62828' : '#455a64');

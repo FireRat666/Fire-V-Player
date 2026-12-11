@@ -3137,17 +3137,15 @@ var Core = class {
       try { go.fvpMaterial.color = this.handVolumeColour(on, muted); } catch (e) {}
     });
   }
-  // A flat block of one colour (no picture), seen from -Z, pressed like an icon button when
-  // `onClick` is given. Stops early once `alive` says the build is no longer wanted, as makeIconButton does.
+  // A block of one colour for the hand controls' volume bar: a white rounded picture
+  // (world-icons/VolumeBlock.png) tinted by its material, as the icons are by pressLook, seen from
+  // -Z and pressed like an icon button when `onClick` is given. Stops early once `alive` says the
+  // build is no longer wanted, as makeIconButton does.
   async makeBlock(name, parent, position, width, height, colour, onClick, alive) {
-    const go = await this.makeObject(name, { parent, position, layer: LAYER_UI });
+    const go = await this.makeImage(name, parent, position, width, height, this.assetUrl('world-icons/VolumeBlock.png'), { layer: LAYER_UI, alive });
     if (alive && !alive()) return go;
-    await this.addComponent(go, this.bsComponent('Plane', { width, height }, 'BanterPlane', [width, height]));
-    if (alive && !alive()) return go;
-    const shader = 'Unlit/DiffuseTransparent';
-    go.fvpMaterial = await this.addComponent(go, this.bsComponent('Material', { shaderName: shader, color: colour },
-      'BanterMaterial', [shader, undefined, colour, 0, true]));
-    if (!onClick || (alive && !alive())) return go;
+    try { if (go.fvpMaterial) go.fvpMaterial.color = colour; } catch (e) {}
+    if (!onClick) return go;
     await this.addColliderBox(go, new BS.Vector3(width, height, 0.01), true);
     go.On('click', () => {
       if (this.blocked) return;

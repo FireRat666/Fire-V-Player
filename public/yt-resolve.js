@@ -88,17 +88,19 @@
       });
   }
 
-  // opts (the PO-token try only): pot, a PO token to send; cookies, to send youtube.com's cookies
+  // opts (the PO-token try only): pot, a PO token to send; visitor, the visitor id it was made for
+  // (another lookup may have changed the kept one since); cookies, to send youtube.com's cookies
   // too; signal, to stop it.
   function playerRequest(id, opts) {
     opts = opts || {};
-    var body = { videoId: id, context: { client: Object.assign({}, CLIENT, { visitorData: visitor }) }, contentCheckOk: true, racyCheckOk: true };
+    var who = opts.visitor || visitor;
+    var body = { videoId: id, context: { client: Object.assign({}, CLIENT, { visitorData: who }) }, contentCheckOk: true, racyCheckOk: true };
     if (opts.pot) body.serviceIntegrityDimensions = { poToken: opts.pot };
     return fetch('/youtubei/v1/player?prettyPrint=false', {
       method: 'POST',
       credentials: opts.cookies ? 'include' : 'omit',
       signal: opts.signal,
-      headers: { 'content-type': 'application/json', 'x-youtube-client-name': CLIENT_ID, 'x-youtube-client-version': CLIENT.clientVersion, 'x-goog-visitor-id': visitor },
+      headers: { 'content-type': 'application/json', 'x-youtube-client-name': CLIENT_ID, 'x-youtube-client-version': CLIENT.clientVersion, 'x-goog-visitor-id': who },
       body: JSON.stringify(body)
     }).then(function (r) {
       if (!r.ok) throw new Error('YouTube answered ' + r.status + '.');
@@ -145,8 +147,10 @@
     var t0 = Date.now();
     var controller = new AbortController();
     var timer;
-    var tried = poTokens().then(function (pt) { return pt.token(id, visitor, deadline); }).then(function (pot) {
-      return playerRequest(id, { pot: pot, cookies: true, signal: controller.signal });
+    // The token is bound to this visitor id, so the request goes with the same one.
+    var who = visitor;
+    var tried = poTokens().then(function (pt) { return pt.token(id, who, deadline); }).then(function (pot) {
+      return playerRequest(id, { pot: pot, visitor: who, cookies: true, signal: controller.signal });
     });
     var late = new Promise(function (_, reject) {
       timer = setTimeout(function () { controller.abort(); reject(new Error('it took too long')); }, deadline - Date.now());

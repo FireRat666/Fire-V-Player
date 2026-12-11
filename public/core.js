@@ -2413,7 +2413,9 @@ var Core = class {
   }
   volume(isUp) {
     if (this.blocked) return;
-    this.setVolume(isUp, this.volumeStep(isUp));
+    const step = this.volumeStep(isUp);
+    if (step == null) return; // the same press again (see volumeStep)
+    this.setVolume(isUp, step);
     if(isUp && this.params.mute == 'true') {
       this.params.mute = 'false';
       this.sendBrowserMessage({path: Commands.MUTE, data: this.params.mute});
@@ -2426,15 +2428,15 @@ var Core = class {
   // How far a press of a volume button moves the volume: a small step at first, and a bigger one
   // for each quick press after it the same way (VOLUME_STEPS_UP / VOLUME_STEPS_DOWN). A pause of
   // VOLUME_STREAK_MS, or a press the other way, starts again from the small step. A second press
-  // within VOLUME_SAME_PRESS_MS is the same press arriving twice (pointer and trigger), so it
-  // moves the volume as far as the first but doesn't make the next step bigger.
+  // within VOLUME_SAME_PRESS_MS is the same press arriving twice (pointer and trigger): null, so
+  // it doesn't move the volume again or make the next step bigger.
   volumeStep(isUp) {
     const now = Date.now();
     const s = this.volumeStreak;
     const steps = isUp ? VOLUME_STEPS_UP : VOLUME_STEPS_DOWN;
     // The same press again keeps the streak as the first left it, its time too, so duplicates
     // don't stretch it past VOLUME_STREAK_MS.
-    if (s && s.up === isUp && now - s.at < VOLUME_SAME_PRESS_MS) return steps[Math.min(s.n, steps.length - 1)];
+    if (s && s.up === isUp && now - s.at < VOLUME_SAME_PRESS_MS) return null;
     let n = 0;
     if (s && s.up === isUp && now - s.at < VOLUME_STREAK_MS) n = s.n + 1;
     this.volumeStreak = { up: isUp, at: now, n };
@@ -3561,6 +3563,7 @@ var Core = class {
       const ws = this.ws = new WebSocket(`${this.getWsProtocol()}://${this.hostUrl}/`);
       let reconnecting = false;
       let answered = false; // this connection's server answers heartbeats
+      let heard = false; // anything has come on this connection
       const reconnect = () => {
         if (reconnecting) return;
         reconnecting = true;
@@ -3585,12 +3588,14 @@ var Core = class {
         // its controls do nothing. The server answers a heartbeat at once; with nothing heard for
         // HEARTBEAT_DEAD_MS this one is dropped and a new one made. Only once this server has
         // answered one on this connection, so a server without heartbeats doesn't have its pages
-        // reconnect forever.
+        // reconnect forever, or while nothing at all has come (every server answers joining). The
+        // first heartbeat goes now, so its answer comes with the room's and a connection that dies
+        // straight after is still noticed.
         this.lastHeard = performance.now();
         clearInterval(this.heartbeatTimer);
         this.heartbeatTimer = setInterval(() => {
           if (this.ws !== ws) { clearInterval(this.heartbeatTimer); return; }
-          if (answered && performance.now() - this.lastHeard > HEARTBEAT_DEAD_MS) {
+          if ((answered || !heard) && performance.now() - this.lastHeard > HEARTBEAT_DEAD_MS) {
             console.warn(`[Core] Nothing from the server for ${Math.round((performance.now() - this.lastHeard) / 1000)}s, so connecting again.`);
             ws.onclose = null;
             ws.onmessage = null;
@@ -3600,9 +3605,11 @@ var Core = class {
           }
           if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ path: Commands.HEARTBEAT }));
         }, HEARTBEAT_EVERY_MS);
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ path: Commands.HEARTBEAT }));
       };
       ws.onmessage = (event) => {
         this.lastHeard = performance.now();
+        heard = true;
         if(typeof event.data === 'string'){
           if (event.data === HEARTBEAT_REPLY) { answered = true; return; }
           messageCallback ? messageCallback(event.data) : this.parseMessage(event.data);

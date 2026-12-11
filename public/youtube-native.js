@@ -16,7 +16,7 @@ var FireYouTubeResolver = (() => {
   /** The page the hidden browser sits on: on YouTube's own site, and tiny. */
   const PAGE_URL = 'https://www.youtube.com/robots.txt';
   /** Bump when yt-resolve.js changes, so browsers don't keep an old copy. */
-  const SCRIPT_VERSION = 9;
+  const SCRIPT_VERSION = 10;
   /** How often the loader is put on the page until it says it's ready, and for how long. */
   const INJECT_EVERY_MS = 500;
   const READY_TIMEOUT_MS = 20000;
@@ -207,6 +207,12 @@ var FireYouTubeResolver = (() => {
       return fresh;
     }
 
+    /**
+     * Whether the lookup page may try a PO token from YouTube's own BotGuard after YouTube's bot
+     * check (yt-resolve.js potRetry): the `youtube-po-token` setting, on unless it's "false".
+     */
+    allowsPoToken() { return String(this.core.params['youtube-po-token']).toLowerCase() !== 'false'; }
+
     /** How many times a video has been forgotten: a lookup from before the last forget is stale. */
     generation(id) { return this.generations.get(id) || 0; }
 
@@ -225,7 +231,7 @@ var FireYouTubeResolver = (() => {
           resolve({ ok: false, reason: "YouTube didn't answer in time." });
         }, REQUEST_TIMEOUT_MS);
         this.pending.set(n, { resolve, timer });
-        const json = JSON.stringify({ actions: [{ actionType: 'postmessage', strParam1: JSON.stringify({ type: 'resolve', n, id, maxHeight, fresh }) }] });
+        const json = JSON.stringify({ actions: [{ actionType: 'postmessage', strParam1: JSON.stringify({ type: 'resolve', n, id, maxHeight, fresh, pot: this.allowsPoToken() }) }] });
         try { this.component.RunActions(json); } catch (e) {
           clearTimeout(timer);
           this.pending.delete(n);

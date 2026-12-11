@@ -3252,6 +3252,8 @@ var Core = class {
     // YouTube on the world's video player (youtube-native.js) instead of the browser: on by default
     // in snippets (snippet.js), off by default on the old script tag.
     this.setOrDefault("youtube-native", this.currentScript && this.currentScript.snippet ? 'true' : 'false');
+    // "false": no PO-token try after YouTube's bot check in YouTube lookups (yt-resolve.js potRetry).
+    this.setOrDefault("youtube-po-token", 'true');
     this.setOrDefault("one-for-each-instance", "false");
     // The longest a new playlist track waits for every screen to load it, in seconds (0: no wait).
     this.setOrDefault("ready-delay", '8');

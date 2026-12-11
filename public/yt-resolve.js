@@ -9,7 +9,7 @@
  * that into one parameter for the server's /yt-hls/ playlists (server/youtube/hls.js).
  *
  * Messages in (BS Browser "postmessage" actions, as bsmessage events):
- *   { type: 'resolve', n, id, maxHeight }
+ *   { type: 'resolve', n, id, maxHeight, fresh, pot }   pot: false turns the PO-token try off (see potRetry)
  * Messages out (window.O.sendMessage), all with from: 'yt-resolve':
  *   { type: 'ready' }                                                once, when it can take requests
  *   { type: 'result', n, ok: true, m, title, height, durMs, cues, capsLate }   cues: its captions, [startMs, durMs, text] each;
@@ -45,6 +45,17 @@
   // can't put back the addresses that reload threw away.
   var playerEpoch = {};
   var visitor = '';
+  // This script's own address, for yt-potoken.js beside it (loaded only when it's needed).
+  var SELF_SRC = (document.currentScript && document.currentScript.src) || '';
+  // The WEB client version, for YouTube's BotGuard challenge (yt-potoken.js): from the watch page
+  // when fetchVisitor reads one, kept on this device.
+  var WEB_VERSION_KEY = 'fvpYtWebVersion';
+  var webVersion = '2.20261209.09.00';
+  // The PO-token try after YouTube's bot check (see potRetry): its time, at most POT_BUDGET_MS, and
+  // never into the last POT_RESERVE_MS of INDEX_BUDGET_MS, which the stream indexes need; it isn't
+  // started with under POT_MIN_MS. Once it fails or doesn't help, it's off for the visit.
+  var POT_BUDGET_MS = 4000, POT_RESERVE_MS = 5000, POT_MIN_MS = 1500;
+  var potOff = false, potTokens = null;
 
   function log(msg) { try { console.log('[yt-resolve] ' + msg); } catch (e) {} }
 
@@ -71,25 +82,92 @@
         if (!m) throw new Error('No visitor id on the watch page.');
         visitor = m[1];
         try { localStorage.setItem(VISITOR_KEY, visitor); } catch (e) {}
+        var v = /"INNERTUBE_CLIENT_VERSION"\s*:\s*"(2\.\d{8}\.\d{2}\.\d{2})"/.exec(html);
+        if (v) { webVersion = v[1]; try { localStorage.setItem(WEB_VERSION_KEY, webVersion); } catch (e) {} }
         return visitor;
       });
   }
 
-  function playerRequest(id) {
+  // opts (the PO-token try only): pot, a PO token to send; cookies, to send youtube.com's cookies
+  // too; signal, to stop it.
+  function playerRequest(id, opts) {
+    opts = opts || {};
+    var body = { videoId: id, context: { client: Object.assign({}, CLIENT, { visitorData: visitor }) }, contentCheckOk: true, racyCheckOk: true };
+    if (opts.pot) body.serviceIntegrityDimensions = { poToken: opts.pot };
     return fetch('/youtubei/v1/player?prettyPrint=false', {
       method: 'POST',
-      credentials: 'omit',
+      credentials: opts.cookies ? 'include' : 'omit',
+      signal: opts.signal,
       headers: { 'content-type': 'application/json', 'x-youtube-client-name': CLIENT_ID, 'x-youtube-client-version': CLIENT.clientVersion, 'x-goog-visitor-id': visitor },
-      body: JSON.stringify({ videoId: id, context: { client: Object.assign({}, CLIENT, { visitorData: visitor }) }, contentCheckOk: true, racyCheckOk: true })
+      body: JSON.stringify(body)
     }).then(function (r) {
       if (!r.ok) throw new Error('YouTube answered ' + r.status + '.');
       return r.json();
     });
   }
 
+  // YouTube's bot check: "Sign in to confirm you're not a bot" (asked in English, hl: 'en').
+  function isBotCheck(json) {
+    var ps = (json && json.playabilityStatus) || {};
+    return ps.status !== 'OK' && /not a bot/i.test(String(ps.reason || ''));
+  }
+
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = src;
+      s.onload = function () { resolve(); };
+      s.onerror = function () { s.remove(); reject(new Error("Couldn't load " + src.replace(/\?.*/, '') + '.')); };
+      (document.head || document.documentElement).appendChild(s);
+    });
+  }
+
+  // yt-potoken.js, from beside this script, made once.
+  function poTokens() {
+    if (potTokens) return potTokens;
+    var src = SELF_SRC.replace(/yt-resolve\.js(?=\?|$)/, 'yt-potoken.js');
+    if (!src || src === SELF_SRC) return Promise.reject(new Error('No address for yt-potoken.js.'));
+    potTokens = (window.FvpPoTokens ? Promise.resolve() : loadScript(src)).then(function () {
+      if (!window.FvpPoTokens) throw new Error('yt-potoken.js has no FvpPoTokens.');
+      return window.FvpPoTokens.create({ fetch: function (u, i) { return fetch(u, i); }, loadScript: loadScript, global: window, clientVersion: webVersion });
+    });
+    potTokens.catch(function () { potTokens = null; });
+    return potTokens;
+  }
+
+  // After YouTube's bot check: asked once more with a PO token from YouTube's own BotGuard
+  // (yt-potoken.js) and youtube.com's cookies. Not known to get past it (PO-TOKEN-FINDINGS.md), so
+  // it's a try within a time limit (see POT_BUDGET_MS) that can only give the first answer back.
+  // Any error, a timeout or no help turns it off for the visit.
+  function potRetry(id, json, began) {
+    var deadline = Math.min(Date.now() + POT_BUDGET_MS, began + INDEX_BUDGET_MS - POT_RESERVE_MS);
+    if (deadline - Date.now() < POT_MIN_MS) { log('PO token: no time left to try one.'); return Promise.resolve(json); }
+    var t0 = Date.now();
+    var controller = new AbortController();
+    var timer;
+    var tried = poTokens().then(function (pt) { return pt.token(id, visitor, deadline); }).then(function (pot) {
+      return playerRequest(id, { pot: pot, cookies: true, signal: controller.signal });
+    });
+    var late = new Promise(function (_, reject) {
+      timer = setTimeout(function () { controller.abort(); reject(new Error('it took too long')); }, deadline - Date.now());
+    });
+    return Promise.race([tried, late]).then(function (again) {
+      var ps = (again && again.playabilityStatus) || {};
+      var ok = ps.status === 'OK';
+      log('PO token: ' + (ok ? 'got past the bot check' : "didn't help (" + (ps.reason || ps.status || 'no answer') + ')') + ' in ' + (Date.now() - t0) + ' ms.');
+      if (!ok) potOff = true;
+      return ok ? again : json;
+    }, function (e) {
+      potOff = true;
+      log('PO token: failed (' + ((e && e.message) || e) + ') in ' + (Date.now() - t0) + ' ms, so not tried again this visit.');
+      return json;
+    }).finally(function () { clearTimeout(timer); });
+  }
+
   // The player's answer for a video. LOGIN_REQUIRED once means a stale visitor id: one more try
-  // with a fresh one, and no more.
-  function player(id) {
+  // with a fresh one, and no more. Still the bot check after that: the PO-token try (potRetry),
+  // where `pot` allows it. `began`: when the lookup started.
+  function player(id, pot, began) {
     var cached = playerCache[id];
     if (cached && Date.now() - cached.at < PLAYER_CACHE_MS) return Promise.resolve(cached.json);
     var epoch = playerEpoch[id] || 0;
@@ -97,6 +175,8 @@
       var status = json && json.playabilityStatus && json.playabilityStatus.status;
       if (status !== 'LOGIN_REQUIRED') return json;
       return fetchVisitor().then(function () { return playerRequest(id); }, function () { return json; });
+    }).then(function (json) {
+      return pot && !potOff && isBotCheck(json) ? potRetry(id, json, began) : json;
     }).then(function (json) {
       var status = json && json.playabilityStatus && json.playabilityStatus.status;
       if (status === 'OK' && (playerEpoch[id] || 0) === epoch) keepPlayer(id, json);
@@ -371,7 +451,7 @@
     // Reload Screen: YouTube is asked again, as the kept addresses may be what didn't play.
     if (req.fresh) { delete playerCache[id]; playerEpoch[id] = (playerEpoch[id] || 0) + 1; }
     var began = Date.now();
-    player(id).then(function (json) {
+    player(id, req.pot !== false, began).then(function (json) {
       var ps = (json && json.playabilityStatus) || {};
       if (ps.status !== 'OK') {
         fail(n, ps.reason || ps.status || "YouTube didn't say why.", { unplayable: true });
@@ -419,6 +499,7 @@
   });
 
   try { visitor = localStorage.getItem(VISITOR_KEY) || ''; } catch (e) {}
+  try { webVersion = localStorage.getItem(WEB_VERSION_KEY) || webVersion; } catch (e) {}
   (visitor ? Promise.resolve(visitor) : fetchVisitor())
     .catch(function (e) { log('No visitor id: ' + ((e && e.message) || e)); })
     .then(function () {

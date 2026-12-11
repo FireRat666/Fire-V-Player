@@ -526,7 +526,8 @@ class App {
    */
   send(socket, path, data, extra) {
     const payload = JSON.stringify(extra ? { path, data, ...extra } : { path, data });
-    if (process.env.NODE_ENV !== 'production') {
+    // Heartbeat answers aren't logged either (see the heartbeat in the message handler).
+    if (process.env.NODE_ENV !== 'production' && path !== Commands.HEARTBEAT) {
       console.log(`[SEND] user: ${socket.u ? socket.u.name : 'N/A'}, instance: ${roomForLog(socket.i) || 'N/A'}, type: ${socket.type || 'N/A'}, path: ${path}, payload_size: ${payload.length}`);
     }
     traffic.message(path, payload);

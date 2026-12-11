@@ -898,9 +898,14 @@ var Core = class {
     this.nativeRetried = this.nativeRetried || new Set();
     if (this.nativeRetried.has(link)) return report();
     const why = this.browserFiles && this.browserFiles.get(link);
-    if (!(this.youtubeNativeOff || NATIVE_PASSING_FAILURES.includes(why))) return report();
+    // YouTube refusing it to embedded players leaves the world's player as its only way to play,
+    // so that gets one more go whatever stopped it there (YouTube's bot check, say), except a
+    // live stream or a Short, which it never takes.
+    const anotherGo = embed && why !== 'live' && why !== 'shorts';
+    if (!(anotherGo || this.youtubeNativeOff || NATIVE_PASSING_FAILURES.includes(why))) return report();
     const before = { off: this.youtubeNativeOff, refusals: this.youtubeRefusals, why };
     this.nativeAnotherGo(link);
+    if (anotherGo && this.browserFiles) this.browserFiles.delete(link);
     // Counted only when the world's player can take it: one that still can't (YouTube on it is off
     // in this snippet, say) doesn't use up the video's one go, and the visit's fallback stays as it was.
     if (!this.wantsNativeScreen(link)) {

@@ -282,9 +282,12 @@ var Karaoke = class {
         this.startUiUpdater();
         break;
       case Commands.SEARCH_RESULTS:
+        // Only the latest search's reply is shown; an earlier one answered late is dropped.
+        if (json.searchId !== undefined && json.searchId !== this.searchId) break;
         this.loadVideos(json.data);
         break;
       case Commands.ERROR:
+        if (json.searchId !== undefined && json.searchId !== this.searchId) break; // an earlier search's
         const errorMessage = json.data && json.data.message ? json.data.message : "I can't let you do that...";
         this.core.showToast(errorMessage, 4000);
         break;
@@ -417,8 +420,10 @@ var Karaoke = class {
         break;
     }
   }
-  search(data) {
-    this.core.sendMessage({path: Commands.SEARCH, data });
+  // Each search has its own ID, which the server's reply carries (see SEARCH_RESULTS).
+  search(term) {
+    this.searchId = (this.searchId || 0) + 1;
+    this.core.sendMessage({path: Commands.SEARCH, data: { term, searchId: this.searchId } });
   }
   updatePlaylist(player) {
     const isMe = player.host.id === window.user.id;

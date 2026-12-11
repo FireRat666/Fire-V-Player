@@ -1537,7 +1537,8 @@ var Core = class {
     }
     // The mode may have changed while the rows were being made, after a row's label was: every
     // row's label to the mode's now (setPlaylistLabel skips a row it doesn't know yet).
-    if ([this.playlistLabelKaraoke, ...this.extraButtonRows.map(r => r.labelKaraoke)].some(k => k !== !!this.isKaraoke)) {
+    const labelled = [row, ...this.extraButtonRows].filter(r => r.playlistHolder);
+    if (labelled.some(r => r.labelKaraoke !== !!this.isKaraoke)) {
       this.setPlaylistLabel(!!this.isKaraoke).catch(e => console.error('[Core] Could not change the Playlist button label:', e));
     }
     this.updateScreenButtons();
@@ -1546,7 +1547,7 @@ var Core = class {
   async fillButtonRow(container, n = '') {
     const layout = this.screenButtonLayout();
     const labelKaraoke = !!this.isKaraoke; // the label setupPlaylistButton gives it
-    const playlist = await this.setupPlaylistButton(container, n);
+    const playlist = this.hasPlaylistButton(n) ? await this.setupPlaylistButton(container, n) : { holder: null, label: null };
     await this.setupVolButton(true, container, n);
     await this.setupVolButton(false, container, n);
     const muteButton = await this.setupMuteButton(container, n);
@@ -1562,6 +1563,10 @@ var Core = class {
         () => this.sendMessage({ path: Commands.TOGGLE_PAUSE }));
     }
     return { playlistHolder: playlist.holder, playlistLabel: playlist.label, labelKaraoke, muteButton, playPauseButton };
+  }
+  // Whether row `n` (empty: the first) has the Playlist button (button-playlist, button-N-playlist).
+  hasPlaylistButton(n = '') {
+    return this.params[n ? `button-${n}-playlist` : 'button-playlist'] !== 'false';
   }
   // A button with a picture for each state (see showSwapButton). Each picture is its own icon
   // button, and only the one for the current state is active, so it's the one seen and clicked.
@@ -1874,17 +1879,21 @@ var Core = class {
     return this.makeImage(`FireVPlayer_Button${name}Text`, holder, new BS.Vector3(0, -0.15, -0.005), 0.32, 0.08, this.assetUrl(`${text}Label.png`));
   }
   // Swaps the Playlist button's label for the mode's (Playlist or Singers), on every row.
+  // A row without the button (button-playlist="false", button-N-playlist) is skipped.
   async setPlaylistLabel(karaoke) {
-    if (!this.playlistButtonHolder) return;
+    if (!this.playlistContainer) return;
     const token = this.playlistLabelToken = {};
     const text = karaoke ? 'Singers' : 'Playlist';
-    const old = this.playlistButtonText;
-    const label = await this.makeButtonLabel('Playlist', this.playlistButtonHolder, text);
-    if (token !== this.playlistLabelToken || !this.playlistButtonHolder) { this.destroyObject(label); return; }
-    this.playlistButtonText = label;
-    this.playlistLabelKaraoke = !!karaoke;
-    this.destroyObject(old);
+    if (this.playlistButtonHolder) {
+      const old = this.playlistButtonText;
+      const label = await this.makeButtonLabel('Playlist', this.playlistButtonHolder, text);
+      if (token !== this.playlistLabelToken || !this.playlistButtonHolder) { this.destroyObject(label); return; }
+      this.playlistButtonText = label;
+      this.playlistLabelKaraoke = !!karaoke;
+      this.destroyObject(old);
+    }
     for (const row of this.extraButtonRows || []) {
+      if (!row.playlistHolder) continue;
       const was = row.playlistLabel;
       const made = await this.makeButtonLabel('Playlist', row.playlistHolder, text);
       if (token !== this.playlistLabelToken || !this.extraButtonRows || !this.extraButtonRows.includes(row)) { this.destroyObject(made); return; }
@@ -2972,7 +2981,7 @@ var Core = class {
       ['SkipBack', -0.19, -0.05, "data-skip-backward-icon-url", () => this.sendBrowserMessage({path: Commands.SKIP_BACK})],
       ['SkipForward', 0.19, -0.05, "data-skip-forward-icon-url", () => this.sendBrowserMessage({path: Commands.SKIP_FORWARD})],
       ['Playlist', 0.57, -0.05, "data-playlist-icon-url", () => this.openPlaylist('front')]
-    ];
+    ].filter(([button]) => button !== 'Playlist' || this.params['hand-controls-playlist'] !== 'false');
     for (const [button, x, y, icon, callback] of buttons) {
       if (stale()) return;
       // Just off the wrist, toward -Z: the side a button is seen from.
@@ -3087,6 +3096,10 @@ var Core = class {
     this.setOrDefault("button-position", `0 0 0`);
     this.setOrDefault("button-rotation", `0 0 0`);
     this.setOrDefault("button-scale", `1 1 1`);
+    // Whether a row has the Playlist (Singers) button: button-playlist for the first row,
+    // button-2-playlist and so on for the others, each on its own. Without it there's a gap where
+    // it was, so the rows' other buttons stay in the same places.
+    this.setOrDefault("button-playlist", 'true');
     // More copies of the button row: button-2-position (and -rotation, -scale), button-3-..., by
     // consecutive numbers. A row is made when its position is set (empty or "0 0 0" is not set,
     // as Unity shows an unset one as 0 0 0); the numbers stop at the first one that isn't.
@@ -3098,6 +3111,7 @@ var Core = class {
       if (!v || (v.every(x => x === 0) && !this.positionIsSet(`button-${n}-position`))) { delete this.params[`button-${n}-position`]; break; }
       this.setOrDefault(`button-${n}-rotation`, '0 0 0');
       this.setOrDefault(`button-${n}-scale`, '1 1 1');
+      this.setOrDefault(`button-${n}-playlist`, 'true');
       // Where this row's Playlist button opens the panel (see PlaylistPanel.fixedPlace); empty:
       // where the first row's does.
       this.setOrDefault(`playlist-panel-${n}-position`, '');
@@ -3172,6 +3186,8 @@ var Core = class {
     // (mirrored for the right): "x y z" metres and "x y z" degrees. Empty uses the built-in layout.
     this.setOrDefault("hand-controls-position", '');
     this.setOrDefault("hand-controls-rotation", '');
+    // Whether the hand controls have the Playlist (Singers) button.
+    this.setOrDefault("hand-controls-playlist", 'true');
     this.setOrDefault("playlist-panel-front-height", '1.4');
     this.setOrDefault("mip-maps", '1');
     this.setOrDefault("spatial", 'true');

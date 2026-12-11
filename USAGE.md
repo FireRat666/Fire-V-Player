@@ -384,6 +384,7 @@ These only work with `untrusted-links="true"` in the snippet, as they can come f
 | Link | Example | Notes |
 |---|---|---|
 | Video or audio file | `https://.../movie.mp4` (also .webm, .mov, .m4v, .mp3, .m4a, .ogg) | Plays on the world's own video player, which takes the browser screen's place while it plays (see below). Stays in sync to within about a second. Audio files (.mp3, .m4a, .aac, .wav, .flac, .ogg, .opus) play in the browser screen instead, as Unity's player on Quest doesn't play audio on its own. |
+| Image | `https://.../picture.jpg` (also .jpeg, .png, .gif, .webp, .avif, .bmp, .svg) | Shown in the browser screen, fitted to it, until someone skips. It has no length, sound or time, so there's nothing to sync, pause or turn down. Each viewer's device loads it from its site. |
 | Google Drive file | `https://drive.google.com/file/d/<id>/view` | Shared with anyone who has the link. Played from Drive's download address, like a file. |
 | Dropbox file | `https://www.dropbox.com/scl/fi/<id>/movie.mp4?rlkey=<key>&dl=0` | Its share link. Played like a file (the link is changed to give the file itself). |
 | HLS stream | `https://.../index.m3u8` | Live streams play until someone skips; recorded ones stay in sync. The server must allow other sites to load it (CORS). |
@@ -566,7 +567,6 @@ The default icons are Material icons on a round disc, in the UI Kit's colours. T
 | `box-trigger-rotation` | The `x y z` rotation of the trigger volume. | `0 0 0` |
 | `box-trigger-scale` | The `x y z` size of the trigger volume, in metres (it's a 1 m box before scaling). | `1 1 1` |
 | `karaoke-search-options` | The quick options under the panel's search in karaoke mode, comma separated, in the order they show. Each adds its words to the search, except `silence`, which searches for a silent track. For example `karaoke, lyrics, silence`, or `karaoke, instrumental, backing track`. Empty or unset shows the default list; `none` shows none. | `karaoke, lyrics, zoom karaoke, silence` |
-| Image | `https://.../picture.jpg` (also .jpeg, .png, .gif, .webp, .avif, .bmp, .svg) | Shown in the browser screen, fitted to it, until someone skips. It has no length, sound or time, so there's nothing to sync, pause or turn down. Each viewer's device loads it from its site. |
 
 ### Miscellaneous Parameters
 

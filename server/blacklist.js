@@ -288,6 +288,8 @@ class Blacklist {
       }
     });
     expressApp.use('/admin/api', router);
+    /** For other admin routes (server/logs.js), behind the same password check. */
+    this.adminRouter = router;
   }
 }
 

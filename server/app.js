@@ -292,6 +292,7 @@ class App {
     this.blacklist.setupRoutes(this.app);
     this.pasteCodes.setupRoutes(this.app);
     this.sharedLogs.setupRoutes(this.app);
+    this.sharedLogs.setupAdminRoutes(this.blacklist.adminRouter);
     // The stream to play for a Tubi or NASA+ link, asked for by the player page when it plays one
     // (Tubi's stream links expire, so the playlist keeps the page's link). Only those sites' pages
     // are looked up, from the id in the link.

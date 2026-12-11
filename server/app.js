@@ -362,6 +362,8 @@ class App {
       });
       ws.on('message', async (message) => {
         const msg = JSON.parse(message);
+        // Answered straight away and not logged: a page asks every 20 s (core.js setupWebsocket).
+        if (msg && msg.path === Commands.HEARTBEAT) return this.send(ws, Commands.HEARTBEAT);
         if (msg.path !== 'spatial' && msg.path !== 'playback-update') {
           // "instance" is the first message on a connection: it carries who and which room, so
           // the socket doesn't know them yet.

@@ -5,6 +5,11 @@ var MODE_WRITE_TIMEOUT_MS = 6000;
 var ADMIN_STATE_KEY = 'fire-v-player-admin';
 // How long the space page waits for the app to say which instance it is in (core.js joinInstanceRoom).
 var INSTANCE_ROOM_WAIT_MS = 15000;
+// How often a page asks the server whether its connection still works, and how long it goes
+// without hearing anything before it connects again (see setupWebsocket).
+var HEARTBEAT_EVERY_MS = 20000;
+var HEARTBEAT_DEAD_MS = 50000;
+var HEARTBEAT_REPLY = '{"path":"heartbeat"}';
 // While blacklisted, how often the full volume is put back (in case the page reloaded).
 var BLOCKED_VOLUME_MS = 5000;
 var CAPTIONS_PREF_KEY = 'fire-v-player-captions';
@@ -3373,20 +3378,12 @@ var Core = class {
   }
   setupWebsocket(type, messageCallback, connectedCallback, closeCallback){
     return new Promise(resolve => {
-      this.ws = new WebSocket(`${this.getWsProtocol()}://${this.hostUrl}/`);
-      this.ws.onopen = (event) => {
-        console.log("Websocket connected!");
-        resolve();
-        connectedCallback();
-        this.sendMessage({path: Commands.SET_WS_TYPE, data: type})
-      };
-      this.ws.onmessage = (event) => {
-        if(typeof event.data === 'string'){
-          messageCallback ? messageCallback(event.data) : this.parseMessage(event.data);
-        }
-      }
-      this.ws.onclose =  (event) => {
-        console.log("Websocket closed...");
+      const ws = this.ws = new WebSocket(`${this.getWsProtocol()}://${this.hostUrl}/`);
+      let reconnecting = false;
+      const reconnect = () => {
+        if (reconnecting) return;
+        reconnecting = true;
+        clearInterval(this.heartbeatTimer);
         this.roomJoined = false; // until the room's initial-sync on the next connection (see sendUnavailable)
         setTimeout(() => {
           if(closeCallback) {
@@ -3394,6 +3391,42 @@ var Core = class {
           }
           this.setupWebsocket(type, messageCallback, connectedCallback, closeCallback);
         }, 1000);
+      };
+      ws.onopen = (event) => {
+        console.log("Websocket connected!");
+        resolve();
+        connectedCallback();
+        this.sendMessage({path: Commands.SET_WS_TYPE, data: type})
+        // A connection can die without closing (the server restarted behind a proxy, a network
+        // change): sending still works, but nothing comes back, so the page shows an old room and
+        // its controls do nothing. The server answers a heartbeat at once; with nothing heard for
+        // HEARTBEAT_DEAD_MS this one is dropped and a new one made. Only once this server has
+        // answered one, so a server without heartbeats doesn't have its pages reconnect forever.
+        this.lastHeard = performance.now();
+        clearInterval(this.heartbeatTimer);
+        this.heartbeatTimer = setInterval(() => {
+          if (this.ws !== ws) { clearInterval(this.heartbeatTimer); return; }
+          if (this.heartbeatAnswered && performance.now() - this.lastHeard > HEARTBEAT_DEAD_MS) {
+            console.warn(`[Core] Nothing from the server for ${Math.round((performance.now() - this.lastHeard) / 1000)}s, so connecting again.`);
+            ws.onclose = null;
+            ws.onmessage = null;
+            try { ws.close(); } catch (e) {}
+            reconnect();
+            return;
+          }
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ path: Commands.HEARTBEAT }));
+        }, HEARTBEAT_EVERY_MS);
+      };
+      ws.onmessage = (event) => {
+        this.lastHeard = performance.now();
+        if(typeof event.data === 'string'){
+          if (event.data === HEARTBEAT_REPLY) { this.heartbeatAnswered = true; return; }
+          messageCallback ? messageCallback(event.data) : this.parseMessage(event.data);
+        }
+      }
+      ws.onclose =  (event) => {
+        console.log("Websocket closed...");
+        reconnect();
       };
     });
   }
@@ -4019,6 +4052,7 @@ var Core = class {
       this.playlistPanel = null;
     }
 
+    clearInterval(this.heartbeatTimer);
     if (this.ws) {
       this.ws.onclose = null; // prevent reconnection logic
       this.ws.close();

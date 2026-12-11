@@ -72,6 +72,7 @@ var Commands = {
   PLAYERS: 'players',
   CLICK_BROWSER: 'click-browser',
   SET_WS_TYPE: 'set-ws-type',
+  HEARTBEAT: 'heartbeat', // a page -> server -> the page: answered at once, so a page can tell its connection still works (core.js setupWebsocket)
   RESET_BROWSER: 'reset-browser',
   SET_BROWSER_URL: 'set-browser-url',
   TOGGLE_VOTE: 'toggle-vote',

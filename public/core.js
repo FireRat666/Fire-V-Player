@@ -3152,8 +3152,8 @@ var Core = class {
   }
 
   // The hand controls' volume bar: HAND_VOLUME_STEPS blocks, each setting this viewer's volume to
-  // its share of 100 (the fifth of ten: 50). The first, pressed again at its own volume or below,
-  // turns it right down. The blocks up to the volume are lit in the panel's accent (grey while muted).
+  // its share of 100 (the fifth of ten: 50), and unmuting. The first, pressed again at its own
+  // volume or below while not muted, turns it right down. The blocks up to the volume are lit in the panel's accent (grey while muted).
   // A second press of the same block within VOLUME_SAME_PRESS_MS is the same press arriving twice
   // (pointer and trigger), as in volumeStep, so it is ignored: otherwise the first
   // block's second delivery, finding the volume already down, would turn it back up.
@@ -3163,8 +3163,16 @@ var Core = class {
     if (last && last.k === k && now - last.at < VOLUME_SAME_PRESS_MS) return;
     const per = 100 / HAND_VOLUME_STEPS;
     const v = Math.round(k * per);
-    const volume = k === 1 && this.params.volume > 0 && this.params.volume <= v ? 0 : v;
+    // Muted: any block unmutes, at its volume (the first doesn't turn it down instead, which
+    // would leave it muted at 0).
+    const muted = this.params.mute == 'true';
+    const volume = !muted && k === 1 && this.params.volume > 0 && this.params.volume <= v ? 0 : v;
     this.handVolumePress = { k, at: now };
+    if (muted) {
+      this.params.mute = 'false';
+      this.sendBrowserMessage({path: Commands.MUTE, data: this.params.mute});
+      this.updateScreenButtons();
+    }
     this.setOwnVolume(volume);
   }
   handVolumeColour(lit, muted) {

@@ -747,6 +747,10 @@ var Core = class {
   stopPreview() {
     if (!this.previewVideo) return;
     const hadBrowser = this.browser;
+    // The world's video player failing a preview in passing (slow to load, say) doesn't keep the
+    // song in the browser when it's sung later: it gets the world's player again then.
+    const link = this.previewVideo.link;
+    if (link && this.browserFiles && NATIVE_PASSING_FAILURES.includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
     this.previewVideo = null;
     this.updateScreen();
     if (!this.nativeScreen && this.browser && this.browser === hadBrowser) {

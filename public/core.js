@@ -547,6 +547,11 @@ var Core = class {
     } else {
       this.notice("The world's video player can't play this file, so it plays in the browser instead.");
     }
+    // The space-page screen had asked for a clickable one before the world's player took this
+    // back (see browserYouTubeStuck).
+    const wantsClick = this.clickIfNativeFails === link;
+    if (wantsClick) this.clickIfNativeFails = null;
+    if (wantsClick && youtube && !this.youtubeNeedsClick && this.screenLink() === link) return this.youtubeGetsClickableScreen();
     if (this.screenLink() === link) this.updateScreen();
   }
 
@@ -880,6 +885,14 @@ var Core = class {
   // embedded players (`embed`, error 101, 150 or 153), which the world's player isn't. One that's
   // `unavailable` (101 or 150) and that the world's player doesn't take back is reported to the
   // room (VIDEO_UNAVAILABLE, which offers the host another version), as the page would without a world.
+  // YouTube didn't start on the space-page screen, which can't be clicked (Commands.NEEDS_CLICK):
+  // it gets a screen that can be for the rest of the visit.
+  youtubeGetsClickableScreen() {
+    this.youtubeNeedsClick = true;
+    console.log('[Core] YouTube didn\'t start on the space-page screen, which can\'t be clicked, so YouTube gets a screen that can for the rest of the visit.');
+    this.notice("YouTube didn't start. If it asks you to confirm you're not a bot, you can click the screen now.");
+    this.updateScreen();
+  }
   browserYouTubeStuck(link, { embed = false, unavailable = false, title = '' } = {}) {
     if (!link || !(window.MediaSources && MediaSources.youtubeId(link))) return;
     const report = () => {
@@ -918,6 +931,11 @@ var Core = class {
     console.log(`[Core] YouTube's own player ${embed ? "isn't allowed to play" : 'is stuck on'} ${link} in the browser${embed ? '' : ' too'}, so the world's video player tries it again.`);
     this.notice(embed ? "YouTube doesn't allow this video in the browser, so the world's video player tries it again."
       : "YouTube stopped in the browser, so the world's video player tries this video again.");
+    // Stuck on the space-page screen, the page also asks for a clickable one (player.js
+    // checkStall), but after this, which replaces the page, so the world never hears it. Kept
+    // here instead: if the world's player fails this video again, it comes back on a screen that
+    // can be clicked (see playFileInBrowser) rather than after another stall.
+    this.clickIfNativeFails = !embed && this.browser && this.browser.surface ? link : null;
     this.updateScreen();
   }
   // Tells the room about videos YouTube won't play here (VIDEO_UNAVAILABLE, the host's offer of
@@ -3624,10 +3642,7 @@ var Core = class {
           const link = msg.data && String(msg.data.link || '');
           if (this.youtubeNeedsClick || !this.browser || !this.browser.surface || !link || link !== this.currentLink()) break;
           if (!(window.MediaSources && MediaSources.youtubeId(link))) break;
-          this.youtubeNeedsClick = true;
-          console.log('[Core] YouTube didn\'t start on the space-page screen, which can\'t be clicked, so YouTube gets a screen that can for the rest of the visit.');
-          this.notice("YouTube didn't start. If it asks you to confirm you're not a bot, you can click the screen now.");
-          this.updateScreen();
+          this.youtubeGetsClickableScreen();
           break;
         }
         case Commands.BROWSER_YOUTUBE_STUCK:

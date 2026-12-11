@@ -614,10 +614,11 @@ const YT_ERROR_MEANINGS = {
       // YouTube a screen that can be clicked (core.js needsClickableScreen), once per link.
       const rebuild = s.stage === 1 && stalled > STALL_REBUILD_MS;
       const askClick = spaceFrame && s.askedClick !== video.link && ((s.stage === 0 && stalled > STALL_RELOAD_MS && s.playedLink !== video.link) || rebuild);
-      // Reloading didn't help: the world's video player may take it back first (core.js
-      // browserYouTubeStuck). Asking for a clickable screen replaces this page, and the world takes
-      // no more messages from a page it has replaced, so this has to go before that.
-      if (rebuild) this.sendBrowserMessage({ path: Commands.BROWSER_YOUTUBE_STUCK, data: { link: video.link } });
+      // Reloading didn't help, or it never started on the space-page screen: the world's video
+      // player may take it back first (core.js browserYouTubeStuck). Asking for a clickable screen
+      // replaces this page, and the world takes no more messages from a page it has replaced, so
+      // this has to go before that.
+      if (rebuild || askClick) this.sendBrowserMessage({ path: Commands.BROWSER_YOUTUBE_STUCK, data: { link: video.link } });
       if (askClick) {
         s.askedClick = video.link;
         this.worldLog(`[PLAYER] YouTube ${s.playedLink === video.link ? 'still isn\'t playing' : 'never started'} (state ${state}) on the space-page screen, which can't be clicked: asking for a screen that can.`, true);

@@ -58,6 +58,8 @@ var VOLUME_STREAK_MS = 700;
 var VOLUME_SAME_PRESS_MS = 60;
 // How many blocks the hand controls' volume bar has (see handVolumeStep).
 var HAND_VOLUME_STEPS = 10;
+// Two countdown end times this close apart are the same countdown, worked out again (see updateScreen).
+var COUNTDOWN_SAME_MS = 1500;
 // The places the hand controls can go, in the order the panel's button steps through them.
 // attach is the SDK's LegacyAttachmentPosition (HEAD 0, LEFT_HAND 2, RIGHT_HAND 3); position and
 // rotation are in that attachment's own Unity axes. On a hand, -X is the back of the left hand
@@ -790,10 +792,15 @@ var Core = class {
       // when it's taken back to its start and held there (see native-video.js hasPlayed).
       const countingDown = (Number(this.countdownUntil) || 0) > performance.now();
       // Once per countdown (its end time is its identity): another message during the same one (a
-      // seek) leaves the screen made for it alone, even after that screen has played.
+      // seek, or the room's state again after a reconnect) leaves the screen made for it alone,
+      // even after that screen has played. The end time is worked out on this device's clock from
+      // each message, a little differently each time, so one within COUNTDOWN_SAME_MS is the same
+      // countdown: a reconnect just before the end had made the screen all over again.
       const countdown = countingDown ? Number(this.countdownUntil) : null;
+      const sameCountdown = Number.isFinite(this.nativeScreen && this.nativeScreen.countdownFor)
+        && Math.abs(this.nativeScreen.countdownFor - countdown) < COUNTDOWN_SAME_MS;
       const fresh = same && !this.previewVideo && (this.nativeScreen.previewed
-        || (countingDown && this.nativeScreen.countdownFor !== countdown && this.nativeScreen.hasPlayed()));
+        || (countingDown && !sameCountdown && this.nativeScreen.hasPlayed()));
       if (same && !fresh) {
         // The same file again (a restart, a one-song playlist), or the host moved it.
         if (path === Commands.TRACK_CHANGED || path === Commands.HOST_SEEK || path === Commands.READY_START) this.nativeScreen.resync(path === Commands.TRACK_CHANGED);

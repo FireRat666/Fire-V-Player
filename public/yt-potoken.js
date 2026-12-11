@@ -141,6 +141,7 @@
       });
     }
 
+    // A promise of { minter, until }: the token it mints is good as long as the minter.
     function minterFor(visitor, deadline) {
       var kept = minters[visitor];
       if (kept && kept.until > now()) return kept.minter;
@@ -148,7 +149,7 @@
       // Stopped at the deadline too, so one that hangs isn't kept for the next try.
       entry.minter = by(deadline, newMinter(visitor, deadline)).then(function (m) {
         entry.until = m.until;
-        return m.minter;
+        return m;
       }, function (e) {
         if (minters[visitor] === entry) delete minters[visitor];
         throw e;
@@ -167,12 +168,12 @@
       var key = visitor + ' ' + videoId;
       var kept = tokens[key];
       if (kept && kept.until > now()) return Promise.resolve(kept.token);
-      return by(deadline, minterFor(visitor, deadline).then(function (minter) {
-        return Promise.resolve(minter(new TextEncoder().encode(videoId))).then(function (bytes) {
+      return by(deadline, minterFor(visitor, deadline).then(function (m) {
+        return Promise.resolve(m.minter(new TextEncoder().encode(videoId))).then(function (bytes) {
           if (!bytes || !bytes.length) throw new Error('BotGuard minted nothing.');
           var t = bytesToB64url(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
-          var m = minters[visitor];
-          tokens[key] = { token: t, until: m ? m.until : now() };
+          // The minter that made it, even if a newer one has taken its place meanwhile.
+          tokens[key] = { token: t, until: m.until };
           var keys = Object.keys(tokens);
           while (keys.length > MAX_TOKENS) delete tokens[keys.shift()];
           return t;

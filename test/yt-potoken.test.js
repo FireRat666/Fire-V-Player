@@ -12,6 +12,7 @@ function fakeEnv(opts = {}) {
     clock: 1000000,
     calls,
     global: {},
+    mints: [],
     clientVersion: '2.20261209.09.00',
     now: () => env.clock,
     loadScript(url) {
@@ -26,7 +27,10 @@ function fakeEnv(opts = {}) {
           setTimeout(() => cb((done, args) => {
             args[2][0] = it => {
               assert.deepEqual([...it], [...Buffer.from('integrity?')]);
-              return id => Uint8Array.from([1, 2, ...id]);
+              const mint = id => Uint8Array.from([1, 2, ...id]);
+              if (!opts.slowMint) return mint;
+              // Each mint waits for the test to let it finish (env.mints).
+              return id => new Promise(r => env.mints.push(() => r(mint(id))));
             };
             done('BG-RESPONSE');
           }), 1);
@@ -147,4 +151,26 @@ test("doesn't start BotGuard's VM when its script loads after the deadline", asy
   await assert.rejects(pt.token('dQw4w9WgXcQ', 'VISITOR', env.clock + 4000));
   await new Promise(r => setTimeout(r, 5));
   assert.equal(env.vmStarted, undefined);
+});
+
+test("keeps a token only as long as the minter that made it, even if a newer one replaced it meanwhile", async () => {
+  const env = fakeEnv({ ttl: 3600, slowMint: true });
+  const pt = PoTokens.create(env);
+  const until = async n => { for (let i = 0; i < 1000 && env.mints.length < n; i++) await new Promise(r => setImmediate(r)); };
+  const first = pt.token('aaaaaaaaaaa', 'V1', env.clock + 4000);
+  await until(1);
+  env.clock += 51 * 60 * 1000; // the first minter is past its end
+  const second = pt.token('bbbbbbbbbbb', 'V1', env.clock + 4000);
+  await until(2);
+  assert.equal(fetches(env).length, 4, 'a new minter was made');
+  env.mints[0]();
+  assert.equal(await first, tokenFor('aaaaaaaaaaa'));
+  env.mints[1]();
+  await second;
+  // The first token came from the old minter, now past its end: it's minted again, not reused.
+  const again = pt.token('aaaaaaaaaaa', 'V1', env.clock + 4000);
+  await Promise.race([until(3), again]);
+  assert.equal(env.mints.length, 3, 'minted again');
+  env.mints[2]();
+  assert.equal(await again, tokenFor('aaaaaaaaaaa'));
 });

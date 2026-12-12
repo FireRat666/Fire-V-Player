@@ -237,7 +237,7 @@ FVP_STRINGS["zh"] = {
   "The episodes are in Lists: add the ones you want, or + All.": "剧集在“列表”中：添加你想要的剧集，或点“+ 全部”。",
   "The host picks one of these in More (the gear at the top). The padlock at the top shows which is on.": "主持人可在“更多”（顶部的齿轮）中选择其中一项。顶部的锁图标会显示当前设置。",
   "The host, who runs the player": "主持人，负责控制播放器",
-  "The last things the player did, newest at the bottom. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.": "播放器最近的操作，最新的在最下面。如果出了问题，请按“分享日志”，然后把显示的地址发给帮助你的人。",
+  "The last things the player did, newest at the top. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.": "播放器最近的操作，最新的在最上面。如果出了问题，请按“分享日志”，然后把显示的地址发给帮助你的人。",
   "The mode can only be changed in a Creator SDK world.": "只能在 Creator SDK 世界中更改模式。",
   "The player is locked: only the host can add videos.": "播放器已锁定：只有主持人可以添加视频。",
   "The player is locked: only the host can remove shared lists.": "播放器已锁定：只有主持人可以删除共享列表。",

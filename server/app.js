@@ -292,6 +292,7 @@ class App {
     this.blacklist.setupRoutes(this.app);
     this.pasteCodes.setupRoutes(this.app);
     this.sharedLogs.setupRoutes(this.app);
+    this.sharedLogs.setupAdminRoutes(this.blacklist.adminRouter);
     // The stream to play for a Tubi or NASA+ link, asked for by the player page when it plays one
     // (Tubi's stream links expire, so the playlist keeps the page's link). Only those sites' pages
     // are looked up, from the id in the link.
@@ -362,6 +363,8 @@ class App {
       });
       ws.on('message', async (message) => {
         const msg = JSON.parse(message);
+        // Answered straight away and not logged: a page asks every 20 s (core.js setupWebsocket).
+        if (msg && msg.path === Commands.HEARTBEAT) return this.send(ws, Commands.HEARTBEAT);
         if (msg.path !== 'spatial' && msg.path !== 'playback-update') {
           // "instance" is the first message on a connection: it carries who and which room, so
           // the socket doesn't know them yet.
@@ -523,7 +526,8 @@ class App {
    */
   send(socket, path, data, extra) {
     const payload = JSON.stringify(extra ? { path, data, ...extra } : { path, data });
-    if (process.env.NODE_ENV !== 'production') {
+    // Heartbeat answers aren't logged either (see the heartbeat in the message handler).
+    if (process.env.NODE_ENV !== 'production' && path !== Commands.HEARTBEAT) {
       console.log(`[SEND] user: ${socket.u ? socket.u.name : 'N/A'}, instance: ${roomForLog(socket.i) || 'N/A'}, type: ${socket.type || 'N/A'}, path: ${path}, payload_size: ${payload.length}`);
     }
     traffic.message(path, payload);

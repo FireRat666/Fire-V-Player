@@ -77,6 +77,8 @@ var FireNativeScreen = (() => {
   const OVERLAY_W = 1600, OVERLAY_TICK_MS = 200, COUNTDOWN_NUMBERS_S = 3;
   /** How long after a countdown its video must be moving, and how often it's nudged if not (see watchStart). */
   const START_CHECK_MS = 3000, START_KICKS = 2;
+  // Unity's time moved on within this long: it's playing (see applyPaused). It sends it once a second.
+  const ADVANCING_MS = 2500;
   /**
    * How long after a track's player is made, and after a countdown lets it go, every step of its
    * start is logged (see trace): what the page asked of Unity and what Unity said back.
@@ -613,6 +615,20 @@ var FireNativeScreen = (() => {
     }
 
     /**
+     * Whether Unity's time has moved on since poll last read it the way playing moves it: not a
+     * seek's landing, which moves it a hair or a long way (a late reading's longer step still counts).
+     * @param {number} now - performance.now().
+     * @returns {boolean}
+     */
+    movedSinceRead(now) {
+      const vp = this.vp;
+      if (!vp || this.lastRaw == null || vp.time === this.lastRaw) return false;
+      const step = Number(vp.time) - Number(this.lastRaw);
+      const since = this.lastTimeAt != null ? (now - this.lastTimeAt) / 1000 : 1;
+      return step >= 0.5 && step <= since + 1.5;
+    }
+
+    /**
      * Periodic poll handler querying Unity properties and updating base clock.
      * @returns {Promise<void>}
      */
@@ -631,6 +647,10 @@ var FireNativeScreen = (() => {
         // the time since the last reading (a late poll's longer step still counts).
         const step = Number(vp.time) - Number(this.lastRaw);
         const since = this.lastTimeAt != null ? (now - this.lastTimeAt) / 1000 : 1;
+        // Playing on (not a seek's landing, which moves it a hair or a long way): see applyPaused.
+        // Only while it's meant to play: the last second's report after a pause isn't playing.
+        const meantToPlay = !this.wantPaused && !(this.held() && !this.warming);
+        if (meantToPlay && this.movedSinceRead(now)) this.lastAdvancedAt = now;
         if (this.lastRaw != null && step > 0 && step <= since + 1.5 && !this.wantPaused && !this.held()) {
           this.playedMs = (this.playedMs || 0) + step * 1000;
           // Played smoothly: SMOOTH_PLAY_MS in one run, with no stall in it (a stall starts the run again, see watchStalls).
@@ -659,6 +679,9 @@ var FireNativeScreen = (() => {
         this.reportDuration();
         this.requestSync(true); // start where everyone else is
         this.reportReadySoon();
+        // YouTube that should play now: checked to start, as its first jump (to where the world
+        // is) can leave it frozen. A countdown checks at its end instead.
+        if (this.youtubeId && !this.wantPaused && !this.held() && !this.isPreview()) this.watchStart(performance.now(), 0);
         // The default video starts at the snippet's start, as the browser's does (nobody to sync with).
         if (this.isDefault && this.defaultStart > 0) this.seek(this.defaultStart);
       }
@@ -1159,9 +1182,10 @@ var FireNativeScreen = (() => {
     }
 
     /**
-     * Checks that a video let go after its countdown really plays: its time moves. If it hasn't
-     * after START_CHECK_MS, it goes to where the world is (a seek) and plays, as a viewer's pause
-     * and play would, up to START_KICKS times.
+     * Checks that a video let go after its countdown (or, for YouTube, first loaded to play) really
+     * plays: its time moves. If it hasn't after START_CHECK_MS, it goes to where the world is (a
+     * seek) and plays, as a viewer's pause and play would, up to START_KICKS times; YouTube still
+     * frozen after that goes to the browser.
      * @param {number} since - performance.now() when it was let go.
      * @param {number} kicks - How many times it has been nudged already.
      */
@@ -1177,8 +1201,17 @@ var FireNativeScreen = (() => {
         // Unity's own time, which it sends in whole seconds: counting its reports instead took a
         // start that was playing (at 3 s) for a stuck one, and the jump was heard as a stutter.
         const moved = (Number(this.vp && this.vp.time) || 0) - this.startFrom >= 1;
-        console.log(`[NativeScreen] ${START_CHECK_MS / 1000}s after the countdown: time ${moved ? 'moving' : 'not moving'} (Unity: time ${Number(this.vp && this.vp.time).toFixed(2)}, ${this.state && this.state.isPlaying ? 'playing' : 'not playing'}).`);
-        if (moved || kicks >= START_KICKS) return;
+        console.log(`[NativeScreen] ${START_CHECK_MS / 1000}s after starting: time ${moved ? 'moving' : 'not moving'} (Unity: time ${Number(this.vp && this.vp.time).toFixed(2)}, ${this.state && this.state.isPlaying ? 'playing' : 'not playing'}).`);
+        if (moved) return;
+        // Still frozen after its nudges: YouTube plays in the browser instead, as each nudge (a
+        // jump) has left this viewer's player frozen again. Other files stay, as before.
+        if (kicks >= START_KICKS) {
+          if (this.youtubeId) {
+            console.warn(`[NativeScreen] Still not playing after ${START_KICKS} jumps to where the world is, so the browser plays it.`);
+            this.toBrowser('never started');
+          }
+          return;
+        }
         console.warn('[NativeScreen] It hasn\'t started, so it goes to where the world is and plays.');
         this.lastToggleAt = -Infinity;
         this.requestSync(true);
@@ -1265,7 +1298,11 @@ var FireNativeScreen = (() => {
       if (paused !== this.lastWantPaused) { this.lastWantPaused = paused; this.lastPlayPauseAt = now; }
       // A page's video is told what's wanted, not toggled: its last report may be behind what it was
       // last asked (a pause asked while it says it's paused, as it couldn't start, still counts).
-      if (page ? vp.wants() === !paused : this.playing() === !paused) return;
+      // Unity's time moving on since the last toggle is playing, whatever its isPlaying says: some
+      // clients keep saying false while it plays. There a play would pause it, and a pause would
+      // never be sent.
+      const advancing = (this.lastAdvancedAt || -Infinity) > this.lastToggleAt && now - this.lastAdvancedAt < ADVANCING_MS;
+      if (page ? vp.wants() === !paused : (this.playing() || advancing) === !paused) return;
       // At the end, playing again would start the file over. The server moves on instead.
       const d = this.duration();
       if (!paused && (this.endedAt != null || (d && this.localTime() >= d - 0.5))) return;
@@ -1280,7 +1317,7 @@ var FireNativeScreen = (() => {
       this.seenPlaying = false; // wait for Unity to say it's playing again
       this.trace(`PlayToggle to ${paused ? 'pause' : 'play'} (we had Unity as ${this.state.isPlaying ? 'playing' : 'not playing'}, time ${vp.time})`);
       vp.PlayToggle();
-      this.state.isPlaying = !this.state.isPlaying; // until the next readState confirms it
+      this.state.isPlaying = !paused; // what it was toggled to, until the next readState says
     }
 
     /**
@@ -1466,7 +1503,12 @@ var FireNativeScreen = (() => {
         case Commands.PAUSE_STATE_CHANGED: {
           if (this.isPreview()) break;
           const data = msg.data || {};
+          // Time Unity sent since the last poll, while it was meant to play, counts for this pause
+          // too: the stamp it's decided on may be a poll behind, and once a skipped pause clears it,
+          // nothing stamps it again while paused (see poll), so the video would play on.
+          const wasMeantToPlay = !this.wantPaused && !(this.held() && !this.warming);
           this.wantPaused = !!data.paused;
+          if (this.wantPaused && wasMeantToPlay && this.movedSinceRead(performance.now())) this.lastAdvancedAt = performance.now();
           this.localOffset = null; // a resume goes to the host's point, the skipper too
           this.clearHold(); // the sync after a resume starts it again if the song is still counting down
           const at = Number(data.currentTime);
@@ -1477,6 +1519,9 @@ var FireNativeScreen = (() => {
           }
           this.lastToggleAt = -Infinity;
           this.applyPaused();
+          // Once its pause has used it (above): time moving before the pause isn't proof it plays
+          // after a quick resume (see applyPaused).
+          if (this.wantPaused) this.lastAdvancedAt = null;
           // On resume, everyone goes to the host's point (above, whatever they skipped to while
           // paused), then one sync a moment later corrects for the time the message took.
           clearTimeout(this.resumeSyncTimer);

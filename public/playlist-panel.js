@@ -209,7 +209,7 @@ var FirePlaylistPanel = class {
     // would suggest, so everything on it comes out bigger: the kit's controls are sized for a panel
     // seen closer up, and its text sizes are its own (a script can't change them), so this is what
     // makes them easy to read in VR.
-    this.W = 1000;
+    this.W = 1080;
     this.H = 855;
     this.tab = 'playlist';    // 'playlist' (the singer queue in karaoke mode) | 'lists' | 'search'
     // Where each tab's rows start, as an item index (see LIST_WINDOW).
@@ -414,6 +414,8 @@ var FirePlaylistPanel = class {
     this.accent = accent;
     this.saveSetting('fvpPanelAccent', accent);
     this.applyTheme();
+    // The hand controls' volume bar is lit in the accent too.
+    if (typeof this.core.updateHandVolume === 'function') this.core.updateHandVolume();
   }
 
   // ---------------------------------------------------------------- UI Kit controls
@@ -655,6 +657,35 @@ var FirePlaylistPanel = class {
       onChange(v);
     });
     return t;
+  }
+
+  // The kit's slider for 0 to 100 in whole steps, its value shown beside it, or null on a client
+  // without it. onChange gets the value the viewer drags it to (setting it from here sends none).
+  kitSlider(parent, onChange) {
+    if (typeof this.ui.CreateKitSlider !== 'function') return null;
+    let slider;
+    try {
+      slider = this.ui.CreateKitSlider(parent);
+      slider.minValue = 0;
+      slider.maxValue = 100;
+      slider.step = 1;
+      slider.showValue = true;
+      slider.tone = 'accent';
+      slider.value = this.core.params.volume;
+      slider.SetStyles({ width: '190px', flexShrink: 0, marginLeft: '6px', marginRight: '6px' });
+    } catch (e) {
+      console.warn('[Panel] Could not make the volume slider:', e);
+      return null;
+    }
+    this.cache.set(slider, { value: this.core.params.volume });
+    slider.OnChange(e => {
+      if (!e || e.value == null || this.core.blocked) return;
+      const v = Math.round(Number(e.value));
+      if (!Number.isFinite(v)) return;
+      this._changed(slider, 'value', v);
+      onChange(v);
+    });
+    return slider;
   }
 
   // A kit chip (recent searches, words to add to a search). variant: filter, add or danger.
@@ -1017,10 +1048,23 @@ var FirePlaylistPanel = class {
     }
   }
 
+  // One of karaoke's quick search options: "silence" searches for a silent track (to sing over
+  // nothing, or for a pause between songs); any other adds its words to the search.
+  searchOption(option) {
+    if (String(option).trim().toLowerCase() === 'silence') {
+      this.setSearchText('silence');
+      this.doSearch();
+      return;
+    }
+    this.addSearchWord(option);
+  }
+
   // Karaoke's helper words: adds one to the end of the search, once.
   addSearchWord(word) {
     const q = (this.searchQuery || '').trim();
-    if (new RegExp(`(^|\\s)${word}(\\s|$)`, 'i').test(q)) return;
+    // The words may be the space owner's (karaoke-search-options), so taken as plain text.
+    const escaped = String(word).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(^|\\s)${escaped}(\\s|$)`, 'i').test(q)) return;
     this.setSearchText(q ? `${q} ${word}` : word);
     if (this.searchField && typeof this.searchField.Focus === 'function') {
       try { this.searchField.Focus(); } catch (e) {}
@@ -1206,7 +1250,8 @@ var FirePlaylistPanel = class {
     const screenRot = this.vec3(p.rotation, [0, 0, 0]);
     const screenScale = this.vec3(p.scale, [1, 1, 1]);
     const panelScale = parseFloat(p['playlist-panel-scale']) || 1;
-    const panelWidthM = this.panelWidthM = 1.4 * panelScale;
+    // 1.4 m for every 1000 pixels, so a wider panel keeps the same size of text and buttons.
+    const panelWidthM = this.panelWidthM = 1.4 * (this.W / 1000) * panelScale;
     // Either a world position (and world rotation, default the screen's), or an offset from the
     // screen. The screen is 1 unit wide at scale 1, so the default offset is just past its right edge.
     const worldPos = this.vec3(p['playlist-panel-position'], null);
@@ -1315,16 +1360,18 @@ var FirePlaylistPanel = class {
 
     // Header
     const header = await row(rootEl);
-    await this.label(header, this.karaoke ? 'Fire-V-Player Karaoke' : 'Fire-V-Player', { fontSize: '30px', fontWeight: 'bold' });
+    // Just Fire-V-Player on Settings and Info, where the page's name comes after it (see render).
+    this.titleLabel = await this.label(header, this.karaoke ? 'Fire-V-Player Karaoke' : 'Fire-V-Player', { fontSize: '26px', fontWeight: 'bold', flexShrink: 0 });
     // The server's build (see server/version.js), so people can tell an old version from a new one.
     // On Settings and Info it names the page instead, big and in the accent colour, so it's plain
     // which page is up (Info still shows the version).
-    this.versionLabel = await this.label(header, '', { fontSize: '18px', color: '#888888', marginLeft: '12px', flexGrow: 1 });
+    // It gives way first (cut short) when a long host name needs the room.
+    this.versionLabel = await this.label(header, '', { fontSize: '18px', color: '#888888', marginLeft: '12px', flexGrow: 1, flexShrink: 1, minWidth: '0px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' });
     // Who runs the player: a padlock and the host's name, in the look for who may control it (see
     // controlLevel and render). Pressing it opens More, where that's set, and Take Over and Admin
     // Take Over.
     this.hostChip = await this.button(header, '', () => this.setView(this.view === 'more' ? 'main' : 'more'), {
-      backgroundColor: '#2e7d32', maxWidth: '380px', kitSize: 'lg'
+      backgroundColor: '#2e7d32', maxWidth: '340px', flexShrink: 1, minWidth: '0px', kitSize: 'lg'
     });
     // The kit's round buttons: info, settings (More) and close.
     const headIcon = { backgroundColor: GREY, round: true, kitSize: 'lg', marginLeft: '6px' };
@@ -1388,6 +1435,10 @@ var FirePlaylistPanel = class {
     const vol = { backgroundColor: GREY, kitSize: 'lg', kitIconSize: 'lg' };
     await this.button(controls, '@fvp:volume-down', () => { this.core.volume(false); this.renderSoon(); }, vol);
     this.volLabel = await this.label(controls, '', { fontSize: '24px', width: '56px', textAlign: 'center' });
+    // A slider between the buttons, with the volume beside it, in place of the number alone (on a
+    // client with the kit's slider).
+    this.volSlider = this.kitSlider(controls, v => this.core.setOwnVolume(v));
+    if (this.volSlider) this.display(this.volLabel, false);
     await this.button(controls, '@volume-up', () => { this.core.volume(true); this.renderSoon(); }, vol);
     this.muteBtn = await this.button(controls, '@volume-off', () => { this.core.mute(); this.renderSoon(); }, vol);
 
@@ -1525,8 +1576,10 @@ var FirePlaylistPanel = class {
     // Search helpers: karaoke's words to add to the search, then recent searches, as the kit's
     // chips (as its filter rows have). They wrap onto a second line rather than squeeze together.
     this.searchToolsRow = await row(this.mainView, { flexWrap: 'wrap', overflow: 'hidden' });
+    // The space's owner picks them with karaoke-search-options (see core.js parseParams).
     if (this.karaoke) {
-      for (const word of ['karaoke', 'lyrics', 'zoom karaoke']) this.kitChip(this.searchToolsRow, word, () => this.addSearchWord(word), 'add', 'add');
+      const options = Array.isArray(this.core.karaokeSearchOptions) ? this.core.karaokeSearchOptions : ['karaoke', 'lyrics', 'zoom karaoke', 'silence'];
+      for (const option of options) this.kitChip(this.searchToolsRow, option, () => this.searchOption(option), 'add', 'add');
     }
     this.recentLabel = await this.label(this.searchToolsRow, 'Recent:', { fontSize: '18px', color: '#bbbbbb', marginLeft: '8px', marginRight: '2px', flexShrink: 0 });
     this.recentBtns = [];
@@ -1684,13 +1737,16 @@ var FirePlaylistPanel = class {
     // and Share Log, which keeps it on the server at a short address to send to whoever helps.
     const logBox = await infoBox();
     await heading(logBox, 'What the player is doing');
-    await colText(logBox, 'The last things the player did, newest at the bottom. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.', { color: '#bbbbbb', fontSize: '19px' });
+    await colText(logBox, 'The last things the player did, newest at the top. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.', { color: '#bbbbbb', fontSize: '19px' });
     const logButtons = await row(logBox, { marginTop: '8px', alignItems: 'center' });
     await this.button(logButtons, '↻ Refresh', () => this.showLog());
     this.shareLogBtn = await this.button(logButtons, 'Share Log', () => this.shareLog(), { kitVariant: 'primary', marginLeft: '8px' });
     this.logOpenBtn = await this.button(logButtons, 'Open', () => this.logUrl && this.openLink(this.logUrl), { marginLeft: '8px', display: 'none' });
     this.logLinkLabel = await this.label(logButtons, '', { fontSize: '22px', color: '#80deea', marginLeft: '12px', flexGrow: 1, flexShrink: 1, whiteSpace: 'normal' });
-    this.logLabel = await colText(logBox, '', { fontSize: '16px', color: '#cccccc', marginTop: '10px' });
+    // In a box of its own that scrolls, so the page ends just under it: scrolling the page can't
+    // carry Share Log out of sight above a long log.
+    const logScroll = await this.kitScrollColumn(logBox, { flexGrow: 0, flexBasis: 'auto', height: '300px', marginTop: '10px' });
+    this.logLabel = await colText(logScroll.col, '', { fontSize: '16px', color: '#cccccc', marginTop: '0px' });
     // Not on a panel destroyed while this was being built: destroy has already run, so nothing
     // would stop the listener.
     this.checkAlive();
@@ -2399,7 +2455,8 @@ var FirePlaylistPanel = class {
     clearTimeout(this.logTimer);
     this.logTimer = null;
     if (!this.logLabel || this.view !== 'info' || typeof FireLog === 'undefined') return;
-    const lines = FireLog.lines(LOG_SHOWN);
+    // Newest first: the box opens at its top, and the SDK can't scroll it to the bottom.
+    const lines = FireLog.lines(LOG_SHOWN).slice().reverse();
     this.setText(this.logLabel, lines.length ? lines.join('\n') : this.tr('Nothing yet.'), true);
   }
 
@@ -3793,6 +3850,7 @@ var FirePlaylistPanel = class {
     this.kitVariant(this.hostChip, !player.host ? 'secondary' : level === 'host' ? 'primary' : level === 'everyone' ? 'warning' : 'danger');
     const version = this.core.serverVersion || '';
     const pageName = this.view === 'more' ? 'Settings' : this.view === 'info' ? 'How to use it' : '';
+    this.setText(this.titleLabel, pageName || !this.karaoke ? 'Fire-V-Player' : 'Fire-V-Player Karaoke');
     if (pageName) this.setText(this.versionLabel, this.tr(pageName).toLocaleUpperCase(), true);
     else this.setText(this.versionLabel, version ? `v${version.split(' ')[0]}` : '');
     this.setStyle(this.versionLabel, 'fontSize', pageName ? '28px' : '18px');
@@ -3830,6 +3888,9 @@ var FirePlaylistPanel = class {
     this.display(this.ffBtn, hasPlaylist);
     const muted = this.core.params.mute === 'true';
     this.setText(this.volLabel, `${this.core.params.volume}`);
+    if (this.volSlider && this._changed(this.volSlider, 'value', this.core.params.volume)) {
+      try { this.volSlider.value = this.core.params.volume; } catch (e) {}
+    }
     // The mute button keeps its crossed-out speaker (volume up is the button beside it), red while
     // muted.
     this.setStyle(this.muteBtn, 'backgroundColor', muted ? '#c62828' : '#455a64');

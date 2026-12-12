@@ -5,12 +5,20 @@ var MODE_WRITE_TIMEOUT_MS = 6000;
 var ADMIN_STATE_KEY = 'fire-v-player-admin';
 // How long the space page waits for the app to say which instance it is in (core.js joinInstanceRoom).
 var INSTANCE_ROOM_WAIT_MS = 15000;
+// How often a page asks the server whether its connection still works, and how long it goes
+// without hearing anything before it connects again (see setupWebsocket).
+var HEARTBEAT_EVERY_MS = 20000;
+var HEARTBEAT_DEAD_MS = 50000;
+var HEARTBEAT_REPLY = '{"path":"heartbeat"}';
 // While blacklisted, how often the full volume is put back (in case the page reloaded).
 var BLOCKED_VOLUME_MS = 5000;
 var CAPTIONS_PREF_KEY = 'fire-v-player-captions';
 // Why a link went to the browser that the world's video player may try again (see nativeAnotherGo):
 // it was slow or failed in passing, not a link it can't play.
-var NATIVE_PASSING_FAILURES = ['not loaded in time', 'setup failed', 'kept stalling', 'ip mismatch', 'cut off'];
+var NATIVE_PASSING_FAILURES = ['not loaded in time', 'setup failed', 'kept stalling', 'ip mismatch', 'cut off', 'never started'];
+// Failures of the world's player that a smooth play in between doesn't excuse: they came after it
+// had played, or after it had loaded fine (see playFileInBrowser).
+var NATIVE_HARD_FAILURES = ['cut off', 'never started'];
 // How long a notice shows (see notice).
 var NOTICE_MS = 12000;
 // A live YouTube video goes back only 12 hours (the server keeps seeks inside it, see hostHandler's
@@ -42,6 +50,19 @@ var AUDIO_CHECK_MS = 1500;
 var HAND_PLACE_PREF_KEY = 'fire-v-player-hand-place';
 // Whether each viewer has folded their hand controls away to just the show/hide button.
 var HAND_COLLAPSED_PREF_KEY = 'fire-v-player-hand-collapsed';
+// The quick options under karaoke's search (karaoke-search-options): words to add to the search,
+// and "silence", a search for a silent track (see PlaylistPanel.searchOption).
+var DEFAULT_KARAOKE_SEARCH_OPTIONS = ['karaoke', 'lyrics', 'zoom karaoke', 'silence'];
+// How far each press of a volume button moves the volume, pressed again and again quickly the
+// same way (see volumeStep): the first press, the second, the third, and every one after that.
+var VOLUME_STEPS_UP = [1, 3, 5, 10];
+var VOLUME_STEPS_DOWN = [3, 5, 10];
+var VOLUME_STREAK_MS = 700;
+var VOLUME_SAME_PRESS_MS = 60;
+// How many blocks the hand controls' volume bar has (see handVolumeStep).
+var HAND_VOLUME_STEPS = 10;
+// Two countdown end times this close apart are the same countdown, worked out again (see updateScreen).
+var COUNTDOWN_SAME_MS = 1500;
 // The places the hand controls can go, in the order the panel's button steps through them.
 // attach is the SDK's LegacyAttachmentPosition (HEAD 0, LEFT_HAND 2, RIGHT_HAND 3); position and
 // rotation are in that attachment's own Unity axes. On a hand, -X is the back of the left hand
@@ -503,15 +524,18 @@ var Core = class {
     // the rest of their visit's YouTube videos go straight to the browser, rather than each
     // failing first. Only until the page loads again (rejoining, or another world), or Reload
     // Screen, which give the world's player another go.
-    const failed = ['ip mismatch', 'cut off', 'kept stalling', 'not loaded in time', 'setup failed'].includes(why);
+    // Cut off, or never started after loading: twice in a visit is enough even with smooth play in
+    // between, as a video can play smoothly for its first minute and then be cut off.
+    const failed = NATIVE_PASSING_FAILURES.includes(why);
     if (youtube && failed) {
       this.youtubeRefusals = (this.youtubeRefusals || 0) + 1;
+      if (NATIVE_HARD_FAILURES.includes(why)) this.youtubeHardFailures = (this.youtubeHardFailures || 0) + 1;
       // Lower qualities didn't help (it still went to the browser: stalling, cut off, slow to load
       // or refused at the lower one), so the next video doesn't start at one.
       this.youtubeQualityCap = null;
-      if (this.youtubeRefusals >= 2 && !this.youtubeNativeOff) {
+      if ((this.youtubeRefusals >= 2 || this.youtubeHardFailures >= 2) && !this.youtubeNativeOff) {
         this.youtubeNativeOff = true;
-        console.log('[Core] The world\'s video player failed YouTube twice in a row, so YouTube plays in the browser for the rest of the visit.');
+        console.log('[Core] The world\'s video player failed YouTube twice, so YouTube plays in the browser for the rest of the visit.');
       }
     }
     const bilibili = !!(window.MediaSources && MediaSources.detect(link) && MediaSources.detect(link).type === 'bilibili');
@@ -525,10 +549,16 @@ var Core = class {
       else if (why === 'cut off') this.notice(`YouTube stopped sending the video to the world's video player, so it plays in the browser.${off}`);
       else if (why === 'not loaded in time') this.notice(`The world's video player didn't start this video in time, so it plays in the browser.${off}`);
       else if (why === 'kept stalling') this.notice(`The video kept stalling on the world's video player, so it plays in the browser.${off}`);
+      else if (why === 'never started') this.notice(`The video didn't start on the world's video player, so it plays in the browser.${off}`);
       else if (why !== 'live' && why !== 'shorts') this.notice(`This video can't play on the world's video player, so it plays in the browser.${off}`);
     } else {
       this.notice("The world's video player can't play this file, so it plays in the browser instead.");
     }
+    // The space-page screen had asked for a clickable one before the world's player took this
+    // back (see browserYouTubeStuck).
+    const wantsClick = this.clickIfNativeFails === link;
+    if (wantsClick) this.clickIfNativeFails = null;
+    if (wantsClick && youtube && !this.youtubeNeedsClick && this.screenLink() === link) return this.youtubeGetsClickableScreen();
     if (this.screenLink() === link) this.updateScreen();
   }
 
@@ -638,7 +668,7 @@ var Core = class {
     return true;
   }
   // A YouTube video played smoothly on the world's player: its failures before don't count
-  // towards turning it off (see playFileInBrowser).
+  // towards turning it off (see playFileInBrowser), except being cut off or never starting.
   youtubeNativePlayed() {
     if (this.youtubeRefusals) console.log('[Core] YouTube is playing smoothly on the world\'s video player again.');
     this.youtubeRefusals = 0;
@@ -731,6 +761,10 @@ var Core = class {
   stopPreview() {
     if (!this.previewVideo) return;
     const hadBrowser = this.browser;
+    // The world's video player failing a preview in passing (slow to load, say) doesn't keep the
+    // song in the browser when it's sung later: it gets the world's player again then.
+    const link = this.previewVideo.link;
+    if (link && this.browserFiles && NATIVE_PASSING_FAILURES.includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
     this.previewVideo = null;
     this.updateScreen();
     if (!this.nativeScreen && this.browser && this.browser === hadBrowser) {
@@ -770,10 +804,15 @@ var Core = class {
       // when it's taken back to its start and held there (see native-video.js hasPlayed).
       const countingDown = (Number(this.countdownUntil) || 0) > performance.now();
       // Once per countdown (its end time is its identity): another message during the same one (a
-      // seek) leaves the screen made for it alone, even after that screen has played.
+      // seek, or the room's state again after a reconnect) leaves the screen made for it alone,
+      // even after that screen has played. The end time is worked out on this device's clock from
+      // each message, a little differently each time, so one within COUNTDOWN_SAME_MS is the same
+      // countdown: a reconnect just before the end had made the screen all over again.
       const countdown = countingDown ? Number(this.countdownUntil) : null;
+      const sameCountdown = Number.isFinite(this.nativeScreen && this.nativeScreen.countdownFor)
+        && Math.abs(this.nativeScreen.countdownFor - countdown) < COUNTDOWN_SAME_MS;
       const fresh = same && !this.previewVideo && (this.nativeScreen.previewed
-        || (countingDown && this.nativeScreen.countdownFor !== countdown && this.nativeScreen.hasPlayed()));
+        || (countingDown && !sameCountdown && this.nativeScreen.hasPlayed()));
       if (same && !fresh) {
         // The same file again (a restart, a one-song playlist), or the host moved it.
         if (path === Commands.TRACK_CHANGED || path === Commands.HOST_SEEK || path === Commands.READY_START) this.nativeScreen.resync(path === Commands.TRACK_CHANGED);
@@ -837,7 +876,7 @@ var Core = class {
   // a format) stays in the browser.
   nativeAnotherGo(link) {
     if (this.browserFiles && NATIVE_PASSING_FAILURES.includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
-    if (this.youtubeNativeOff) { this.youtubeNativeOff = false; this.youtubeRefusals = 1; }
+    if (this.youtubeNativeOff) { this.youtubeNativeOff = false; this.youtubeRefusals = 1; this.youtubeHardFailures = Math.min(this.youtubeHardFailures || 0, 1); }
     const ytId = link && window.MediaSources ? MediaSources.youtubeId(link) : null;
     if (ytId && this.ytResolver && typeof this.ytResolver.forget === 'function') this.ytResolver.forget(ytId);
     // A YouTube lookup page that never started gets another go (it's made again when wanted).
@@ -853,6 +892,14 @@ var Core = class {
   // embedded players (`embed`, error 101, 150 or 153), which the world's player isn't. One that's
   // `unavailable` (101 or 150) and that the world's player doesn't take back is reported to the
   // room (VIDEO_UNAVAILABLE, which offers the host another version), as the page would without a world.
+  // YouTube didn't start on the space-page screen, which can't be clicked (Commands.NEEDS_CLICK):
+  // it gets a screen that can be for the rest of the visit.
+  youtubeGetsClickableScreen() {
+    this.youtubeNeedsClick = true;
+    console.log('[Core] YouTube didn\'t start on the space-page screen, which can\'t be clicked, so YouTube gets a screen that can for the rest of the visit.');
+    this.notice("YouTube didn't start. If it asks you to confirm you're not a bot, you can click the screen now.");
+    this.updateScreen();
+  }
   browserYouTubeStuck(link, { embed = false, unavailable = false, title = '' } = {}) {
     if (!link || !(window.MediaSources && MediaSources.youtubeId(link))) return;
     const report = () => {
@@ -871,14 +918,20 @@ var Core = class {
     this.nativeRetried = this.nativeRetried || new Set();
     if (this.nativeRetried.has(link)) return report();
     const why = this.browserFiles && this.browserFiles.get(link);
-    if (!(this.youtubeNativeOff || NATIVE_PASSING_FAILURES.includes(why))) return report();
-    const before = { off: this.youtubeNativeOff, refusals: this.youtubeRefusals, why };
+    // YouTube refusing it to embedded players leaves the world's player as its only way to play,
+    // so that gets one more go whatever stopped it there (YouTube's bot check, say), except a
+    // live stream or a Short, which it never takes.
+    const anotherGo = embed && why !== 'live' && why !== 'shorts';
+    if (!(anotherGo || this.youtubeNativeOff || NATIVE_PASSING_FAILURES.includes(why))) return report();
+    const before = { off: this.youtubeNativeOff, refusals: this.youtubeRefusals, hard: this.youtubeHardFailures, why };
     this.nativeAnotherGo(link);
+    if (anotherGo && this.browserFiles) this.browserFiles.delete(link);
     // Counted only when the world's player can take it: one that still can't (YouTube on it is off
     // in this snippet, say) doesn't use up the video's one go, and the visit's fallback stays as it was.
     if (!this.wantsNativeScreen(link)) {
       this.youtubeNativeOff = before.off;
       this.youtubeRefusals = before.refusals;
+      this.youtubeHardFailures = before.hard;
       if (before.why !== undefined) (this.browserFiles = this.browserFiles || new Map()).set(link, before.why);
       return report();
     }
@@ -886,6 +939,11 @@ var Core = class {
     console.log(`[Core] YouTube's own player ${embed ? "isn't allowed to play" : 'is stuck on'} ${link} in the browser${embed ? '' : ' too'}, so the world's video player tries it again.`);
     this.notice(embed ? "YouTube doesn't allow this video in the browser, so the world's video player tries it again."
       : "YouTube stopped in the browser, so the world's video player tries this video again.");
+    // Stuck on the space-page screen, the page also asks for a clickable one (player.js
+    // checkStall), but after this, which replaces the page, so the world never hears it. Kept
+    // here instead: if the world's player fails this video again, it comes back on a screen that
+    // can be clicked (see playFileInBrowser) rather than after another stall.
+    this.clickIfNativeFails = !embed && this.browser && this.browser.surface ? link : null;
     this.updateScreen();
   }
   // Tells the room about videos YouTube won't play here (VIDEO_UNAVAILABLE, the host's offer of
@@ -1529,7 +1587,8 @@ var Core = class {
     }
     // The mode may have changed while the rows were being made, after a row's label was: every
     // row's label to the mode's now (setPlaylistLabel skips a row it doesn't know yet).
-    if ([this.playlistLabelKaraoke, ...this.extraButtonRows.map(r => r.labelKaraoke)].some(k => k !== !!this.isKaraoke)) {
+    const labelled = [row, ...this.extraButtonRows].filter(r => r.playlistHolder);
+    if (labelled.some(r => r.labelKaraoke !== !!this.isKaraoke)) {
       this.setPlaylistLabel(!!this.isKaraoke).catch(e => console.error('[Core] Could not change the Playlist button label:', e));
     }
     this.updateScreenButtons();
@@ -1538,7 +1597,7 @@ var Core = class {
   async fillButtonRow(container, n = '') {
     const layout = this.screenButtonLayout();
     const labelKaraoke = !!this.isKaraoke; // the label setupPlaylistButton gives it
-    const playlist = await this.setupPlaylistButton(container, n);
+    const playlist = this.hasPlaylistButton(n) ? await this.setupPlaylistButton(container, n) : { holder: null, label: null };
     await this.setupVolButton(true, container, n);
     await this.setupVolButton(false, container, n);
     const muteButton = await this.setupMuteButton(container, n);
@@ -1554,6 +1613,10 @@ var Core = class {
         () => this.sendMessage({ path: Commands.TOGGLE_PAUSE }));
     }
     return { playlistHolder: playlist.holder, playlistLabel: playlist.label, labelKaraoke, muteButton, playPauseButton };
+  }
+  // Whether row `n` (empty: the first) has the Playlist button (button-playlist, button-N-playlist).
+  hasPlaylistButton(n = '') {
+    return this.params[n ? `button-${n}-playlist` : 'button-playlist'] !== 'false';
   }
   // A button with a picture for each state (see showSwapButton). Each picture is its own icon
   // button, and only the one for the current state is active, so it's the one seen and clicked.
@@ -1605,6 +1668,7 @@ var Core = class {
     const host = this.isHost();
     this.showSwapButton(this.muteButton, mute);
     this.showSwapButton(this.handMuteButton, mute);
+    this.updateHandVolume();
     this.showSwapButton(this.playPauseButton, play, host);
     (this.extraButtonRows || []).forEach(row => {
       this.showSwapButton(row.muteButton, mute);
@@ -1633,6 +1697,7 @@ var Core = class {
   // on a press changes the faded volume; sending the setting itself was louder until the next
   // head movement faded it again, which sounded like the volume dropping by itself.
   sendVolume() {
+    this.updateHandVolume();
     this.tempVolume = this.heardVolume();
     return this.sendBrowserMessage({path: Commands.SET_VOLUME, data: this.tempVolume});
   }
@@ -1866,17 +1931,21 @@ var Core = class {
     return this.makeImage(`FireVPlayer_Button${name}Text`, holder, new BS.Vector3(0, -0.15, -0.005), 0.32, 0.08, this.assetUrl(`${text}Label.png`));
   }
   // Swaps the Playlist button's label for the mode's (Playlist or Singers), on every row.
+  // A row without the button (button-playlist="false", button-N-playlist) is skipped.
   async setPlaylistLabel(karaoke) {
-    if (!this.playlistButtonHolder) return;
+    if (!this.playlistContainer) return;
     const token = this.playlistLabelToken = {};
     const text = karaoke ? 'Singers' : 'Playlist';
-    const old = this.playlistButtonText;
-    const label = await this.makeButtonLabel('Playlist', this.playlistButtonHolder, text);
-    if (token !== this.playlistLabelToken || !this.playlistButtonHolder) { this.destroyObject(label); return; }
-    this.playlistButtonText = label;
-    this.playlistLabelKaraoke = !!karaoke;
-    this.destroyObject(old);
+    if (this.playlistButtonHolder) {
+      const old = this.playlistButtonText;
+      const label = await this.makeButtonLabel('Playlist', this.playlistButtonHolder, text);
+      if (token !== this.playlistLabelToken || !this.playlistButtonHolder) { this.destroyObject(label); return; }
+      this.playlistButtonText = label;
+      this.playlistLabelKaraoke = !!karaoke;
+      this.destroyObject(old);
+    }
     for (const row of this.extraButtonRows || []) {
+      if (!row.playlistHolder) continue;
       const was = row.playlistLabel;
       const made = await this.makeButtonLabel('Playlist', row.playlistHolder, text);
       if (token !== this.playlistLabelToken || !this.extraButtonRows || !this.extraButtonRows.includes(row)) { this.destroyObject(made); return; }
@@ -2352,7 +2421,9 @@ var Core = class {
   }
   volume(isUp) {
     if (this.blocked) return;
-    this.setVolume(isUp);
+    const step = this.volumeStep(isUp);
+    if (step == null) return; // the same press again (see volumeStep)
+    this.setVolume(isUp, step);
     if(isUp && this.params.mute == 'true') {
       this.params.mute = 'false';
       this.sendBrowserMessage({path: Commands.MUTE, data: this.params.mute});
@@ -2360,6 +2431,40 @@ var Core = class {
     }
     this.sendVolume();
     // The panel shows the volume, and the buttons under the screen change it too.
+    if (this.playlistPanel) this.playlistPanel.renderSoon();
+  }
+  // How far a press of a volume button moves the volume: a small step at first, and a bigger one
+  // for each quick press after it the same way (VOLUME_STEPS_UP / VOLUME_STEPS_DOWN). A pause of
+  // VOLUME_STREAK_MS, or a press the other way, starts again from the small step. A second press
+  // within VOLUME_SAME_PRESS_MS is the same press arriving twice (pointer and trigger): null, so
+  // it doesn't move the volume again or make the next step bigger.
+  volumeStep(isUp) {
+    const now = Date.now();
+    const s = this.volumeStreak;
+    const steps = isUp ? VOLUME_STEPS_UP : VOLUME_STEPS_DOWN;
+    // The same press again keeps the streak as the first left it, its time too, so duplicates
+    // don't stretch it past VOLUME_STREAK_MS.
+    if (s && s.up === isUp && now - s.at < VOLUME_SAME_PRESS_MS) return null;
+    let n = 0;
+    if (s && s.up === isUp && now - s.at < VOLUME_STREAK_MS) n = s.n + 1;
+    this.volumeStreak = { up: isUp, at: now, n };
+    return steps[Math.min(n, steps.length - 1)];
+  }
+  // This viewer's volume from a slider (the panel's, the hand controls' bar), 0 to 100. Turning it
+  // up while muted unmutes, as the volume up button does.
+  setOwnVolume(value) {
+    if (this.blocked) return;
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n)) return;
+    const volume = Math.max(0, Math.min(100, n));
+    const up = volume > this.params.volume;
+    this.params.volume = volume;
+    if (up && this.params.mute == 'true') {
+      this.params.mute = 'false';
+      this.sendBrowserMessage({path: Commands.MUTE, data: this.params.mute});
+      this.updateScreenButtons();
+    }
+    this.sendVolume();
     if (this.playlistPanel) this.playlistPanel.renderSoon();
   }
   
@@ -2964,7 +3069,7 @@ var Core = class {
       ['SkipBack', -0.19, -0.05, "data-skip-backward-icon-url", () => this.sendBrowserMessage({path: Commands.SKIP_BACK})],
       ['SkipForward', 0.19, -0.05, "data-skip-forward-icon-url", () => this.sendBrowserMessage({path: Commands.SKIP_FORWARD})],
       ['Playlist', 0.57, -0.05, "data-playlist-icon-url", () => this.openPlaylist('front')]
-    ];
+    ].filter(([button]) => button !== 'Playlist' || this.params['hand-controls-playlist'] !== 'false');
     for (const [button, x, y, icon, callback] of buttons) {
       if (stale()) return;
       // Just off the wrist, toward -Z: the side a button is seen from.
@@ -2981,6 +3086,18 @@ var Core = class {
         await this.makeIconButton(`FireVPlayer_Hand${button}`, group, at, 0.36, this.params[icon], click, undefined, alive);
       }
     }
+    // The volume bar under the buttons (see handVolumeStep).
+    const blocks = [];
+    for (let k = 1; k <= HAND_VOLUME_STEPS; k++) {
+      if (stale()) return;
+      const x = -0.68 + (k - 1) * 1.36 / (HAND_VOLUME_STEPS - 1);
+      const block = await this.makeBlock(`FireVPlayer_HandVolume${k}`, group, new BS.Vector3(x, -0.39, -0.3), 0.125, 0.13,
+        this.handVolumeColour(false), () => this.handVolumeStep(k), alive);
+      if (stale()) return;
+      blocks.push(block);
+    }
+    this.handVolumeBlocks = blocks;
+    this.updateHandVolume();
     if (stale()) return;
     if (place.attach === undefined) {
       console.log('[Core] Hand controls put in front of the player.');
@@ -3033,12 +3150,71 @@ var Core = class {
   removeHandControls() {
     this.handPose = null;
     this.handMuteButton = null;
+    this.handVolumeBlocks = null;
     this.handToggleButton = null;
     this.handButtonGroup = null;
     if (!this.handControls) return;
     console.log('[Core] Removing the hand controls.');
     this.destroyObject(this.handControls);
     this.handControls = null;
+  }
+
+  // The hand controls' volume bar: HAND_VOLUME_STEPS blocks, each setting this viewer's volume to
+  // its share of 100 (the fifth of ten: 50), and unmuting. The first, pressed again at its own
+  // volume or below while not muted, turns it right down. The blocks up to the volume are lit in the panel's accent (grey while muted).
+  // A second press of the same block within VOLUME_SAME_PRESS_MS is the same press arriving twice
+  // (pointer and trigger), as in volumeStep, so it is ignored: otherwise the first
+  // block's second delivery, finding the volume already down, would turn it back up.
+  handVolumeStep(k) {
+    const now = Date.now();
+    const last = this.handVolumePress;
+    if (last && last.k === k && now - last.at < VOLUME_SAME_PRESS_MS) return;
+    const per = 100 / HAND_VOLUME_STEPS;
+    const v = Math.round(k * per);
+    // Muted: any block unmutes, at its volume (the first doesn't turn it down instead, which
+    // would leave it muted at 0).
+    const muted = this.params.mute == 'true';
+    const volume = !muted && k === 1 && this.params.volume > 0 && this.params.volume <= v ? 0 : v;
+    this.handVolumePress = { k, at: now };
+    if (muted) {
+      this.params.mute = 'false';
+      this.sendBrowserMessage({path: Commands.MUTE, data: this.params.mute});
+      this.updateScreenButtons();
+    }
+    this.setOwnVolume(volume);
+  }
+  handVolumeColour(lit, muted) {
+    if (!lit) return new BS.Vector4(0.22, 0.22, 0.24, 1);
+    return muted ? new BS.Vector4(0.55, 0.55, 0.58, 1) : this.accentTint();
+  }
+  updateHandVolume() {
+    const blocks = this.handVolumeBlocks;
+    if (!blocks || typeof BS === 'undefined') return;
+    const lit = Math.round(this.params.volume / (100 / HAND_VOLUME_STEPS));
+    const muted = this.params.mute === 'true';
+    blocks.forEach((go, i) => {
+      const on = i < lit;
+      const look = `${on}:${on && muted}:${this.playlistPanel && this.playlistPanel.accent}`;
+      if (!go || go.destroyed || !go.fvpMaterial || go.fvpLook === look) return;
+      go.fvpLook = look;
+      try { go.fvpMaterial.color = this.handVolumeColour(on, muted); } catch (e) {}
+    });
+  }
+  // A block of one colour for the hand controls' volume bar: a white rounded picture
+  // (world-icons/VolumeBlock.png) tinted by its material, as the icons are by pressLook, seen from
+  // -Z and pressed like an icon button when `onClick` is given. Stops early once `alive` says the
+  // build is no longer wanted, as makeIconButton does.
+  async makeBlock(name, parent, position, width, height, colour, onClick, alive) {
+    const go = await this.makeImage(name, parent, position, width, height, this.assetUrl('world-icons/VolumeBlock.png'), { layer: LAYER_UI, alive });
+    if (alive && !alive()) return go;
+    try { if (go.fvpMaterial) go.fvpMaterial.color = colour; } catch (e) {}
+    if (!onClick) return go;
+    await this.addColliderBox(go, new BS.Vector3(width, height, 0.01), true);
+    go.On('click', () => {
+      if (this.blocked) return;
+      onClick();
+    });
+    return go;
   }
 
   // One of the buttons under the screen, with an optional label below it.
@@ -3079,6 +3255,10 @@ var Core = class {
     this.setOrDefault("button-position", `0 0 0`);
     this.setOrDefault("button-rotation", `0 0 0`);
     this.setOrDefault("button-scale", `1 1 1`);
+    // Whether a row has the Playlist (Singers) button: button-playlist for the first row,
+    // button-2-playlist and so on for the others, each on its own. Without it there's a gap where
+    // it was, so the rows' other buttons stay in the same places.
+    this.setOrDefault("button-playlist", 'true');
     // More copies of the button row: button-2-position (and -rotation, -scale), button-3-..., by
     // consecutive numbers. A row is made when its position is set (empty or "0 0 0" is not set,
     // as Unity shows an unset one as 0 0 0); the numbers stop at the first one that isn't.
@@ -3090,6 +3270,7 @@ var Core = class {
       if (!v || (v.every(x => x === 0) && !this.positionIsSet(`button-${n}-position`))) { delete this.params[`button-${n}-position`]; break; }
       this.setOrDefault(`button-${n}-rotation`, '0 0 0');
       this.setOrDefault(`button-${n}-scale`, '1 1 1');
+      this.setOrDefault(`button-${n}-playlist`, 'true');
       // Where this row's Playlist button opens the panel (see PlaylistPanel.fixedPlace); empty:
       // where the first row's does.
       this.setOrDefault(`playlist-panel-${n}-position`, '');
@@ -3110,6 +3291,8 @@ var Core = class {
     // YouTube on the world's video player (youtube-native.js) instead of the browser: on by default
     // in snippets (snippet.js), off by default on the old script tag.
     this.setOrDefault("youtube-native", this.currentScript && this.currentScript.snippet ? 'true' : 'false');
+    // "false": no PO-token try after YouTube's bot check in YouTube lookups (yt-resolve.js potRetry).
+    this.setOrDefault("youtube-po-token", 'true');
     this.setOrDefault("one-for-each-instance", "false");
     // The longest a new playlist track waits for every screen to load it, in seconds (0: no wait).
     this.setOrDefault("ready-delay", '8');
@@ -3164,6 +3347,8 @@ var Core = class {
     // (mirrored for the right): "x y z" metres and "x y z" degrees. Empty uses the built-in layout.
     this.setOrDefault("hand-controls-position", '');
     this.setOrDefault("hand-controls-rotation", '');
+    // Whether the hand controls have the Playlist (Singers) button.
+    this.setOrDefault("hand-controls-playlist", 'true');
     this.setOrDefault("playlist-panel-front-height", '1.4');
     this.setOrDefault("mip-maps", '1');
     this.setOrDefault("spatial", 'true');
@@ -3189,6 +3374,10 @@ var Core = class {
 
     // Saved playlists for the Lists view: comma separated YouTube playlists and list links.
     this.setOrDefault("playlists", "");
+    // The quick options under karaoke's search, comma separated: words each adds to the search,
+    // and "silence", which searches for a silent track. Empty: the default list; "none": no options.
+    this.setOrDefault("karaoke-search-options", "");
+    this.karaokeSearchOptions = this.parseSearchOptions(this.params["karaoke-search-options"]);
 
     if (this.params.playlist) {
       // A YouTube playlist, or a link to a list of links (a .txt or .m3u file, a Google Doc, a
@@ -3353,6 +3542,19 @@ var Core = class {
     this.params['legacy-instance'] = '';
   }
 
+  // karaoke-search-options as a list (see parseParams): each entry trimmed, repeats left out.
+  parseSearchOptions(value) {
+    const text = String(value == null ? '' : value).trim();
+    if (!text) return DEFAULT_KARAOKE_SEARCH_OPTIONS.slice();
+    if (text.toLowerCase() === 'none') return [];
+    const seen = new Set();
+    return text.split(',').map(s => s.trim().replace(/\s+/g, ' ')).filter(s => {
+      const key = s.toLowerCase();
+      if (!s || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
   // Whether a "0 0 0" button position was set on purpose: snippet.js says so when an offset from
   // the screen (controls-follow-screen) lands exactly at the world's origin.
   positionIsSet(attr) {
@@ -3373,27 +3575,77 @@ var Core = class {
   }
   setupWebsocket(type, messageCallback, connectedCallback, closeCallback){
     return new Promise(resolve => {
-      this.ws = new WebSocket(`${this.getWsProtocol()}://${this.hostUrl}/`);
-      this.ws.onopen = (event) => {
-        console.log("Websocket connected!");
-        resolve();
-        connectedCallback();
-        this.sendMessage({path: Commands.SET_WS_TYPE, data: type})
-      };
-      this.ws.onmessage = (event) => {
-        if(typeof event.data === 'string'){
-          messageCallback ? messageCallback(event.data) : this.parseMessage(event.data);
-        }
-      }
-      this.ws.onclose =  (event) => {
-        console.log("Websocket closed...");
+      if (this.destroyed) return resolve();
+      const ws = this.ws = new WebSocket(`${this.getWsProtocol()}://${this.hostUrl}/`);
+      let reconnecting = false;
+      let answered = false; // this connection's server answers heartbeats
+      let heard = false; // anything has come on this connection
+      const reconnect = () => {
+        if (reconnecting) return;
+        reconnecting = true;
+        clearInterval(this.heartbeatTimer);
+        clearTimeout(this.silenceTimer);
         this.roomJoined = false; // until the room's initial-sync on the next connection (see sendUnavailable)
-        setTimeout(() => {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = setTimeout(() => {
+          if (this.destroyed) return;
           if(closeCallback) {
             closeCallback();
           }
           this.setupWebsocket(type, messageCallback, connectedCallback, closeCallback);
         }, 1000);
+      };
+      ws.onopen = (event) => {
+        console.log("Websocket connected!");
+        resolve();
+        connectedCallback();
+        this.sendMessage({path: Commands.SET_WS_TYPE, data: type})
+        // A connection can die without closing (the server restarted behind a proxy, a network
+        // change): sending still works, but nothing comes back, so the page shows an old room and
+        // its controls do nothing. The server answers a heartbeat at once; with nothing heard for
+        // HEARTBEAT_DEAD_MS this one is dropped and a new one made. Only once this server has
+        // answered one on this connection, so a server without heartbeats doesn't have its pages
+        // reconnect forever, or while nothing at all has come (every server answers joining). The
+        // first heartbeat goes now, so its answer comes with the room's and a connection that dies
+        // straight after is still noticed.
+        this.lastHeard = performance.now();
+        clearInterval(this.heartbeatTimer);
+        this.heartbeatTimer = setInterval(() => {
+          if (this.ws !== ws) { clearInterval(this.heartbeatTimer); return; }
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ path: Commands.HEARTBEAT }));
+        }, HEARTBEAT_EVERY_MS);
+        // Its own timer, due HEARTBEAT_DEAD_MS after the last thing heard (not at the next
+        // heartbeat, up to HEARTBEAT_EVERY_MS later): when it comes due with something heard since,
+        // it waits again for the rest.
+        const checkSilence = () => {
+          if (this.ws !== ws) return;
+          const quiet = performance.now() - this.lastHeard;
+          if (quiet >= HEARTBEAT_DEAD_MS && (answered || !heard)) {
+            console.warn(`[Core] Nothing from the server for ${Math.round(quiet / 1000)}s, so connecting again.`);
+            ws.onclose = null;
+            ws.onmessage = null;
+            try { ws.close(); } catch (e) {}
+            reconnect();
+            return;
+          }
+          // Not yet due, or an older server (heard, but no heartbeat answer): looked at again later.
+          this.silenceTimer = setTimeout(checkSilence, quiet < HEARTBEAT_DEAD_MS ? Math.max(1000, HEARTBEAT_DEAD_MS - quiet) : HEARTBEAT_DEAD_MS);
+        };
+        clearTimeout(this.silenceTimer);
+        this.silenceTimer = setTimeout(checkSilence, HEARTBEAT_DEAD_MS);
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ path: Commands.HEARTBEAT }));
+      };
+      ws.onmessage = (event) => {
+        this.lastHeard = performance.now();
+        heard = true;
+        if(typeof event.data === 'string'){
+          if (event.data === HEARTBEAT_REPLY) { answered = true; return; }
+          messageCallback ? messageCallback(event.data) : this.parseMessage(event.data);
+        }
+      }
+      ws.onclose =  (event) => {
+        console.log("Websocket closed...");
+        reconnect();
       };
     });
   }
@@ -3425,10 +3677,7 @@ var Core = class {
           const link = msg.data && String(msg.data.link || '');
           if (this.youtubeNeedsClick || !this.browser || !this.browser.surface || !link || link !== this.currentLink()) break;
           if (!(window.MediaSources && MediaSources.youtubeId(link))) break;
-          this.youtubeNeedsClick = true;
-          console.log('[Core] YouTube didn\'t start on the space-page screen, which can\'t be clicked, so YouTube gets a screen that can for the rest of the visit.');
-          this.notice("YouTube didn't start. If it asks you to confirm you're not a bot, you can click the screen now.");
-          this.updateScreen();
+          this.youtubeGetsClickableScreen();
           break;
         }
         case Commands.BROWSER_YOUTUBE_STUCK:
@@ -4019,6 +4268,9 @@ var Core = class {
       this.playlistPanel = null;
     }
 
+    clearInterval(this.heartbeatTimer);
+    clearTimeout(this.silenceTimer);
+    clearTimeout(this.reconnectTimer);
     if (this.ws) {
       this.ws.onclose = null; // prevent reconnection logic
       this.ws.close();

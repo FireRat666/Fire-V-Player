@@ -237,7 +237,7 @@ FVP_STRINGS["fr"] = {
   "The episodes are in Lists: add the ones you want, or + All.": "Les épisodes sont dans Listes : ajoutez ceux que vous voulez, ou + Tous.",
   "The host picks one of these in More (the gear at the top). The padlock at the top shows which is on.": "L'hôte en choisit une dans Plus (l'engrenage en haut). Le cadenas en haut indique laquelle est active.",
   "The host, who runs the player": "L'hôte, qui dirige le joueur",
-  "The last things the player did, newest at the bottom. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.": "Les dernières actions du lecteur, les plus récentes en bas. En cas de problème, appuyez sur Partager le journal et envoyez l'adresse affichée à la personne qui vous aide.",
+  "The last things the player did, newest at the top. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.": "Les dernières actions du lecteur, les plus récentes en haut. En cas de problème, appuyez sur Partager le journal et envoyez l'adresse affichée à la personne qui vous aide.",
   "The mode can only be changed in a Creator SDK world.": "Le mode ne peut être modifié que dans un monde de SDK Créateur.",
   "The player is locked: only the host can add videos.": "Le lecteur est verrouillé : seul l'hôte peut ajouter des vidéos.",
   "The player is locked: only the host can remove shared lists.": "Le lecteur est verrouillé : seul l'hôte peut supprimer les listes partagées.",

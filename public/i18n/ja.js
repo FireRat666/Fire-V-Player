@@ -237,7 +237,7 @@ FVP_STRINGS["ja"] = {
   "The episodes are in Lists: add the ones you want, or + All.": "エピソードは「リスト」にあります。見たいものを追加するか、「+ すべて」を押してください。",
   "The host picks one of these in More (the gear at the top). The padlock at the top shows which is on.": "ホストが「その他」（上の歯車）でこの中から選びます。どれがオンかは上の南京錠のマークに表示されます。",
   "The host, who runs the player": "ホスト（プレーヤーを操作する人）",
-  "The last things the player did, newest at the bottom. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.": "プレーヤーの最近の動作です（新しいものが下）。問題が起きたら「ログを共有」を押し、表示されたアドレスを手伝ってくれる人に送ってください。",
+  "The last things the player did, newest at the top. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.": "プレーヤーの最近の動作です（新しいものが上）。問題が起きたら「ログを共有」を押し、表示されたアドレスを手伝ってくれる人に送ってください。",
   "The mode can only be changed in a Creator SDK world.": "モードは Creator SDK のワールドでのみ変更できます。",
   "The player is locked: only the host can add videos.": "プレーヤーはロック中です：動画を追加できるのはホストだけです。",
   "The player is locked: only the host can remove shared lists.": "プレーヤーはロック中です：共有リストを削除できるのはホストだけです。",

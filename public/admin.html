@@ -43,6 +43,19 @@
     #msg.err { color: var(--red); } #msg.ok { color: var(--green); }
     #warn { color: var(--yellow); font-size: 0.85rem; margin-top: 10px; }
     .table-wrap { overflow-x: auto; }
+    tr.log { cursor: pointer; }
+    button.code { border: none; padding: 0; color: var(--green); font: inherit; font-weight: 400; background: none; }
+    button.code:hover { background: none; text-decoration: underline; }
+    button.code:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; border-radius: 3px; }
+    #logs-msg { color: var(--red); font-size: 0.9rem; margin: 0 0 10px; }
+    tr.log:hover td, tr.log.open td { background: rgba(0,255,68,0.06); }
+    td.code { font-family: ui-monospace, Consolas, monospace; color: var(--green); white-space: nowrap; }
+    td.nowrap { white-space: nowrap; }
+    #log-view { margin-top: 14px; }
+    #log-view .row { align-items: center; margin-bottom: 8px; }
+    #log-view h3 { flex: 1 1 auto; font-size: 1rem; margin: 0; font-family: ui-monospace, Consolas, monospace; }
+    #log-view a { color: var(--green); font-size: 0.9rem; }
+    #log-text { background: #000; border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin: 0; max-height: 70vh; overflow: auto; font: 0.78rem/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -93,6 +106,20 @@
         <thead><tr><th>Name</th><th>User ID</th><th>World / room</th><th>Last seen</th><th></th></tr></thead>
         <tbody id="recent"></tbody>
       </table></div>
+    </section>
+
+    <section>
+      <h2>Shared logs (<span id="logs-count">0</span>)</h2>
+      <p class="note" style="margin-bottom:10px">Logs viewers shared with the panel's Share Log button, newest first. Each is kept a week<span id="logs-memory" hidden>, but this server has no database, so they're lost when it restarts</span>. Click one to read it.</p>
+      <p id="logs-msg" hidden></p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Code</th><th>Shared</th><th>Size</th><th>Version</th><th>Mode</th><th>Space</th></tr></thead>
+        <tbody id="logs"></tbody>
+      </table></div>
+      <div id="log-view" hidden>
+        <div class="row"><h3 id="log-title"></h3><a id="log-open" target="_blank" rel="noopener">Open in a new tab</a><button type="button" id="log-close">Close</button></div>
+        <pre id="log-text"></pre>
+      </div>
     </section>
   </div>
 </main>
@@ -209,15 +236,87 @@
   };
 
   const handleError = (e) => {
-    if (e.status === 401 || e.status === 404 || e.status === 429) { signOut(e.message); return; }
+    if (authError(e)) { signOut(e.message); return; }
     showMsg(e.message, false);
   };
 
+  const size = (n) => n < 1024 ? n + ' B' : (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';
+  let openLog = '';
+  // Counts each opening and closing: only the latest request's answer is shown, even when the
+  // same log was opened again (or closed and opened) while an earlier one was still loading.
+  let logGen = 0;
+  const showLog = async (code) => {
+    openLog = code;
+    const gen = ++logGen;
+    document.querySelectorAll('tr.log').forEach(tr => tr.classList.toggle('open', tr.dataset.code === code));
+    $('log-view').hidden = false;
+    $('log-title').textContent = code;
+    $('log-open').href = '/log/' + encodeURIComponent(code);
+    $('log-text').textContent = 'Loading...';
+    let text;
+    try {
+      const res = await fetch('/log/' + encodeURIComponent(code), { cache: 'no-store' });
+      text = await res.text();
+    } catch (e) { text = "Couldn't load the log."; }
+    if (gen === logGen && openLog === code) $('log-text').textContent = text;
+  };
+  const closeLog = () => {
+    openLog = '';
+    logGen++;
+    $('log-view').hidden = true;
+    $('log-text').textContent = '';
+    document.querySelectorAll('tr.log.open').forEach(tr => tr.classList.remove('open'));
+  };
+
+  const renderLogs = (list) => {
+    const tbody = $('logs');
+    tbody.textContent = '';
+    $('logs-count').textContent = list.length;
+    if (!list.length) { const tr = tbody.insertRow(); const td = cell(tr, 'No logs have been shared this week.', 'empty'); td.colSpan = 6; }
+    list.forEach(l => {
+      const tr = document.createElement('tr');
+      tr.className = 'log' + (l.code === openLog ? ' open' : '');
+      tr.dataset.code = l.code;
+      tr.title = new Date(l.at).toLocaleString();
+      // A button, so the log opens from the keyboard too; the whole row still opens it by mouse.
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'code';
+      open.textContent = l.code;
+      open.setAttribute('aria-label', 'Read log ' + l.code);
+      cell(tr, '', 'code').appendChild(open);
+      cell(tr, when(l.at), 'nowrap');
+      cell(tr, size(l.bytes), 'nowrap');
+      cell(tr, l.version);
+      cell(tr, l.mode);
+      cell(tr, l.space, 'where');
+      tr.onclick = () => showLog(l.code);
+      tbody.appendChild(tr);
+    });
+    // The log being read has run out (or gone): it isn't shown any more.
+    if (openLog && !list.some(l => l.code === openLog)) closeLog();
+  };
+
+  // The logs failing on their own (not the password) leaves the rest of the page working, with
+  // the error in their section; a password the server refuses still signs out (see handleError).
+  const authError = (e) => e.status === 401 || e.status === 404 || e.status === 429;
+  // Counts loads: one that finishes after a later one (Refresh clicked again) is dropped, so an
+  // older list can't overwrite a newer one or close a log the newer one still has.
+  let loadGen = 0;
   const load = async () => {
-    const [b, r] = await Promise.all([api('/blacklist'), api('/recent')]);
+    const gen = ++loadGen;
+    const logs = api('/logs').then(l => ({ l }), e => { if (authError(e)) throw e; return { err: e }; });
+    const [b, r, got] = await Promise.all([api('/blacklist'), api('/recent'), logs]);
+    if (gen !== loadGen) return;
     recent = r.recent;
     renderBlocked(b.blocked);
     renderRecent();
+    $('logs-msg').hidden = !got.err;
+    $('logs-msg').textContent = got.err ? "Couldn't load the shared logs: " + got.err.message : '';
+    if (got.l) {
+      renderLogs(got.l.logs);
+      $('logs-memory').hidden = got.l.saved !== false;
+    }
     $('warn').hidden = b.saved !== false;
   };
 
@@ -235,6 +334,7 @@
   const signOut = (why) => {
     password = '';
     try { sessionStorage.removeItem(KEY); } catch (e) {}
+    closeLog();
     $('app').hidden = true;
     $('login').hidden = false;
     $('login-msg').textContent = why || '';
@@ -249,6 +349,7 @@
   $('filter').oninput = renderRecent;
   $('refresh').onclick = () => load().catch(handleError);
   $('signout').onclick = () => signOut('Signed out.');
+  $('log-close').onclick = closeLog;
 
   if (password) signIn();
 })();

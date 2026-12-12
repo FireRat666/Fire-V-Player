@@ -237,7 +237,7 @@ FVP_STRINGS["de"] = {
   "The episodes are in Lists: add the ones you want, or + All.": "Die Episoden sind in Listen: Fügen Sie die hinzu, die Sie möchten, oder + Alle.",
   "The host picks one of these in More (the gear at the top). The padlock at the top shows which is on.": "Der Host wählt eine davon unter Mehr (das Zahnrad oben). Das Vorhängeschloss oben zeigt, welche gilt.",
   "The host, who runs the player": "Der Gastgeber, der den Spieler führt",
-  "The last things the player did, newest at the bottom. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.": "Die letzten Schritte des Videoplayers, die neuesten unten. Wenn etwas schiefgeht, drücke „Protokoll teilen“ und schicke die angezeigte Adresse an die Person, die dir hilft.",
+  "The last things the player did, newest at the top. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.": "Die letzten Schritte des Videoplayers, die neuesten oben. Wenn etwas schiefgeht, drücke „Protokoll teilen“ und schicke die angezeigte Adresse an die Person, die dir hilft.",
   "The mode can only be changed in a Creator SDK world.": "Der Modus kann nur in einer Creator SDK-Welt geändert werden.",
   "The player is locked: only the host can add videos.": "Der Player ist gesperrt: Nur der Host kann Videos hinzufügen.",
   "The player is locked: only the host can remove shared lists.": "Der Spieler ist gesperrt: Nur der Host kann freigegebene Listen entfernen.",

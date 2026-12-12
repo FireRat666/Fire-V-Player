@@ -6,12 +6,13 @@
  *
  *   POST /api/logs     the log as plain text -> { code }
  *   GET  /log/:code    the log, as plain text
+ *   GET  /admin/api/logs   (admin only) the logs still kept, newest first, with their header lines
  * @module server/logs
  */
 
 const crypto = require('crypto');
 const express = require('express');
-const { Op } = require('sequelize');
+const { Op, fn, col } = require('sequelize');
 
 /** How long a shared log is kept. */
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
@@ -22,6 +23,18 @@ const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 6;
 /** Logs one address may share per window, and the most kept in memory without a database. */
 const MAX_SHARES = 10, SHARE_WINDOW_MS = 60 * 60 * 1000, MAX_IN_MEMORY = 500;
+/** How much of each log's start the admin list reads, for its header lines (FireLog.share's about). */
+const HEAD_CHARS = 2000;
+
+/** The header lines of a log's start (playlist-panel.js shareLog's about lines). */
+function headerOf(start) {
+  const out = { version: '', mode: '', space: '' };
+  for (const line of String(start || '').split('\n').slice(0, 12)) {
+    const m = /^(Version|Mode|Space): (.*)$/.exec(line);
+    if (m) out[m[1].toLowerCase()] = m[2].slice(0, 300);
+  }
+  return out;
+}
 
 class SharedLogs {
   /**
@@ -79,6 +92,41 @@ class SharedLogs {
     }
     const entry = this.memory.get(code);
     return entry && Date.now() - entry.at < KEEP_MS ? entry.text : null;
+  }
+
+  /**
+   * The logs still kept, newest first: { code, at, bytes, version, mode, space }. Only the start
+   * of each is read from the database, for its header lines.
+   */
+  async list() {
+    const now = Date.now();
+    if (this.useDb()) {
+      const rows = await this.models.SharedLog.findAll({
+        attributes: ['code', 'createdAt', [fn('octet_length', col('text')), 'bytes'], [fn('substr', col('text'), 1, HEAD_CHARS), 'head']],
+        where: { createdAt: { [Op.gte]: new Date(now - KEEP_MS) } },
+        order: [['createdAt', 'DESC']],
+        raw: true
+      });
+      return rows.map(r => Object.assign({ code: r.code, at: new Date(r.createdAt).getTime(), bytes: Number(r.bytes) || 0 }, headerOf(r.head)));
+    }
+    const out = [];
+    for (const [code, entry] of this.memory) {
+      if (now - entry.at >= KEEP_MS) continue;
+      out.push(Object.assign({ code, at: entry.at, bytes: Buffer.byteLength(entry.text) }, headerOf(entry.text.slice(0, HEAD_CHARS))));
+    }
+    return out.sort((a, b) => b.at - a.at);
+  }
+
+  /** Adds GET /logs to the admin API's router (server/blacklist.js, which checks the password). */
+  setupAdminRoutes(adminRouter) {
+    adminRouter.get('/logs', async (req, res) => {
+      try {
+        res.json({ logs: await this.list(), keptFor: KEEP_MS, saved: this.useDb() });
+      } catch (e) {
+        console.error('[LOGS] Could not list the shared logs:', e.message);
+        res.status(500).json({ error: "Couldn't list the shared logs." });
+      }
+    });
   }
 
   /** Drops logs older than KEEP_MS, and the share counts that have run out. */

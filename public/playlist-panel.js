@@ -209,7 +209,7 @@ var FirePlaylistPanel = class {
     // would suggest, so everything on it comes out bigger: the kit's controls are sized for a panel
     // seen closer up, and its text sizes are its own (a script can't change them), so this is what
     // makes them easy to read in VR.
-    this.W = 1000;
+    this.W = 1080;
     this.H = 855;
     this.tab = 'playlist';    // 'playlist' (the singer queue in karaoke mode) | 'lists' | 'search'
     // Where each tab's rows start, as an item index (see LIST_WINDOW).
@@ -1250,7 +1250,8 @@ var FirePlaylistPanel = class {
     const screenRot = this.vec3(p.rotation, [0, 0, 0]);
     const screenScale = this.vec3(p.scale, [1, 1, 1]);
     const panelScale = parseFloat(p['playlist-panel-scale']) || 1;
-    const panelWidthM = this.panelWidthM = 1.4 * panelScale;
+    // 1.4 m for every 1000 pixels, so a wider panel keeps the same size of text and buttons.
+    const panelWidthM = this.panelWidthM = 1.4 * (this.W / 1000) * panelScale;
     // Either a world position (and world rotation, default the screen's), or an offset from the
     // screen. The screen is 1 unit wide at scale 1, so the default offset is just past its right edge.
     const worldPos = this.vec3(p['playlist-panel-position'], null);
@@ -1359,16 +1360,18 @@ var FirePlaylistPanel = class {
 
     // Header
     const header = await row(rootEl);
-    await this.label(header, this.karaoke ? 'Fire-V-Player Karaoke' : 'Fire-V-Player', { fontSize: '30px', fontWeight: 'bold' });
+    // Just Fire-V-Player on Settings and Info, where the page's name comes after it (see render).
+    this.titleLabel = await this.label(header, this.karaoke ? 'Fire-V-Player Karaoke' : 'Fire-V-Player', { fontSize: '26px', fontWeight: 'bold', flexShrink: 0 });
     // The server's build (see server/version.js), so people can tell an old version from a new one.
     // On Settings and Info it names the page instead, big and in the accent colour, so it's plain
     // which page is up (Info still shows the version).
-    this.versionLabel = await this.label(header, '', { fontSize: '18px', color: '#888888', marginLeft: '12px', flexGrow: 1 });
+    // It gives way first (cut short) when a long host name needs the room.
+    this.versionLabel = await this.label(header, '', { fontSize: '18px', color: '#888888', marginLeft: '12px', flexGrow: 1, flexShrink: 1, minWidth: '0px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' });
     // Who runs the player: a padlock and the host's name, in the look for who may control it (see
     // controlLevel and render). Pressing it opens More, where that's set, and Take Over and Admin
     // Take Over.
     this.hostChip = await this.button(header, '', () => this.setView(this.view === 'more' ? 'main' : 'more'), {
-      backgroundColor: '#2e7d32', maxWidth: '380px', kitSize: 'lg'
+      backgroundColor: '#2e7d32', maxWidth: '340px', flexShrink: 1, minWidth: '0px', kitSize: 'lg'
     });
     // The kit's round buttons: info, settings (More) and close.
     const headIcon = { backgroundColor: GREY, round: true, kitSize: 'lg', marginLeft: '6px' };
@@ -1734,13 +1737,16 @@ var FirePlaylistPanel = class {
     // and Share Log, which keeps it on the server at a short address to send to whoever helps.
     const logBox = await infoBox();
     await heading(logBox, 'What the player is doing');
-    await colText(logBox, 'The last things the player did, newest at the bottom. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.', { color: '#bbbbbb', fontSize: '19px' });
+    await colText(logBox, 'The last things the player did, newest at the top. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.', { color: '#bbbbbb', fontSize: '19px' });
     const logButtons = await row(logBox, { marginTop: '8px', alignItems: 'center' });
     await this.button(logButtons, '↻ Refresh', () => this.showLog());
     this.shareLogBtn = await this.button(logButtons, 'Share Log', () => this.shareLog(), { kitVariant: 'primary', marginLeft: '8px' });
     this.logOpenBtn = await this.button(logButtons, 'Open', () => this.logUrl && this.openLink(this.logUrl), { marginLeft: '8px', display: 'none' });
     this.logLinkLabel = await this.label(logButtons, '', { fontSize: '22px', color: '#80deea', marginLeft: '12px', flexGrow: 1, flexShrink: 1, whiteSpace: 'normal' });
-    this.logLabel = await colText(logBox, '', { fontSize: '16px', color: '#cccccc', marginTop: '10px' });
+    // In a box of its own that scrolls, so the page ends just under it: scrolling the page can't
+    // carry Share Log out of sight above a long log.
+    const logScroll = await this.kitScrollColumn(logBox, { flexGrow: 0, flexBasis: 'auto', height: '300px', marginTop: '10px' });
+    this.logLabel = await colText(logScroll.col, '', { fontSize: '16px', color: '#cccccc', marginTop: '0px' });
     // Not on a panel destroyed while this was being built: destroy has already run, so nothing
     // would stop the listener.
     this.checkAlive();
@@ -2449,7 +2455,8 @@ var FirePlaylistPanel = class {
     clearTimeout(this.logTimer);
     this.logTimer = null;
     if (!this.logLabel || this.view !== 'info' || typeof FireLog === 'undefined') return;
-    const lines = FireLog.lines(LOG_SHOWN);
+    // Newest first: the box opens at its top, and the SDK can't scroll it to the bottom.
+    const lines = FireLog.lines(LOG_SHOWN).slice().reverse();
     this.setText(this.logLabel, lines.length ? lines.join('\n') : this.tr('Nothing yet.'), true);
   }
 
@@ -3843,6 +3850,7 @@ var FirePlaylistPanel = class {
     this.kitVariant(this.hostChip, !player.host ? 'secondary' : level === 'host' ? 'primary' : level === 'everyone' ? 'warning' : 'danger');
     const version = this.core.serverVersion || '';
     const pageName = this.view === 'more' ? 'Settings' : this.view === 'info' ? 'How to use it' : '';
+    this.setText(this.titleLabel, pageName || !this.karaoke ? 'Fire-V-Player' : 'Fire-V-Player Karaoke');
     if (pageName) this.setText(this.versionLabel, this.tr(pageName).toLocaleUpperCase(), true);
     else this.setText(this.versionLabel, version ? `v${version.split(' ')[0]}` : '');
     this.setStyle(this.versionLabel, 'fontSize', pageName ? '28px' : '18px');

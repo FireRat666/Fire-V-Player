@@ -15,7 +15,10 @@ var BLOCKED_VOLUME_MS = 5000;
 var CAPTIONS_PREF_KEY = 'fire-v-player-captions';
 // Why a link went to the browser that the world's video player may try again (see nativeAnotherGo):
 // it was slow or failed in passing, not a link it can't play.
-var NATIVE_PASSING_FAILURES = ['not loaded in time', 'setup failed', 'kept stalling', 'ip mismatch', 'cut off'];
+var NATIVE_PASSING_FAILURES = ['not loaded in time', 'setup failed', 'kept stalling', 'ip mismatch', 'cut off', 'never started'];
+// Failures of the world's player that a smooth play in between doesn't excuse: they came after it
+// had played, or after it had loaded fine (see playFileInBrowser).
+var NATIVE_HARD_FAILURES = ['cut off', 'never started'];
 // How long a notice shows (see notice).
 var NOTICE_MS = 12000;
 // A live YouTube video goes back only 12 hours (the server keeps seeks inside it, see hostHandler's
@@ -521,15 +524,18 @@ var Core = class {
     // the rest of their visit's YouTube videos go straight to the browser, rather than each
     // failing first. Only until the page loads again (rejoining, or another world), or Reload
     // Screen, which give the world's player another go.
-    const failed = ['ip mismatch', 'cut off', 'kept stalling', 'not loaded in time', 'setup failed'].includes(why);
+    // Cut off, or never started after loading: twice in a visit is enough even with smooth play in
+    // between, as a video can play smoothly for its first minute and then be cut off.
+    const failed = NATIVE_PASSING_FAILURES.includes(why);
     if (youtube && failed) {
       this.youtubeRefusals = (this.youtubeRefusals || 0) + 1;
+      if (NATIVE_HARD_FAILURES.includes(why)) this.youtubeHardFailures = (this.youtubeHardFailures || 0) + 1;
       // Lower qualities didn't help (it still went to the browser: stalling, cut off, slow to load
       // or refused at the lower one), so the next video doesn't start at one.
       this.youtubeQualityCap = null;
-      if (this.youtubeRefusals >= 2 && !this.youtubeNativeOff) {
+      if ((this.youtubeRefusals >= 2 || this.youtubeHardFailures >= 2) && !this.youtubeNativeOff) {
         this.youtubeNativeOff = true;
-        console.log('[Core] The world\'s video player failed YouTube twice in a row, so YouTube plays in the browser for the rest of the visit.');
+        console.log('[Core] The world\'s video player failed YouTube twice, so YouTube plays in the browser for the rest of the visit.');
       }
     }
     const bilibili = !!(window.MediaSources && MediaSources.detect(link) && MediaSources.detect(link).type === 'bilibili');
@@ -543,6 +549,7 @@ var Core = class {
       else if (why === 'cut off') this.notice(`YouTube stopped sending the video to the world's video player, so it plays in the browser.${off}`);
       else if (why === 'not loaded in time') this.notice(`The world's video player didn't start this video in time, so it plays in the browser.${off}`);
       else if (why === 'kept stalling') this.notice(`The video kept stalling on the world's video player, so it plays in the browser.${off}`);
+      else if (why === 'never started') this.notice(`The video didn't start on the world's video player, so it plays in the browser.${off}`);
       else if (why !== 'live' && why !== 'shorts') this.notice(`This video can't play on the world's video player, so it plays in the browser.${off}`);
     } else {
       this.notice("The world's video player can't play this file, so it plays in the browser instead.");
@@ -661,7 +668,7 @@ var Core = class {
     return true;
   }
   // A YouTube video played smoothly on the world's player: its failures before don't count
-  // towards turning it off (see playFileInBrowser).
+  // towards turning it off (see playFileInBrowser), except being cut off or never starting.
   youtubeNativePlayed() {
     if (this.youtubeRefusals) console.log('[Core] YouTube is playing smoothly on the world\'s video player again.');
     this.youtubeRefusals = 0;
@@ -869,7 +876,7 @@ var Core = class {
   // a format) stays in the browser.
   nativeAnotherGo(link) {
     if (this.browserFiles && NATIVE_PASSING_FAILURES.includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
-    if (this.youtubeNativeOff) { this.youtubeNativeOff = false; this.youtubeRefusals = 1; }
+    if (this.youtubeNativeOff) { this.youtubeNativeOff = false; this.youtubeRefusals = 1; this.youtubeHardFailures = Math.min(this.youtubeHardFailures || 0, 1); }
     const ytId = link && window.MediaSources ? MediaSources.youtubeId(link) : null;
     if (ytId && this.ytResolver && typeof this.ytResolver.forget === 'function') this.ytResolver.forget(ytId);
     // A YouTube lookup page that never started gets another go (it's made again when wanted).
@@ -916,7 +923,7 @@ var Core = class {
     // live stream or a Short, which it never takes.
     const anotherGo = embed && why !== 'live' && why !== 'shorts';
     if (!(anotherGo || this.youtubeNativeOff || NATIVE_PASSING_FAILURES.includes(why))) return report();
-    const before = { off: this.youtubeNativeOff, refusals: this.youtubeRefusals, why };
+    const before = { off: this.youtubeNativeOff, refusals: this.youtubeRefusals, hard: this.youtubeHardFailures, why };
     this.nativeAnotherGo(link);
     if (anotherGo && this.browserFiles) this.browserFiles.delete(link);
     // Counted only when the world's player can take it: one that still can't (YouTube on it is off
@@ -924,6 +931,7 @@ var Core = class {
     if (!this.wantsNativeScreen(link)) {
       this.youtubeNativeOff = before.off;
       this.youtubeRefusals = before.refusals;
+      this.youtubeHardFailures = before.hard;
       if (before.why !== undefined) (this.browserFiles = this.browserFiles || new Map()).set(link, before.why);
       return report();
     }

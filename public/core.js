@@ -868,6 +868,101 @@ var Core = class {
     this.updateScreen();
     this.showToast('Reloading the video for you');
   }
+  // A YouTube video's sound and captions on the world's video player, as this viewer chose them in
+  // the playlist panel (Audio track, Subtitles): for the visit, each video its own. None is the
+  // video's original sound and the captions the lookup picks (English when there are some).
+  youtubeTrackChoice(id) {
+    return Object.assign({}, this.ytTrackChoices && this.ytTrackChoices.get(id));
+  }
+  // The sound and caption tracks of the YouTube video on this viewer's screen, to choose from:
+  // { audioTracks, audio, captionTracks, caption } (see native-video.js), or null.
+  // On YouTube's own player in the screen's browser, its caption languages (Commands.CAPTION_TRACKS)
+  // with no audio tracks, as its API can't change them; embed: true.
+  youtubeTracks() {
+    const s = this.nativeScreen;
+    if (s) return !s.destroyed && s.youtubeId && s.tracks ? s.tracks : null;
+    const e = this.embedCaptions;
+    if (!e || !this.browser || !window.MediaSources || e.videoId !== MediaSources.youtubeId(this.screenLink() || '')) return null;
+    return { audioTracks: [], audio: '', captionTracks: e.tracks, caption: e.current, embed: true };
+  }
+  // The screen page's caption languages for its YouTube video: kept for the panel, and this
+  // viewer's earlier choice for that video sent back if the page isn't showing it (a new page).
+  embedCaptionTracks(data) {
+    const videoId = String((data && data.videoId) || '');
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return;
+    const tracks = (Array.isArray(data.tracks) ? data.tracks : []).filter(t => t && typeof t.id === 'string' && t.id)
+      .slice(0, 60).map(t => ({ id: t.id.slice(0, 80), name: String(t.name || t.id).slice(0, 80) }));
+    this.embedCaptions = { videoId, tracks, current: String(data.current || '') };
+    const want = this.youtubeTrackChoice(videoId).caps;
+    if (want && want !== this.embedCaptions.current && tracks.some(t => t.id === want)) {
+      this.embedCaptions.current = want;
+      Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: want } }, true)).catch(() => {});
+    }
+    if (this.playlistPanel) this.playlistPanel.renderSoon();
+  }
+  chooseYouTubeTrack(id, kind, trackId) {
+    if (!this.ytTrackChoices) this.ytTrackChoices = new Map();
+    const c = Object.assign({}, this.ytTrackChoices.get(id), { [kind]: String(trackId || '') });
+    this.ytTrackChoices.delete(id);
+    this.ytTrackChoices.set(id, c);
+    while (this.ytTrackChoices.size > 50) this.ytTrackChoices.delete(this.ytTrackChoices.keys().next().value);
+  }
+  // Another sound for this viewer: their screen is made again with it, at the room's time (as
+  // Reload Screen does, but without asking YouTube afresh: the lookup page still has the video).
+  setYouTubeAudio(trackId) {
+    if (this.blocked || !this.screenReady) return;
+    const tracks = this.youtubeTracks();
+    const s = this.nativeScreen;
+    if (!tracks || !tracks.audioTracks.some(t => t.id === trackId) || tracks.audio === trackId) return;
+    const id = s.youtubeId;
+    this.chooseYouTubeTrack(id, 'audio', trackId);
+    const t = tracks.audioTracks.find(x => x.id === trackId);
+    console.log(`[Core] ${id}: this viewer's sound is now "${t.name}", so their screen is made again.`);
+    s.destroy();
+    this.nativeScreen = null;
+    this.removeBrowser();
+    this.updateScreen();
+    this.showToast('Changing the sound for you');
+  }
+  // Other captions for this viewer: just the captions are asked for, and the video plays on.
+  // Choosing some turns captions on.
+  setYouTubeCaptions(trackId) {
+    if (this.blocked) return;
+    const tracks = this.youtubeTracks();
+    if (!tracks || !tracks.captionTracks.some(t => t.id === trackId)) return;
+    if (tracks.embed) {
+      // YouTube's own player, in the screen's browser: the page switches its captions.
+      const videoId = this.embedCaptions.videoId;
+      this.chooseYouTubeTrack(videoId, 'caps', trackId);
+      if (this.captions === false) this.setCaptions(true);
+      this.embedCaptions.current = trackId;
+      Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: trackId } }, true)).catch(() => {});
+      console.log(`[Core] ${videoId}: this viewer's captions are now ${trackId} (YouTube's own player).`);
+      return;
+    }
+    const s = this.nativeScreen;
+    const id = s.youtubeId;
+    this.chooseYouTubeTrack(id, 'caps', trackId);
+    if (this.captions === false) this.setCaptions(true);
+    if (tracks.caption === trackId || !this.ytResolver) return;
+    const before = tracks.caption;
+    tracks.caption = trackId; // shown as chosen while they come
+    s.lookupN = null; // the first lookup's late captions (capsLate) aren't these
+    this.ytResolver.captions(id, trackId).then(r => {
+      if (this.nativeScreen !== s || s.destroyed) return;
+      if (!r.ok) {
+        tracks.caption = before;
+        this.chooseYouTubeTrack(id, 'caps', before);
+        this.showToast("Those captions didn't load");
+        if (this.playlistPanel) this.playlistPanel.renderSoon();
+        return;
+      }
+      s.cues = r.cues;
+      tracks.caption = r.caption || trackId;
+      console.log(`[Core] ${id}: this viewer's captions are now ${trackId} (${r.cues.length} lines).`);
+      if (this.playlistPanel) this.playlistPanel.renderSoon();
+    });
+  }
   // The world's video player gets another go at `link` (Reload Screen, or YouTube's own player
   // stuck on it in the browser): a link that went to the browser only because the world's player
   // was slow or failed in passing is let back, YouTube on the world's player is on again for the
@@ -3671,6 +3766,9 @@ var Core = class {
           break;
         case Commands.TUBI_STREAM:
           this.answerTubiStream(msg.data);
+          break;
+        case Commands.CAPTION_TRACKS:
+          this.embedCaptionTracks(msg.data);
           break;
         case Commands.NEEDS_CLICK: {
           // Only from the space-page screen showing this link: a BS Browser screen can be clicked already.

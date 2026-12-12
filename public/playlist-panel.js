@@ -1865,6 +1865,18 @@ var FirePlaylistPanel = class {
       this.core.setCaptions(v);
       this.render();
     });
+    // A YouTube video on the world's video player: which of its sounds (a dubbed video has one for
+    // each language) and which captions this viewer gets. Shown only when there's a choice.
+    this.ytAudioOption = this.kitOption(mine, 'Audio track', 'The language you hear this video in');
+    this.ytAudioDropdown = this.kitDropdown(this.ytAudioOption, [], k => {
+      this.core.setYouTubeAudio(k);
+      this.render();
+    }, { width: '300px' });
+    this.ytCaptionOption = this.kitOption(mine, 'Subtitles', 'The language of the captions on your screen');
+    this.ytCaptionDropdown = this.kitDropdown(this.ytCaptionOption, [], k => {
+      this.core.setYouTubeCaptions(k);
+      this.render();
+    }, { width: '300px' });
     const res = this.kitOption(mine, 'Resolution', 'Your screen\'s sharpness (resolution)');
     this.resolutionDropdown = this.kitDropdown(res, [], k => {
       this.core.setScreenResolution(k === 'default' ? null : Number(k));
@@ -3926,6 +3938,22 @@ var FirePlaylistPanel = class {
     // More view: its switches and dropdowns.
     this.setOnOff(this.autoSyncBtn, this.autoSync);
     this.setOnOff(this.captionsBtn, this.core.captions !== false);
+    // The video's own names for its tracks (YouTube's), not translated; a dropdown picks by its
+    // text, so a name two tracks share gets the track's id too.
+    const named = list => list.map(t => [t.id, list.filter(x => x.name === t.name).length > 1 ? `${t.name} (${t.id})` : t.name, true]);
+    const yt = this.core.youtubeTracks();
+    const sounds = (yt && yt.audioTracks) || [];
+    const subs = (yt && yt.captionTracks) || [];
+    this.display(this.ytAudioOption, sounds.length > 1);
+    this.display(this.ytCaptionOption, subs.length > 1);
+    if (sounds.length > 1) {
+      this.setDropdownChoices(this.ytAudioDropdown, named(sounds));
+      this.setDropdownValue(this.ytAudioDropdown, yt.audio);
+    }
+    if (subs.length > 1) {
+      this.setDropdownChoices(this.ytCaptionDropdown, named(subs));
+      this.setDropdownValue(this.ytCaptionDropdown, yt.caption);
+    }
     if (this.handBtn) this.setText(this.handBtn, `☚ ${this.core.handPlaceLabel()}`);
     this.setOnOff(this.fadeToggle, this.core.fadeOn());
     if (this.audioDropdown) this.setDropdownValue(this.audioDropdown, this.core.audioMode());

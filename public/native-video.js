@@ -417,7 +417,7 @@ var FireNativeScreen = (() => {
         let late;
         const left = YOUTUBE_PREPARE_TIMEOUT_MS - (performance.now() - this.startedAt);
         const found = await Promise.race([
-          core.youtubeResolver().resolve(this.youtubeId, this.maxHeight, this.startedAt + YOUTUBE_PREPARE_TIMEOUT_MS),
+          core.youtubeResolver().resolve(this.youtubeId, this.maxHeight, this.startedAt + YOUTUBE_PREPARE_TIMEOUT_MS, core.youtubeTrackChoice(this.youtubeId)),
           new Promise(resolve => { late = setTimeout(() => resolve(null), Math.max(0, left)); })
         ]);
         clearTimeout(late);
@@ -442,6 +442,10 @@ var FireNativeScreen = (() => {
         this.cues = Array.isArray(found.cues) ? found.cues : [];
         // The lookup they came from: captions that come after it (capsLate) are for this screen.
         this.lookupN = found.n;
+        // Its sound and caption tracks, for this viewer to choose from in the playlist panel
+        // (core.setYouTubeAudio, core.setYouTubeCaptions).
+        this.tracks = { audioTracks: found.audioTracks || [], audio: found.audio || '', captionTracks: found.captionTracks || [], caption: found.caption || '' };
+        if (core.playlistPanel) core.playlistPanel.renderSoon();
       }
       const [w, h] = this.size();
       // The plane's renderer has to exist before the video player, which draws onto its material.

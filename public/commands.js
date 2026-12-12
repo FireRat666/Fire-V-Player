@@ -49,6 +49,8 @@ var Commands = {
   SET_VOLUME: 'set-volume',
   MUTE: 'mute',
   CAPTIONS: 'captions', // in-world script -> its own player page: show or hide closed captions
+  CAPTION_TRACKS: 'caption-tracks', // player page -> its in-world script: { videoId, tracks: [{ id, name }], current }, YouTube's caption languages, for the panel's Subtitles
+  CAPTION_TRACK: 'caption-track', // in-world script -> its player page: { videoId, id }, the caption track this viewer chose (an id from CAPTION_TRACKS)
   PREVIEW_VIDEO: 'preview-video', // in-world script -> its own player page: play a preview video (or null to go back to the room's track)
   TUBI_STREAM: 'tubi-stream', // player page -> its in-world script: { n, link }, look a Tubi stream up from this device (tubi-native.js)
   TUBI_STREAM_RESULT: 'tubi-stream-result', // in-world script -> its player page: { n, ok: true, url, mature } or { n, ok: false, reason }

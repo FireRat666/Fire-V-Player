@@ -1229,6 +1229,14 @@ const YT_ERROR_MEANINGS = {
         this.core.captions = json.data !== false;
         this.applyCaptions(true);
         break;
+      case Commands.CAPTION_TRACK: {
+        // The caption language this viewer chose in the panel's Subtitles, for that video.
+        const d = json.data || {};
+        if (typeof d.videoId !== 'string' || typeof d.id !== 'string') break;
+        this.chosenCaption = { videoId: d.videoId, id: d.id };
+        if (this.core.captions !== false) this.pickCaptionTrack(0);
+        break;
+      }
       case Commands.MUTE:
         this.core.params.mute = json.data;
         this.core.showToast(this.core.params.mute === true || this.core.params.mute === 'true' ? "mute" : "unmute");
@@ -1446,6 +1454,7 @@ const YT_ERROR_MEANINGS = {
       // Twitch, Vimeo, streams and files have their own captions (where they have any).
       if (typeof p.setCaptions === 'function') p.setCaptions(on);
       if (p.isYouTube && !p.isYouTube()) return;
+      this.logAudioApi(p);
       const key = `${(p.getVideoData() || {}).video_id || ''}:${on}`;
       if (!force && this.captionsApplied === key) return;
       this.captionsApplied = key;
@@ -1477,7 +1486,18 @@ const YT_ERROR_MEANINGS = {
       let list = [], current = null, languages = [];
       try { list = p.getOption('captions', 'tracklist') || []; } catch (e) {}
       try { current = p.getOption('captions', 'track'); } catch (e) {}
-      const base = list.find(isEnglish) || list[0] || (current && current.languageCode ? current : null);
+      if (current && !current.languageCode) current = null;
+      let videoId = '';
+      try { videoId = (p.getVideoData() || {}).video_id || ''; } catch (e) {}
+      // The one this viewer chose for this video in the panel (CAPTION_TRACK), when it has it.
+      const want = this.chosenCaption && this.chosenCaption.videoId === videoId ? this.chosenCaption.id : '';
+      const chosen = want && list.concat(current ? [current] : []).find(t => this.captionTrackId(t) === want);
+      if (chosen) {
+        try { if (this.captionTrackId(current) !== want || current.translationLanguage) p.setOption('captions', 'track', chosen); } catch (e) {}
+        this.reportCaptionTracks(videoId, list, chosen);
+        return;
+      }
+      const base = list.find(isEnglish) || list[0] || current;
       if (base) {
         try { languages = p.getOption('captions', 'translationLanguages') || []; } catch (e) {}
         const english = languages.find(isEnglish);
@@ -1488,9 +1508,51 @@ const YT_ERROR_MEANINGS = {
             p.setOption('captions', 'track', { languageCode: base.languageCode });
           }
         } catch (e) {}
+        this.reportCaptionTracks(videoId, list, base);
         return;
       }
       if (tries < 20) this.captionsTimer = setTimeout(() => this.pickCaptionTrack(tries + 1), 500);
+    }
+
+    /**
+     * A caption track's id: YouTube's vss_id (".en", "a.en" for automatic ones), as the world's
+     * YouTube lookup (yt-resolve.js) names them too, so a choice holds on either player.
+     */
+    captionTrackId(t) {
+      if (!t || !t.languageCode) return '';
+      return String(t.vss_id || t.vssId || `${t.kind === 'asr' ? 'a' : ''}.${t.languageCode}`);
+    }
+
+    /**
+     * Tells this viewer's world the video's caption languages and the one shown, for the panel's
+     * Subtitles (Commands.CAPTION_TRACKS); once for each change.
+     */
+    reportCaptionTracks(videoId, list, shown) {
+      if (!videoId) return;
+      const tracks = [];
+      list.concat(shown ? [shown] : []).forEach(t => {
+        const id = this.captionTrackId(t);
+        if (!id || tracks.some(x => x.id === id)) return;
+        tracks.push({ id: id.slice(0, 80), name: String(t.displayName || t.languageName || t.languageCode).slice(0, 80) });
+      });
+      const current = this.captionTrackId(shown);
+      const key = JSON.stringify([videoId, tracks, current]);
+      if (key === this.captionsReported) return;
+      this.captionsReported = key;
+      this.sendBrowserMessage({ path: Commands.CAPTION_TRACKS, data: { videoId, tracks: tracks.slice(0, 60), current } });
+    }
+
+    /**
+     * Logs, once, which audio track calls YouTube's embedded player offers this page: its
+     * documented API has none, so the panel's Audio track is only on the world's video player.
+     * Logged so a change on YouTube's side shows up in a shared log.
+     */
+    logAudioApi(p) {
+      if (this.audioApiLogged || typeof p.getApiInterface !== 'function') return;
+      this.audioApiLogged = true;
+      let fns = [];
+      try { fns = (p.getApiInterface() || []).filter(n => /audio/i.test(n)); } catch (e) {}
+      this.worldLog(`[PLAYER] YouTube's embedded player offers ${fns.length ? `these audio calls: ${fns.join(', ')}` : 'no audio track calls'}.`);
     }
 
     /**

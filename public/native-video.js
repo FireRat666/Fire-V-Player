@@ -615,6 +615,20 @@ var FireNativeScreen = (() => {
     }
 
     /**
+     * Whether Unity's time has moved on since poll last read it the way playing moves it: not a
+     * seek's landing, which moves it a hair or a long way (a late reading's longer step still counts).
+     * @param {number} now - performance.now().
+     * @returns {boolean}
+     */
+    movedSinceRead(now) {
+      const vp = this.vp;
+      if (!vp || this.lastRaw == null || vp.time === this.lastRaw) return false;
+      const step = Number(vp.time) - Number(this.lastRaw);
+      const since = this.lastTimeAt != null ? (now - this.lastTimeAt) / 1000 : 1;
+      return step >= 0.5 && step <= since + 1.5;
+    }
+
+    /**
      * Periodic poll handler querying Unity properties and updating base clock.
      * @returns {Promise<void>}
      */
@@ -636,7 +650,7 @@ var FireNativeScreen = (() => {
         // Playing on (not a seek's landing, which moves it a hair or a long way): see applyPaused.
         // Only while it's meant to play: the last second's report after a pause isn't playing.
         const meantToPlay = !this.wantPaused && !(this.held() && !this.warming);
-        if (meantToPlay && this.lastRaw != null && step >= 0.5 && step <= since + 1.5) this.lastAdvancedAt = now;
+        if (meantToPlay && this.movedSinceRead(now)) this.lastAdvancedAt = now;
         if (this.lastRaw != null && step > 0 && step <= since + 1.5 && !this.wantPaused && !this.held()) {
           this.playedMs = (this.playedMs || 0) + step * 1000;
           // Played smoothly: SMOOTH_PLAY_MS in one run, with no stall in it (a stall starts the run again, see watchStalls).
@@ -1489,7 +1503,12 @@ var FireNativeScreen = (() => {
         case Commands.PAUSE_STATE_CHANGED: {
           if (this.isPreview()) break;
           const data = msg.data || {};
+          // Time Unity sent since the last poll, while it was meant to play, counts for this pause
+          // too: the stamp it's decided on may be a poll behind, and once a skipped pause clears it,
+          // nothing stamps it again while paused (see poll), so the video would play on.
+          const wasMeantToPlay = !this.wantPaused && !(this.held() && !this.warming);
           this.wantPaused = !!data.paused;
+          if (this.wantPaused && wasMeantToPlay && this.movedSinceRead(performance.now())) this.lastAdvancedAt = performance.now();
           this.localOffset = null; // a resume goes to the host's point, the skipper too
           this.clearHold(); // the sync after a resume starts it again if the song is still counting down
           const at = Number(data.currentTime);

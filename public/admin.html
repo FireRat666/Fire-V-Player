@@ -300,9 +300,14 @@
   // The logs failing on their own (not the password) leaves the rest of the page working, with
   // the error in their section; a password the server refuses still signs out (see handleError).
   const authError = (e) => e.status === 401 || e.status === 404 || e.status === 429;
+  // Counts loads: one that finishes after a later one (Refresh clicked again) is dropped, so an
+  // older list can't overwrite a newer one or close a log the newer one still has.
+  let loadGen = 0;
   const load = async () => {
+    const gen = ++loadGen;
     const logs = api('/logs').then(l => ({ l }), e => { if (authError(e)) throw e; return { err: e }; });
     const [b, r, got] = await Promise.all([api('/blacklist'), api('/recent'), logs]);
+    if (gen !== loadGen) return;
     recent = r.recent;
     renderBlocked(b.blocked);
     renderRecent();

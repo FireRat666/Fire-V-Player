@@ -12,12 +12,15 @@
 // Each user gets their own local panel. It sits beside the screen and is shown/hidden by the
 // playlist button. It hides by moving out of view, because deactivating a UI Toolkit document
 // can drop the elements created at runtime. The hand's Playlist button puts it in
-// front of the player, and the pill under it can be grabbed to carry it.
+// front of the player. Players move it by pressing on the bar along its bottom and dragging it
+// with the mouse or a controller's pointer (see addPanelDrag), or by grabbing the ball under it.
 // The list scrolls (the kit's scroll view) through this many rows at a time; the page buttons
 // move this window through longer lists. Each row is about ten UI elements, and Unity is slow to
 // make hundreds of them, so the rows are a fixed pool, built a few at a time after the panel
 // opens, and refilled as the window moves.
 var LIST_WINDOW = 20;
+// The grip on the bar along the panel's bottom, when it isn't being dragged (it's the accent then).
+var DRAG_GRIP_IDLE = '#777777';
 var FIRST_ROWS = 8; // rows built with the panel; the rest follow in chunks of ROW_CHUNK
 var ROW_CHUNK = 4;
 // Successful searches kept on this device: how many, and for how long.
@@ -1265,10 +1268,11 @@ var FirePlaylistPanel = class {
       localEulerAngles: worldPos ? new BS.Vector3(0, 0, 0) : this.toUnityEuler(screenRot)
     }).Async(), 15000, 'Creating the panel root object');
     this.checkAlive();
+    this.rootLocal = this.poseOf(worldPos ? [0, 0, 0] : this.toUnityPos(screenPos), worldPos ? [0, 0, 0] : this.toUnityEuler(screenRot));
 
     const UIClass = BS.UI || BS.BanterUI;
-    // root (the screen, or the world) > mover (the grab handle: a pill just under the
-    // panel's bottom edge, which players pick up to carry it) > panel (the UI, above the pill).
+    // root (the screen, or the world) > mover (the grab handle: a ball just under the
+    // panel's bottom edge, which players pick up to carry it) > panel (the UI, above the ball).
     // Closing sends the mover and the panel out of sight; opening puts them back.
     const panelHeightM = panelWidthM * this.H / this.W;
     this.handleDrop = panelHeightM / 2 + 0.08; // from the panel's middle down to the handle
@@ -1674,7 +1678,7 @@ var FirePlaylistPanel = class {
     this.qrEl = await this.div(guideCol, { width: `${qrSize}px`, height: `${qrSize}px`, flexShrink: 0, backgroundColor: '#ffffff', marginTop: '10px' });
     await colText(guideCol, 'Scan with your phone for the setup guide, or go to', { fontSize: '19px', textAlign: 'center', color: '#bbbbbb', marginTop: '8px' });
     await this.link(guideCol, SETUP_GUIDE_URL.replace(/^https:\/\//, ''), SETUP_GUIDE_URL, { fontSize: '30px', fontWeight: 'bold', color: '#80deea', marginTop: '2px' });
-    await colText(guideCol, 'Move this panel by grabbing the bar under it. Scroll down for more.', { fontSize: '19px', color: '#999999', marginTop: '16px', textAlign: 'center' });
+    await colText(guideCol, 'Move this panel by dragging the bar at its bottom, or by grabbing the ball under it. Scroll down for more.', { fontSize: '19px', color: '#999999', marginTop: '16px', textAlign: 'center' });
     await colText(guideCol, 'Made by FireRat', { fontSize: '19px', color: '#999999', marginTop: '8px', textAlign: 'center' });
     this.donateBtn = await this.button(guideCol, '♥ Donate', () => this.toggleDonate(), { kitVariant: 'primary', backgroundColor: '#ff7a1a', marginTop: '8px', alignSelf: 'center' });
     this.infoVersionLabel = await colText(guideCol, '', { fontSize: '17px', color: '#888888', marginTop: '4px', textAlign: 'center' });
@@ -1757,6 +1761,10 @@ var FirePlaylistPanel = class {
     // Footer
     const footer = await row(rootEl, { marginTop: '4px' });
     this.statusLabel = await this.label(footer, '', { fontSize: '20px', color: '#ffcc66', flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' });
+    // The bar to drag the panel by: a strip along the bottom, with a grip in the middle to show it.
+    const dragBar = await this.div(rootEl, { display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: '34px', flexShrink: 0, marginTop: '2px', marginBottom: '-8px' });
+    this.dragGrip = await this.div(dragBar, { width: '280px', height: '12px', borderRadius: '6px', backgroundColor: DRAG_GRIP_IDLE });
+    this.addPanelDrag(rootEl, dragBar);
 
     this.checkAlive();
     try {
@@ -2032,6 +2040,8 @@ var FirePlaylistPanel = class {
   // HeldEvents, and puts it on the Grabbable layer). The panel is the handle's child, so Unity
   // carries it along. Without the Rigidbody and WorldObject the grab held on to the world like a
   // climbing hold and pulled the player instead.
+  // The handle is a small ball. Its Rigidbody is kinematic except while it's held (as the World
+  // Space Locator's is), so a player walking into the panel or the ball can't push it about.
   async addGrabHandle() {
     if (!BS.Rigidbody || !(BS.Grababble || BS.GrabHandle) || !BS.BoxCollider) {
       console.log('[PlaylistPanel] This client has no Rigidbody / Grababble, so the panel is not grabbable.');
@@ -2039,24 +2049,17 @@ var FirePlaylistPanel = class {
     }
     const T = 15000;
     const handle = this.mover;
-    // Looks like a pill lying along the panel's bottom edge, like the one under the menu. A
-    // capsule stands along its Y axis, so it's on a child turned on its side; the collider stays
-    // on the handle itself, at scale 1, sized to the pill.
-    const length = 0.3, thick = 0.05;
-    const pill = await this.withTimeout(new BS.GameObject({
-      name: 'FireVPlayer_PlaylistHandlePill',
-      parent: handle,
-      localPosition: new BS.Vector3(0, 0, 0),
-      localEulerAngles: new BS.Vector3(0, 0, 90)
-    }).Async(), T, 'Creating the handle pill');
-    if (BS.Capsule) await this.withTimeout(pill.AddComponent(new BS.Capsule({ radius: thick, height: length, radialSegments: 24, heightSegments: 8 })), T, 'Adding the handle shape');
-    else if (BS.Box) await this.withTimeout(pill.AddComponent(new BS.Box({ width: thick, height: length, depth: thick })), T, 'Adding the handle shape');
-    if (BS.Material) await this.withTimeout(pill.AddComponent(new BS.Material({ shaderName: 'Unlit/Diffuse', color: new BS.Vector4(0.85, 0.87, 0.9, 1) })), T, 'Adding the handle material');
-    await this.withTimeout(handle.AddComponent(new BS.BoxCollider({ isTrigger: false, size: new BS.Vector3(length, thick + 0.02, thick + 0.02) })), T, 'Adding the handle collider');
+    const radius = 0.045;
+    if (BS.Sphere) await this.withTimeout(handle.AddComponent(new BS.Sphere({ radius, widthSegments: 24, heightSegments: 16 })), T, 'Adding the handle shape');
+    else if (BS.Box) await this.withTimeout(handle.AddComponent(new BS.Box({ width: radius * 2, height: radius * 2, depth: radius * 2 })), T, 'Adding the handle shape');
+    if (BS.Material) await this.withTimeout(handle.AddComponent(new BS.Material({ shaderName: 'Unlit/Diffuse', color: new BS.Vector4(0.85, 0.87, 0.9, 1) })), T, 'Adding the handle material');
+    // A little bigger than the ball, so it's easy to take hold of.
+    if (BS.SphereCollider) await this.withTimeout(handle.AddComponent(new BS.SphereCollider({ isTrigger: false, radius: radius + 0.015 })), T, 'Adding the handle collider');
+    else await this.withTimeout(handle.AddComponent(new BS.BoxCollider({ isTrigger: false, size: new BS.Vector3((radius + 0.015) * 2, (radius + 0.015) * 2, (radius + 0.015) * 2) })), T, 'Adding the handle collider');
     this.checkAlive();
-    // No gravity, and it only turns around the vertical, so the panel stays upright.
+    // No gravity, and it only turns around the vertical, so the panel stays upright while held.
     this.body = await this.withTimeout(handle.AddComponent(new BS.Rigidbody({
-      mass: 1, drag: 2, angularDrag: 10, useGravity: false, isKinematic: false,
+      mass: 1, drag: 2, angularDrag: 10, useGravity: false, isKinematic: true,
       freezeRotationX: true, freezeRotationZ: true
     })), T, 'Adding the handle Rigidbody');
     this.checkAlive();
@@ -2073,10 +2076,112 @@ var FirePlaylistPanel = class {
       await this.withTimeout(handle.AddComponent(new BS.GrabHandle({ grabType: soft, grabRadius: 0.01 })), T, 'Adding the grab handle');
     }
     this.checkAlive();
+    // Where Unity has the handle, so a drag on the bar starts from where a carry left it.
+    await this.watchMover();
     // Once carried, the screen's Playlist button brings it back beside the screen.
-    handle.On('grab', () => { this.held = true; this.placement = 'moved'; });
-    handle.On('drop', () => { this.held = false; this.stopDrift(); });
-    console.log('[PlaylistPanel] The pill under the panel can be grabbed to carry it.');
+    handle.On('grab', () => {
+      this.held = true;
+      this.placement = 'moved';
+      this.moverCarried = true;
+      this.endPanelDrag();
+      this.setKinematic(false);
+    });
+    handle.On('drop', () => {
+      this.held = false;
+      this.stopDrift();
+      this.setKinematic(true);
+    });
+    console.log('[PlaylistPanel] The ball under the panel can be grabbed to carry it.');
+  }
+
+  setKinematic(on) {
+    const b = this.body;
+    if (!b) return;
+    try { b.isKinematic = on; } catch (e) {}
+  }
+
+  // Keeps the mover's world pose as Unity reports it (it changes when the ball is carried).
+  async watchMover() {
+    const go = this.mover, PN = BS.PN || BS.PropertyName;
+    if (!go || typeof go.WatchTransform !== 'function' || !PN) return;
+    try {
+      await go.WatchTransform([PN.position, PN.rotation], t => {
+        if (this.mover === go && t && t.position && t.rotation) this.moverWorld = { position: t.position, rotation: t.rotation };
+      });
+    } catch (e) {
+      console.warn('[PlaylistPanel] Could not watch the handle, so a drag after carrying it may start from where it was:', e);
+    }
+  }
+
+  // A position and rotation as arrays: [x, y, z] and a quaternion [x, y, z, w].
+  poseOf(pos, euler) {
+    const v = p => Array.isArray(p) ? p.slice() : [p.x, p.y, p.z];
+    return { pos: v(pos), q: this.qEuler(euler) };
+  }
+
+  // The mover's pose in the root's space: as this script last put it, or, after a carry, from
+  // the world pose Unity reports, turned into the root's space.
+  moverLocalPose() {
+    const m = this.moverLocal, w = this.moverWorld, r = this.rootLocal;
+    if (this.moverCarried && w && r) {
+      const inv = [-r.q[0], -r.q[1], -r.q[2], r.q[3]];
+      const pos = this.qRotate(inv, [w.position.x - r.pos[0], w.position.y - r.pos[1], w.position.z - r.pos[2]]);
+      const q = this.qMul(inv, [w.rotation.x, w.rotation.y, w.rotation.z, w.rotation.w]);
+      return { pos, q };
+    }
+    return m ? { pos: m.pos.slice(), q: m.q.slice() } : null;
+  }
+
+  // Pressing on the bar along the panel's bottom and moving the pointer drags the panel, freely in
+  // its own plane, with a mouse or a controller's pointer: the JavaScript form of the World Space
+  // Locator's click-and-drag. The SDK gives the pointer's place on the panel (in its pixels) with
+  // each move, so the panel is moved by how far the pointer is from where it took hold, which
+  // brings that place back under the pointer. One move at a time, and the moves the pointer
+  // reports while one is on its way are skipped: they were measured on the panel where it was.
+  // Letting go, or the pointer leaving the panel, ends the drag.
+  addPanelDrag(rootEl, bar) {
+    if (typeof bar.OnMouseDown !== 'function' || typeof rootEl.OnMouseMove !== 'function') return; // an SDK without mouse events
+    const metresPerPx = this.panelWidthM / this.W;
+    bar.OnMouseDown(e => {
+      if (e && e.button) return; // the main button / trigger only
+      if (this.core.blocked || !this.visible || this.held || !this.mover || this.moverHidden) return;
+      const pose = this.moverLocalPose();
+      if (!pose) return;
+      this.panelDrag = { pos: pose.pos, q: pose.q, grab: null, busy: false, readyAt: 0, moved: false };
+      this.setStyle(this.dragGrip, 'backgroundColor', this.themeColour('accent'));
+    });
+    rootEl.OnMouseMove(e => {
+      const d = this.panelDrag;
+      if (!d || d.busy || Date.now() < d.readyAt) return;
+      const x = e && Number(e.clientX), y = e && Number(e.clientY);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      if (!d.grab) { d.grab = [x, y]; return; } // where on the panel the pointer holds it
+      // UI pixels run down the panel; the panel's up is +Y.
+      const dx = (x - d.grab[0]) * metresPerPx, dy = -(y - d.grab[1]) * metresPerPx;
+      if (Math.abs(dx) + Math.abs(dy) < 0.003) return;
+      const step = this.qRotate(d.q, [dx, dy, 0]);
+      d.pos = [d.pos[0] + step[0], d.pos[1] + step[1], d.pos[2] + step[2]];
+      d.busy = true;
+      d.moved = true;
+      this.placement = 'moved';
+      const pos = d.pos;
+      this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), null)
+        .catch(() => {})
+        .then(() => { d.busy = false; d.readyAt = Date.now() + 40; }); // a frame for the panel to be drawn where it went
+    });
+    bar.OnMouseUp(() => this.endPanelDrag());
+    rootEl.OnMouseUp(() => this.endPanelDrag());
+    rootEl.OnMouseLeave(() => this.endPanelDrag());
+  }
+  endPanelDrag() {
+    const d = this.panelDrag;
+    if (!d) return;
+    this.panelDrag = null;
+    this.setStyle(this.dragGrip, 'backgroundColor', DRAG_GRIP_IDLE);
+    if (d.moved) {
+      const f = n => n.toFixed(2);
+      console.log(`[PlaylistPanel] Dragged to ${f(d.pos[0])} ${f(d.pos[1])} ${f(d.pos[2])} (by the screen or the world).`);
+    }
   }
 
   // Rotations in Unity's convention: Euler degrees applied Z, then X, then Y.
@@ -2349,6 +2454,13 @@ var FirePlaylistPanel = class {
    * @returns {Promise<void>}
    */
   async setLocal(o, pos, euler) {
+    // The mover's and the root's poses are kept, for dragging by the bar (see moverLocalPose).
+    if (o && (o === this.mover || o === this.root)) {
+      const key = o === this.mover ? 'moverLocal' : 'rootLocal';
+      const was = this[key] || this.poseOf([0, 0, 0], [0, 0, 0]);
+      this[key] = { pos: pos ? [pos.x, pos.y, pos.z] : was.pos, q: euler ? this.qEuler(euler) : was.q };
+      if (o === this.mover && pos) this.moverCarried = false;
+    }
     if (pos) {
       if (typeof o.SetLocalPosition === 'function') await o.SetLocalPosition(pos);
       else if (o.transform) o.transform.localPosition = pos;
@@ -2418,10 +2530,12 @@ var FirePlaylistPanel = class {
     // So does the donate window, and one still opening is let go (toggleDonate then neither shows
     // it nor opens the page outside).
     if (this.donateWindow || this.donateOpening) this.closeDonate();
+    this.endPanelDrag();
     if (this.held && this.mover && typeof this.mover.ReleaseGrab === 'function') {
       try { await this.mover.ReleaseGrab(); } catch (e) {}
     }
     this.held = false;
+    this.setKinematic(true);
     this.visible = false;
     clearInterval(this.tickTimer);
     this.tickTimer = null;

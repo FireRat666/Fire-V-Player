@@ -96,7 +96,7 @@ FVP_STRINGS["es"] = {
   "Mode: {mode} ({from})": "Modo: {mode} ({from})",
   "More: settings and host controls": "Más: ajustes y controles del anfitrión",
   "Move Browser": "Mover navegador",
-  "Move this panel by grabbing the bar under it. Scroll down for more.": "Mueva este panel agarrando el bar debajo. Desplazarse por más.",
+  "Move this panel by dragging the bar at its bottom, or by grabbing the ball under it. Scroll down for more.": "Mueve este panel arrastrando la barra de su parte inferior o agarrando la bola que hay debajo. Desplázate hacia abajo para ver más.",
   "Move up or down the list": "Mover arriba o abajo de la lista",
   "Mute or unmute, for you": "Mute o unmute, para ti",
   "Next": "Siguiente",

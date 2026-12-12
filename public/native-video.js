@@ -634,7 +634,9 @@ var FireNativeScreen = (() => {
         const step = Number(vp.time) - Number(this.lastRaw);
         const since = this.lastTimeAt != null ? (now - this.lastTimeAt) / 1000 : 1;
         // Playing on (not a seek's landing, which moves it a hair or a long way): see applyPaused.
-        if (this.lastRaw != null && step >= 0.5 && step <= since + 1.5) this.lastAdvancedAt = now;
+        // Only while it's meant to play: the last second's report after a pause isn't playing.
+        const meantToPlay = !this.wantPaused && !(this.held() && !this.warming);
+        if (meantToPlay && this.lastRaw != null && step >= 0.5 && step <= since + 1.5) this.lastAdvancedAt = now;
         if (this.lastRaw != null && step > 0 && step <= since + 1.5 && !this.wantPaused && !this.held()) {
           this.playedMs = (this.playedMs || 0) + step * 1000;
           // Played smoothly: SMOOTH_PLAY_MS in one run, with no stall in it (a stall starts the run again, see watchStalls).
@@ -1282,10 +1284,11 @@ var FireNativeScreen = (() => {
       if (paused !== this.lastWantPaused) { this.lastWantPaused = paused; this.lastPlayPauseAt = now; }
       // A page's video is told what's wanted, not toggled: its last report may be behind what it was
       // last asked (a pause asked while it says it's paused, as it couldn't start, still counts).
-      if (page ? vp.wants() === !paused : this.playing() === !paused) return;
       // Unity's time moving on since the last toggle is playing, whatever its isPlaying says: some
-      // clients keep saying false while it plays, and PlayToggle would pause it there.
-      if (!page && !paused && (this.lastAdvancedAt || -Infinity) > this.lastToggleAt && now - this.lastAdvancedAt < ADVANCING_MS) return;
+      // clients keep saying false while it plays. There a play would pause it, and a pause would
+      // never be sent.
+      const advancing = (this.lastAdvancedAt || -Infinity) > this.lastToggleAt && now - this.lastAdvancedAt < ADVANCING_MS;
+      if (page ? vp.wants() === !paused : (this.playing() || advancing) === !paused) return;
       // At the end, playing again would start the file over. The server moves on instead.
       const d = this.duration();
       if (!paused && (this.endedAt != null || (d && this.localTime() >= d - 0.5))) return;
@@ -1300,7 +1303,7 @@ var FireNativeScreen = (() => {
       this.seenPlaying = false; // wait for Unity to say it's playing again
       this.trace(`PlayToggle to ${paused ? 'pause' : 'play'} (we had Unity as ${this.state.isPlaying ? 'playing' : 'not playing'}, time ${vp.time})`);
       vp.PlayToggle();
-      this.state.isPlaying = !this.state.isPlaying; // until the next readState confirms it
+      this.state.isPlaying = !paused; // what it was toggled to, until the next readState says
     }
 
     /**
@@ -1361,7 +1364,6 @@ var FireNativeScreen = (() => {
       this.localOffset = null; // a track change or host seek moves everyone, the skipper too
       this.autoSync = this.core.autoSync === true;
       if (this.core.player) this.wantPaused = !!this.core.player.paused;
-      if (this.wantPaused) this.lastAdvancedAt = null; // as on a pause (see applyPaused)
       this.hostSyncPending = true;
       this.holdFromCore();
       this.requestSync(true);
@@ -1488,8 +1490,6 @@ var FireNativeScreen = (() => {
           if (this.isPreview()) break;
           const data = msg.data || {};
           this.wantPaused = !!data.paused;
-          // Its time moving before the pause isn't proof it plays after it (see applyPaused).
-          if (this.wantPaused) this.lastAdvancedAt = null;
           this.localOffset = null; // a resume goes to the host's point, the skipper too
           this.clearHold(); // the sync after a resume starts it again if the song is still counting down
           const at = Number(data.currentTime);
@@ -1500,6 +1500,9 @@ var FireNativeScreen = (() => {
           }
           this.lastToggleAt = -Infinity;
           this.applyPaused();
+          // Once its pause has used it (above): time moving before the pause isn't proof it plays
+          // after a quick resume (see applyPaused).
+          if (this.wantPaused) this.lastAdvancedAt = null;
           // On resume, everyone goes to the host's point (above, whatever they skipped to while
           // paused), then one sync a moment later corrects for the time the message took.
           clearTimeout(this.resumeSyncTimer);

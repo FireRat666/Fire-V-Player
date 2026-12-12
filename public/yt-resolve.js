@@ -138,7 +138,7 @@
   }
 
   // After YouTube's bot check: asked once more with a PO token from YouTube's own BotGuard
-  // (yt-potoken.js) and youtube.com's cookies. Not known to get past it (PO-TOKEN-FINDINGS.md), so
+  // (yt-potoken.js) and youtube.com's cookies. Not known to get past it, so
   // it's a try within a time limit (see POT_BUDGET_MS) that can only give the first answer back.
   // Any error, a timeout or no help turns it off for the visit.
   function potRetry(id, json, began) {

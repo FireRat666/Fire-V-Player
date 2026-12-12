@@ -2,7 +2,9 @@
  * @fileoverview YouTube's proof-of-origin (PO) token, made in the hidden lookup page (yt-resolve.js)
  * by running YouTube's own BotGuard there. It's a last try for a video whose lookup YouTube
  * answered with its bot check ("Sign in to confirm you're not a bot"): yt-resolve.js loads this
- * only then. See PO-TOKEN-FINDINGS.md for what was found and why it's only a try.
+ * only then. It's only a try: whether YouTube honours a token for this page's client is unproven,
+ * and the PO Token Guide (https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide) says a token
+ * doesn't get past IP-based sign-in checks on its own.
  *
  * The steps follow LuanRT's BgUtils (MIT, https://github.com/LuanRT/BgUtils), written out here:
  *   1. a BotGuard challenge from YouTube (/youtubei/v1/att/get);

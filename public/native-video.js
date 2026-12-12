@@ -1361,6 +1361,7 @@ var FireNativeScreen = (() => {
       this.localOffset = null; // a track change or host seek moves everyone, the skipper too
       this.autoSync = this.core.autoSync === true;
       if (this.core.player) this.wantPaused = !!this.core.player.paused;
+      if (this.wantPaused) this.lastAdvancedAt = null; // as on a pause (see applyPaused)
       this.hostSyncPending = true;
       this.holdFromCore();
       this.requestSync(true);
@@ -1487,6 +1488,8 @@ var FireNativeScreen = (() => {
           if (this.isPreview()) break;
           const data = msg.data || {};
           this.wantPaused = !!data.paused;
+          // Its time moving before the pause isn't proof it plays after it (see applyPaused).
+          if (this.wantPaused) this.lastAdvancedAt = null;
           this.localOffset = null; // a resume goes to the host's point, the skipper too
           this.clearHold(); // the sync after a resume starts it again if the song is still counting down
           const at = Number(data.currentTime);

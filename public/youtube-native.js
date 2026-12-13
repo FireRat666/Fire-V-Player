@@ -308,6 +308,7 @@ var FireYouTubeResolver = (() => {
       const screen = this.core.nativeScreen;
       if (screen && !screen.destroyed && screen.youtubeId === id && screen.lookupN === msg.n) {
         screen.cues = cues;
+        screen.capsReady = true;
         console.log(`[YouTubeNative] ${id}: its captions came (${cues.length} lines).`);
       } else if (screen && !screen.destroyed && screen.youtubeId === id && screen.capsHeldN === msg.n) {
         screen.capsHeldCues = cues; // a caption change is on its way: shown if it fails

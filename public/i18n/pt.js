@@ -143,6 +143,8 @@ FVP_STRINGS["pt"] = {
   "Plays the song on the screen just for you, so you can check it has lyrics before adding it.": "Toca a música na tela apenas para você, para que você possa verificar se tem letras antes de adicioná-la.",
   "Press Open to see what is in it": "Pressione Abrir para ver o que está nele",
   "Press one to change it. It shows on the padlock at the top for everyone.": "Pressione um para mudar. Mostra-se no cadeado no topo para todos.",
+  "Press {search} above to find a song": "Toque em {search} acima para encontrar uma música",
+  "Press {search} above to find a video": "Toque em {search} acima para encontrar um vídeo",
   "Preview": "Prévia",
   "Previewing on your screen": "Visualização no ecrã",
   "Previewing on your screen: {title}": "Visualização no ecrã: {title}",

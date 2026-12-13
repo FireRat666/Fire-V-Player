@@ -882,7 +882,8 @@ var Core = class {
     const s = this.nativeScreen;
     if (s) return !s.destroyed && s.youtubeId && s.tracks ? s.tracks : null;
     const e = this.embedCaptions;
-    if (!e || !this.browser || !window.MediaSources || e.videoId !== MediaSources.youtubeId(this.screenLink() || '')) return null;
+    // Only the current page's report: a page made again (Reload Screen) reports afresh.
+    if (!e || !this.browser || e.browser !== this.browser || !window.MediaSources || e.videoId !== MediaSources.youtubeId(this.screenLink() || '')) return null;
     // translated: the page shows (or has shown) YouTube's English translation of the track; while
     // it shows it, `caption` is '', the default, as the panel offers it beside the track itself.
     return { audioTracks: [], audio: '', captionTracks: e.tracks, caption: e.translated ? '' : e.current, translated: !!e.canTranslate, embed: true };
@@ -903,7 +904,7 @@ var Core = class {
       this.ytTranslated.add(videoId);
       while (this.ytTranslated.size > 50) this.ytTranslated.delete(this.ytTranslated.values().next().value);
     }
-    this.embedCaptions = { videoId, tracks, current: String(data.current || ''), translated, canTranslate: this.ytTranslated.has(videoId) };
+    this.embedCaptions = { videoId, tracks, current: String(data.current || ''), translated, canTranslate: this.ytTranslated.has(videoId), browser: this.browser };
     const want = this.youtubeTrackChoice(videoId).caps;
     // Shown in YouTube's English translation, the track isn't what this viewer chose (the original).
     if (want && (want !== this.embedCaptions.current || data.translated === true) && tracks.some(t => t.id === want)) {
@@ -927,6 +928,9 @@ var Core = class {
     const s = this.nativeScreen;
     if (!tracks || !tracks.audioTracks.some(t => t.id === trackId) || tracks.audio === trackId) return;
     const id = s.youtubeId;
+    // The sound that played, kept until this one plays (youtubeSoundSettled).
+    const was = this.ytSoundTrial && this.ytSoundTrial.id === id ? this.ytSoundTrial.was : this.youtubeTrackChoice(id).audio || '';
+    this.ytSoundTrial = { id, was };
     this.chooseYouTubeTrack(id, 'audio', trackId);
     const t = tracks.audioTracks.find(x => x.id === trackId);
     console.log(`[Core] ${id}: this viewer's sound is now "${t.name}", so their screen is made again.`);
@@ -935,6 +939,17 @@ var Core = class {
     this.removeBrowser();
     this.updateScreen();
     this.showToast('Changing the sound for you');
+  }
+  // The world's player played (ok) or gave up on (to the browser) a YouTube video: a sound this
+  // viewer just chose for it is kept if it played, else the one that played before is theirs
+  // again, so Reload Screen tries that and not the sound that stalled.
+  youtubeSoundSettled(id, ok) {
+    const trial = this.ytSoundTrial;
+    if (!trial || trial.id !== id) return;
+    this.ytSoundTrial = null;
+    if (ok) return;
+    this.chooseYouTubeTrack(id, 'audio', trial.was);
+    this.showToast("That sound didn't play here, so yours is back as it was");
   }
   // Other captions for this viewer: just the captions are asked for, and the video plays on.
   // Choosing some turns captions on.
@@ -958,7 +973,9 @@ var Core = class {
     const s = this.nativeScreen;
     const id = s.youtubeId;
     if (this.captions === false) this.setCaptions(true);
-    if (tracks.caption === trackId || !this.ytResolver) return;
+    // The same track again is nothing to do once its captions have come (or are on their way);
+    // if they didn't come, it asks for them again.
+    if ((tracks.caption === trackId && (s.capsReady !== false || s.capsPending)) || !this.ytResolver) return;
     // Kept as this viewer's choice (which a rebuilt screen asks for) only once these have come.
     // The captions on screen now (not one asked for that hasn't come): restored if these fail.
     if (s.capsShown === undefined) s.capsShown = tracks.caption;
@@ -968,14 +985,16 @@ var Core = class {
     if (s.lookupN != null) { s.capsHeldN = s.lookupN; s.capsHeldCues = null; }
     s.lookupN = null;
     const req = s.capsReq = (s.capsReq || 0) + 1; // only the latest change is applied
+    s.capsPending = true;
     this.ytResolver.captions(id, trackId).then(r => {
       if (this.nativeScreen !== s || s.destroyed || s.capsReq !== req) return;
+      s.capsPending = false;
       if (!r.ok) {
         tracks.caption = before;
         // Back to the first lookup's captions: any that came meanwhile, and any still to come.
         if (s.capsHeldN != null) {
           s.lookupN = s.capsHeldN;
-          if (s.capsHeldCues) s.cues = s.capsHeldCues;
+          if (s.capsHeldCues) { s.cues = s.capsHeldCues; s.capsReady = true; }
         }
         s.capsHeldN = s.capsHeldCues = null;
         this.showToast("Those captions didn't load");
@@ -983,6 +1002,7 @@ var Core = class {
         return;
       }
       s.cues = r.cues;
+      s.capsReady = true;
       this.chooseYouTubeTrack(id, 'caps', trackId);
       s.capsHeldN = s.capsHeldCues = null;
       tracks.caption = r.caption || trackId;
@@ -1094,6 +1114,7 @@ var Core = class {
       browser.iframe = null;
     }
     this.browser = null;
+    this.embedCaptions = null; // its caption languages (this viewer's choices are kept)
     // Messages still waiting for the old page will never be answered.
     this.browserAcks = {};
   }

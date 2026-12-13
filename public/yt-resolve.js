@@ -276,9 +276,12 @@
       tracks.push({ id: id, name: String(f.audioTrack.displayName || id).slice(0, 80), original: audioMarks(f).acont === 'original' });
     });
     var a = chosen || best[0];
-    // To try in turn if a stream's index won't load: the chosen track's streams, then the usual
+    // To try in turn if a stream's index won't load (at most 4, see firstAudio): that track's
+    // streams, best first. For a chosen track other than the usual one, the last try is the usual
     // sound (the world then tells the viewer their choice didn't load).
-    var alts = chosen ? best.filter(function (f) { return audioTrackId(f) === want; }).concat(best[0] && audioTrackId(best[0]) !== want ? [best[0]] : []) : (a ? [a] : []);
+    var own = a ? best.filter(function (f) { return audioTrackId(f) === audioTrackId(a); }) : [];
+    var usual = chosen && best[0] && audioTrackId(best[0]) !== want ? best[0] : null;
+    var alts = usual ? own.slice(0, 3).concat([usual]) : own.slice(0, 4);
     return { a: a, alts: alts, tracks: tracks.length > 1 ? tracks : [], id: a ? audioTrackId(a) : '' };
   }
 

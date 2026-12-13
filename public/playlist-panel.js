@@ -2373,7 +2373,7 @@ var FirePlaylistPanel = class {
     // The root goes to the world's origin, so the mover's values are world ones; the mover is put
     // where it is in the world, so nothing moves yet.
     d.busy = true;
-    Promise.all([
+    d.pending = Promise.all([
       this.setLocal(this.root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)),
       this.setLocal(this.mover, new BS.Vector3(moverPos[0], moverPos[1], moverPos[2]), this.qToEuler(moverQ))
     ]).catch(() => {}).then(() => { d.busy = false; });
@@ -2417,7 +2417,7 @@ var FirePlaylistPanel = class {
       writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0)));
     }
     if (plane) writes.push(this.setLocal(this.catchPlane, new BS.Vector3(plane.pos[0], plane.pos[1], plane.pos[2]), this.qToEuler(plane.q)));
-    Promise.all(writes).catch(() => {}).then(() => {
+    d.pending = Promise.all(writes).catch(() => {}).then(() => {
       d.busy = false;
       if (plane) d.plane = plane; // where the screen is now, for the cursor's next place on it
     });
@@ -2769,8 +2769,10 @@ var FirePlaylistPanel = class {
     const root = this.root, mover = this.mover;
     if (!root || !mover) return;
     // A drag's ticks write the mover in world values, with the root at the origin: placing moves
-    // the root, so the drag ends first.
+    // the root, so the drag ends first, and its writes on their way land before placing's.
+    const drag = this.panelDrag;
     this.endPanelDrag();
+    if (drag && drag.pending) await drag.pending.catch(() => {});
     const fixed = this.places && this.places[where];
     if (fixed) {
       // The root at the world's origin, so the mover's values are world ones.
@@ -4578,7 +4580,10 @@ var FirePlaylistPanel = class {
       const up = t => clean(t).toLocaleUpperCase();
       const choices = [`playlist:${up(`${this.tr(this.karaoke ? 'Singers' : 'Playlist')} ${firstCount}`)}`];
       if (lists) choices.push(`lists:${up(`${this.tr('Lists')}${lists.length ? ` (${lists.length})` : ''}`)}`);
-      choices.push(`search:${up(this.tr(this.karaoke ? 'Search Songs' : 'Search'))}`);
+      const searchName = up(this.tr(this.karaoke ? 'Search Songs' : 'Search'));
+      choices.push(`search:${searchName}`);
+      // The pointer at the Search tab names it as the tab does, in the viewer's language.
+      this.setText(this.searchNudgeBtn, `▲ ${this.tr(this.karaoke ? 'Press {search} above to find a song' : 'Press {search} above to find a video', { search: searchName })}`, true);
       const joined = choices.join(';');
       if (this.kitTabsChoices !== joined) {
         this.kitTabsChoices = joined;

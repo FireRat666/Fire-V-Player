@@ -143,6 +143,8 @@ FVP_STRINGS["ja"] = {
   "Plays the song on the screen just for you, so you can check it has lyrics before adding it.": "自分の画面だけで曲を再生し、追加する前に歌詞が出るか確認できます。",
   "Press Open to see what is in it": "「開く」を押すと中身が見られます",
   "Press one to change it. It shows on the padlock at the top for everyone.": "押して変更します。全員に、上部の南京錠のマークで表示されます。",
+  "Press {search} above to find a song": "上の{search}を押して曲を探す",
+  "Press {search} above to find a video": "上の{search}を押して動画を探す",
   "Preview": "プレビュー",
   "Previewing on your screen": "自分の画面でプレビュー中",
   "Previewing on your screen: {title}": "自分の画面でプレビュー中：{title}",

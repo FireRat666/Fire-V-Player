@@ -143,6 +143,8 @@ FVP_STRINGS["zh"] = {
   "Plays the song on the screen just for you, so you can check it has lyrics before adding it.": "只在你的屏幕上播放这首歌，让你在添加前确认它带有歌词。",
   "Press Open to see what is in it": "点“打开”查看其中内容",
   "Press one to change it. It shows on the padlock at the top for everyone.": "点其中一项进行更改。它会显示在顶部的锁图标上，所有人都能看到。",
+  "Press {search} above to find a song": "按上方的{search}查找歌曲",
+  "Press {search} above to find a video": "按上方的{search}查找视频",
   "Preview": "预览",
   "Previewing on your screen": "正在你的屏幕上预览",
   "Previewing on your screen: {title}": "正在你的屏幕上预览：{title}",

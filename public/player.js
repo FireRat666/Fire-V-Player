@@ -1496,8 +1496,20 @@ const YT_ERROR_MEANINGS = {
         // The track itself, not a translation of it (`chosen` may be the current, translated track).
         const original = Object.assign({}, chosen);
         delete original.translationLanguage;
-        try { if (this.captionTrackId(current) !== want || current.translationLanguage) p.setOption('captions', 'track', original); } catch (e) {}
-        this.reportCaptionTracks(videoId, list, chosen, false);
+        if (this.captionTrackId(current) === want && !current.translationLanguage) {
+          this.reportCaptionTracks(videoId, list, chosen, false);
+          return;
+        }
+        // Reported as the player shows it once it's had a moment to take it: the choice if it did,
+        // else what it still shows (so the world doesn't show a choice the page didn't make).
+        const reportShown = () => {
+          let now = null;
+          try { now = p.getOption('captions', 'track'); } catch (e) {}
+          if (now && now.languageCode) this.reportCaptionTracks(videoId, list, now, !!now.translationLanguage);
+        };
+        clearTimeout(this.captionCheckTimer);
+        try { p.setOption('captions', 'track', original); } catch (e) { reportShown(); return; }
+        this.captionCheckTimer = setTimeout(() => { if (this.player === p) reportShown(); }, 500);
         return;
       }
       const base = list.find(isEnglish) || list[0] || current;

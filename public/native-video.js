@@ -440,6 +440,7 @@ var FireNativeScreen = (() => {
         this.m = found.m; // for asking the server what the player came over (see checkAddresses)
         // Its captions, shown over the picture while the viewer has captions on (see updateCaptions).
         this.cues = Array.isArray(found.cues) ? found.cues : [];
+        this.capsReady = !found.capsLate; // false: they hadn't come (see core.setYouTubeCaptions)
         // The lookup they came from: captions that come after it (capsLate) are for this screen.
         this.lookupN = found.n;
         // Its sound and caption tracks, for this viewer to choose from in the playlist panel
@@ -481,6 +482,8 @@ var FireNativeScreen = (() => {
       // Once per screen: a lookup answering after the setup's deadline doesn't send it (and count it) again.
       if (this.wentToBrowser) return;
       this.wentToBrowser = true;
+      // A sound this viewer just chose didn't play here: the one that did is theirs again.
+      if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, false); }
       this.overlayDone = true;
       clearInterval(this.overlayTimer);
       this.showOverlay(false);
@@ -615,7 +618,11 @@ var FireNativeScreen = (() => {
         else if (reported && this.state.isPlaying) this.seenPlaying = true;
         return;
       }
-      if (reported && this.state.isPlaying) this.seenPlaying = true;
+      if (reported && this.state.isPlaying) {
+        this.seenPlaying = true;
+        // A sound this viewer just chose plays: kept (see core.setYouTubeAudio).
+        if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, true); }
+      }
       // A YouTube video stops by itself while it waits for more of the stream too, so there only
       // a stop near its end is the end, and with no known length it never is (the server moves on).
       else if (reported && this.seenPlaying && !this.wantPaused && this.endedAt == null

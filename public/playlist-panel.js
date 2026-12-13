@@ -2406,16 +2406,19 @@ var FirePlaylistPanel = class {
     const UIClass = BS.UI || BS.BanterUI;
     if (!UIClass) return;
     this.catchMaking = true;
+    let go = null;
     try {
       const k = CATCH_W_M / (CATCH_PX / 100); // a UI is 100 pixels per metre at scale 1
-      const go = await new BS.GameObject({
+      go = await new BS.GameObject({
         name: 'FireVPlayer_PlaylistDragScreen',
         localPosition: new BS.Vector3(0, -1000, 0),
         localScale: new BS.Vector3(k, k, k)
       }).Async();
       if (this.destroyed) { try { go.Destroy(); } catch (e) {} return; }
+      this.catchPlane = go; // kept from here, so destroy() removes it while it's being made
       const ui = new UIClass(new BS.Vector2(CATCH_PX, CATCH_PX), false);
       const catchUi = (await go.AddComponent(ui)) || ui;
+      if (this.destroyed) { try { go.Destroy(); } catch (e) {} return; }
       if (typeof catchUi.SetBackgroundColor === 'function') catchUi.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
       const el = await catchUi.CreateVisualElement();
       // All but invisible: still something for the pointer to land on.
@@ -2447,7 +2450,11 @@ var FirePlaylistPanel = class {
           d.dist = Math.max(0.4, Math.min(15, d.dist * Math.pow(1.1, -Math.sign(dy))));
         });
       }
-      this.catchPlane = go;
+    } catch (err) {
+      // Not left half made: the next drag makes it again.
+      if (go) { try { go.Destroy(); } catch (e) {} }
+      if (this.catchPlane === go) this.catchPlane = null;
+      throw err;
     } finally {
       this.catchMaking = false;
     }
@@ -2718,6 +2725,9 @@ var FirePlaylistPanel = class {
   async place(where, fromHand) {
     const root = this.root, mover = this.mover;
     if (!root || !mover) return;
+    // A drag's ticks write the mover in world values, with the root at the origin: placing moves
+    // the root, so the drag ends first.
+    this.endPanelDrag();
     const fixed = this.places && this.places[where];
     if (fixed) {
       // The root at the world's origin, so the mover's values are world ones.

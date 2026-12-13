@@ -1493,7 +1493,10 @@ const YT_ERROR_MEANINGS = {
       const want = this.chosenCaption && this.chosenCaption.videoId === videoId ? this.chosenCaption.id : '';
       const chosen = want && list.concat(current ? [current] : []).find(t => this.captionTrackId(t) === want);
       if (chosen) {
-        try { if (this.captionTrackId(current) !== want || current.translationLanguage) p.setOption('captions', 'track', chosen); } catch (e) {}
+        // The track itself, not a translation of it (`chosen` may be the current, translated track).
+        const original = Object.assign({}, chosen);
+        delete original.translationLanguage;
+        try { if (this.captionTrackId(current) !== want || current.translationLanguage) p.setOption('captions', 'track', original); } catch (e) {}
         this.reportCaptionTracks(videoId, list, chosen, false);
         return;
       }

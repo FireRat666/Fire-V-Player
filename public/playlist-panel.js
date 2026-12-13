@@ -20,10 +20,11 @@
 // opens, and refilled as the window moves.
 var LIST_WINDOW = 20;
 // The drag bar under the panel (see buildDragBar), in its UI's pixels, and its grip's colour when
-// it isn't being dragged (it's the accent then).
+// it isn't being dragged (it's the accent while it is).
 var DRAG_BAR_W = 440;
 var DRAG_BAR_H = 44;
-var DRAG_GRIP_IDLE = '#888888';
+var DRAG_GRIP_IDLE = '#9a9aa0';
+var DRAG_GRIP_HOVER = '#d8d8de'; // under the pointer
 // The invisible screen that follows the mouse during a drag on desktop (see ensureCatchPlane):
 // its pixels, its width in metres, and how far in front of the eyes it is. At 0.3 m, 3 m wide
 // covers about 160 degrees, so the cursor can't leave it.
@@ -2162,8 +2163,8 @@ var FirePlaylistPanel = class {
   }
 
   // ---------------------------------------------------------------- dragging by the bar
-  // A bar of its own under the panel, above the ball. Pressing on it and moving takes the panel
-  // along, in 3D, until it's let go (or pressed again):
+  // A bar of its own under the panel, above the ball. A click on it picks the panel up and takes
+  // it along, in 3D, until the next click puts it down:
   // - In VR, the panel is held by the hand that pressed, as if on the end of its pointer: it
   //   swings with the hand, comes closer or goes further as the hand pulls or pushes, and walks
   //   along with the player. The pointer stays on the bar, as the bar moves with the pointer.
@@ -2192,24 +2193,33 @@ var FirePlaylistPanel = class {
     const bar = await barUi.CreateVisualElement();
     bar.SetStyles({
       display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-      width: '100%', height: '100%', backgroundColor: 'rgba(18, 18, 24, 0.96)', borderRadius: '22px',
-      borderWidth: '3px', borderColor: '#555555'
+      width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0)'
     });
+    // Just a grey pill, like the one under the menu's browser placed in the world. The bar around
+    // it is clear, but still there to point at, so it's easy to hit.
     this.dragGrip = await barUi.CreateVisualElement(bar);
-    this.dragGrip.SetStyles({ width: '300px', height: '12px', borderRadius: '6px', backgroundColor: DRAG_GRIP_IDLE });
+    this.dragGrip.SetStyles({ width: '340px', height: '18px', borderRadius: '9px', backgroundColor: DRAG_GRIP_IDLE });
     if (typeof bar.OnMouseDown !== 'function') return; // an SDK without mouse events
+    // A click picks the panel up and the next click puts it down: no holding the button.
     bar.OnMouseDown(e => {
       if (e && e.button) return; // the main button / trigger only
-      if (this.panelDrag) { this.endPanelDrag(); return; } // pressing again lets go
+      if (Date.now() - (this.dragEndedAt || 0) < 400) return; // the click that just put it down
+      if (this.panelDrag) { this.endPanelDrag(); return; }
       this.startPanelDrag(e);
     });
-    bar.OnMouseUp(() => this.endPanelDrag());
+    if (typeof bar.OnMouseEnter === 'function') {
+      bar.OnMouseEnter(() => { this.barHover = true; this.showGrip(); });
+      bar.OnMouseLeave(() => { this.barHover = false; this.showGrip(); });
+    }
     // What kind of viewer this is, and in VR, where each hand is (the hand that presses holds it).
     // Not waited for: the client can take a few seconds to say.
     this.watchButtons();
     this.core.isVR().then(vr => {
       this.vr = vr;
-      if (vr && !this.destroyed) return this.setupHandMarkers();
+      if (this.destroyed) return;
+      if (vr) return this.setupHandMarkers();
+      // Made now, so the first drag on desktop follows the cursor straight away.
+      return this.ensureCatchPlane();
     }).catch(e => console.warn('[PlaylistPanel] Could not follow the hands, so a drag in VR follows the head:', e));
     this.watchMover();
     console.log('[PlaylistPanel] The bar under the panel drags it.');
@@ -2262,13 +2272,13 @@ var FirePlaylistPanel = class {
       if (!d) return;
       if (!this.loggedButton) { this.loggedButton = true; console.log('[PlaylistPanel] First controller button event:', JSON.stringify(d)); }
       const side = sideOf(d);
-      if (side && isTrigger(d)) this.lastTrigger = { side, at: Date.now() };
+      if (!side || !isTrigger(d)) return;
+      this.lastTrigger = { side, at: Date.now() };
+      // The holding hand's next trigger press puts the panel down, wherever it points.
+      const drag = this.panelDrag;
+      if (drag && drag.mode === 'hand' && drag.hand === side && Date.now() - drag.at > 400) this.endPanelDrag();
     };
-    this.onButtonReleased = e => {
-      const d = e && e.detail, drag = this.panelDrag;
-      if (!d || !drag || drag.mode !== 'hand') return;
-      if (isTrigger(d) && sideOf(d) === drag.hand) this.endPanelDrag();
-    };
+    this.onButtonReleased = () => {};
     try {
       scene.On('button-pressed', this.onButtonPressed);
       scene.On('button-released', this.onButtonReleased);
@@ -2315,7 +2325,7 @@ var FirePlaylistPanel = class {
     const x = e && Number(e.clientX);
     const grabOff = [Number.isFinite(x) ? Math.max(-0.5, Math.min(0.5, (x - DRAG_BAR_W / 2) * metresPerPx)) : 0, this.barY, 0];
     const grab = this.qRotate(moverQ, grabOff).map((v, i) => v + moverPos[i]);
-    const d = { grabOff, busy: false, moved: false, yaw: null };
+    const d = { grabOff, busy: false, moved: false, yaw: null, at: Date.now() };
     const hand = this.vr ? this.pickHand(grab) : null;
     if (hand) {
       const h = this.handPoses[hand];
@@ -2334,7 +2344,7 @@ var FirePlaylistPanel = class {
     }
     this.panelDrag = d;
     this.placement = 'moved';
-    this.setStyle(this.dragGrip, 'backgroundColor', this.themeColour('accent'));
+    this.showGrip();
     console.log(`[PlaylistPanel] Dragging by the bar, following the ${d.mode === 'hand' ? `${hand} hand` : 'head and cursor'}.`);
     // The root goes to the world's origin, so the mover's values are world ones; the mover is put
     // where it is in the world, so nothing moves yet.
@@ -2423,7 +2433,12 @@ var FirePlaylistPanel = class {
         if (len < 1e-6) return;
         d.dir = this.qRotate(this.qInv(pl.head.q), v.map(c => c / len));
       });
-      el.OnMouseUp(() => this.endPanelDrag());
+      // The next click, wherever the cursor is, puts the panel down.
+      el.OnMouseDown(e => {
+        if (e && e.button) return;
+        const d = this.panelDrag;
+        if (d && d.mode === 'head' && Date.now() - d.at > 300) this.endPanelDrag();
+      });
       if (typeof el.OnWheel === 'function') {
         el.OnWheel(e => {
           const d = this.panelDrag;
@@ -2438,12 +2453,19 @@ var FirePlaylistPanel = class {
     }
   }
 
+  // The grip: the accent while the panel is held, lighter under the pointer, else grey.
+  showGrip() {
+    const c = this.panelDrag ? this.themeColour('accent') : this.barHover ? DRAG_GRIP_HOVER : DRAG_GRIP_IDLE;
+    try { if (this.dragGrip) this.dragGrip.SetStyles({ backgroundColor: c }); } catch (e) {}
+  }
+
   endPanelDrag() {
     const d = this.panelDrag;
     if (!d) return;
     this.panelDrag = null;
+    this.dragEndedAt = Date.now();
     clearInterval(d.timer);
-    this.setStyle(this.dragGrip, 'backgroundColor', DRAG_GRIP_IDLE);
+    this.showGrip();
     if (this.catchPlane) this.setLocal(this.catchPlane, new BS.Vector3(0, -1000, 0), null).catch(() => {});
     if (d.moved && d.last) {
       const f = n => n.toFixed(2);

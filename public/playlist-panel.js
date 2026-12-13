@@ -2232,26 +2232,50 @@ var FirePlaylistPanel = class {
 
   // An empty object on each hand, whose world pose Unity reports as the hand moves. As for the hand
   // controls, the SDK is given a moment before attaching, and the hand's Z runs toward the fingers.
+  // The SDK drops attachments when the player leaves, so the markers (and the hands' last poses)
+  // go then, ending a drag, and are made again when they come back, as the head marker is.
   async setupHandMarkers() {
     const scene = this.core.banterScene && this.core.banterScene();
     const uid = this.localUid();
     const PN = BS.PN || BS.PropertyName;
     if (!scene || !uid || typeof scene.LegacyAttachObject !== 'function' || !PN) return;
+    if (!this.onHandUserLeft && typeof scene.On === 'function') {
+      this.onHandUserLeft = e => { if (e && e.detail && e.detail.isLocal) this.removeHandMarkers(); };
+      this.onHandUserJoined = e => {
+        if (!(e && e.detail && e.detail.isLocal) || this.destroyed) return;
+        clearTimeout(this.handRejoinTimer);
+        this.handRejoinTimer = setTimeout(() => this.setupHandMarkers().catch(err => console.warn('[PlaylistPanel] Could not follow the hands:', err)), 5000);
+      };
+      scene.On('user-left', this.onHandUserLeft);
+      scene.On('user-joined', this.onHandUserJoined);
+    }
+    this.removeHandMarkers();
+    const gen = this.handGen; // markers made for an earlier arrival stop reporting
     const LAP = BS.LegacyAttachmentPosition || {};
-    this.handPoses = {};
-    this.handMarkers = [];
     await new Promise(resolve => setTimeout(resolve, 1000));
     for (const [side, attach] of [['left', LAP.LEFT_HAND !== undefined ? LAP.LEFT_HAND : 2], ['right', LAP.RIGHT_HAND !== undefined ? LAP.RIGHT_HAND : 3]]) {
-      if (this.destroyed) return;
+      if (this.destroyed || this.handGen !== gen) return;
       const go = await new BS.GameObject({ name: `FireVPlayer_PlaylistHand_${side}` }).Async();
-      if (this.destroyed) { try { go.Destroy(); } catch (e) {} return; }
+      if (this.destroyed || this.handGen !== gen) { try { go.Destroy(); } catch (e) {} return; }
       this.handMarkers.push(go);
       await scene.LegacyAttachObject(go, uid, attach);
       await go.WatchTransform([PN.position, PN.rotation], t => {
-        if (t && t.position && t.rotation) this.handPoses[side] = { pos: this.v3(t.position), q: this.q4(t.rotation) };
+        if (this.handGen === gen && t && t.position && t.rotation) this.handPoses[side] = { pos: this.v3(t.position), q: this.q4(t.rotation) };
       });
     }
     console.log('[PlaylistPanel] Following the hands, for dragging the panel.');
+  }
+
+  // The hand markers gone (the player left, or they're made again): a drag ends, and no pose of
+  // theirs is used after.
+  removeHandMarkers() {
+    this.handGen = (this.handGen || 0) + 1;
+    if (this.panelDrag && this.panelDrag.mode === 'hand') this.endPanelDrag();
+    for (const go of this.handMarkers || []) {
+      try { if (go && typeof go.Destroy === 'function') go.Destroy(); } catch (e) {}
+    }
+    this.handMarkers = [];
+    this.handPoses = {};
   }
 
   // Which hand pressed: the client's trigger events say so where it sends them. They also let go
@@ -2543,8 +2567,17 @@ var FirePlaylistPanel = class {
     this.catchPlane = null;
     this.handMarkers = [];
     this.handPoses = {};
+    this.handGen = (this.handGen || 0) + 1;
+    clearTimeout(this.handRejoinTimer);
     {
       const scene = this.core.banterScene && this.core.banterScene();
+      try {
+        if (scene && typeof scene.Off === 'function' && this.onHandUserLeft) {
+          scene.Off('user-left', this.onHandUserLeft);
+          scene.Off('user-joined', this.onHandUserJoined);
+        }
+      } catch (e) {}
+      this.onHandUserLeft = this.onHandUserJoined = null;
       try {
         if (scene && typeof scene.Off === 'function' && this.onButtonPressed) {
           scene.Off('button-pressed', this.onButtonPressed);

@@ -1234,6 +1234,7 @@ const YT_ERROR_MEANINGS = {
         const d = json.data || {};
         if (typeof d.videoId !== 'string' || typeof d.id !== 'string') break;
         this.chosenCaption = { videoId: d.videoId, id: d.id };
+        this.captionAnswerDue = true; // the world waits to hear what shows now, even if unchanged
         if (this.core.captions !== false) this.pickCaptionTrack(0);
         break;
       }
@@ -1480,6 +1481,7 @@ const YT_ERROR_MEANINGS = {
      */
     pickCaptionTrack(tries) {
       clearTimeout(this.captionsTimer);
+      clearTimeout(this.captionCheckTimer); // an earlier choice's check is superseded
       const p = this.player;
       if (!p || this.core.captions === false) return;
       const isEnglish = t => /^en/i.test((t && t.languageCode) || '');
@@ -1503,11 +1505,12 @@ const YT_ERROR_MEANINGS = {
         // Reported as the player shows it once it's had a moment to take it: the choice if it did,
         // else what it still shows (so the world doesn't show a choice the page didn't make).
         const reportShown = () => {
-          let now = null;
+          let now = null, nowVideo = '';
+          try { nowVideo = (p.getVideoData() || {}).video_id || ''; } catch (e) {}
+          if (nowVideo !== videoId) return; // another video since: its own report says what it shows
           try { now = p.getOption('captions', 'track'); } catch (e) {}
           if (now && now.languageCode) this.reportCaptionTracks(videoId, list, now, !!now.translationLanguage);
         };
-        clearTimeout(this.captionCheckTimer);
         try { p.setOption('captions', 'track', original); } catch (e) { reportShown(); return; }
         this.captionCheckTimer = setTimeout(() => { if (this.player === p) reportShown(); }, 500);
         return;
@@ -1554,7 +1557,9 @@ const YT_ERROR_MEANINGS = {
       });
       const current = this.captionTrackId(shown);
       const key = JSON.stringify([videoId, tracks, current, !!translated]);
-      if (key === this.captionsReported) return;
+      // The same as last time isn't sent again, unless it answers a choice (CAPTION_TRACK).
+      if (key === this.captionsReported && !this.captionAnswerDue) return;
+      this.captionAnswerDue = false;
       this.captionsReported = key;
       this.sendBrowserMessage({ path: Commands.CAPTION_TRACKS, data: { videoId, tracks: tracks.slice(0, 60), current, translated: !!translated } });
     }

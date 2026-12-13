@@ -904,11 +904,17 @@ var Core = class {
       this.ytTranslated.add(videoId);
       while (this.ytTranslated.size > 50) this.ytTranslated.delete(this.ytTranslated.values().next().value);
     }
+    // current: what the page says it shows (the panel shows that); this viewer's choice is asked
+    // for apart from it.
     this.embedCaptions = { videoId, tracks, current: String(data.current || ''), translated, canTranslate: this.ytTranslated.has(videoId), browser: this.browser };
     const want = this.youtubeTrackChoice(videoId).caps;
     // Shown in YouTube's English translation, the track isn't what this viewer chose (the original).
-    if (want && (want !== this.embedCaptions.current || data.translated === true) && tracks.some(t => t.id === want)) {
-      this.embedCaptions.current = want;
+    const shows = want && want === this.embedCaptions.current && !translated;
+    const asked = this.embedCapsAsked;
+    if (shows || !asked || asked.videoId !== videoId || asked.id !== want) this.embedCapsAsked = null;
+    // Asked again at most twice for one choice, so a page that won't take it isn't asked forever.
+    if (want && !shows && tracks.some(t => t.id === want) && !(this.embedCapsAsked && this.embedCapsAsked.n >= 2)) {
+      this.embedCapsAsked = { videoId, id: want, n: (this.embedCapsAsked ? this.embedCapsAsked.n : 0) + 1 };
       Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: want } }, true)).catch(() => {});
     }
     if (this.playlistPanel) this.playlistPanel.renderSoon();
@@ -964,8 +970,7 @@ var Core = class {
       const videoId = this.embedCaptions.videoId;
       this.chooseYouTubeTrack(videoId, 'caps', trackId);
       if (this.captions === false) this.setCaptions(true);
-      this.embedCaptions.current = trackId;
-      this.embedCaptions.translated = toDefault; // till the page says what it shows
+      this.embedCapsAsked = { videoId, id: trackId, n: 1 }; // the page's answer shows what it took
       Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: trackId } }, true)).catch(() => {});
       console.log(`[Core] ${videoId}: this viewer's captions are now ${trackId} (YouTube's own player).`);
       return;

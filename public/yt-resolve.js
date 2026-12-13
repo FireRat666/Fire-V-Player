@@ -277,11 +277,13 @@
     });
     var a = chosen || best[0];
     // To try in turn if a stream's index won't load (at most 4, see firstAudio): that track's
-    // streams, best first. For a chosen track other than the usual one, the last try is the usual
-    // sound (the world then tells the viewer their choice didn't load).
-    var own = a ? best.filter(function (f) { return audioTrackId(f) === audioTrackId(a); }) : [];
-    var usual = chosen && best[0] && audioTrackId(best[0]) !== want ? best[0] : null;
-    var alts = usual ? own.slice(0, 3).concat([usual]) : own.slice(0, 4);
+    // streams, best first (its levelled one, isDrc, too). For a chosen track other than the usual
+    // one, the tries it doesn't use go to the usual sound's streams, at least one (the world then
+    // tells the viewer their choice didn't load).
+    var streamsOf = function (f) { return f ? best.filter(function (g) { return audioTrackId(g) === audioTrackId(f); }) : []; };
+    var own = streamsOf(a);
+    var usual = chosen && best[0] && audioTrackId(best[0]) !== want ? streamsOf(best[0]) : [];
+    var alts = own.slice(0, usual.length ? 3 : 4).concat(usual).slice(0, 4);
     return { a: a, alts: alts, tracks: tracks.length > 1 ? tracks : [], id: a ? audioTrackId(a) : '' };
   }
 
@@ -600,9 +602,10 @@
     player(id, false, Date.now()).then(function (json) {
       var ps = (json && json.playabilityStatus) || {};
       if (ps.status !== 'OK') { fail(n, ps.reason || ps.status || "YouTube didn't say why."); return; }
+      // A track no longer there isn't swapped for another (a full lookup picks one; this doesn't),
+      // and nothing is fetched or kept for it.
+      if (want && !captionTrackList(json).some(function (t) { return captionTrackId(t) === want; })) { fail(n, "The video doesn't have those captions now."); return; }
       var entry = captionsFor(id, json, want);
-      // A track no longer there isn't swapped for another (a full lookup picks one; this doesn't).
-      if (want && captionTrackId(entry.pick) !== want) { fail(n, "The video doesn't have those captions now."); return; }
       return entry.p.then(function (cues) {
         if (cues === null) { fail(n, "The captions didn't come."); return; }
         send({ type: 'result', n: n, ok: true, cues: cues, caption: captionTrackId(entry.pick) });

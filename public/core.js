@@ -888,6 +888,12 @@ var Core = class {
     // it shows it, `caption` is '', the default, as the panel offers it beside the track itself.
     return { audioTracks: [], audio: '', captionTracks: e.tracks, caption: e.translated ? '' : e.current, translated: !!e.canTranslate, embed: true };
   }
+  // The world's player has the video's captions to ask for again: they didn't come, and none are
+  // on their way (Subtitles then offers to try again, see setYouTubeCaptions).
+  youtubeCaptionsMissing() {
+    const s = this.nativeScreen;
+    return !!(s && !s.destroyed && s.tracks && s.capsReady === false && !s.capsPending);
+  }
   // The screen page's caption languages for its YouTube video: kept for the panel, and this
   // viewer's earlier choice for that video sent back if the page isn't showing it (a new page).
   embedCaptionTracks(data) {
@@ -934,9 +940,12 @@ var Core = class {
     const s = this.nativeScreen;
     if (!tracks || !tracks.audioTracks.some(t => t.id === trackId) || tracks.audio === trackId) return;
     const id = s.youtubeId;
-    // The sound that played, kept until this one plays (youtubeSoundSettled).
-    const was = this.ytSoundTrial && this.ytSoundTrial.id === id ? this.ytSoundTrial.was : this.youtubeTrackChoice(id).audio || '';
-    this.ytSoundTrial = { id, was };
+    // The sound that played, kept until this one plays (youtubeSoundSettled): each video its own,
+    // for the screen that looks it up with this one (see native-video.js).
+    if (!this.ytSoundTrials) this.ytSoundTrials = new Map();
+    const earlier = this.ytSoundTrials.get(id);
+    this.ytSoundTrials.set(id, { was: earlier ? earlier.was : this.youtubeTrackChoice(id).audio || '' });
+    while (this.ytSoundTrials.size > 50) this.ytSoundTrials.delete(this.ytSoundTrials.keys().next().value);
     this.chooseYouTubeTrack(id, 'audio', trackId);
     const t = tracks.audioTracks.find(x => x.id === trackId);
     console.log(`[Core] ${id}: this viewer's sound is now "${t.name}", so their screen is made again.`);
@@ -949,10 +958,12 @@ var Core = class {
   // The world's player played (ok) or gave up on (to the browser) a YouTube video: a sound this
   // viewer just chose for it is kept if it played, else the one that played before is theirs
   // again, so Reload Screen tries that and not the sound that stalled.
-  youtubeSoundSettled(id, ok) {
-    const trial = this.ytSoundTrial;
-    if (!trial || trial.id !== id) return;
-    this.ytSoundTrial = null;
+  youtubeSoundTrial(id) {
+    return (this.ytSoundTrials && this.ytSoundTrials.get(id)) || null;
+  }
+  youtubeSoundSettled(id, ok, trial) {
+    if (!trial || !this.ytSoundTrials || this.ytSoundTrials.get(id) !== trial) return; // not this screen's
+    this.ytSoundTrials.delete(id);
     if (ok) return;
     this.chooseYouTubeTrack(id, 'audio', trial.was);
     this.showToast("That sound didn't play here, so yours is back as it was");
@@ -1217,6 +1228,10 @@ var Core = class {
     if (!browser) return;
     // A new page in the same browser: answers meant for the page before don't go to it (see answerTubiStream).
     browser.navigation = (browser.navigation || 0) + 1;
+    // Its caption languages too: the new page reports its own, and is asked for this viewer's
+    // choice afresh (the choice is kept).
+    this.embedCaptions = null;
+    this.embedCapsAsked = null;
     browser.url = url;
     if (browser.iframe) {
       browser.loaded = false;

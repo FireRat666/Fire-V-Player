@@ -289,7 +289,10 @@ var FireYouTubeResolver = (() => {
       const ipv = Number(msg.ipv) === 4 || Number(msg.ipv) === 6 ? `, tied to IPv${msg.ipv}` : '';
       console.log(`[YouTubeNative] ${id}: ${answer.height}p${ipv}, ${fresh ? 'asked afresh' : 'looked up'} in ${Math.round(performance.now() - started)} ms.`);
       // Not kept without its short name: the next play asks the server for one again.
-      if (url.length <= MAX_PLAYER_URL) this.remember(key, answer);
+      // Nor one with the usual sound in place of a chosen one that wouldn't load: the next lookup
+      // for that choice tries it again.
+      const fellBack = audio && answer.audio !== audio && answer.audioTracks.some(t => t.id === audio);
+      if (url.length <= MAX_PLAYER_URL && !fellBack) this.remember(key, answer);
       return answer;
     }
 
@@ -309,6 +312,7 @@ var FireYouTubeResolver = (() => {
       if (screen && !screen.destroyed && screen.youtubeId === id && screen.lookupN === msg.n) {
         screen.cues = cues;
         screen.capsReady = true;
+        if (this.core.playlistPanel) this.core.playlistPanel.renderSoon(); // no Try again in Subtitles now
         console.log(`[YouTubeNative] ${id}: its captions came (${cues.length} lines).`);
       } else if (screen && !screen.destroyed && screen.youtubeId === id && screen.capsHeldN === msg.n) {
         screen.capsHeldCues = cues; // a caption change is on its way: shown if it fails

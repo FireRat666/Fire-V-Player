@@ -1704,7 +1704,7 @@ var FirePlaylistPanel = class {
     this.qrEl = await this.div(guideCol, { width: `${qrSize}px`, height: `${qrSize}px`, flexShrink: 0, backgroundColor: '#ffffff', marginTop: '10px' });
     await colText(guideCol, 'Scan with your phone for the setup guide, or go to', { fontSize: '19px', textAlign: 'center', color: '#bbbbbb', marginTop: '8px' });
     await this.link(guideCol, SETUP_GUIDE_URL.replace(/^https:\/\//, ''), SETUP_GUIDE_URL, { fontSize: '30px', fontWeight: 'bold', color: '#80deea', marginTop: '2px' });
-    await colText(guideCol, 'Move this panel by dragging the bar under it, or by grabbing the ball under the bar. Scroll down for more.', { fontSize: '19px', color: '#999999', marginTop: '16px', textAlign: 'center' });
+    await colText(guideCol, 'Move this panel by clicking the bar under it, then clicking again to put it down, or by grabbing the ball under the bar. Scroll down for more.', { fontSize: '19px', color: '#999999', marginTop: '16px', textAlign: 'center' });
     await colText(guideCol, 'Made by FireRat', { fontSize: '19px', color: '#999999', marginTop: '8px', textAlign: 'center' });
     this.donateBtn = await this.button(guideCol, '♥ Donate', () => this.toggleDonate(), { kitVariant: 'primary', backgroundColor: '#ff7a1a', marginTop: '8px', alignSelf: 'center' });
     this.infoVersionLabel = await colText(guideCol, '', { fontSize: '17px', color: '#888888', marginTop: '4px', textAlign: 'center' });
@@ -1911,7 +1911,8 @@ var FirePlaylistPanel = class {
     }, { width: '300px' });
     this.ytCaptionOption = this.kitOption(mine, 'Subtitles', 'The language of the captions on your screen');
     this.ytCaptionDropdown = this.kitDropdown(this.ytCaptionOption, [], k => {
-      this.core.setYouTubeCaptions(k);
+      if (k === 'retry') { const yt = this.core.youtubeTracks(); if (yt) this.core.setYouTubeCaptions(yt.caption); }
+      else this.core.setYouTubeCaptions(k);
       this.render();
     }, { width: '300px' });
     const res = this.kitOption(mine, 'Resolution', 'Your screen\'s sharpness (resolution)');
@@ -2372,11 +2373,12 @@ var FirePlaylistPanel = class {
     console.log(`[PlaylistPanel] Dragging by the bar, following the ${d.mode === 'hand' ? `${hand} hand` : 'head and cursor'}.`);
     // The root goes to the world's origin, so the mover's values are world ones; the mover is put
     // where it is in the world, so nothing moves yet.
+    // After an earlier drag's writes still on their way (see dragWrites).
     d.busy = true;
-    d.pending = Promise.all([
+    d.pending = this.dragWrites = Promise.resolve(this.dragWrites).then(() => Promise.all([
       this.setLocal(this.root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)),
       this.setLocal(this.mover, new BS.Vector3(moverPos[0], moverPos[1], moverPos[2]), this.qToEuler(moverQ))
-    ]).catch(() => {}).then(() => { d.busy = false; });
+    ])).catch(() => {}).then(() => { d.busy = false; });
     d.timer = setInterval(() => this.dragTick(), 33);
   }
 
@@ -2417,7 +2419,8 @@ var FirePlaylistPanel = class {
       writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0)));
     }
     if (plane) writes.push(this.setLocal(this.catchPlane, new BS.Vector3(plane.pos[0], plane.pos[1], plane.pos[2]), this.qToEuler(plane.q)));
-    d.pending = Promise.all(writes).catch(() => {}).then(() => {
+    // Kept past the drag's end too (dragWrites), so placing or a new drag waits for it.
+    d.pending = this.dragWrites = Promise.all(writes).catch(() => {}).then(() => {
       d.busy = false;
       if (plane) d.plane = plane; // where the screen is now, for the cursor's next place on it
     });
@@ -2770,9 +2773,8 @@ var FirePlaylistPanel = class {
     if (!root || !mover) return;
     // A drag's ticks write the mover in world values, with the root at the origin: placing moves
     // the root, so the drag ends first, and its writes on their way land before placing's.
-    const drag = this.panelDrag;
     this.endPanelDrag();
-    if (drag && drag.pending) await drag.pending.catch(() => {});
+    if (this.dragWrites) await this.dragWrites.catch(() => {});
     const fixed = this.places && this.places[where];
     if (fixed) {
       // The root at the world's origin, so the mover's values are world ones.
@@ -4447,7 +4449,10 @@ var FirePlaylistPanel = class {
     this.display(this.ytAudioOption, sounds.length > 1);
     // On YouTube's own player, captions in YouTube's English translation: that (the default) and
     // the track itself are both choices, even when the video has just the one track.
-    const subChoices = yt && yt.translated && subs.length ? [['', 'English (translated)', true]].concat(named(subs)) : subs.length > 1 ? named(subs) : null;
+    // On the world's player, a video's only track whose captions didn't come: offered again.
+    const retry = yt && !yt.embed && subs.length === 1 && this.core.youtubeCaptionsMissing();
+    const subChoices = yt && yt.translated && subs.length ? [['', 'English (translated)']].concat(named(subs))
+      : subs.length > 1 ? named(subs) : retry ? named(subs).concat([['retry', 'Try loading the captions again']]) : null;
     this.display(this.ytCaptionOption, !!subChoices);
     if (sounds.length > 1) {
       this.setDropdownChoices(this.ytAudioDropdown, named(sounds));

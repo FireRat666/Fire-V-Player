@@ -416,6 +416,7 @@ var FireNativeScreen = (() => {
         // that answers later is ignored.
         let late;
         const left = YOUTUBE_PREPARE_TIMEOUT_MS - (performance.now() - this.startedAt);
+        this.soundTrial = core.youtubeSoundTrial(this.youtubeId); // a sound being tried, if this looks it up
         const found = await Promise.race([
           core.youtubeResolver().resolve(this.youtubeId, this.maxHeight, this.startedAt + YOUTUBE_PREPARE_TIMEOUT_MS, core.youtubeTrackChoice(this.youtubeId)),
           new Promise(resolve => { late = setTimeout(() => resolve(null), Math.max(0, left)); })
@@ -483,7 +484,7 @@ var FireNativeScreen = (() => {
       if (this.wentToBrowser) return;
       this.wentToBrowser = true;
       // A sound this viewer just chose didn't play here: the one that did is theirs again.
-      if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, false); }
+      if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, false, this.soundTrial); }
       this.overlayDone = true;
       clearInterval(this.overlayTimer);
       this.showOverlay(false);
@@ -618,11 +619,7 @@ var FireNativeScreen = (() => {
         else if (reported && this.state.isPlaying) this.seenPlaying = true;
         return;
       }
-      if (reported && this.state.isPlaying) {
-        this.seenPlaying = true;
-        // A sound this viewer just chose plays: kept (see core.setYouTubeAudio).
-        if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, true); }
-      }
+      if (reported && this.state.isPlaying) this.seenPlaying = true;
       // A YouTube video stops by itself while it waits for more of the stream too, so there only
       // a stop near its end is the end, and with no known length it never is (the server moves on).
       else if (reported && this.seenPlaying && !this.wantPaused && this.endedAt == null
@@ -667,7 +664,12 @@ var FireNativeScreen = (() => {
         // Playing on (not a seek's landing, which moves it a hair or a long way): see applyPaused.
         // Only while it's meant to play: the last second's report after a pause isn't playing.
         const meantToPlay = !this.wantPaused && !(this.held() && !this.warming);
-        if (meantToPlay && this.movedSinceRead(now)) this.lastAdvancedAt = now;
+        if (meantToPlay && this.movedSinceRead(now)) {
+          this.lastAdvancedAt = now;
+          // A sound this viewer just chose plays (its time moves on as playing moves it, not just
+          // a report that it plays): kept (see core.setYouTubeAudio).
+          if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, true, this.soundTrial); }
+        }
         if (this.lastRaw != null && step > 0 && step <= since + 1.5 && !this.wantPaused && !this.held()) {
           this.playedMs = (this.playedMs || 0) + step * 1000;
           // Played smoothly: SMOOTH_PLAY_MS in one run, with no stall in it (a stall starts the run again, see watchStalls).

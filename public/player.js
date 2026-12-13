@@ -1502,17 +1502,7 @@ const YT_ERROR_MEANINGS = {
           this.reportCaptionTracks(videoId, list, chosen, false);
           return;
         }
-        // Reported as the player shows it once it's had a moment to take it: the choice if it did,
-        // else what it still shows (so the world doesn't show a choice the page didn't make).
-        const reportShown = () => {
-          let now = null, nowVideo = '';
-          try { nowVideo = (p.getVideoData() || {}).video_id || ''; } catch (e) {}
-          if (nowVideo !== videoId) return; // another video since: its own report says what it shows
-          try { now = p.getOption('captions', 'track'); } catch (e) {}
-          if (now && now.languageCode) this.reportCaptionTracks(videoId, list, now, !!now.translationLanguage);
-        };
-        try { p.setOption('captions', 'track', original); } catch (e) { reportShown(); return; }
-        this.captionCheckTimer = setTimeout(() => { if (this.player === p) reportShown(); }, 500);
+        this.writeCaptionTrack(p, videoId, list, original);
         return;
       }
       const base = list.find(isEnglish) || list[0] || current;
@@ -1520,17 +1510,30 @@ const YT_ERROR_MEANINGS = {
         try { languages = p.getOption('captions', 'translationLanguages') || []; } catch (e) {}
         const english = languages.find(isEnglish);
         const translated = !!(!isEnglish(base) && english && base.is_translateable !== false);
-        try {
-          if (translated) {
-            p.setOption('captions', 'track', Object.assign({}, base, { translationLanguage: english }));
-          } else if (base !== current) {
-            p.setOption('captions', 'track', { languageCode: base.languageCode });
-          }
-        } catch (e) {}
-        this.reportCaptionTracks(videoId, list, base, translated);
+        if (translated) this.writeCaptionTrack(p, videoId, list, Object.assign({}, base, { translationLanguage: english }));
+        else if (base !== current) this.writeCaptionTrack(p, videoId, list, { languageCode: base.languageCode });
+        else this.reportCaptionTracks(videoId, list, base, false);
         return;
       }
       if (tries < 20) this.captionsTimer = setTimeout(() => this.pickCaptionTrack(tries + 1), 500);
+    }
+
+    /**
+     * Puts a caption track on the player, then reports it as the player shows it once it's had a
+     * moment to take it: the track if it did, else what it still shows (so the world doesn't show
+     * captions the page didn't put on). For that video only: a later choice or video drops it.
+     */
+    writeCaptionTrack(p, videoId, list, track) {
+      const reportShown = () => {
+        let now = null, nowVideo = '';
+        try { nowVideo = (p.getVideoData() || {}).video_id || ''; } catch (e) {}
+        if (nowVideo !== videoId) return; // another video since: its own report says what it shows
+        try { now = p.getOption('captions', 'track'); } catch (e) {}
+        if (now && now.languageCode) this.reportCaptionTracks(videoId, list, now, !!now.translationLanguage);
+      };
+      clearTimeout(this.captionCheckTimer);
+      try { p.setOption('captions', 'track', track); } catch (e) { reportShown(); return; }
+      this.captionCheckTimer = setTimeout(() => { if (this.player === p) reportShown(); }, 500);
     }
 
     /**

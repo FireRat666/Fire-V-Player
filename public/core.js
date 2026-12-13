@@ -883,7 +883,9 @@ var Core = class {
     if (s) return !s.destroyed && s.youtubeId && s.tracks ? s.tracks : null;
     const e = this.embedCaptions;
     if (!e || !this.browser || !window.MediaSources || e.videoId !== MediaSources.youtubeId(this.screenLink() || '')) return null;
-    return { audioTracks: [], audio: '', captionTracks: e.tracks, caption: e.current, embed: true };
+    // translated: the page shows (or has shown) YouTube's English translation of the track; while
+    // it shows it, `caption` is '', the default, as the panel offers it beside the track itself.
+    return { audioTracks: [], audio: '', captionTracks: e.tracks, caption: e.translated ? '' : e.current, translated: !!e.canTranslate, embed: true };
   }
   // The screen page's caption languages for its YouTube video: kept for the panel, and this
   // viewer's earlier choice for that video sent back if the page isn't showing it (a new page).
@@ -892,7 +894,11 @@ var Core = class {
     if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return;
     const tracks = (Array.isArray(data.tracks) ? data.tracks : []).filter(t => t && typeof t.id === 'string' && t.id)
       .slice(0, 60).map(t => ({ id: t.id.slice(0, 80), name: String(t.name || t.id).slice(0, 80) }));
-    this.embedCaptions = { videoId, tracks, current: String(data.current || '') };
+    // canTranslate: the page has shown the translation for this video, so it stays a choice
+    // after the viewer picks the track itself.
+    const was = this.embedCaptions;
+    const translated = data.translated === true;
+    this.embedCaptions = { videoId, tracks, current: String(data.current || ''), translated, canTranslate: translated || !!(was && was.videoId === videoId && was.canTranslate) };
     const want = this.youtubeTrackChoice(videoId).caps;
     // Shown in YouTube's English translation, the track isn't what this viewer chose (the original).
     if (want && (want !== this.embedCaptions.current || data.translated === true) && tracks.some(t => t.id === want)) {
@@ -930,13 +936,16 @@ var Core = class {
   setYouTubeCaptions(trackId) {
     if (this.blocked) return;
     const tracks = this.youtubeTracks();
-    if (!tracks || !tracks.captionTracks.some(t => t.id === trackId)) return;
+    // '' on YouTube's own player: back to its default, the English translation.
+    const toDefault = trackId === '' && !!(tracks && tracks.embed && tracks.translated);
+    if (!tracks || (!toDefault && !tracks.captionTracks.some(t => t.id === trackId))) return;
     if (tracks.embed) {
       // YouTube's own player, in the screen's browser: the page switches its captions.
       const videoId = this.embedCaptions.videoId;
       this.chooseYouTubeTrack(videoId, 'caps', trackId);
       if (this.captions === false) this.setCaptions(true);
       this.embedCaptions.current = trackId;
+      this.embedCaptions.translated = toDefault; // till the page says what it shows
       Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: trackId } }, true)).catch(() => {});
       console.log(`[Core] ${videoId}: this viewer's captions are now ${trackId} (YouTube's own player).`);
       return;

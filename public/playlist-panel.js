@@ -4410,13 +4410,16 @@ var FirePlaylistPanel = class {
     const sounds = (yt && yt.audioTracks) || [];
     const subs = (yt && yt.captionTracks) || [];
     this.display(this.ytAudioOption, sounds.length > 1);
-    this.display(this.ytCaptionOption, subs.length > 1);
+    // On YouTube's own player, captions in YouTube's English translation: that (the default) and
+    // the track itself are both choices, even when the video has just the one track.
+    const subChoices = yt && yt.translated && subs.length ? [['', 'English (translated)', true]].concat(named(subs)) : subs.length > 1 ? named(subs) : null;
+    this.display(this.ytCaptionOption, !!subChoices);
     if (sounds.length > 1) {
       this.setDropdownChoices(this.ytAudioDropdown, named(sounds));
       this.setDropdownValue(this.ytAudioDropdown, yt.audio);
     }
-    if (subs.length > 1) {
-      this.setDropdownChoices(this.ytCaptionDropdown, named(subs));
+    if (subChoices) {
+      this.setDropdownChoices(this.ytCaptionDropdown, subChoices);
       this.setDropdownValue(this.ytCaptionDropdown, yt.caption);
     }
     if (this.handBtn) this.setText(this.handBtn, `☚ ${this.core.handPlaceLabel()}`);

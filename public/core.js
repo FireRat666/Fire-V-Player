@@ -894,11 +894,16 @@ var Core = class {
     if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return;
     const tracks = (Array.isArray(data.tracks) ? data.tracks : []).filter(t => t && typeof t.id === 'string' && t.id)
       .slice(0, 60).map(t => ({ id: t.id.slice(0, 80), name: String(t.name || t.id).slice(0, 80) }));
-    // canTranslate: the page has shown the translation for this video, so it stays a choice
-    // after the viewer picks the track itself.
-    const was = this.embedCaptions;
+    // canTranslate: the page has shown the translation for this video (at any time in the visit),
+    // so it stays a choice after the viewer picks the track itself, or comes back to the video.
     const translated = data.translated === true;
-    this.embedCaptions = { videoId, tracks, current: String(data.current || ''), translated, canTranslate: translated || !!(was && was.videoId === videoId && was.canTranslate) };
+    if (!this.ytTranslated) this.ytTranslated = new Set();
+    if (translated) {
+      this.ytTranslated.delete(videoId);
+      this.ytTranslated.add(videoId);
+      while (this.ytTranslated.size > 50) this.ytTranslated.delete(this.ytTranslated.values().next().value);
+    }
+    this.embedCaptions = { videoId, tracks, current: String(data.current || ''), translated, canTranslate: this.ytTranslated.has(videoId) };
     const want = this.youtubeTrackChoice(videoId).caps;
     // Shown in YouTube's English translation, the track isn't what this viewer chose (the original).
     if (want && (want !== this.embedCaptions.current || data.translated === true) && tracks.some(t => t.id === want)) {

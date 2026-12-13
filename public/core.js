@@ -943,9 +943,9 @@ var Core = class {
     }
     const s = this.nativeScreen;
     const id = s.youtubeId;
-    this.chooseYouTubeTrack(id, 'caps', trackId);
     if (this.captions === false) this.setCaptions(true);
     if (tracks.caption === trackId || !this.ytResolver) return;
+    // Kept as this viewer's choice (which a rebuilt screen asks for) only once these have come.
     // The captions on screen now (not one asked for that hasn't come): restored if these fail.
     if (s.capsShown === undefined) s.capsShown = tracks.caption;
     const before = s.capsShown;
@@ -958,7 +958,6 @@ var Core = class {
       if (this.nativeScreen !== s || s.destroyed || s.capsReq !== req) return;
       if (!r.ok) {
         tracks.caption = before;
-        this.chooseYouTubeTrack(id, 'caps', before);
         // Back to the first lookup's captions: any that came meanwhile, and any still to come.
         if (s.capsHeldN != null) {
           s.lookupN = s.capsHeldN;
@@ -970,6 +969,7 @@ var Core = class {
         return;
       }
       s.cues = r.cues;
+      this.chooseYouTubeTrack(id, 'caps', trackId);
       s.capsHeldN = s.capsHeldCues = null;
       tracks.caption = r.caption || trackId;
       s.capsShown = tracks.caption;

@@ -2315,7 +2315,7 @@ var FirePlaylistPanel = class {
   }
 
   startPanelDrag(e) {
-    if (this.core.blocked || !this.visible || this.held || !this.mover || this.moverHidden || !this.root) return;
+    if (this.core.blocked || !this.visible || this.held || this.placing || !this.mover || this.moverHidden || !this.root) return;
     const local = this.moverLocalPose(), r = this.rootLocal;
     if (!local || !r) return;
     // The mover's world pose, and the point on the bar that was pressed.
@@ -2722,7 +2722,17 @@ var FirePlaylistPanel = class {
    * @param {boolean} [fromHand] - Whether triggered from wrist controls.
    * @returns {Promise<void>}
    */
+  // No drag starts while the panel is being placed (it may wait for a fresh head pose first).
   async place(where, fromHand) {
+    this.placing = (this.placing || 0) + 1;
+    try {
+      await this.placeNow(where, fromHand);
+    } finally {
+      this.placing--;
+    }
+  }
+
+  async placeNow(where, fromHand) {
     const root = this.root, mover = this.mover;
     if (!root || !mover) return;
     // A drag's ticks write the mover in world values, with the root at the origin: placing moves

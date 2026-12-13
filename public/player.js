@@ -1454,7 +1454,7 @@ const YT_ERROR_MEANINGS = {
       // Twitch, Vimeo, streams and files have their own captions (where they have any).
       if (typeof p.setCaptions === 'function') p.setCaptions(on);
       if (p.isYouTube && !p.isYouTube()) return;
-      this.logAudioApi(p);
+      this.logAudioApi(this.yt || p); // the YouTube player itself: MediaSwitch has no getApiInterface
       const key = `${(p.getVideoData() || {}).video_id || ''}:${on}`;
       if (!force && this.captionsApplied === key) return;
       this.captionsApplied = key;

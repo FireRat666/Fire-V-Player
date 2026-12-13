@@ -276,7 +276,10 @@
       tracks.push({ id: id, name: String(f.audioTrack.displayName || id).slice(0, 80), original: audioMarks(f).acont === 'original' });
     });
     var a = chosen || best[0];
-    return { a: a, tracks: tracks.length > 1 ? tracks : [], id: a ? audioTrackId(a) : '' };
+    // To try in turn if a stream's index won't load: the chosen track's streams, then the usual
+    // sound (the world then tells the viewer their choice didn't load).
+    var alts = chosen ? best.filter(function (f) { return audioTrackId(f) === want; }).concat(best[0] && audioTrackId(best[0]) !== want ? [best[0]] : []) : (a ? [a] : []);
+    return { a: a, alts: alts, tracks: tracks.length > 1 ? tracks : [], id: a ? audioTrackId(a) : '' };
   }
 
   // The first sidx box in buf (which starts at byte idxStart of the file): each fragment's size in
@@ -351,6 +354,17 @@
       if (i + 1 >= Math.min(choices.length, 4) || deadline - Date.now() < INDEX_MIN_MS) throw e;
       log('Trying another stream (' + (labelOf(choices[i + 1]) || '?') + 'p) instead.');
       return firstVideo(choices, deadline, i + 1);
+    });
+  }
+
+  // The sound stream and its index: the first of `alts` (see audioChoice) whose index loads.
+  function firstAudio(alts, deadline, i) {
+    i = i || 0;
+    var f = alts[i];
+    return readIndex(f, deadline).then(function (sidx) { return { f: f, sidx: sidx }; }, function (e) {
+      if (i + 1 >= Math.min(alts.length, 4) || deadline - Date.now() < INDEX_MIN_MS) throw e;
+      log('Trying another sound stream instead.');
+      return firstAudio(alts, deadline, i + 1);
     });
   }
 
@@ -442,21 +456,22 @@
   // Each video's captions, kept while its player answer is (the same lookup again, after captions
   // came too late for the first one, gets them at once).
   var captionCache = {};
-  // Each by video and the track chosen ('' for pickCaption's).
+  // Each by video and the track chosen ('' for pickCaption's), for that player answer only: the
+  // track picked ({ pick, p }: the track, and a promise of its cues), kept with its cues.
   function captionsFor(id, json, want) {
     var key = id + '|' + (want || '');
     var hit = captionCache[key];
-    if (hit && Date.now() - hit.at < PLAYER_CACHE_MS) return hit.p;
+    if (hit && hit.json === json && Date.now() - hit.at < PLAYER_CACHE_MS) return hit;
     Object.keys(captionCache).forEach(function (k) { if (Date.now() - captionCache[k].at >= PLAYER_CACHE_MS) delete captionCache[k]; });
     // One that failed or timed out (null) isn't kept, so the next lookup asks again.
-    var entry = { at: Date.now() };
+    var entry = { at: Date.now(), json: json, pick: pickCaption(json, want) };
     // null (couldn't be had) is passed on, so the lookup says capsLate and the world asks again.
-    entry.p = captions(pickCaption(json, want)).then(function (cues) {
+    entry.p = captions(entry.pick).then(function (cues) {
       if (cues === null && captionCache[key] === entry) delete captionCache[key];
       return cues;
     });
     captionCache[key] = entry;
-    return entry.p;
+    return entry;
   }
   function captionTrackList(json) {
     return (((json && json.captions) || {}).playerCaptionsTracklistRenderer || {}).captionTracks || [];
@@ -539,28 +554,30 @@
       var sound = audioChoice(formats, String(req.audio || ''));
       var a = sound.a;
       var capsWant = String(req.caps || '');
-      var capPick = pickCaption(json, capsWant);
       if (!v || !a) {
         var tall = formats.some(function (f) { return /^video\//.test(f.mimeType || '') && Number(f.width) < Number(f.height); });
         fail(n, tall ? "It's a vertical video (a Short)." : 'YouTube gave no H.264 and AAC streams for it.', { shorts: tall });
         return;
       }
+      var capsEntry = captionsFor(id, json, capsWant);
+      var capPick = capsEntry.pick;
       // Captions are asked for alongside, but the video doesn't wait for them: once the streams
       // are ready they get CAPTIONS_GRACE_MS more, and it plays without them after that.
       // capsLate: they didn't come in time (there may be some), so the world asks again later.
-      var caps = captionsFor(id, json, capsWant).then(function (cues) { return { cues: cues || [], late: cues === null }; });
+      var caps = capsEntry.p.then(function (cues) { return { cues: cues || [], late: cues === null }; });
       var deadline = began + INDEX_BUDGET_MS;
       // Too little time left to read the indexes before the world stops waiting: given up now.
       if (deadline - Date.now() < INDEX_MIN_MS) throw new Error("YouTube took too long to answer.");
-      return Promise.all([firstVideo(choices, deadline), readIndex(a, deadline)]).then(function (idx) {
+      return Promise.all([firstVideo(choices, deadline), firstAudio(sound.alts, deadline)]).then(function (idx) {
         var late = new Promise(function (r) { setTimeout(function () { r({ cues: [], late: true }); }, CAPTIONS_GRACE_MS); });
         return Promise.race([caps, late]).then(function (c) { return [idx[0], idx[1], c.cues, !!c.late]; });
       }).then(function (idx) {
         v = idx[0].f;
-        var spec = { v: track(v, idx[0].sidx, true), a: track(a, idx[1], false), durMs: Number(v.approxDurationMs) || Number(a.approxDurationMs) || 0 };
+        a = idx[1].f;
+        var spec = { v: track(v, idx[0].sidx, true), a: track(a, idx[1].sidx, false), durMs: Number(v.approxDurationMs) || Number(a.approxDurationMs) || 0 };
         return packToFit(spec).then(function (m) {
           send({ type: 'result', n: n, ok: true, m: m, title: details.title || '', height: labelOf(v), durMs: spec.durMs, cues: idx[2], capsLate: idx[3], ipv: ipFamily(v.url),
-            audioTracks: sound.tracks, audio: sound.id, captionTracks: captionTracks(json), caption: captionTrackId(capPick) });
+            audioTracks: sound.tracks, audio: audioTrackId(a), captionTracks: captionTracks(json), caption: captionTrackId(capPick) });
           // Captions that come after the video started are sent on their own, for its screen.
           if (idx[3]) caps.then(function (c) { if (!c.late) send({ type: 'captions', n: n, id: id, cues: c.cues }); });
         });
@@ -580,10 +597,12 @@
     player(id, false, Date.now()).then(function (json) {
       var ps = (json && json.playabilityStatus) || {};
       if (ps.status !== 'OK') { fail(n, ps.reason || ps.status || "YouTube didn't say why."); return; }
-      var pick = pickCaption(json, want);
-      return captionsFor(id, json, want).then(function (cues) {
+      var entry = captionsFor(id, json, want);
+      // A track no longer there isn't swapped for another (a full lookup picks one; this doesn't).
+      if (want && captionTrackId(entry.pick) !== want) { fail(n, "The video doesn't have those captions now."); return; }
+      return entry.p.then(function (cues) {
         if (cues === null) { fail(n, "The captions didn't come."); return; }
-        send({ type: 'result', n: n, ok: true, cues: cues, caption: captionTrackId(pick) });
+        send({ type: 'result', n: n, ok: true, cues: cues, caption: captionTrackId(entry.pick) });
       });
     }).catch(function (e) {
       fail(n, (e && e.message) || String(e));

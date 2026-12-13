@@ -96,7 +96,7 @@ FVP_STRINGS["ja"] = {
   "Mode: {mode} ({from})": "モード：{mode}（{from}）",
   "More: settings and host controls": "その他：設定とホストの操作",
   "Move Browser": "ブラウザを移動",
-  "Move this panel by dragging the bar at its bottom, or by grabbing the ball under it. Scroll down for more.": "下端のバーをドラッグするか、下のボールをつかむとこのパネルを移動できます。下にスクロールするとさらに表示されます。",
+  "Move this panel by dragging the bar under it, or by grabbing the ball under the bar. Scroll down for more.": "下のバーをドラッグするか、バーの下のボールをつかむとこのパネルを移動できます。下にスクロールするとさらに表示されます。",
   "Move up or down the list": "リスト内で上下に移動",
   "Mute or unmute, for you": "ミュート・ミュート解除（自分だけ）",
   "Next": "次へ",

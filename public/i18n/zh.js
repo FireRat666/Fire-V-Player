@@ -96,7 +96,7 @@ FVP_STRINGS["zh"] = {
   "Mode: {mode} ({from})": "模式：{mode}（{from}）",
   "More: settings and host controls": "更多：设置和主持人控制",
   "Move Browser": "移动浏览器",
-  "Move this panel by dragging the bar at its bottom, or by grabbing the ball under it. Scroll down for more.": "拖动底部的横条，或抓住下方的小球，即可移动面板。向下滚动查看更多。",
+  "Move this panel by dragging the bar under it, or by grabbing the ball under the bar. Scroll down for more.": "拖动下方的横条，或抓住横条下方的小球，即可移动面板。向下滚动查看更多。",
   "Move up or down the list": "在列表中上移或下移",
   "Mute or unmute, for you": "静音或取消静音（仅对你）",
   "Next": "下一个",

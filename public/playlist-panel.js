@@ -2174,27 +2174,28 @@ var FirePlaylistPanel = class {
   // While dragged, the panel stays upright and turns to face the player.
   async buildDragBar() {
     const UIClass = BS.UI || BS.BanterUI;
-    if (!UIClass || !this.panelObj) return;
-    const s = this.panelWidthM / (this.W / 100);
-    const panelHeightM = this.panelWidthM * this.H / this.W;
-    // A child of the panel, so it hides and shows with it; in the panel's (scaled) units.
+    if (!UIClass || !this.mover) return;
+    const s = this.panelWidthM / (this.W / 100); // the panel's scale: a UI is 100 pixels per metre
+    // On the mover beside the panel, not inside it: a UI on a child of the panel's UI object
+    // didn't show. The mover goes out of sight when the panel closes, so the bar goes with it.
     this.barObj = await this.withTimeout(new BS.GameObject({
       name: 'FireVPlayer_PlaylistDragBar',
-      parent: this.panelObj,
-      localPosition: new BS.Vector3(0, -(panelHeightM / 2 + 0.04) / s, 0)
+      parent: this.mover,
+      localPosition: new BS.Vector3(0, this.barY, 0),
+      localScale: new BS.Vector3(s, s, s)
     }).Async(), 15000, 'Creating the drag bar object');
     this.checkAlive();
     const ui = new UIClass(new BS.Vector2(DRAG_BAR_W, DRAG_BAR_H), false);
     const barUi = (await this.withTimeout(this.barObj.AddComponent(ui), 15000, 'Adding the drag bar UI')) || ui;
     this.checkAlive();
     if (typeof barUi.SetBackgroundColor === 'function') barUi.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
-    const bar = barUi.CreateVisualElement();
+    const bar = await barUi.CreateVisualElement();
     bar.SetStyles({
       display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
       width: '100%', height: '100%', backgroundColor: 'rgba(18, 18, 24, 0.96)', borderRadius: '22px',
       borderWidth: '3px', borderColor: '#555555'
     });
-    this.dragGrip = barUi.CreateVisualElement(bar);
+    this.dragGrip = await barUi.CreateVisualElement(bar);
     this.dragGrip.SetStyles({ width: '300px', height: '12px', borderRadius: '6px', backgroundColor: DRAG_GRIP_IDLE });
     if (typeof bar.OnMouseDown !== 'function') return; // an SDK without mouse events
     bar.OnMouseDown(e => {
@@ -2406,7 +2407,7 @@ var FirePlaylistPanel = class {
       const ui = new UIClass(new BS.Vector2(CATCH_PX, CATCH_PX), false);
       const catchUi = (await go.AddComponent(ui)) || ui;
       if (typeof catchUi.SetBackgroundColor === 'function') catchUi.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
-      const el = catchUi.CreateVisualElement();
+      const el = await catchUi.CreateVisualElement();
       // All but invisible: still something for the pointer to land on.
       el.SetStyles({ width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.01)' });
       const m = CATCH_W_M / CATCH_PX;

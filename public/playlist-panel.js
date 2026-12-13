@@ -97,6 +97,10 @@ var SCREEN_SHARE_WATCH = 'https://screen.sdq.st:8443/?room=YOURNAME';
 // The server works on 3 list previews at a time per connection and refuses more, so the rest wait.
 /** Where Browse's window can go round the panel, in the order Move Browser takes them. */
 var BROWSE_PLACES = ['right', 'left', 'front'];
+// The hot pink button that points new viewers at the Search tab (see pulseSearchNudge): its fill
+// and its glowing edge, in step, deep then bright.
+var SEARCH_NUDGE_PINKS = ['#ff1493', '#ff4fb0'];
+var SEARCH_NUDGE_GLOWS = ['#ff80c8', '#ffd6ee'];
 // How long Browse waits for the server to say whether a station can play before asking again.
 var RADIO_CHECK_RETRY_MS = 15000;
 var LIST_PREVIEWS_AT_ONCE = 3;
@@ -1511,6 +1515,14 @@ var FirePlaylistPanel = class {
       if (v === 'search') this.openSearch();
       else if (v === 'playlist' || v === 'lists') this.setTab(v);
     });
+    // Some viewers don't see the Search tab among the others until someone points it out. Until
+    // Search has been opened once on this device, a hot pink button beside it, pulsing, points at
+    // it and opens it (see render and pulseSearchNudge).
+    this.searchFound = this.loadSetting('fvpSearchFound', ['1'], '') === '1';
+    this.searchNudgeBtn = await this.button(tabs, this.karaoke ? '◀ Find songs here' : '◀ Find videos here', () => this.openSearch(), {
+      plain: true, display: 'none', backgroundColor: SEARCH_NUDGE_PINKS[0], color: '#ffffff', fontSize: '22px', fontWeight: 'bold',
+      borderRadius: '22px', borderWidth: '3px', borderColor: SEARCH_NUDGE_GLOWS[0], marginLeft: '2px'
+    });
     this.applyTabsLook();
     await this.div(tabs, { flexGrow: 1 });
     await this.buildPageNav(tabs);
@@ -2228,8 +2240,8 @@ var FirePlaylistPanel = class {
     this.built = false;
     this.visible = false;
     if (this.core && this.core.previewVideo && typeof this.core.stopPreview === 'function') this.core.stopPreview();
-    [this.tickTimer, this.renderTimer, this.statusTimer, this.searchTimer, this.scrollTimer, this.listExpiryTimer, this.radioCheckTimer].forEach(t => { clearTimeout(t); clearInterval(t); });
-    this.tickTimer = this.renderTimer = this.statusTimer = this.searchTimer = this.scrollTimer = this.listExpiryTimer = this.radioCheckTimer = null;
+    [this.tickTimer, this.renderTimer, this.statusTimer, this.searchTimer, this.scrollTimer, this.listExpiryTimer, this.radioCheckTimer, this.nudgeTimer].forEach(t => { clearTimeout(t); clearInterval(t); });
+    this.tickTimer = this.renderTimer = this.statusTimer = this.searchTimer = this.scrollTimer = this.listExpiryTimer = this.radioCheckTimer = this.nudgeTimer = null;
     (this.thumbTimers || []).forEach(clearTimeout);
     this.thumbTimers = [];
     if (typeof this.core.removeMessageListener === 'function') this.core.removeMessageListener(this.onMessageFn);
@@ -2935,12 +2947,34 @@ var FirePlaylistPanel = class {
   // Search covers the whole panel; Back returns to where it was opened from.
   openSearch() {
     if (this.tab !== 'search') this.tabBeforeSearch = this.tab;
+    if (!this.searchFound) {
+      this.searchFound = true; // found now: the pink button beside the tab goes (see render)
+      this.saveSetting('fvpSearchFound', '1');
+    }
     if (!this.visible) this.searchWhileClosed = true; // opening the panel shows it (see open)
     this.view = 'main';
     this.setTab('search');
     if (this.searchField && typeof this.searchField.Focus === 'function' && !this.searchResults.length) {
       try { this.searchField.Focus(); } catch (e) {}
     }
+  }
+  // The Search tab's pink button (see build) pulses between a brighter and a deeper pink, with a
+  // glowing edge, while it shows.
+  pulseSearchNudge(on) {
+    if (!on) {
+      clearInterval(this.nudgeTimer);
+      this.nudgeTimer = null;
+      return;
+    }
+    if (this.nudgeTimer) return;
+    let k = 0;
+    this.nudgeTimer = setInterval(() => {
+      const btn = this.searchNudgeBtn;
+      if (!btn || !this.visible || this.searchFound) return this.pulseSearchNudge(false);
+      k = (k + 1) % SEARCH_NUDGE_PINKS.length;
+      this.setStyle(btn, 'backgroundColor', SEARCH_NUDGE_PINKS[k]);
+      this.setStyle(btn, 'borderColor', SEARCH_NUDGE_GLOWS[k]);
+    }, 500);
   }
   closeSearch() {
     if (this.tab !== 'search') return;
@@ -4202,6 +4236,9 @@ var FirePlaylistPanel = class {
     }
     if (this.nowBtn) this.display(this.nowBtn, !!(!onSearch && hasPlaylist && (this.tab !== 'playlist' || list.length > this.pageSize())));
     this.display(this.searchRow, onSearch);
+    const nudge = !this.searchFound && !onSearch;
+    this.display(this.searchNudgeBtn, nudge);
+    this.pulseSearchNudge(nudge);
     this.display(this.phoneCard, onSearch && !!this.pasteCode);
     this.display(this.searchToolsRow, onSearch);
     const recent = this.recentSearches;

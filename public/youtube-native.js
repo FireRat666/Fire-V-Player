@@ -309,6 +309,8 @@ var FireYouTubeResolver = (() => {
       if (screen && !screen.destroyed && screen.youtubeId === id && screen.lookupN === msg.n) {
         screen.cues = cues;
         console.log(`[YouTubeNative] ${id}: its captions came (${cues.length} lines).`);
+      } else if (screen && !screen.destroyed && screen.youtubeId === id && screen.capsHeldN === msg.n) {
+        screen.capsHeldCues = cues; // a caption change is on its way: shown if it fails
       }
     }
 
@@ -329,6 +331,7 @@ var FireYouTubeResolver = (() => {
       const msg = await new Promise(resolve => {
         const timer = setTimeout(() => {
           this.pending.delete(n);
+          this.handshake(); // as in ask(): the page may have loaded again, without the script
           resolve({ ok: false, reason: "YouTube didn't answer in time." });
         }, REQUEST_TIMEOUT_MS);
         this.pending.set(n, { resolve, timer });

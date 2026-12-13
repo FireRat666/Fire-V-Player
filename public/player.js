@@ -1494,21 +1494,22 @@ const YT_ERROR_MEANINGS = {
       const chosen = want && list.concat(current ? [current] : []).find(t => this.captionTrackId(t) === want);
       if (chosen) {
         try { if (this.captionTrackId(current) !== want || current.translationLanguage) p.setOption('captions', 'track', chosen); } catch (e) {}
-        this.reportCaptionTracks(videoId, list, chosen);
+        this.reportCaptionTracks(videoId, list, chosen, false);
         return;
       }
       const base = list.find(isEnglish) || list[0] || current;
       if (base) {
         try { languages = p.getOption('captions', 'translationLanguages') || []; } catch (e) {}
         const english = languages.find(isEnglish);
+        const translated = !!(!isEnglish(base) && english && base.is_translateable !== false);
         try {
-          if (!isEnglish(base) && english && base.is_translateable !== false) {
+          if (translated) {
             p.setOption('captions', 'track', Object.assign({}, base, { translationLanguage: english }));
           } else if (base !== current) {
             p.setOption('captions', 'track', { languageCode: base.languageCode });
           }
         } catch (e) {}
-        this.reportCaptionTracks(videoId, list, base);
+        this.reportCaptionTracks(videoId, list, base, translated);
         return;
       }
       if (tries < 20) this.captionsTimer = setTimeout(() => this.pickCaptionTrack(tries + 1), 500);
@@ -1525,9 +1526,10 @@ const YT_ERROR_MEANINGS = {
 
     /**
      * Tells this viewer's world the video's caption languages and the one shown, for the panel's
-     * Subtitles (Commands.CAPTION_TRACKS); once for each change.
+     * Subtitles (Commands.CAPTION_TRACKS); once for each change. `translated`: shown in YouTube's
+     * English translation, not as the track itself.
      */
-    reportCaptionTracks(videoId, list, shown) {
+    reportCaptionTracks(videoId, list, shown, translated) {
       if (!videoId) return;
       const tracks = [];
       list.concat(shown ? [shown] : []).forEach(t => {
@@ -1536,10 +1538,10 @@ const YT_ERROR_MEANINGS = {
         tracks.push({ id: id.slice(0, 80), name: String(t.displayName || t.languageName || t.languageCode).slice(0, 80) });
       });
       const current = this.captionTrackId(shown);
-      const key = JSON.stringify([videoId, tracks, current]);
+      const key = JSON.stringify([videoId, tracks, current, !!translated]);
       if (key === this.captionsReported) return;
       this.captionsReported = key;
-      this.sendBrowserMessage({ path: Commands.CAPTION_TRACKS, data: { videoId, tracks: tracks.slice(0, 60), current } });
+      this.sendBrowserMessage({ path: Commands.CAPTION_TRACKS, data: { videoId, tracks: tracks.slice(0, 60), current, translated: !!translated } });
     }
 
     /**

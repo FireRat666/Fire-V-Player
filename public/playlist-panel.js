@@ -2471,7 +2471,8 @@ var FirePlaylistPanel = class {
     // The mover's and the root's poses are kept, for dragging by the bar (see moverLocalPose).
     if (o && (o === this.mover || o === this.root)) {
       const key = o === this.mover ? 'moverLocal' : 'rootLocal';
-      const was = this[key] || this.poseOf([0, 0, 0], [0, 0, 0]);
+      // After a carry, the mover's pose is the one Unity reports (its rotation, for a position-only write).
+      const was = (key === 'moverLocal' && this.moverCarried && this.moverLocalPose()) || this[key] || this.poseOf([0, 0, 0], [0, 0, 0]);
       this[key] = { pos: pos ? [pos.x, pos.y, pos.z] : was.pos, q: euler ? this.qEuler(euler) : was.q };
       if (o === this.mover && pos) this.moverCarried = false;
     }

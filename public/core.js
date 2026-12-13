@@ -894,7 +894,8 @@ var Core = class {
       .slice(0, 60).map(t => ({ id: t.id.slice(0, 80), name: String(t.name || t.id).slice(0, 80) }));
     this.embedCaptions = { videoId, tracks, current: String(data.current || '') };
     const want = this.youtubeTrackChoice(videoId).caps;
-    if (want && want !== this.embedCaptions.current && tracks.some(t => t.id === want)) {
+    // Shown in YouTube's English translation, the track isn't what this viewer chose (the original).
+    if (want && (want !== this.embedCaptions.current || data.translated === true) && tracks.some(t => t.id === want)) {
       this.embedCaptions.current = want;
       Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: want } }, true)).catch(() => {});
     }
@@ -945,20 +946,33 @@ var Core = class {
     this.chooseYouTubeTrack(id, 'caps', trackId);
     if (this.captions === false) this.setCaptions(true);
     if (tracks.caption === trackId || !this.ytResolver) return;
-    const before = tracks.caption;
+    // The captions on screen now (not one asked for that hasn't come): restored if these fail.
+    if (s.capsShown === undefined) s.capsShown = tracks.caption;
+    const before = s.capsShown;
     tracks.caption = trackId; // shown as chosen while they come
-    s.lookupN = null; // the first lookup's late captions (capsLate) aren't these
+    // The first lookup's late captions (capsLate) aren't these: held aside, for if these fail.
+    if (s.lookupN != null) { s.capsHeldN = s.lookupN; s.capsHeldCues = null; }
+    s.lookupN = null;
+    const req = s.capsReq = (s.capsReq || 0) + 1; // only the latest change is applied
     this.ytResolver.captions(id, trackId).then(r => {
-      if (this.nativeScreen !== s || s.destroyed) return;
+      if (this.nativeScreen !== s || s.destroyed || s.capsReq !== req) return;
       if (!r.ok) {
         tracks.caption = before;
         this.chooseYouTubeTrack(id, 'caps', before);
+        // Back to the first lookup's captions: any that came meanwhile, and any still to come.
+        if (s.capsHeldN != null) {
+          s.lookupN = s.capsHeldN;
+          if (s.capsHeldCues) s.cues = s.capsHeldCues;
+        }
+        s.capsHeldN = s.capsHeldCues = null;
         this.showToast("Those captions didn't load");
         if (this.playlistPanel) this.playlistPanel.renderSoon();
         return;
       }
       s.cues = r.cues;
+      s.capsHeldN = s.capsHeldCues = null;
       tracks.caption = r.caption || trackId;
+      s.capsShown = tracks.caption;
       console.log(`[Core] ${id}: this viewer's captions are now ${trackId} (${r.cues.length} lines).`);
       if (this.playlistPanel) this.playlistPanel.renderSoon();
     });

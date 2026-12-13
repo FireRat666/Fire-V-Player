@@ -1120,6 +1120,7 @@ var Core = class {
     }
     this.browser = null;
     this.embedCaptions = null; // its caption languages (this viewer's choices are kept)
+    this.embedCapsAsked = null; // the next page is asked for their choice afresh (twice at most)
     // Messages still waiting for the old page will never be answered.
     this.browserAcks = {};
   }

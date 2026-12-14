@@ -2375,7 +2375,9 @@ var FirePlaylistPanel = class {
     // where it is in the world, so nothing moves yet.
     // After an earlier drag's writes still on their way (see dragWrites).
     d.busy = true;
-    d.pending = this.dragWrites = Promise.resolve(this.dragWrites).then(() => Promise.all([
+    // Only while this drag still has the panel: one ended meanwhile (let go, or the ball grabbed)
+    // leaves the mover, and whether it's carried, as they are.
+    d.pending = this.dragWrites = Promise.resolve(this.dragWrites).then(() => this.panelDrag === d && Promise.all([
       this.setLocal(this.root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)),
       this.setLocal(this.mover, new BS.Vector3(moverPos[0], moverPos[1], moverPos[2]), this.qToEuler(moverQ))
     ])).catch(() => {}).then(() => { d.busy = false; });

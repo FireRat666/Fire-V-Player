@@ -345,6 +345,7 @@ var FireNativeScreen = (() => {
         // Not twice: the setup's deadline (or the lookup) may have sent it to the browser already.
         if (this.destroyed || this.wentToBrowser) return;
         this.wentToBrowser = true;
+        this.soundFailed();
         // The loading words go, and the browser plays it instead (its own toast says so).
         this.overlayDone = true;
         clearInterval(this.overlayTimer);
@@ -481,12 +482,16 @@ var FireNativeScreen = (() => {
     }
 
     /** The world's player can't play it (or didn't set up in time): the browser plays it, and these words go. */
+    // A sound this viewer just chose didn't play here: the one that did is theirs again.
+    soundFailed() {
+      if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, false, this.soundTrial); }
+    }
+
     toBrowser(why) {
       // Once per screen: a lookup answering after the setup's deadline doesn't send it (and count it) again.
       if (this.wentToBrowser) return;
       this.wentToBrowser = true;
-      // A sound this viewer just chose didn't play here: the one that did is theirs again.
-      if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, false, this.soundTrial); }
+      this.soundFailed();
       this.overlayDone = true;
       clearInterval(this.overlayTimer);
       this.showOverlay(false);
@@ -716,7 +721,7 @@ var FireNativeScreen = (() => {
         this.warned = true;
         console.warn(`[NativeScreen] ${this.link} hasn't loaded after ${timeout / 1000}s.`);
         if (this.youtubeId && this.m) this.logSeen();
-        if (typeof this.core.playFileInBrowser === 'function') this.core.playFileInBrowser(this.link, 'not loaded in time');
+        if (typeof this.core.playFileInBrowser === 'function') this.toBrowser('not loaded in time'); // gives back a sound being tried too
         else this.core.showToast("This file won't load on the world's video player. The link may be wrong, or the format unsupported.", 8000);
       }
       // YouTube not loaded yet: asked whether YouTube will refuse the player (see IP_CHECKS_MS).

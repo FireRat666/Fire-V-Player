@@ -2392,13 +2392,17 @@ var FirePlaylistPanel = class {
       this.setLocal(this.root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)),
       this.setLocal(this.mover, v3(moverPos), euler(moverQ))
     ]);
-    if (this.panelDrag !== d) return;
     if (root.status === 'fulfilled' && mover.status === 'fulfilled') {
-      d.timer = setInterval(() => this.dragTick(), 33);
+      // Both in place, which leaves the panel where it was, so a drag ended meanwhile needs nothing.
+      if (this.panelDrag === d) d.timer = setInterval(() => this.dragTick(), 33);
       return;
     }
+    // Failed in part. Put back (before dragWrites lets anything else go on) unless something else
+    // has the panel now: the ball grabbed, or the panel being placed. A drag just ended (a second
+    // click) is put back too.
+    if (this.held || this.placing || (this.panelDrag && this.panelDrag !== d)) return;
     console.warn('[PlaylistPanel] Could not start the drag, so the panel stays where it was.');
-    this.endPanelDrag();
+    if (this.panelDrag === d) this.endPanelDrag();
     await Promise.allSettled([
       this.setLocal(this.root, v3(rootWas.pos), euler(rootWas.q)),
       this.setLocal(this.mover, v3(moverWas.pos), euler(moverWas.q))

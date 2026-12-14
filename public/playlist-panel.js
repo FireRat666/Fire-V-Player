@@ -2112,6 +2112,7 @@ var FirePlaylistPanel = class {
     // Once carried, the screen's Playlist button brings it back beside the screen.
     handle.On('grab', () => {
       this.held = true;
+      this.grabs = (this.grabs || 0) + 1; // a drag starting meanwhile leaves the panel where it's dropped
       this.placement = 'moved';
       this.moverCarried = true;
       this.endPanelDrag();
@@ -2320,7 +2321,7 @@ var FirePlaylistPanel = class {
     const sx = Math.max(-1, Math.min(1, 2 * (w * x - y * z)));
     // Tipped straight up or down, the turns about Y and Z are about the same axis: all of it goes
     // to Y (the formula below would lose it), so the same rotation comes back.
-    if (Math.abs(sx) > 0.99999) return new BS.Vector3(Math.sign(sx) * 90, 2 * Math.atan2(y, w) * R, 0);
+    if (Math.abs(sx) > 1 - 1e-9) return new BS.Vector3(Math.sign(sx) * 90, 2 * Math.atan2(y, w) * R, 0);
     return new BS.Vector3(Math.asin(sx) * R, Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)) * R, Math.atan2(2 * (w * z + x * y), 1 - 2 * (x * x + z * z)) * R);
   }
 
@@ -2347,7 +2348,7 @@ var FirePlaylistPanel = class {
   // writes still on their way (see dragWrites), from the pose they left.
   startPanelDrag(e) {
     if (this.core.blocked || !this.visible || this.held || this.placing || !this.mover || this.moverHidden || !this.root) return;
-    const d = { busy: true, moved: false, yaw: null, at: Date.now() };
+    const d = { busy: true, moved: false, yaw: null, at: Date.now(), grabs: this.grabs || 0 };
     this.panelDrag = d;
     this.placement = 'moved';
     this.showGrip();
@@ -2401,10 +2402,11 @@ var FirePlaylistPanel = class {
       return;
     }
     // Failed in part. Put back (before dragWrites lets anything else go on) unless the ball has been
-    // grabbed since. A drag just ended (a second click) is put back too, and so is one ended for
-    // placing: placing waits for this, then puts the panel where it goes, or, if it finds nowhere
-    // (in front, with no head pose), leaves it where it was.
-    if (this.held || (this.panelDrag && this.panelDrag !== d)) return;
+    // grabbed since this drag began (held or dropped by now). A drag just ended (a second click) is
+    // put back too, and so is one ended for placing: placing waits for this, then puts the panel
+    // where it goes, or, if it finds nowhere (in front, with no head pose), leaves it where it was.
+    // A newer drag waits for this too, so it starts from where the panel is put back.
+    if (this.held || (this.grabs || 0) !== d.grabs) return;
     console.warn('[PlaylistPanel] Could not start the drag, so the panel stays where it was.');
     if (this.panelDrag === d) this.endPanelDrag();
     await Promise.allSettled([
@@ -2544,7 +2546,16 @@ var FirePlaylistPanel = class {
     Promise.resolve(this.dragWrites).then(() => {
       const next = this.panelDrag;
       if (this.destroyed || !this.catchPlane || (next && next.mode === 'head')) return;
-      return this.setLocal(this.catchPlane, new BS.Vector3(0, -1000, 0), null);
+      const plane = this.catchPlane;
+      return this.setLocal(plane, new BS.Vector3(0, -1000, 0), null).catch(err => {
+        // Couldn't be put out of sight: it's let go (unless a newer drag on desktop has it by now),
+        // so it can't catch the pointer, and the next drag makes it again.
+        const now = this.panelDrag;
+        if (this.catchPlane !== plane || (now && now.mode === 'head')) return;
+        console.warn('[PlaylistPanel] Could not hide the drag screen, so it is made again next time:', err);
+        this.catchPlane = null;
+        try { plane.Destroy(); } catch (e) {}
+      });
     }).catch(() => {});
     if (d.moved && d.last) {
       const f = n => n.toFixed(2);
@@ -4670,7 +4681,8 @@ var FirePlaylistPanel = class {
     this.display(this.searchRow, onSearch);
     const nudge = !this.searchFound && !onSearch;
     this.display(this.searchNudgeRow, nudge);
-    this.pulseSearchNudge(nudge);
+    // Pulsing only on the main view (not under More or Info), back when it's shown again.
+    this.pulseSearchNudge(nudge && this.view === 'main');
     this.display(this.phoneCard, onSearch && !!this.pasteCode);
     this.display(this.searchToolsRow, onSearch);
     const recent = this.recentSearches;

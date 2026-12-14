@@ -676,7 +676,8 @@ var Core = class {
   // The world's video player made again for the same link (a new quality), where the world is.
   // A viewer who skipped away from the room (Auto Sync off) keeps that offset: the new one goes to
   // the room's time plus it, not to the room's time.
-  rebuildNativeScreen() {
+  // `here`: the default video goes on from where it is (another sound), not from its start.
+  rebuildNativeScreen(here) {
     if (!this.nativeScreen || !this.screenReady) return;
     const old = this.nativeScreen;
     const link = old.link;
@@ -690,9 +691,14 @@ var Core = class {
       // Made again before it had loaded: the offset it was given still stands.
       offset = old.localOffset;
     }
+    let start = old.defaultStart;
+    if (old.isDefault && here && old.prepared) {
+      const t = Number(old.localTime());
+      if (Number.isFinite(t) && t >= 0) start = t;
+    }
     old.destroy();
     // The default video stays the default video (from its start, unsynced: see updateScreen).
-    this.nativeScreen = new FireNativeScreen(this, link, old.isDefault ? { isDefault: true, start: old.defaultStart } : undefined);
+    this.nativeScreen = new FireNativeScreen(this, link, old.isDefault ? { isDefault: true, start } : undefined);
     if (offset != null && !old.isDefault) this.nativeScreen.localOffset = offset;
     this.audioBusyUntil = Date.now() + 20000;
     this.syncSecondScreens();
@@ -952,7 +958,7 @@ var Core = class {
     console.log(`[Core] ${id}: this viewer's sound is now "${t.name}", so their screen is made again.`);
     // Made again as for a new quality: a viewer away from the room's time (Auto Sync off) keeps
     // their offset, the rest go to the room's time.
-    this.rebuildNativeScreen();
+    this.rebuildNativeScreen(true);
     this.showToast('Changing the sound for you');
   }
   // The world's player played (ok) or gave up on (to the browser) a YouTube video: a sound this

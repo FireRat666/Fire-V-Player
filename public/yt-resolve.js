@@ -369,11 +369,13 @@
   }
 
   // The sound stream and its index: the first of `alts` (see audioChoice) whose index loads.
-  // A chosen track's tries stop INDEX_MIN_MS early, so a stalled one leaves time for the usual
-  // sound's (alts.usualAt); with no other sound to fall back on, they get all of it.
+  // A chosen track's tries stop USUAL_RESERVE_MS early, so a stalled one leaves time for the
+  // usual sound's (alts.usualAt): a whole try (INDEX_MIN_MS) and the moments a timed-out try takes
+  // to give way to it. With no other sound to fall back on, they get all of it.
+  var USUAL_RESERVE_MS = 1500;
   function firstAudio(alts, deadline, i) {
     i = i || 0;
-    var until = function (k) { return alts.usualAt > 0 && k < alts.usualAt ? deadline - INDEX_MIN_MS : deadline; };
+    var until = function (k) { return alts.usualAt > 0 && k < alts.usualAt ? deadline - USUAL_RESERVE_MS : deadline; };
     // No time left for the chosen track's first try either: straight to the usual sound's.
     if (i === 0 && alts.usualAt > 0 && until(0) - Date.now() < INDEX_MIN_MS && deadline - Date.now() >= INDEX_MIN_MS) i = alts.usualAt;
     var f = alts[i];

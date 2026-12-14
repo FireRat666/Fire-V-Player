@@ -283,7 +283,10 @@
     var streamsOf = function (f) { return f ? best.filter(function (g) { return audioTrackId(g) === audioTrackId(f); }) : []; };
     var own = streamsOf(a);
     var usual = chosen && best[0] && audioTrackId(best[0]) !== want ? streamsOf(best[0]) : [];
-    var alts = own.slice(0, usual.length ? 3 : 4).concat(usual).slice(0, 4);
+    var mine = own.slice(0, usual.length ? 3 : 4);
+    var alts = mine.concat(usual).slice(0, 4);
+    // Where the usual sound's tries start (none: -1), for firstAudio to keep time for them.
+    alts.usualAt = usual.length ? mine.length : -1;
     return { a: a, alts: alts, tracks: tracks.length > 1 ? tracks : [], id: a ? audioTrackId(a) : '' };
   }
 
@@ -363,11 +366,14 @@
   }
 
   // The sound stream and its index: the first of `alts` (see audioChoice) whose index loads.
+  // A chosen track's tries stop INDEX_MIN_MS early, so a stalled one leaves time for the usual
+  // sound's (alts.usualAt); with no other sound to fall back on, they get all of it.
   function firstAudio(alts, deadline, i) {
     i = i || 0;
     var f = alts[i];
-    return readIndex(f, deadline).then(function (sidx) { return { f: f, sidx: sidx }; }, function (e) {
-      if (i + 1 >= Math.min(alts.length, 4) || deadline - Date.now() < INDEX_MIN_MS) throw e;
+    var until = function (k) { return alts.usualAt > 0 && k < alts.usualAt ? deadline - INDEX_MIN_MS : deadline; };
+    return readIndex(f, until(i)).then(function (sidx) { return { f: f, sidx: sidx }; }, function (e) {
+      if (i + 1 >= Math.min(alts.length, 4) || until(i + 1) - Date.now() < INDEX_MIN_MS) throw e;
       log('Trying another sound stream instead.');
       return firstAudio(alts, deadline, i + 1);
     });
@@ -599,7 +605,9 @@
     var id = String(req.id || '');
     var want = String(req.caps || '');
     if (!/^[A-Za-z0-9_-]{11}$/.test(id)) { fail(n, 'Not a YouTube video id.'); return; }
-    player(id, false, Date.now()).then(function (json) {
+    // A bot check is met with a PO token as for a lookup (unless that's been given up for the
+    // visit), which may still not get the captions.
+    player(id, req.pot !== false, Date.now()).then(function (json) {
       var ps = (json && json.playabilityStatus) || {};
       if (ps.status !== 'OK') { fail(n, ps.reason || ps.status || "YouTube didn't say why."); return; }
       // A track no longer there isn't swapped for another (a full lookup picks one; this doesn't),

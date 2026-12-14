@@ -340,7 +340,7 @@ var FireYouTubeResolver = (() => {
           resolve({ ok: false, reason: "YouTube didn't answer in time." });
         }, REQUEST_TIMEOUT_MS);
         this.pending.set(n, { resolve, timer });
-        const json = JSON.stringify({ actions: [{ actionType: 'postmessage', strParam1: JSON.stringify({ type: 'captions-for', n, id, caps: String(caps || '') }) }] });
+        const json = JSON.stringify({ actions: [{ actionType: 'postmessage', strParam1: JSON.stringify({ type: 'captions-for', n, id, caps: String(caps || ''), pot: this.allowsPoToken() }) }] });
         try { this.component.RunActions(json); } catch (e) {
           clearTimeout(timer);
           this.pending.delete(n);

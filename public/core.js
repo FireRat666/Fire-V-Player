@@ -919,7 +919,8 @@ var Core = class {
     const asked = this.embedCapsAsked;
     if (shows || !asked || asked.videoId !== videoId || asked.id !== want) this.embedCapsAsked = null;
     // Asked again at most twice for one choice, so a page that won't take it isn't asked forever.
-    if (want && !shows && tracks.some(t => t.id === want) && !(this.embedCapsAsked && this.embedCapsAsked.n >= 2)) {
+    // Not while captions are off: choosing captions turns them on, and the page shows the choice then.
+    if (want && !shows && this.captions !== false && tracks.some(t => t.id === want) && !(this.embedCapsAsked && this.embedCapsAsked.n >= 2)) {
       this.embedCapsAsked = { videoId, id: want, n: (this.embedCapsAsked ? this.embedCapsAsked.n : 0) + 1 };
       Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: want } }, true)).catch(() => {});
     }
@@ -949,10 +950,9 @@ var Core = class {
     this.chooseYouTubeTrack(id, 'audio', trackId);
     const t = tracks.audioTracks.find(x => x.id === trackId);
     console.log(`[Core] ${id}: this viewer's sound is now "${t.name}", so their screen is made again.`);
-    s.destroy();
-    this.nativeScreen = null;
-    this.removeBrowser();
-    this.updateScreen();
+    // Made again as for a new quality: a viewer away from the room's time (Auto Sync off) keeps
+    // their offset, the rest go to the room's time.
+    this.rebuildNativeScreen();
     this.showToast('Changing the sound for you');
   }
   // The world's player played (ok) or gave up on (to the browser) a YouTube video: a sound this

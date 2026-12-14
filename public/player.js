@@ -1467,10 +1467,36 @@ const YT_ERROR_MEANINGS = {
         } else {
           p.setOption('captions', 'track', {});
           p.unloadModule('captions');
+          this.discoverCaptionTracks(0);
         }
       } catch (e) {
         console.warn('[PLAYER] Could not change captions:', e);
       }
+    }
+
+    /**
+     * With captions off: the video's caption languages are still reported, for the panel's
+     * Subtitles (choosing one turns captions on). The captions module is loaded just to read its
+     * track list, with no track shown, and unloaded again.
+     * @param {number} tries - Retries counter.
+     */
+    discoverCaptionTracks(tries) {
+      clearTimeout(this.captionsTimer);
+      const p = this.player;
+      if (!p || this.core.captions !== false) return;
+      let list = [], videoId = '';
+      try {
+        p.loadModule('captions');
+        p.setOption('captions', 'track', {});
+        list = p.getOption('captions', 'tracklist') || [];
+        videoId = (p.getVideoData() || {}).video_id || '';
+      } catch (e) {}
+      if (list.length || tries >= 20) {
+        try { p.unloadModule('captions'); } catch (e) {}
+        if (list.length) this.reportCaptionTracks(videoId, list, null, false);
+        return;
+      }
+      this.captionsTimer = setTimeout(() => this.discoverCaptionTracks(tries + 1), 500);
     }
 
     /**

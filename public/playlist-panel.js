@@ -4593,7 +4593,7 @@ var FirePlaylistPanel = class {
       const searchName = up(this.tr(this.karaoke ? 'Search Songs' : 'Search'));
       choices.push(`search:${searchName}`);
       // The pointer at the Search tab names it as the tab does, in the viewer's language.
-      this.setText(this.searchNudgeBtn, `▲ ${this.tr(this.karaoke ? 'Press {search} above to find a song' : 'Press {search} above to find a video', { search: searchName })}`, true);
+      this.setText(this.searchNudgeBtn, `${this.tr(this.karaoke ? 'Press {search} above to find a song' : 'Press {search} above to find a video', { search: searchName })}`, true);
       const joined = choices.join(';');
       if (this.kitTabsChoices !== joined) {
         this.kitTabsChoices = joined;

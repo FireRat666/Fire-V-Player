@@ -1532,11 +1532,12 @@ var FirePlaylistPanel = class {
     await this.buildPageNav(tabs);
     // Some viewers don't see the Search tab among the others until someone points it out. Until
     // Search has been opened once on this device, a hot pink button under the tabs, pulsing,
-    // points up at it and opens it (see render and pulseSearchNudge). On a line of its own, so
-    // the tabs' row keeps its room for the page buttons.
+    // opens it (see render and pulseSearchNudge). It doesn't point at the tab: the tabs' widths
+    // change with their counts and language. On a line of its own, so the tabs' row keeps its
+    // room for the page buttons.
     this.searchFound = this.loadSetting('fvpSearchFound', ['1'], '') === '1';
     this.searchNudgeRow = await row(this.mainView, { display: 'none', marginTop: '2px' });
-    this.searchNudgeBtn = await this.button(this.searchNudgeRow, this.karaoke ? '▲ Press SEARCH SONGS above to find a song' : '▲ Press SEARCH above to find a video', () => this.openSearch(), {
+    this.searchNudgeBtn = await this.button(this.searchNudgeRow, this.karaoke ? 'To find a song, press SEARCH SONGS in the tabs above' : 'To find a video, press SEARCH in the tabs above', () => this.openSearch(), {
       plain: true, backgroundColor: SEARCH_NUDGE_PINKS[0], color: '#ffffff', fontSize: '22px', fontWeight: 'bold',
       borderRadius: '22px', borderWidth: '3px', borderColor: SEARCH_NUDGE_GLOWS[0], marginLeft: '2px'
     });

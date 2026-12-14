@@ -691,14 +691,15 @@ var Core = class {
       // Made again before it had loaded: the offset it was given still stands.
       offset = old.localOffset;
     }
-    let start = old.defaultStart;
-    if (old.isDefault && here && old.prepared) {
+    // `here`, for the default video or a viewer's preview (neither follows the room): where it is.
+    let start = old.defaultStart, localStart = null;
+    if (here && old.prepared && (old.isDefault || old.isPreview())) {
       const t = Number(old.localTime());
-      if (Number.isFinite(t) && t >= 0) start = t;
+      if (Number.isFinite(t) && t >= 0) { if (old.isDefault) start = t; else localStart = t; }
     }
     old.destroy();
     // The default video stays the default video (from its start, unsynced: see updateScreen).
-    this.nativeScreen = new FireNativeScreen(this, link, old.isDefault ? { isDefault: true, start } : undefined);
+    this.nativeScreen = new FireNativeScreen(this, link, old.isDefault ? { isDefault: true, start } : localStart != null ? { localStart } : undefined);
     if (offset != null && !old.isDefault) this.nativeScreen.localOffset = offset;
     this.audioBusyUntil = Date.now() + 20000;
     this.syncSecondScreens();
@@ -976,7 +977,9 @@ var Core = class {
   }
   // Other captions for this viewer: just the captions are asked for, and the video plays on.
   // Choosing some turns captions on.
-  setYouTubeCaptions(trackId) {
+  // `retry`: Subtitles' Try loading the captions again, which isn't a choice: the captions come,
+  // but this viewer's choice (or none) stays as it was.
+  setYouTubeCaptions(trackId, retry) {
     if (this.blocked) return;
     const tracks = this.youtubeTracks();
     // '' on YouTube's own player: back to its default, the English translation.
@@ -1025,7 +1028,7 @@ var Core = class {
       }
       s.cues = r.cues;
       s.capsReady = true;
-      this.chooseYouTubeTrack(id, 'caps', trackId);
+      if (!retry) this.chooseYouTubeTrack(id, 'caps', trackId);
       s.capsHeldN = s.capsHeldCues = null;
       tracks.caption = r.caption || trackId;
       s.capsShown = tracks.caption;

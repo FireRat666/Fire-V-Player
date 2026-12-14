@@ -307,6 +307,8 @@ var FireNativeScreen = (() => {
       this.link = link;
       this.isDefault = !!(opts && opts.isDefault);
       this.defaultStart = this.isDefault ? Math.max(0, Number(opts.start) || 0) : 0;
+      // A preview made again (another sound) goes on from where it was, once (see core.rebuildNativeScreen).
+      this.localStart = opts && Number(opts.localStart) > 0 ? Number(opts.localStart) : 0;
       // A YouTube video plays from the HLS playlists this viewer's own lookup gives (see create).
       this.youtubeId = typeof MediaSources !== 'undefined' ? MediaSources.youtubeId(link) || null : null;
       // A Bilibili video plays as the screen's own page instead: Bilibili's embed page in a BS
@@ -722,6 +724,7 @@ var FireNativeScreen = (() => {
         if (this.youtubeId && !this.wantPaused && !this.held() && !this.isPreview()) this.watchStart(performance.now(), 0);
         // The default video starts at the snippet's start, as the browser's does (nobody to sync with).
         if (this.isDefault && this.defaultStart > 0) this.seek(this.defaultStart);
+        else if (this.localStart > 0 && this.isPreview()) this.seek(this.localStart);
       }
       // Not loaded in time: the browser tries it instead (it plays more formats). WebM gets less
       // time, as Unity's player takes only VP8 WebM on PC, and most WebM now is VP9.

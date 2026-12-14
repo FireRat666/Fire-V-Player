@@ -1912,7 +1912,7 @@ var FirePlaylistPanel = class {
     }, { width: '300px' });
     this.ytCaptionOption = this.kitOption(mine, 'Subtitles', 'The language of the captions on your screen');
     this.ytCaptionDropdown = this.kitDropdown(this.ytCaptionOption, [], k => {
-      if (k === 'retry') { const yt = this.core.youtubeTracks(); if (yt) this.core.setYouTubeCaptions(yt.caption); }
+      if (k === 'retry') { const yt = this.core.youtubeTracks(); if (yt) this.core.setYouTubeCaptions(yt.caption, true); }
       else this.core.setYouTubeCaptions(k);
       this.render();
     }, { width: '300px' });

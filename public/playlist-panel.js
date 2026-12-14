@@ -2350,7 +2350,6 @@ var FirePlaylistPanel = class {
     if (this.core.blocked || !this.visible || this.held || this.placing || !this.mover || this.moverHidden || !this.root) return;
     const d = { busy: true, moved: false, yaw: null, at: Date.now(), grabs: this.grabs || 0 };
     this.panelDrag = d;
-    this.placement = 'moved';
     this.showGrip();
     d.pending = this.dragWrites = Promise.resolve(this.dragWrites).then(() => this.beginPanelDrag(d, e))
       .catch(() => {}).then(() => { d.busy = false; });
@@ -2409,9 +2408,15 @@ var FirePlaylistPanel = class {
     if (this.held || (this.grabs || 0) !== d.grabs) return;
     console.warn('[PlaylistPanel] Could not start the drag, so the panel stays where it was.');
     if (this.panelDrag === d) this.endPanelDrag();
+    // Positions, then rotations, unless the ball is grabbed in between (it's theirs then).
     await Promise.allSettled([
-      this.setLocal(this.root, v3(rootWas.pos), euler(rootWas.q)),
-      this.setLocal(this.mover, v3(moverWas.pos), euler(moverWas.q))
+      this.setLocal(this.root, v3(rootWas.pos), null),
+      this.setLocal(this.mover, v3(moverWas.pos), null)
+    ]);
+    if (this.held || (this.grabs || 0) !== d.grabs) return;
+    await Promise.allSettled([
+      this.setLocal(this.root, null, euler(rootWas.q)),
+      this.setLocal(this.mover, null, euler(moverWas.q))
     ]);
   }
 
@@ -2452,7 +2457,7 @@ var FirePlaylistPanel = class {
       const at = { pos, yaw: d.yaw };
       // A failed one forgets the last place, so the next tick writes again (Unity may have taken part of it).
       writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0))
-        .then(() => { d.last = at; }, err => { d.last = null; throw err; }));
+        .then(() => { d.last = at; this.placement = 'moved'; }, err => { d.last = null; throw err; }));
     }
     // The screen's place is used for the cursor only once Unity has taken all of it; until a write
     // of it does, the cursor isn't followed (its place may be anywhere).

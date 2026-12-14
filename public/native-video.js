@@ -457,7 +457,16 @@ var FireNativeScreen = (() => {
         const askedAudio = core.youtubeTrackChoice(this.youtubeId).audio;
         if (askedAudio && askedAudio !== this.tracks.audio) {
           if (this.soundTrial) this.soundFailed();
-          else if (this.tracks.audioTracks.some(t => t.id === askedAudio)) core.showToast("That sound didn't load");
+          else {
+            // A kept choice stays, for later lookups to try; the viewer is told once for it (not
+            // again each time the screen is made again), even if the video no longer lists it.
+            if (!core.ytSoundNoticed) core.ytSoundNoticed = new Map();
+            if (core.ytSoundNoticed.get(this.youtubeId) !== askedAudio) {
+              core.ytSoundNoticed.set(this.youtubeId, askedAudio);
+              while (core.ytSoundNoticed.size > 50) core.ytSoundNoticed.delete(core.ytSoundNoticed.keys().next().value);
+              core.showToast("That sound didn't load");
+            }
+          }
         }
         if (core.playlistPanel) core.playlistPanel.renderSoon();
       }

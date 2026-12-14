@@ -286,7 +286,8 @@
     var mine = own.slice(0, usual.length ? 3 : 4);
     // With none chosen, tries the usual sound's streams leave go to the other tracks' (in the same
     // order), so a dubbed video whose original won't load plays with another sound before the browser.
-    var others = chosen ? [] : best.filter(function (f) { return a && audioTrackId(f) !== audioTrackId(a); });
+    // The same when the one chosen is the usual sound.
+    var others = usual.length ? [] : best.filter(function (f) { return a && audioTrackId(f) !== audioTrackId(a); });
     var alts = mine.concat(usual, others).slice(0, 4);
     // Where the usual sound's tries start (none: -1), for firstAudio to keep time for them.
     alts.usualAt = usual.length ? mine.length : -1;

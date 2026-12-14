@@ -2906,7 +2906,9 @@ var FirePlaylistPanel = class {
     clearInterval(this.tickTimer);
     this.tickTimer = null;
     await this.moveTo(this.hiddenPos);
-    // The handle goes too; opening always places it again first.
+    // The handle goes too; opening always places it again first. After a drag's writes still on
+    // their way, so none lands after it and brings it back.
+    if (this.dragWrites) await this.dragWrites.catch(() => {});
     if (this.mover) {
       await this.setLocal(this.mover, new BS.Vector3(0, -1000, 0), null);
       this.moverHidden = true;

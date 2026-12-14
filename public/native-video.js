@@ -389,6 +389,9 @@ var FireNativeScreen = (() => {
       // finishes making the screen, the browser plays it (and anything made after is let go, as
       // this screen is gone by then). Once the player exists, poll's own check takes over.
       const u = typeof MediaSources !== 'undefined' ? MediaSources.parseUrl(String(this.link)) : null;
+      // A sound being tried for this video, which this screen's lookup asks for: taken now, so a
+      // setup that runs out of time (toBrowser) gives it back too.
+      if (this.youtubeId) this.soundTrial = core.youtubeSoundTrial(this.youtubeId);
       const limit = this.youtubeId ? YOUTUBE_PREPARE_TIMEOUT_MS : (!!u && /\.webm$/i.test(u.pathname)) ? WEBM_PREPARE_TIMEOUT_MS : PREPARE_TIMEOUT_MS;
       this.setupTimer = setTimeout(() => {
         if (this.destroyed || this.vp || this.warned) return;
@@ -416,7 +419,6 @@ var FireNativeScreen = (() => {
         // that answers later is ignored.
         let late;
         const left = YOUTUBE_PREPARE_TIMEOUT_MS - (performance.now() - this.startedAt);
-        this.soundTrial = core.youtubeSoundTrial(this.youtubeId); // a sound being tried, if this looks it up
         const found = await Promise.race([
           core.youtubeResolver().resolve(this.youtubeId, this.maxHeight, this.startedAt + YOUTUBE_PREPARE_TIMEOUT_MS, core.youtubeTrackChoice(this.youtubeId)),
           new Promise(resolve => { late = setTimeout(() => resolve(null), Math.max(0, left)); })

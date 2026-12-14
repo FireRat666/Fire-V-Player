@@ -696,6 +696,9 @@ var Core = class {
     if (here && old.prepared && (old.isDefault || old.isPreview())) {
       const t = Number(old.localTime());
       if (Number.isFinite(t) && t >= 0) { if (old.isDefault) start = t; else localStart = t; }
+    } else if (!old.prepared && !old.isDefault && old.isPreview() && old.localStart > 0) {
+      // Made again before it had loaded: the place it was to go on from still stands.
+      localStart = old.localStart;
     }
     old.destroy();
     // The default video stays the default video (from its start, unsynced: see updateScreen).

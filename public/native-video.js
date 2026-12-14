@@ -736,7 +736,13 @@ var FireNativeScreen = (() => {
         this.warned = true;
         console.warn(`[NativeScreen] ${this.link} hasn't loaded after ${timeout / 1000}s.`);
         if (this.youtubeId && this.m) this.logSeen();
-        if (typeof this.core.playFileInBrowser === 'function') this.toBrowser('not loaded in time'); // gives back a sound being tried too
+        // A sound being tried that didn't load: the one before it is theirs again, and the world's
+        // player has one more go with it, from where it is (rebuildNativeScreen); if that doesn't
+        // load either (no sound being tried then), the browser plays it.
+        if (this.soundTrial && !this.soundSettled && this.core.nativeScreen === this && typeof this.core.rebuildNativeScreen === 'function') {
+          this.soundFailed();
+          this.core.rebuildNativeScreen(true);
+        } else if (typeof this.core.playFileInBrowser === 'function') this.toBrowser('not loaded in time'); // gives back a sound being tried too
         else this.core.showToast("This file won't load on the world's video player. The link may be wrong, or the format unsupported.", 8000);
       }
       // YouTube not loaded yet: asked whether YouTube will refuse the player (see IP_CHECKS_MS).

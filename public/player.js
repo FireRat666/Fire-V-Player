@@ -1555,7 +1555,9 @@ const YT_ERROR_MEANINGS = {
         try { nowVideo = (p.getVideoData() || {}).video_id || ''; } catch (e) {}
         if (nowVideo !== videoId) return; // another video since: its own report says what it shows
         try { now = p.getOption('captions', 'track'); } catch (e) {}
+        // None shown (the write didn't take, or nothing is on): reported as none.
         if (now && now.languageCode) this.reportCaptionTracks(videoId, list, now, !!now.translationLanguage);
+        else this.reportCaptionTracks(videoId, list, null, false);
       };
       clearTimeout(this.captionCheckTimer);
       try { p.setOption('captions', 'track', track); } catch (e) { reportShown(); return; }

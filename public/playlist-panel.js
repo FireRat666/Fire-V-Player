@@ -2107,8 +2107,10 @@ var FirePlaylistPanel = class {
       await this.withTimeout(handle.AddComponent(new BS.GrabHandle({ grabType: soft, grabRadius: 0.01 })), T, 'Adding the grab handle');
     }
     this.checkAlive();
-    // Where Unity has the handle, so a drag on the bar starts from where a carry left it.
-    await this.watchMover();
+    // Where Unity has the handle, so a drag on the bar starts from where a carry left it. Not
+    // waited for past T: the panel works without it (a drag then starts from where it was put).
+    await this.withTimeout(this.watchMover(), T, 'Watching the handle')
+      .catch(e => console.warn('[PlaylistPanel] Could not watch the handle, so a drag after carrying it may start from where it was:', e));
     // Once carried, the screen's Playlist button brings it back beside the screen.
     handle.On('grab', () => {
       this.held = true;
@@ -2883,11 +2885,12 @@ var FirePlaylistPanel = class {
     // The mover's and the root's poses are kept, for dragging by the bar (see moverLocalPose).
     // Kept as written straight away (a drag reads them before Unity answers); a write that fails
     // puts back what it changed, so the pose kept is the last one Unity took.
-    let key = null, before = null, carried = false, kept = null, was = null;
+    let key = null, before = null, carried = false, kept = null, was = null, grabs = 0;
     if (o && (o === this.mover || o === this.root)) {
       key = o === this.mover ? 'moverLocal' : 'rootLocal';
       before = this[key];
       carried = !!this.moverCarried;
+      grabs = this.grabs || 0; // a grab while it's on its way carries the panel: kept then
       // After a carry, the mover's pose is the one Unity reports (its rotation, for a position-only write).
       was = (key === 'moverLocal' && this.moverCarried && this.moverLocalPose()) || this[key] || this.poseOf([0, 0, 0], [0, 0, 0]);
       kept = this[key] = { pos: pos ? [pos.x, pos.y, pos.z] : was.pos, q: euler ? this.qEuler(euler) : was.q };
@@ -2909,7 +2912,7 @@ var FirePlaylistPanel = class {
       if (key && this[key] === kept) {
         if (step === 'pos' && pos) {
           this[key] = before;
-          if (key === 'moverLocal') this.moverCarried = carried;
+          if (key === 'moverLocal' && (this.grabs || 0) === grabs) this.moverCarried = carried;
         } else if (euler) {
           // Its position was taken, its rotation not: the rotation it had (was, after a carry the
           // one Unity reported).
@@ -4536,8 +4539,12 @@ var FirePlaylistPanel = class {
     // the track itself are both choices, even when the video has just the one track.
     // On the world's player, a video's only track whose captions didn't come: offered again.
     const retry = yt && !yt.embed && subs.length === 1 && this.core.youtubeCaptionsMissing();
+    // With captions off, a video's only track is a choice too (choosing it turns them on); with
+    // them on, it's the one shown, so there's nothing to choose.
+    const ccOff = this.core.captions === false;
     const subChoices = yt && yt.translated && subs.length ? [['', 'English (translated)']].concat(named(subs))
-      : subs.length > 1 ? named(subs) : retry ? named(subs).concat([['retry', 'Try loading the captions again']]) : null;
+      : subs.length > 1 ? named(subs) : retry ? named(subs).concat([['retry', 'Try loading the captions again']])
+      : subs.length === 1 && ccOff ? named(subs) : null;
     this.display(this.ytCaptionOption, !!subChoices);
     if (sounds.length > 1) {
       this.setDropdownChoices(this.ytAudioDropdown, named(sounds));
@@ -4545,7 +4552,8 @@ var FirePlaylistPanel = class {
     }
     if (subChoices) {
       this.setDropdownChoices(this.ytCaptionDropdown, subChoices);
-      this.setDropdownValue(this.ytCaptionDropdown, yt.caption);
+      // None shown while captions are off, so choosing the one shown before is a change.
+      this.setDropdownValue(this.ytCaptionDropdown, ccOff ? null : yt.caption);
     }
     if (this.handBtn) this.setText(this.handBtn, `☚ ${this.core.handPlaceLabel()}`);
     this.setOnOff(this.fadeToggle, this.core.fadeOn());

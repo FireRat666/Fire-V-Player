@@ -453,10 +453,11 @@ var FireNativeScreen = (() => {
         // The sound this viewer chose is there but wouldn't load: the usual one plays instead
         // (tracks.audio says so). Their choice isn't replaced by it: one being tried goes back to
         // the one before (soundFailed), and one already kept stays, for the next lookup to try.
+        // A sound being tried that isn't the one playing (even one the video no longer lists) goes back.
         const askedAudio = core.youtubeTrackChoice(this.youtubeId).audio;
-        if (askedAudio && askedAudio !== this.tracks.audio && this.tracks.audioTracks.some(t => t.id === askedAudio)) {
+        if (askedAudio && askedAudio !== this.tracks.audio) {
           if (this.soundTrial) this.soundFailed();
-          else core.showToast("That sound didn't load");
+          else if (this.tracks.audioTracks.some(t => t.id === askedAudio)) core.showToast("That sound didn't load");
         }
         if (core.playlistPanel) core.playlistPanel.renderSoon();
       }

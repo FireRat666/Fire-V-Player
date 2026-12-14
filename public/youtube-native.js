@@ -289,8 +289,9 @@ var FireYouTubeResolver = (() => {
       const ipv = Number(msg.ipv) === 4 || Number(msg.ipv) === 6 ? `, tied to IPv${msg.ipv}` : '';
       console.log(`[YouTubeNative] ${id}: ${answer.height}p${ipv}, ${fresh ? 'asked afresh' : 'looked up'} in ${Math.round(performance.now() - started)} ms.`);
       // Not kept without its short name: the next play asks the server for one again.
-      // Nor one for a chosen sound that plays another: the next lookup for that choice tries it again.
-      if (url.length <= MAX_PLAYER_URL && (!audio || answer.audio === audio)) this.remember(key, answer);
+      // Nor one for a chosen sound or captions that has another: the next lookup for that choice
+      // tries it again.
+      if (url.length <= MAX_PLAYER_URL && (!audio || answer.audio === audio) && (!caps || answer.caption === caps)) this.remember(key, answer);
       return answer;
     }
 

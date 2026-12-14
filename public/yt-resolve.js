@@ -373,8 +373,10 @@
   // sound's (alts.usualAt); with no other sound to fall back on, they get all of it.
   function firstAudio(alts, deadline, i) {
     i = i || 0;
-    var f = alts[i];
     var until = function (k) { return alts.usualAt > 0 && k < alts.usualAt ? deadline - INDEX_MIN_MS : deadline; };
+    // No time left for the chosen track's first try either: straight to the usual sound's.
+    if (i === 0 && alts.usualAt > 0 && until(0) - Date.now() < INDEX_MIN_MS && deadline - Date.now() >= INDEX_MIN_MS) i = alts.usualAt;
+    var f = alts[i];
     return readIndex(f, until(i)).then(function (sidx) { return { f: f, sidx: sidx }; }, function (e) {
       var next = i + 1;
       // No time for another of the chosen track's: on to the usual sound's, with the full deadline.

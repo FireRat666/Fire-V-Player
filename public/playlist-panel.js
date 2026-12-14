@@ -2340,10 +2340,23 @@ var FirePlaylistPanel = class {
     return best;
   }
 
+  // The drag is the panel's at once (a second click ends it), but starts after an earlier drag's
+  // writes still on their way (see dragWrites), from the pose they left.
   startPanelDrag(e) {
     if (this.core.blocked || !this.visible || this.held || this.placing || !this.mover || this.moverHidden || !this.root) return;
+    const d = { busy: true, moved: false, yaw: null, at: Date.now() };
+    this.panelDrag = d;
+    this.placement = 'moved';
+    this.showGrip();
+    d.pending = this.dragWrites = Promise.resolve(this.dragWrites).then(() => this.beginPanelDrag(d, e))
+      .catch(() => {}).then(() => { d.busy = false; });
+  }
+
+  async beginPanelDrag(d, e) {
+    // Ended meanwhile (let go, or the ball grabbed): the mover, and whether it's carried, stay as they are.
+    if (this.panelDrag !== d) return;
     const local = this.moverLocalPose(), r = this.rootLocal;
-    if (!local || !r) return;
+    if (!local || !r || !this.mover || !this.root) { this.endPanelDrag(); return; }
     // The mover's world pose, and the point on the bar that was pressed.
     const moverPos = this.qRotate(r.q, local.pos).map((v, i) => v + r.pos[i]);
     const moverQ = this.qMul(r.q, local.q);
@@ -2351,7 +2364,7 @@ var FirePlaylistPanel = class {
     const x = e && Number(e.clientX);
     const grabOff = [Number.isFinite(x) ? Math.max(-0.5, Math.min(0.5, (x - DRAG_BAR_W / 2) * metresPerPx)) : 0, this.barY, 0];
     const grab = this.qRotate(moverQ, grabOff).map((v, i) => v + moverPos[i]);
-    const d = { grabOff, busy: false, moved: false, yaw: null, at: Date.now() };
+    d.grabOff = grabOff;
     const hand = this.vr ? this.pickHand(grab) : null;
     if (hand) {
       const h = this.handPoses[hand];
@@ -2360,7 +2373,7 @@ var FirePlaylistPanel = class {
       d.local = this.qRotate(this.qInv(h.q), [grab[0] - h.pos[0], grab[1] - h.pos[1], grab[2] - h.pos[2]]);
     } else {
       const head = this.core.headPose();
-      if (!head || !head.position || !head.rotation) return;
+      if (!head || !head.position || !head.rotation) { this.endPanelDrag(); return; }
       const hp = this.v3(head.position), hq = this.q4(head.rotation);
       const v = [grab[0] - hp[0], grab[1] - hp[1], grab[2] - hp[2]];
       d.mode = 'head';
@@ -2368,35 +2381,28 @@ var FirePlaylistPanel = class {
       d.dir = this.qRotate(this.qInv(hq), v.map(c => c / d.dist));
       this.ensureCatchPlane().catch(err => console.warn('[PlaylistPanel] Could not make the drag screen:', err));
     }
-    this.panelDrag = d;
-    this.placement = 'moved';
-    this.showGrip();
     console.log(`[PlaylistPanel] Dragging by the bar, following the ${d.mode === 'hand' ? `${hand} hand` : 'head and cursor'}.`);
     // The root goes to the world's origin, so the mover's values are world ones; the mover is put
-    // where it is in the world, so nothing moves yet.
-    // After an earlier drag's writes still on their way (see dragWrites).
-    d.busy = true;
-    // Only while this drag still has the panel: one ended meanwhile (let go, or the ball grabbed)
-    // leaves the mover, and whether it's carried, as they are.
-    // Its ticks start only once both are in place. If either fails, the drag ends and the one that
-    // was taken is put back, so the panel stays where it was.
+    // where it is in the world, so nothing moves yet. Its ticks start only once both are in place.
+    // If either fails (even in part), and the drag is still the panel's, it ends and both are put
+    // back as they were, position and rotation, so the panel stays where it was.
     const rootWas = { pos: r.pos.slice(), q: r.q.slice() }, moverWas = { pos: local.pos.slice(), q: local.q.slice() };
     const euler = q => this.qToEuler(q), v3 = p => new BS.Vector3(p[0], p[1], p[2]);
-    d.pending = this.dragWrites = Promise.resolve(this.dragWrites).then(() => this.panelDrag === d && Promise.allSettled([
+    const [root, mover] = await Promise.allSettled([
       this.setLocal(this.root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)),
       this.setLocal(this.mover, v3(moverPos), euler(moverQ))
-    ]).then(([root, mover]) => {
-      if (root.status === 'fulfilled' && mover.status === 'fulfilled') {
-        if (this.panelDrag === d) d.timer = setInterval(() => this.dragTick(), 33);
-        return;
-      }
-      console.warn('[PlaylistPanel] Could not start the drag, so the panel stays where it was.');
-      if (this.panelDrag === d) this.endPanelDrag();
-      const back = [];
-      if (root.status === 'fulfilled') back.push(this.setLocal(this.root, v3(rootWas.pos), euler(rootWas.q)));
-      if (mover.status === 'fulfilled') back.push(this.setLocal(this.mover, v3(moverWas.pos), euler(moverWas.q)));
-      return Promise.allSettled(back);
-    })).catch(() => {}).then(() => { d.busy = false; });
+    ]);
+    if (this.panelDrag !== d) return;
+    if (root.status === 'fulfilled' && mover.status === 'fulfilled') {
+      d.timer = setInterval(() => this.dragTick(), 33);
+      return;
+    }
+    console.warn('[PlaylistPanel] Could not start the drag, so the panel stays where it was.');
+    this.endPanelDrag();
+    await Promise.allSettled([
+      this.setLocal(this.root, v3(rootWas.pos), euler(rootWas.q)),
+      this.setLocal(this.mover, v3(moverWas.pos), euler(moverWas.q))
+    ]);
   }
 
   // Puts the panel where the hand or the cursor's line has it now. One write at a time.
@@ -2436,12 +2442,16 @@ var FirePlaylistPanel = class {
       const at = { pos, yaw: d.yaw };
       writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0)).then(() => { d.last = at; }));
     }
-    if (plane) writes.push(this.setLocal(this.catchPlane, new BS.Vector3(plane.pos[0], plane.pos[1], plane.pos[2]), this.qToEuler(plane.q)));
+    // The screen's place is used for the cursor only once Unity has taken all of it; until a write
+    // of it does, the cursor isn't followed (its place may be anywhere).
+    if (plane) {
+      writes.push(this.setLocal(this.catchPlane, new BS.Vector3(plane.pos[0], plane.pos[1], plane.pos[2]), this.qToEuler(plane.q))
+        .then(() => { d.plane = plane; }, err => { d.plane = null; throw err; }));
+    }
     // Kept past the drag's end too (dragWrites), so placing or a new drag waits for it: every
     // write settled, so one that fails doesn't let it go while the others are on their way.
     d.pending = this.dragWrites = Promise.allSettled(writes).then(() => {
       d.busy = false;
-      if (plane) d.plane = plane; // where the screen is now, for the cursor's next place on it
     });
   }
 
@@ -2519,7 +2529,13 @@ var FirePlaylistPanel = class {
     this.dragEndedAt = Date.now();
     clearInterval(d.timer);
     this.showGrip();
-    if (this.catchPlane) this.setLocal(this.catchPlane, new BS.Vector3(0, -1000, 0), null).catch(() => {});
+    // The drag screen goes out of sight after the drag's writes still on their way, so none puts it
+    // back in front of the eyes (unless another drag on desktop has it by then).
+    Promise.resolve(this.dragWrites).then(() => {
+      const next = this.panelDrag;
+      if (this.destroyed || !this.catchPlane || (next && next.mode === 'head')) return;
+      return this.setLocal(this.catchPlane, new BS.Vector3(0, -1000, 0), null);
+    }).catch(() => {});
     if (d.moved && d.last) {
       const f = n => n.toFixed(2);
       console.log(`[PlaylistPanel] Dragged to ${f(d.last.pos[0])} ${f(d.last.pos[1])} ${f(d.last.pos[2])}, facing ${Math.round(d.last.yaw)} degrees.`);

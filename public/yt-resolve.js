@@ -284,7 +284,10 @@
     var own = streamsOf(a);
     var usual = chosen && best[0] && audioTrackId(best[0]) !== want ? streamsOf(best[0]) : [];
     var mine = own.slice(0, usual.length ? 3 : 4);
-    var alts = mine.concat(usual).slice(0, 4);
+    // With none chosen, tries the usual sound's streams leave go to the other tracks' (in the same
+    // order), so a dubbed video whose original won't load plays with another sound before the browser.
+    var others = chosen ? [] : best.filter(function (f) { return a && audioTrackId(f) !== audioTrackId(a); });
+    var alts = mine.concat(usual, others).slice(0, 4);
     // Where the usual sound's tries start (none: -1), for firstAudio to keep time for them.
     alts.usualAt = usual.length ? mine.length : -1;
     return { a: a, alts: alts, tracks: tracks.length > 1 ? tracks : [], id: a ? audioTrackId(a) : '' };
@@ -373,9 +376,12 @@
     var f = alts[i];
     var until = function (k) { return alts.usualAt > 0 && k < alts.usualAt ? deadline - INDEX_MIN_MS : deadline; };
     return readIndex(f, until(i)).then(function (sidx) { return { f: f, sidx: sidx }; }, function (e) {
-      if (i + 1 >= Math.min(alts.length, 4) || until(i + 1) - Date.now() < INDEX_MIN_MS) throw e;
+      var next = i + 1;
+      // No time for another of the chosen track's: on to the usual sound's, with the full deadline.
+      if (alts.usualAt > 0 && next < alts.usualAt && until(next) - Date.now() < INDEX_MIN_MS) next = alts.usualAt;
+      if (next >= Math.min(alts.length, 4) || until(next) - Date.now() < INDEX_MIN_MS) throw e;
       log('Trying another sound stream instead.');
-      return firstAudio(alts, deadline, i + 1);
+      return firstAudio(alts, deadline, next);
     });
   }
 

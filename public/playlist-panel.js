@@ -2378,11 +2378,25 @@ var FirePlaylistPanel = class {
     d.busy = true;
     // Only while this drag still has the panel: one ended meanwhile (let go, or the ball grabbed)
     // leaves the mover, and whether it's carried, as they are.
+    // Its ticks start only once both are in place. If either fails, the drag ends and the one that
+    // was taken is put back, so the panel stays where it was.
+    const rootWas = { pos: r.pos.slice(), q: r.q.slice() }, moverWas = { pos: local.pos.slice(), q: local.q.slice() };
+    const euler = q => this.qToEuler(q), v3 = p => new BS.Vector3(p[0], p[1], p[2]);
     d.pending = this.dragWrites = Promise.resolve(this.dragWrites).then(() => this.panelDrag === d && Promise.allSettled([
       this.setLocal(this.root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)),
-      this.setLocal(this.mover, new BS.Vector3(moverPos[0], moverPos[1], moverPos[2]), this.qToEuler(moverQ))
-    ])).catch(() => {}).then(() => { d.busy = false; });
-    d.timer = setInterval(() => this.dragTick(), 33);
+      this.setLocal(this.mover, v3(moverPos), euler(moverQ))
+    ]).then(([root, mover]) => {
+      if (root.status === 'fulfilled' && mover.status === 'fulfilled') {
+        if (this.panelDrag === d) d.timer = setInterval(() => this.dragTick(), 33);
+        return;
+      }
+      console.warn('[PlaylistPanel] Could not start the drag, so the panel stays where it was.');
+      if (this.panelDrag === d) this.endPanelDrag();
+      const back = [];
+      if (root.status === 'fulfilled') back.push(this.setLocal(this.root, v3(rootWas.pos), euler(rootWas.q)));
+      if (mover.status === 'fulfilled') back.push(this.setLocal(this.mover, v3(moverWas.pos), euler(moverWas.q)));
+      return Promise.allSettled(back);
+    })).catch(() => {}).then(() => { d.busy = false; });
   }
 
   // Puts the panel where the hand or the cursor's line has it now. One write at a time.
@@ -2418,8 +2432,9 @@ var FirePlaylistPanel = class {
     const writes = [];
     if (!still) {
       d.moved = true;
-      d.last = { pos, yaw: d.yaw };
-      writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0)));
+      // Kept as the last place only once Unity has taken it, so a failed one is tried again.
+      const at = { pos, yaw: d.yaw };
+      writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0)).then(() => { d.last = at; }));
     }
     if (plane) writes.push(this.setLocal(this.catchPlane, new BS.Vector3(plane.pos[0], plane.pos[1], plane.pos[2]), this.qToEuler(plane.q)));
     // Kept past the drag's end too (dragWrites), so placing or a new drag waits for it: every
@@ -2826,13 +2841,13 @@ var FirePlaylistPanel = class {
     // The mover's and the root's poses are kept, for dragging by the bar (see moverLocalPose).
     // Kept as written straight away (a drag reads them before Unity answers); a write that fails
     // puts back what it changed, so the pose kept is the last one Unity took.
-    let key = null, before = null, carried = false, kept = null;
+    let key = null, before = null, carried = false, kept = null, was = null;
     if (o && (o === this.mover || o === this.root)) {
       key = o === this.mover ? 'moverLocal' : 'rootLocal';
       before = this[key];
       carried = !!this.moverCarried;
       // After a carry, the mover's pose is the one Unity reports (its rotation, for a position-only write).
-      const was = (key === 'moverLocal' && this.moverCarried && this.moverLocalPose()) || this[key] || this.poseOf([0, 0, 0], [0, 0, 0]);
+      was = (key === 'moverLocal' && this.moverCarried && this.moverLocalPose()) || this[key] || this.poseOf([0, 0, 0], [0, 0, 0]);
       kept = this[key] = { pos: pos ? [pos.x, pos.y, pos.z] : was.pos, q: euler ? this.qEuler(euler) : was.q };
       if (o === this.mover && pos) this.moverCarried = false;
     }
@@ -2853,8 +2868,10 @@ var FirePlaylistPanel = class {
         if (step === 'pos' && pos) {
           this[key] = before;
           if (key === 'moverLocal') this.moverCarried = carried;
-        } else if (euler && before) {
-          this[key] = { pos: kept.pos, q: before.q };
+        } else if (euler) {
+          // Its position was taken, its rotation not: the rotation it had (was, after a carry the
+          // one Unity reported).
+          this[key] = { pos: kept.pos, q: was.q };
         } else this[key] = before;
       }
       throw e;

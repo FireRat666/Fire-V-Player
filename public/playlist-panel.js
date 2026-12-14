@@ -2318,6 +2318,9 @@ var FirePlaylistPanel = class {
   qToEuler(q) {
     const [x, y, z, w] = q, R = 180 / Math.PI;
     const sx = Math.max(-1, Math.min(1, 2 * (w * x - y * z)));
+    // Tipped straight up or down, the turns about Y and Z are about the same axis: all of it goes
+    // to Y (the formula below would lose it), so the same rotation comes back.
+    if (Math.abs(sx) > 0.99999) return new BS.Vector3(Math.sign(sx) * 90, 2 * Math.atan2(y, w) * R, 0);
     return new BS.Vector3(Math.asin(sx) * R, Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)) * R, Math.atan2(2 * (w * z + x * y), 1 - 2 * (x * x + z * z)) * R);
   }
 
@@ -2397,10 +2400,11 @@ var FirePlaylistPanel = class {
       if (this.panelDrag === d) d.timer = setInterval(() => this.dragTick(), 33);
       return;
     }
-    // Failed in part. Put back (before dragWrites lets anything else go on) unless something else
-    // has the panel now: the ball grabbed, or the panel being placed. A drag just ended (a second
-    // click) is put back too.
-    if (this.held || this.placing || (this.panelDrag && this.panelDrag !== d)) return;
+    // Failed in part. Put back (before dragWrites lets anything else go on) unless the ball has been
+    // grabbed since. A drag just ended (a second click) is put back too, and so is one ended for
+    // placing: placing waits for this, then puts the panel where it goes, or, if it finds nowhere
+    // (in front, with no head pose), leaves it where it was.
+    if (this.held || (this.panelDrag && this.panelDrag !== d)) return;
     console.warn('[PlaylistPanel] Could not start the drag, so the panel stays where it was.');
     if (this.panelDrag === d) this.endPanelDrag();
     await Promise.allSettled([
@@ -2444,7 +2448,9 @@ var FirePlaylistPanel = class {
       d.moved = true;
       // Kept as the last place only once Unity has taken it, so a failed one is tried again.
       const at = { pos, yaw: d.yaw };
-      writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0)).then(() => { d.last = at; }));
+      // A failed one forgets the last place, so the next tick writes again (Unity may have taken part of it).
+      writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0))
+        .then(() => { d.last = at; }, err => { d.last = null; throw err; }));
     }
     // The screen's place is used for the cursor only once Unity has taken all of it; until a write
     // of it does, the cursor isn't followed (its place may be anywhere).

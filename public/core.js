@@ -798,6 +798,11 @@ var Core = class {
       .replace(/([?&]captions=)[^&]*/, `$1${this.captions !== false}`)
       .replace(/([?&]mute=)[^&]*/, `$1${this.params.mute}`)
       .replace(/([?&]volume=)[^&]*/, `$1${volume}`)
+      // The default video going on from where the world's video player left it (see updateScreen).
+      .replace(/([?&]start=)[^&]*/, (all, key) => {
+        const r = this.defaultResume;
+        return r && !this.currentLink() && r.link === this.defaultLink() ? `${key}${r.start}` : all;
+      })
       .replace(/&notice=[^&]*/, '').replace(/&notice-until=[^&]*/, '');
     // A notice the page shows when it loads (a message sent before then would be lost), until it
     // would have gone (notice-until, ms since 1970), so the page connecting again later doesn't.
@@ -850,6 +855,19 @@ var Core = class {
     }
     if (this.nativeScreen) {
       console.log('[Core] Back to the browser screen.');
+      // The default video plays for this viewer alone, so the browser page can't take the room's
+      // time: it goes on from where the world's video player stopped (cut off, kept stalling),
+      // not from the snippet's start (see browserUrl).
+      const old = this.nativeScreen;
+      this.defaultResume = null;
+      if (old.isDefault && old.prepared && isDefault && old.link === link) {
+        const unity = Number(old.vp && old.vp.time);
+        const t = Number.isFinite(unity) && unity > 0 ? unity : Number(old.localTimeAt(false));
+        if (Number.isFinite(t) && t > 1) {
+          this.defaultResume = { link, start: Math.floor(t) };
+          console.log(`[Core] The default video goes on in the browser from ${Math.floor(t)}s.`);
+        }
+      }
       this.nativeScreen.destroy();
       this.nativeScreen = null;
     }

@@ -311,6 +311,12 @@ var FireYouTubeResolver = (() => {
       if (screen && !screen.destroyed && screen.youtubeId === id && screen.lookupN === msg.n) {
         screen.cues = cues;
         screen.capsReady = true;
+        // A choice carried from the screen this one replaced, the same track: kept now they've come.
+        const carry = this.core.ytCapsCarry;
+        if (carry && carry.id === id && screen.tracks && carry.trackId === screen.tracks.caption) {
+          this.core.ytCapsCarry = null;
+          this.core.chooseYouTubeTrack(id, 'caps', carry.trackId);
+        }
         if (this.core.playlistPanel) this.core.playlistPanel.renderSoon(); // no Try again in Subtitles now
         console.log(`[YouTubeNative] ${id}: its captions came (${cues.length} lines).`);
       } else if (screen && !screen.destroyed && screen.youtubeId === id && screen.capsHeldN === msg.n) {

@@ -1954,8 +1954,10 @@ const YT_ERROR_MEANINGS = {
         clearTimeout(this.syncTimeout);
         try { this.player.setPlaybackRate(1.0); } catch (e) {}
         this.failure = null; // a new load: its own failure, if any, says so
-        if (this.player.loadMedia) this.player.loadMedia(video.link, 0, video);
-        else this.player.loadVideoById(this.core.getId(video.link), 0);
+        // `start`: handed over from the world's video player, where it was (see core.js createBrowser).
+        const start = Math.max(0, Number(video.start) || 0);
+        if (this.player.loadMedia) this.player.loadMedia(video.link, start, video);
+        else this.player.loadVideoById(this.core.getId(video.link), start);
         this.player.playVideo();
         this.restartLoading();
         this.setVolume("spatial");

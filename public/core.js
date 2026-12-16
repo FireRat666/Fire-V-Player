@@ -865,13 +865,17 @@ var Core = class {
       // not from the snippet's start (see browserUrl).
       const old = this.nativeScreen;
       this.defaultResume = null;
-      if (old.isDefault && isDefault && old.link === link) {
+      this.previewResume = null;
+      const preview = !old.isDefault && !isDefault && old.link === link && !!(this.previewVideo && this.previewVideo.link === link);
+      if ((old.isDefault && isDefault && old.link === link) || preview) {
         // Not yet playing (made again for another sound, say): where it was to start.
         const unity = Number(old.vp && old.vp.time);
-        const t = !old.prepared ? old.defaultStart : Number.isFinite(unity) && unity > 0 ? unity : Number(old.localTimeAt(false));
-        if (Number.isFinite(t) && t > 1) {
-          this.defaultResume = { link, start: Math.floor(t) };
-          console.log(`[Core] The default video goes on in the browser from ${Math.floor(t)}s.`);
+        const t = !old.prepared ? (preview ? old.localStart : old.defaultStart) : Number.isFinite(unity) && unity > 0 ? unity : Number(old.localTimeAt(false));
+        if (Number.isFinite(t) && t >= 0) {
+          // A karaoke preview the same way, once: the page's preview starts there (see createBrowser).
+          if (preview) this.previewResume = { link, start: Math.floor(t) };
+          else this.defaultResume = { link, start: Math.floor(t) };
+          console.log(`[Core] The ${preview ? 'preview' : 'default video'} goes on in the browser from ${Math.floor(t)}s.`);
         }
       }
       this.nativeScreen.destroy();
@@ -902,6 +906,10 @@ var Core = class {
     const link = this.screenLink();
     this.nativeAnotherGo(link);
     if (this.nativeScreen) {
+      // Captions chosen and still on their way are asked for again on the new screen, as in rebuildNativeScreen.
+      const old = this.nativeScreen;
+      const carried = this.ytCapsCarry && this.ytCapsCarry.id === old.youtubeId ? this.ytCapsCarry : null;
+      this.ytCapsCarry = old.capsPending && old.capsPendingTrack && old.youtubeId ? { id: old.youtubeId, trackId: old.capsPendingTrack } : carried;
       this.nativeScreen.destroy();
       this.nativeScreen = null;
     }
@@ -1015,7 +1023,8 @@ var Core = class {
   // Choosing some turns captions on.
   // `retry`: Subtitles' Try loading the captions again, which isn't a choice: the captions come,
   // but this viewer's choice (or none) stays as it was.
-  setYouTubeCaptions(trackId, retry) {
+  // `carried`: a choice carried to a screen made again, which leaves CC as the viewer has it.
+  setYouTubeCaptions(trackId, retry, carried) {
     if (this.blocked) return;
     // A newer choice: one carried from a screen made again is no longer wanted.
     if (!retry && this.ytCapsCarry) this.ytCapsCarry = null;
@@ -1035,7 +1044,7 @@ var Core = class {
     }
     const s = this.nativeScreen;
     const id = s.youtubeId;
-    if (this.captions === false) this.setCaptions(true);
+    if (this.captions === false && !carried) this.setCaptions(true);
     // The same track again is nothing to do once its captions have come (or are on their way);
     // if they didn't come, it asks for them again.
     if ((tracks.caption === trackId && (s.capsReady !== false || s.capsPending)) || !this.ytResolver) return;
@@ -1193,7 +1202,11 @@ var Core = class {
   createBrowser(url, surface = this.spaceSurface) {
     const browser = this.browser = { url, go: null, component: null, queue: [], removed: false, surface: surface || null };
     if (this.previewVideo) {
-      Promise.resolve(this.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data: this.previewVideo })).catch(() => {});
+      // A preview handed over from the world's player goes on from where it was, this once.
+      const r = this.previewResume;
+      this.previewResume = null;
+      const data = r && r.link === this.previewVideo.link && r.start > 0 ? Object.assign({}, this.previewVideo, { start: r.start }) : this.previewVideo;
+      Promise.resolve(this.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data })).catch(() => {});
     }
     const build = browser.surface ? this.buildSpaceScreen(browser) : this.buildBrowser(browser);
     browser.ready = build.catch(e => {

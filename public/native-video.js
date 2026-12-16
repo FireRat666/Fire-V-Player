@@ -346,6 +346,7 @@ var FireNativeScreen = (() => {
         console.error('[NativeScreen] Could not set up the video player.', e);
         // Not twice: the setup's deadline (or the lookup) may have sent it to the browser already.
         if (this.destroyed || this.wentToBrowser) return;
+        if (this.retryEarlierSound()) return; // a sound being tried: the one before gets a go first
         this.wentToBrowser = true;
         this.soundFailed();
         // The loading words go, and the browser plays it instead (its own toast says so).
@@ -400,6 +401,7 @@ var FireNativeScreen = (() => {
         if (this.destroyed || this.vp || this.warned) return;
         this.warned = true;
         console.warn(`[NativeScreen] ${this.link} wasn't set up after ${limit / 1000}s.`);
+        if (this.retryEarlierSound()) return; // a sound being tried: the one before gets a go first
         this.toBrowser(this.youtubeId ? 'not loaded in time' : 'setup failed');
       }, Math.max(0, limit - (performance.now() - this.startedAt)));
       const t = core.screenTransform();
@@ -475,10 +477,14 @@ var FireNativeScreen = (() => {
           }
         }
         // Captions chosen on the screen this one replaced, still on their way then: asked for here.
+        // The lookup's own captions being that track: kept as the choice once they're here (or
+        // when they come, see youtube-native.js lateCaptions, the carry staying till then).
+        // Carried, it leaves CC as the viewer has it.
         const carry = core.ytCapsCarry;
-        if (carry && carry.id === this.youtubeId) {
-          core.ytCapsCarry = null;
-          if (core.nativeScreen === this && carry.trackId !== this.tracks.caption && this.tracks.captionTracks.some(t => t.id === carry.trackId)) core.setYouTubeCaptions(carry.trackId);
+        if (carry && carry.id === this.youtubeId && core.nativeScreen === this) {
+          if (!this.tracks.captionTracks.some(t => t.id === carry.trackId)) core.ytCapsCarry = null;
+          else if (carry.trackId !== this.tracks.caption) core.setYouTubeCaptions(carry.trackId, false, true);
+          else if (this.capsReady !== false) { core.ytCapsCarry = null; core.chooseYouTubeTrack(this.youtubeId, 'caps', carry.trackId); }
         }
         if (core.playlistPanel) core.playlistPanel.renderSoon();
       }

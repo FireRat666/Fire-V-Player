@@ -4561,7 +4561,7 @@ var FirePlaylistPanel = class {
     if (subChoices) {
       this.setDropdownChoices(this.ytCaptionDropdown, subChoices);
       // None shown while captions are off, so choosing the one shown before is a change.
-      this.setDropdownValue(this.ytCaptionDropdown, ccOff || (subs.length === 1 && !shown && !retry) ? null : yt.caption);
+      this.setDropdownValue(this.ytCaptionDropdown, ccOff ? null : yt.caption);
     }
     if (this.handBtn) this.setText(this.handBtn, `☚ ${this.core.handPlaceLabel()}`);
     this.setOnOff(this.fadeToggle, this.core.fadeOn());

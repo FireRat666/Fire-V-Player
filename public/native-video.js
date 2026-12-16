@@ -470,6 +470,12 @@ var FireNativeScreen = (() => {
             }
           }
         }
+        // Captions chosen on the screen this one replaced, still on their way then: asked for here.
+        const carry = core.ytCapsCarry;
+        if (carry && carry.id === this.youtubeId) {
+          core.ytCapsCarry = null;
+          if (core.nativeScreen === this && carry.trackId !== this.tracks.caption && this.tracks.captionTracks.some(t => t.id === carry.trackId)) core.setYouTubeCaptions(carry.trackId);
+        }
         if (core.playlistPanel) core.playlistPanel.renderSoon();
       }
       const [w, h] = this.size();
@@ -496,6 +502,17 @@ var FireNativeScreen = (() => {
     }
 
     /** The world's player can't play it (or didn't set up in time): the browser plays it, and these words go. */
+    // A sound being tried that didn't load or start: the one before it is theirs again, and the
+    // world's player has one more go with it, from where it is (core.rebuildNativeScreen). Once:
+    // the screen made again has no sound being tried. False when there's none (or it's settled).
+    retryEarlierSound() {
+      if (!this.soundTrial || this.soundSettled || this.core.nativeScreen !== this || typeof this.core.rebuildNativeScreen !== 'function') return false;
+      console.warn('[NativeScreen] The sound being tried didn\'t play, so the one before it gets another go.');
+      this.soundFailed();
+      this.core.rebuildNativeScreen(true);
+      return true;
+    }
+
     // A sound this viewer just chose didn't play here: the one that did is theirs again.
     soundFailed() {
       if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, false, this.soundTrial); }
@@ -739,10 +756,8 @@ var FireNativeScreen = (() => {
         // A sound being tried that didn't load: the one before it is theirs again, and the world's
         // player has one more go with it, from where it is (rebuildNativeScreen); if that doesn't
         // load either (no sound being tried then), the browser plays it.
-        if (this.soundTrial && !this.soundSettled && this.core.nativeScreen === this && typeof this.core.rebuildNativeScreen === 'function') {
-          this.soundFailed();
-          this.core.rebuildNativeScreen(true);
-        } else if (typeof this.core.playFileInBrowser === 'function') this.toBrowser('not loaded in time'); // gives back a sound being tried too
+        if (this.retryEarlierSound()) return;
+        if (typeof this.core.playFileInBrowser === 'function') this.toBrowser('not loaded in time'); // gives back a sound being tried too
         else this.core.showToast("This file won't load on the world's video player. The link may be wrong, or the format unsupported.", 8000);
       }
       // YouTube not loaded yet: asked whether YouTube will refuse the player (see IP_CHECKS_MS).
@@ -1254,6 +1269,9 @@ var FireNativeScreen = (() => {
         // jump) has left this viewer's player frozen again. Other files stay, as before.
         if (kicks >= START_KICKS) {
           if (this.youtubeId) {
+            // A sound being tried that never started: one more go with the one before (as for one
+            // that didn't load), and the browser if that doesn't start either.
+            if (this.retryEarlierSound()) return;
             console.warn(`[NativeScreen] Still not playing after ${START_KICKS} jumps to where the world is, so the browser plays it.`);
             this.toBrowser('never started');
           }

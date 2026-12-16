@@ -2903,6 +2903,12 @@ var FirePlaylistPanel = class {
         else if (o.transform) o.transform.localPosition = pos;
       }
       step = 'euler';
+      // The ball grabbed since this began: the panel is the hand's now, so no rotation is sent after
+      // it (the position, already on its way, stands); the rotation kept is the one it had.
+      if (euler && key && (this.grabs || 0) !== grabs) {
+        if (this[key] === kept) this[key] = { pos: kept.pos, q: was.q };
+        return;
+      }
       if (euler) {
         if (typeof o.SetLocalEulerAngles === 'function') await o.SetLocalEulerAngles(euler);
         else if (o.transform) o.transform.localEulerAngles = euler;

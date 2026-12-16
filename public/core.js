@@ -707,6 +707,9 @@ var Core = class {
       // Made again before it had loaded: the place it was to go on from still stands.
       localStart = old.localStart;
     }
+    // Captions chosen and still on their way: asked for again on the new screen once it has its
+    // tracks (see native-video.js), as the old screen's answer is ignored.
+    this.ytCapsCarry = old.capsPending && old.capsPendingTrack && old.youtubeId ? { id: old.youtubeId, trackId: old.capsPendingTrack } : null;
     old.destroy();
     // The default video stays the default video (from its start, unsynced: see updateScreen).
     this.nativeScreen = new FireNativeScreen(this, link, old.isDefault ? { isDefault: true, start } : localStart != null ? { localStart } : undefined);
@@ -921,7 +924,7 @@ var Core = class {
     if (!e || !this.browser || e.browser !== this.browser || !window.MediaSources || e.videoId !== MediaSources.youtubeId(this.screenLink() || '')) return null;
     // translated: the page shows (or has shown) YouTube's English translation of the track; while
     // it shows it, `caption` is '', the default, as the panel offers it beside the track itself.
-    return { audioTracks: [], audio: '', captionTracks: e.tracks, caption: e.translated ? '' : e.current, translated: !!e.canTranslate, embed: true };
+    return { audioTracks: [], audio: '', captionTracks: e.tracks, caption: e.translated ? '' : e.current || null, translated: !!e.canTranslate, embed: true };
   }
   // The world's player has the video's captions to ask for again: they didn't come, and none are
   // on their way (Subtitles then offers to try again, see setYouTubeCaptions).
@@ -1039,9 +1042,11 @@ var Core = class {
     s.lookupN = null;
     const req = s.capsReq = (s.capsReq || 0) + 1; // only the latest change is applied
     s.capsPending = true;
+    s.capsPendingTrack = retry ? null : trackId; // a choice, carried to a screen made meanwhile
     this.ytResolver.captions(id, trackId).then(r => {
       if (this.nativeScreen !== s || s.destroyed || s.capsReq !== req) return;
       s.capsPending = false;
+      s.capsPendingTrack = null;
       if (!r.ok) {
         tracks.caption = before;
         // Back to the first lookup's captions: any that came meanwhile, and any still to come.

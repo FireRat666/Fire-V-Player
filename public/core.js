@@ -709,7 +709,9 @@ var Core = class {
     }
     // Captions chosen and still on their way: asked for again on the new screen once it has its
     // tracks (see native-video.js), as the old screen's answer is ignored.
-    this.ytCapsCarry = old.capsPending && old.capsPendingTrack && old.youtubeId ? { id: old.youtubeId, trackId: old.capsPendingTrack } : null;
+    // One not yet taken by a screen made before (made again meanwhile) is kept for the next.
+    const carried = this.ytCapsCarry && this.ytCapsCarry.id === old.youtubeId ? this.ytCapsCarry : null;
+    this.ytCapsCarry = old.capsPending && old.capsPendingTrack && old.youtubeId ? { id: old.youtubeId, trackId: old.capsPendingTrack } : carried;
     old.destroy();
     // The default video stays the default video (from its start, unsynced: see updateScreen).
     this.nativeScreen = new FireNativeScreen(this, link, old.isDefault ? { isDefault: true, start } : localStart != null ? { localStart } : undefined);
@@ -863,9 +865,10 @@ var Core = class {
       // not from the snippet's start (see browserUrl).
       const old = this.nativeScreen;
       this.defaultResume = null;
-      if (old.isDefault && old.prepared && isDefault && old.link === link) {
+      if (old.isDefault && isDefault && old.link === link) {
+        // Not yet playing (made again for another sound, say): where it was to start.
         const unity = Number(old.vp && old.vp.time);
-        const t = Number.isFinite(unity) && unity > 0 ? unity : Number(old.localTimeAt(false));
+        const t = !old.prepared ? old.defaultStart : Number.isFinite(unity) && unity > 0 ? unity : Number(old.localTimeAt(false));
         if (Number.isFinite(t) && t > 1) {
           this.defaultResume = { link, start: Math.floor(t) };
           console.log(`[Core] The default video goes on in the browser from ${Math.floor(t)}s.`);
@@ -983,7 +986,9 @@ var Core = class {
     // for the screen that looks it up with this one (see native-video.js).
     if (!this.ytSoundTrials) this.ytSoundTrials = new Map();
     const earlier = this.ytSoundTrials.get(id);
-    this.ytSoundTrials.set(id, { was: earlier ? earlier.was : this.youtubeTrackChoice(id).audio || '' });
+    // was: the viewer's kept choice, theirs again if this one fails; playing: the sound that played
+    // then, which the world's player's one more go uses (it may not be `was`, if that didn't load).
+    this.ytSoundTrials.set(id, { was: earlier ? earlier.was : this.youtubeTrackChoice(id).audio || '', playing: earlier ? earlier.playing : tracks.audio || '' });
     while (this.ytSoundTrials.size > 50) this.ytSoundTrials.delete(this.ytSoundTrials.keys().next().value);
     this.chooseYouTubeTrack(id, 'audio', trackId);
     const t = tracks.audioTracks.find(x => x.id === trackId);
@@ -1012,6 +1017,8 @@ var Core = class {
   // but this viewer's choice (or none) stays as it was.
   setYouTubeCaptions(trackId, retry) {
     if (this.blocked) return;
+    // A newer choice: one carried from a screen made again is no longer wanted.
+    if (!retry && this.ytCapsCarry) this.ytCapsCarry = null;
     const tracks = this.youtubeTracks();
     // '' on YouTube's own player: back to its default, the English translation.
     const toDefault = trackId === '' && !!(tracks && tracks.embed && tracks.translated);

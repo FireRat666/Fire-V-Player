@@ -423,7 +423,7 @@ var FireNativeScreen = (() => {
         let late;
         const left = YOUTUBE_PREPARE_TIMEOUT_MS - (performance.now() - this.startedAt);
         const found = await Promise.race([
-          core.youtubeResolver().resolve(this.youtubeId, this.maxHeight, this.startedAt + YOUTUBE_PREPARE_TIMEOUT_MS, core.youtubeTrackChoice(this.youtubeId)),
+          core.youtubeResolver().resolve(this.youtubeId, this.maxHeight, this.startedAt + YOUTUBE_PREPARE_TIMEOUT_MS, this.lookupChoice()),
           new Promise(resolve => { late = setTimeout(() => resolve(null), Math.max(0, left)); })
         ]);
         clearTimeout(late);
@@ -435,6 +435,8 @@ var FireNativeScreen = (() => {
           return;
         }
         if (!found.ok) {
+          // A sound being tried whose lookup failed in passing: one more go with the sound before.
+          if (!found.live && !found.shorts && !found.unplayable && this.retryEarlierSound()) return;
           // Live streams, Shorts, and anything else it can't play go to YouTube's own player.
           // One that YouTube didn't answer for in time (or the lookup page didn't start) is a passing
           // failure, which Reload Screen tries again (see core.js reloadScreen).
@@ -458,6 +460,8 @@ var FireNativeScreen = (() => {
         // A sound being tried that isn't the one playing (even one the video no longer lists) goes back.
         const askedAudio = core.youtubeTrackChoice(this.youtubeId).audio;
         if (askedAudio && askedAudio !== this.tracks.audio) {
+          // One being tried: one more go with the sound that played before, unless that's what this has.
+          if (this.soundTrial && (this.soundTrial.playing || '') !== this.tracks.audio && this.retryEarlierSound()) return;
           if (this.soundTrial) this.soundFailed();
           else {
             // A kept choice stays, for later lookups to try; the viewer is told once for it (not
@@ -502,13 +506,27 @@ var FireNativeScreen = (() => {
     }
 
     /** The world's player can't play it (or didn't set up in time): the browser plays it, and these words go. */
+    // The sound and captions this screen's lookup asks for: the viewer's choice, but the sound of a
+    // one more go (retryEarlierSound) once.
+    lookupChoice() {
+      const choice = this.core.youtubeTrackChoice(this.youtubeId);
+      const once = this.core.ytAudioOnce;
+      if (once && once.id === this.youtubeId) { this.core.ytAudioOnce = null; choice.audio = once.audio; }
+      return choice;
+    }
+
     // A sound being tried that didn't load or start: the one before it is theirs again, and the
     // world's player has one more go with it, from where it is (core.rebuildNativeScreen). Once:
     // the screen made again has no sound being tried. False when there's none (or it's settled).
     retryEarlierSound() {
       if (!this.soundTrial || this.soundSettled || this.core.nativeScreen !== this || typeof this.core.rebuildNativeScreen !== 'function') return false;
       console.warn('[NativeScreen] The sound being tried didn\'t play, so the one before it gets another go.');
+      const trial = this.soundTrial;
       this.soundFailed();
+      // The sound that played before (not necessarily the viewer's kept choice), for the next lookup only.
+      this.core.ytAudioOnce = { id: this.youtubeId, audio: trial.playing || '' };
+      if (!this.core.ytSoundNoticed) this.core.ytSoundNoticed = new Map();
+      this.core.ytSoundNoticed.set(this.youtubeId, trial.was); // told already (soundFailed)
       this.core.rebuildNativeScreen(true);
       return true;
     }
@@ -738,7 +756,7 @@ var FireNativeScreen = (() => {
         this.reportReadySoon();
         // YouTube that should play now: checked to start, as its first jump (to where the world
         // is) can leave it frozen. A countdown checks at its end instead.
-        if (this.youtubeId && !this.wantPaused && !this.held() && !this.isPreview()) this.watchStart(performance.now(), 0);
+        if (this.youtubeId && !this.wantPaused && !this.held() && (!this.isPreview() || this.soundTrial)) this.watchStart(performance.now(), 0);
         // The default video starts at the snippet's start, as the browser's does (nobody to sync with).
         if (this.isDefault && this.defaultStart > 0) this.seek(this.defaultStart);
         else if (this.localStart > 0 && this.isPreview()) this.seek(this.localStart);
@@ -857,6 +875,8 @@ var FireNativeScreen = (() => {
         return;
       }
       if (mismatch) { this.toBrowser('ip mismatch'); return; }
+      // A sound being tried that stalls: one more go with the sound before, ahead of a lower quality.
+      if (this.retryEarlierSound()) return;
       if (deadStop) {
         console.warn(`[NativeScreen] Stopped dead at ${this.height}p after playing smoothly: YouTube likely cut it off, so the browser plays it (no lower quality).`);
         this.toBrowser('cut off');
@@ -1259,12 +1279,15 @@ var FireNativeScreen = (() => {
       this.startKicks = kicks;
       this.startTimer = setTimeout(() => {
         this.startTimer = null;
-        if (this.destroyed || this.wantPaused || this.held() || this.isPreview() || this.endedAt != null) return;
+        if (this.destroyed || this.wantPaused || this.held() || this.endedAt != null) return;
         // Unity's own time, which it sends in whole seconds: counting its reports instead took a
         // start that was playing (at 3 s) for a stuck one, and the jump was heard as a stutter.
         const moved = (Number(this.vp && this.vp.time) || 0) - this.startFrom >= 1;
         console.log(`[NativeScreen] ${START_CHECK_MS / 1000}s after starting: time ${moved ? 'moving' : 'not moving'} (Unity: time ${Number(this.vp && this.vp.time).toFixed(2)}, ${this.state && this.state.isPlaying ? 'playing' : 'not playing'}).`);
         if (moved) return;
+        // A preview or the default video (nothing to sync with): only a sound being tried gets
+        // another go; no nudges to the room's time.
+        if (this.isPreview()) { this.retryEarlierSound(); return; }
         // Still frozen after its nudges: YouTube plays in the browser instead, as each nudge (a
         // jump) has left this viewer's player frozen again. Other files stay, as before.
         if (kicks >= START_KICKS) {

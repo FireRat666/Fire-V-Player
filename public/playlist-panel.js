@@ -4548,9 +4548,11 @@ var FirePlaylistPanel = class {
     // With captions off, a video's only track is a choice too (choosing it turns them on); with
     // them on, it's the one shown, so there's nothing to choose.
     const ccOff = this.core.captions === false;
+    // The same when it isn't the one shown (none is), captions on or off.
+    const shown = !ccOff && yt && yt.caption != null && subs.length === 1 && yt.caption === subs[0].id;
     const subChoices = yt && yt.translated && subs.length ? [['', 'English (translated)']].concat(named(subs))
       : subs.length > 1 ? named(subs) : retry ? named(subs).concat([['retry', 'Try loading the captions again']])
-      : subs.length === 1 && ccOff ? named(subs) : null;
+      : subs.length === 1 && !shown ? named(subs) : null;
     this.display(this.ytCaptionOption, !!subChoices);
     if (sounds.length > 1) {
       this.setDropdownChoices(this.ytAudioDropdown, named(sounds));
@@ -4559,7 +4561,7 @@ var FirePlaylistPanel = class {
     if (subChoices) {
       this.setDropdownChoices(this.ytCaptionDropdown, subChoices);
       // None shown while captions are off, so choosing the one shown before is a change.
-      this.setDropdownValue(this.ytCaptionDropdown, ccOff ? null : yt.caption);
+      this.setDropdownValue(this.ytCaptionDropdown, ccOff || (subs.length === 1 && !shown && !retry) ? null : yt.caption);
     }
     if (this.handBtn) this.setText(this.handBtn, `☚ ${this.core.handPlaceLabel()}`);
     this.setOnOff(this.fadeToggle, this.core.fadeOn());

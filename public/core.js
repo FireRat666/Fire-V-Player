@@ -96,6 +96,13 @@ var SURFACE_FLIP_Y = 1;
 // An object in the world's Unity scene with a BS Material, named "Fire-V-Player..." or with
 // "Fire-V-Player" as its Texture (in any case), shows the screen as well. See syncSecondScreens.
 var SECOND_SCREEN_TEXTURE = 'fire-v-player';
+// A BS Browser screen's texture is only in Unity's registry once the client's browser view has
+// started, which can be seconds after the component exists. A second screen pointed at it before
+// then finds nothing and stays white, so they wait for the page to answer (or this long).
+var BROWSER_TEXTURE_WAIT_MS = 8000;
+// After that, second screens are pointed at the browser's texture again this long after, in
+// case Unity still hadn't registered it (setting the same texture again isn't looked up anew).
+var BROWSER_TEXTURE_REPOINT_MS = [5000, 15000, 40000];
 // The player's pictures (button icons, labels, the loading picture) come from the static host,
 // not the player's server, to save its bandwidth. public/assets keeps copies for older links.
 var ASSETS_URL = 'https://firer.at/files/fvp';
@@ -1133,6 +1140,8 @@ var Core = class {
     if (!browser) return;
     // A screen still being built destroys itself when it sees this.
     browser.removed = true;
+    clearTimeout(browser.textureTimer);
+    (browser.repointTimers || []).forEach(clearTimeout);
     this.destroyObject(browser.go);
     // The space-page screen's page goes too, so it doesn't play on behind the world's video
     // player. The space page itself stays claimed and sized for the next screen.
@@ -1167,7 +1176,10 @@ var Core = class {
     const t = this.screenTransform();
     const go = browser.go = await this.makeObject('FireVPlayer_Screen', { position: t.position, rotation: t.rotation, scale: this.browserScale(), layer: LAYER_UI });
     if (browser.removed) { this.destroyObject(go); return; }
-    go.On('browser-message', e => this.onBrowserMessage(e));
+    go.On('browser-message', e => {
+      this.browserTextureReady(browser, 'the page answered');
+      this.onBrowserMessage(e);
+    });
     const url = browser.url;
     const [w, h] = browser.size = this.screenPageSize();
     // pixelsPerUnit only matters to clients from before the SDK, which honour it.
@@ -1177,6 +1189,8 @@ var Core = class {
       'BanterBrowser', [url, p['mip-maps'], ppu, w, h, null]));
     if (browser.removed) { this.destroyObject(go); return; }
     browser.component = component;
+    // Second screens show the loading picture until the page answers (see secondScreenTexture).
+    browser.textureTimer = setTimeout(() => this.browserTextureReady(browser, `after ${BROWSER_TEXTURE_WAIT_MS / 1000}s`), BROWSER_TEXTURE_WAIT_MS);
     // Clicks on the page, except for a blacklisted person (see setBlocked).
     this.setScreenInteraction(!this.blocked);
     // The sound plays from the screen at the same volume everywhere (the SDK's Flat fade); the
@@ -1494,7 +1508,37 @@ var Core = class {
     if (this.destroyed || !browser || browser.removed) return null;
     if (browser.surface) return browser.go ? SPACE_BROWSER_TEXTURE : null;
     const id = browser.component && browser.component.unityId;
-    return id != null && id !== '' ? `asset_browser_${id}` : null;
+    // Only once the browser has started: before then Unity has no texture by that name, and a
+    // second screen pointed at it stays white (see browserTextureReady).
+    return id != null && id !== '' && browser.textureReady ? `asset_browser_${id}` : null;
+  }
+  // The BS Browser screen's page is up (it sent a message), or it has had BROWSER_TEXTURE_WAIT_MS:
+  // second screens can show its texture now. They're pointed at it again a few times after, as
+  // Unity only looks a texture up when it's set, and one set too early left them white until
+  // the viewer rejoined.
+  browserTextureReady(browser, why) {
+    if (!browser || browser.textureReady || browser.removed || browser !== this.browser || this.destroyed) return;
+    browser.textureReady = true;
+    clearTimeout(browser.textureTimer);
+    if (this.secondScreenCount) console.log(`[Core] Second screens show the browser screen (${why}).`);
+    this.syncSecondScreens();
+    browser.repointTimers = BROWSER_TEXTURE_REPOINT_MS.map(ms => setTimeout(() => this.repointSecondScreens(browser), ms));
+  }
+  // Sets the second screens' texture again, by way of the loading picture so the change can't be
+  // taken for no change, to have Unity look it up afresh.
+  repointSecondScreens(browser) {
+    if (browser.removed || browser !== this.browser || this.destroyed || this.nativeScreen || !this.secondScreens) return;
+    const texture = this.secondScreenTexture();
+    if (!texture) return;
+    this.secondScreens.forEach(material => {
+      if (material.__fvpShowing !== texture) return;
+      try {
+        material.texture = this.secondScreenLoadingUrl();
+        material.texture = texture;
+      } catch (e) {
+        console.warn('[Core] Could not update a second screen:', e);
+      }
+    });
   }
   // The picture second screens show while the player loads.
   secondScreenLoadingUrl() {

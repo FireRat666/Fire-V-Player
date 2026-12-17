@@ -309,6 +309,8 @@ var FireNativeScreen = (() => {
       this.defaultStart = this.isDefault ? Math.max(0, Number(opts.start) || 0) : 0;
       // A preview made again (another sound) goes on from where it was, once (see core.rebuildNativeScreen).
       this.localStart = opts && Number(opts.localStart) > 0 ? Number(opts.localStart) : 0;
+      // One more go with the sound before (retryEarlierSound): what this screen's lookup asks for, once.
+      this.audioOnce = opts && typeof opts.audioOnce === 'string' ? opts.audioOnce : null;
       // A YouTube video plays from the HLS playlists this viewer's own lookup gives (see create).
       this.youtubeId = typeof MediaSources !== 'undefined' ? MediaSources.youtubeId(link) || null : null;
       // A Bilibili video plays as the screen's own page instead: Bilibili's embed page in a BS
@@ -516,8 +518,7 @@ var FireNativeScreen = (() => {
     // one more go (retryEarlierSound) once.
     lookupChoice() {
       const choice = this.core.youtubeTrackChoice(this.youtubeId);
-      const once = this.core.ytAudioOnce;
-      if (once && once.id === this.youtubeId) { this.core.ytAudioOnce = null; choice.audio = once.audio; }
+      if (this.audioOnce != null) { choice.audio = this.audioOnce; this.audioOnce = null; }
       return choice;
     }
 
@@ -529,11 +530,10 @@ var FireNativeScreen = (() => {
       console.warn('[NativeScreen] The sound being tried didn\'t play, so the one before it gets another go.');
       const trial = this.soundTrial;
       this.soundFailed();
-      // The sound that played before (not necessarily the viewer's kept choice), for the next lookup only.
-      this.core.ytAudioOnce = { id: this.youtubeId, audio: trial.playing || '' };
       if (!this.core.ytSoundNoticed) this.core.ytSoundNoticed = new Map();
       this.core.ytSoundNoticed.set(this.youtubeId, trial.was); // told already (soundFailed)
-      this.core.rebuildNativeScreen(true);
+      // The sound that played before (not necessarily the viewer's kept choice), for the new screen's lookup only.
+      this.core.rebuildNativeScreen(true, trial.playing || '');
       return true;
     }
 

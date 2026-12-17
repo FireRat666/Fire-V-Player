@@ -4543,15 +4543,16 @@ var FirePlaylistPanel = class {
     this.display(this.ytAudioOption, sounds.length > 1);
     // On YouTube's own player, captions in YouTube's English translation: that (the default) and
     // the track itself are both choices, even when the video has just the one track.
-    // On the world's player, a video's only track whose captions didn't come: offered again.
-    const retry = yt && !yt.embed && subs.length === 1 && this.core.youtubeCaptionsMissing();
+    // On the world's player, captions that didn't come: offered again (just the captions, not a choice).
+    const retry = yt && !yt.embed && subs.length >= 1 && yt.caption != null && this.core.youtubeCaptionsMissing();
+    const retryChoice = retry ? [['retry', 'Try loading the captions again']] : [];
     // With captions off, a video's only track is a choice too (choosing it turns them on); with
     // them on, it's the one shown, so there's nothing to choose.
     const ccOff = this.core.captions === false;
     // The same when it isn't the one shown (none is), captions on or off.
     const shown = !ccOff && yt && yt.caption != null && subs.length === 1 && yt.caption === subs[0].id;
     const subChoices = yt && yt.translated && subs.length ? [['', 'English (translated)']].concat(named(subs))
-      : subs.length > 1 ? named(subs) : retry ? named(subs).concat([['retry', 'Try loading the captions again']])
+      : subs.length > 1 || retry ? named(subs).concat(retryChoice)
       : subs.length === 1 && !shown ? named(subs) : null;
     this.display(this.ytCaptionOption, !!subChoices);
     if (sounds.length > 1) {

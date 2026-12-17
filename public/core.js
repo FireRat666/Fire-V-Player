@@ -684,7 +684,9 @@ var Core = class {
   // A viewer who skipped away from the room (Auto Sync off) keeps that offset: the new one goes to
   // the room's time plus it, not to the room's time.
   // `here`: the default video goes on from where it is (another sound), not from its start.
-  rebuildNativeScreen(here) {
+  // `audioOnce`: the sound the new screen's lookup asks for instead of the viewer's choice (see
+  // native-video.js retryEarlierSound); it goes with that screen.
+  rebuildNativeScreen(here, audioOnce) {
     if (!this.nativeScreen || !this.screenReady) return;
     const old = this.nativeScreen;
     const link = old.link;
@@ -714,7 +716,9 @@ var Core = class {
     this.ytCapsCarry = old.capsPending && old.capsPendingTrack && old.youtubeId ? { id: old.youtubeId, trackId: old.capsPendingTrack } : carried;
     old.destroy();
     // The default video stays the default video (from its start, unsynced: see updateScreen).
-    this.nativeScreen = new FireNativeScreen(this, link, old.isDefault ? { isDefault: true, start } : localStart != null ? { localStart } : undefined);
+    const opts = old.isDefault ? { isDefault: true, start } : localStart != null ? { localStart } : {};
+    if (typeof audioOnce === 'string') opts.audioOnce = audioOnce;
+    this.nativeScreen = new FireNativeScreen(this, link, opts);
     if (offset != null && !old.isDefault) this.nativeScreen.localOffset = offset;
     this.audioBusyUntil = Date.now() + 20000;
     this.syncSecondScreens();
@@ -866,6 +870,10 @@ var Core = class {
       const old = this.nativeScreen;
       this.defaultResume = null;
       this.previewResume = null;
+      // Captions chosen and still on their way: kept, so the browser's player shows that track if it has it.
+      if (old.youtubeId && old.youtubeId === (window.MediaSources ? MediaSources.youtubeId(link || '') : null) && old.capsPending && old.capsPendingTrack) {
+        this.chooseYouTubeTrack(old.youtubeId, 'caps', old.capsPendingTrack);
+      }
       const preview = !old.isDefault && !isDefault && old.link === link && !!(this.previewVideo && this.previewVideo.link === link);
       if ((old.isDefault && isDefault && old.link === link) || preview) {
         // Not yet playing (made again for another sound, say): where it was to start.
@@ -1047,7 +1055,13 @@ var Core = class {
     if (this.captions === false && !carried) this.setCaptions(true);
     // The same track again is nothing to do once its captions have come (or are on their way);
     // if they didn't come, it asks for them again.
-    if ((tracks.caption === trackId && (s.capsReady !== false || s.capsPending)) || !this.ytResolver) return;
+    if (tracks.caption === trackId && (s.capsReady !== false || s.capsPending)) {
+      // Already here: a choice all the same (over an older one kept), but not a retry, and not
+      // while a request is on its way (its answer keeps it).
+      if (!retry && !s.capsPending) this.chooseYouTubeTrack(id, 'caps', trackId);
+      return;
+    }
+    if (!this.ytResolver) return;
     // Kept as this viewer's choice (which a rebuilt screen asks for) only once these have come.
     // The captions on screen now (not one asked for that hasn't come): restored if these fail.
     if (s.capsShown === undefined) s.capsShown = tracks.caption;

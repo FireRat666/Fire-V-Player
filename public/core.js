@@ -712,8 +712,7 @@ var Core = class {
     // Captions chosen and still on their way: asked for again on the new screen once it has its
     // tracks (see native-video.js), as the old screen's answer is ignored.
     // One not yet taken by a screen made before (made again meanwhile) is kept for the next.
-    const carried = this.ytCapsCarry && this.ytCapsCarry.id === old.youtubeId ? this.ytCapsCarry : null;
-    this.ytCapsCarry = old.capsPending && old.capsPendingTrack && old.youtubeId ? { id: old.youtubeId, trackId: old.capsPendingTrack } : carried;
+    this.carryCaptions(old);
     old.destroy();
     // The default video stays the default video (from its start, unsynced: see updateScreen).
     const opts = old.isDefault ? { isDefault: true, start } : localStart != null ? { localStart } : {};
@@ -851,6 +850,8 @@ var Core = class {
       }
       if (fresh) console.log('[Core] The world\'s video player starts this track again from scratch.');
       this.removeBrowser();
+      // Started again (a fresh countdown): captions chosen and still on their way are asked for again.
+      if (this.nativeScreen && fresh) this.carryCaptions(this.nativeScreen);
       if (this.nativeScreen) this.nativeScreen.destroy();
       // With the link and the message that brought it, as a run of these (the track changing many
       // times in a row) makes and drops the player each time.
@@ -909,6 +910,13 @@ var Core = class {
   // Builds this viewer's screen again from scratch, for when the video froze or didn't load for
   // them: only their own screen, so nobody else's playback is touched. The new page starts at the
   // host's current time, as for someone joining late.
+  // Captions chosen on `old` (a native screen being made again) and still on their way: asked for
+  // again on the next screen once it has its tracks (see native-video.js), as the old screen's
+  // answer is ignored. One not yet taken by a screen made before is kept for the next.
+  carryCaptions(old) {
+    const carried = this.ytCapsCarry && this.ytCapsCarry.id === old.youtubeId ? this.ytCapsCarry : null;
+    this.ytCapsCarry = old.capsPending && old.capsPendingTrack && old.youtubeId ? { id: old.youtubeId, trackId: old.capsPendingTrack } : carried;
+  }
   reloadScreen() {
     if (this.blocked || !this.screenReady) return;
     const now = Date.now();
@@ -921,9 +929,7 @@ var Core = class {
     this.nativeAnotherGo(link);
     if (this.nativeScreen) {
       // Captions chosen and still on their way are asked for again on the new screen, as in rebuildNativeScreen.
-      const old = this.nativeScreen;
-      const carried = this.ytCapsCarry && this.ytCapsCarry.id === old.youtubeId ? this.ytCapsCarry : null;
-      this.ytCapsCarry = old.capsPending && old.capsPendingTrack && old.youtubeId ? { id: old.youtubeId, trackId: old.capsPendingTrack } : carried;
+      this.carryCaptions(this.nativeScreen);
       this.nativeScreen.destroy();
       this.nativeScreen = null;
     }
@@ -1100,6 +1106,12 @@ var Core = class {
       s.cues = r.cues;
       s.capsReady = true;
       if (chosen) this.chooseYouTubeTrack(id, 'caps', chosen);
+      // A carried choice of this track (a retry brought it, say): kept now, and no longer to ask for.
+      const carry = this.ytCapsCarry;
+      if (carry && carry.id === id && carry.trackId === trackId) {
+        this.ytCapsCarry = null;
+        if (!chosen) this.chooseYouTubeTrack(id, 'caps', trackId);
+      }
       s.capsHeldN = s.capsHeldCues = null;
       tracks.caption = r.caption || trackId;
       s.capsShown = tracks.caption;

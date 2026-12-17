@@ -701,8 +701,9 @@ var Core = class {
       offset = old.localOffset;
     }
     // `here`, for the default video or a viewer's preview (neither follows the room): where it is.
+    // A preview goes on from where it is anyway (a new quality too), as it has no room time to go to.
     let start = old.defaultStart, localStart = null;
-    if (here && old.prepared && (old.isDefault || old.isPreview())) {
+    if (old.prepared && ((here && old.isDefault) || (!old.isDefault && old.isPreview()))) {
       const t = Number(old.localTime());
       if (Number.isFinite(t) && t >= 0) { if (old.isDefault) start = t; else localStart = t; }
     } else if (!old.prepared && !old.isDefault && old.isPreview() && old.localStart > 0) {
@@ -850,8 +851,10 @@ var Core = class {
       }
       if (fresh) console.log('[Core] The world\'s video player starts this track again from scratch.');
       this.removeBrowser();
-      // Started again (a fresh countdown): captions chosen and still on their way are asked for again.
-      if (this.nativeScreen && fresh) this.carryCaptions(this.nativeScreen);
+      // Started again (a fresh countdown), or the same video in another role (the default video
+      // queued by the room): captions chosen and still on their way are asked for again.
+      const oldYt = this.nativeScreen && this.nativeScreen.youtubeId;
+      if (this.nativeScreen && (fresh || (oldYt && window.MediaSources && oldYt === MediaSources.youtubeId(link)))) this.carryCaptions(this.nativeScreen);
       if (this.nativeScreen) this.nativeScreen.destroy();
       // With the link and the message that brought it, as a run of these (the track changing many
       // times in a row) makes and drops the player each time.

@@ -730,7 +730,8 @@ var FireNativeScreen = (() => {
           this.lastAdvancedAt = now;
           // A sound this viewer just chose plays (its time moves on as playing moves it, not just
           // a report that it plays): kept (see core.setYouTubeAudio).
-          if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, true, this.soundTrial); }
+          // Not the muted warm-up's movement during a countdown: once the hold is over.
+          if (this.youtubeId && !this.soundSettled && !this.held()) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, true, this.soundTrial); }
         }
         if (this.lastRaw != null && step > 0 && step <= since + 1.5 && !this.wantPaused && !this.held()) {
           this.playedMs = (this.playedMs || 0) + step * 1000;

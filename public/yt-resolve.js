@@ -625,6 +625,8 @@
       // and nothing is fetched or kept for it.
       if (want && !captionTrackList(json).some(function (t) { return captionTrackId(t) === want; })) { fail(n, "The video doesn't have those captions now."); return; }
       var entry = captionsFor(id, json, want);
+      // A track whose address isn't YouTube's captions one can't be had (captions() gives none for it).
+      if (entry.pick && !/^(https:\/\/www\.youtube\.com)?\/api\/timedtext\?/.test(String((entry.pick && entry.pick.baseUrl) || ''))) { fail(n, "Those captions can't be had."); return; }
       return entry.p.then(function (cues) {
         if (cues === null) { fail(n, "The captions didn't come."); return; }
         send({ type: 'result', n: n, ok: true, cues: cues, caption: captionTrackId(entry.pick) });

@@ -871,8 +871,14 @@ var Core = class {
       this.defaultResume = null;
       this.previewResume = null;
       // Captions chosen and still on their way: kept, so the browser's player shows that track if it has it.
-      if (old.youtubeId && old.youtubeId === (window.MediaSources ? MediaSources.youtubeId(link || '') : null) && old.capsPending && old.capsPendingTrack) {
+      // So is one carried to this screen from one before it and not yet asked for here.
+      const sameYt = !!old.youtubeId && old.youtubeId === (window.MediaSources ? MediaSources.youtubeId(link || '') : null);
+      const carry = this.ytCapsCarry && this.ytCapsCarry.id === old.youtubeId ? this.ytCapsCarry : null;
+      if (carry) this.ytCapsCarry = null;
+      if (sameYt && old.capsPending && old.capsPendingTrack) {
         this.chooseYouTubeTrack(old.youtubeId, 'caps', old.capsPendingTrack);
+      } else if (sameYt && carry) {
+        this.chooseYouTubeTrack(old.youtubeId, 'caps', carry.trackId);
       }
       const preview = !old.isDefault && !isDefault && old.link === link && !!(this.previewVideo && this.previewVideo.link === link);
       if ((old.isDefault && isDefault && old.link === link) || preview) {
@@ -1056,9 +1062,10 @@ var Core = class {
     // The same track again is nothing to do once its captions have come (or are on their way);
     // if they didn't come, it asks for them again.
     if (tracks.caption === trackId && (s.capsReady !== false || s.capsPending)) {
-      // Already here: a choice all the same (over an older one kept), but not a retry, and not
-      // while a request is on its way (its answer keeps it).
+      // Already here: a choice all the same (over an older one kept), but not a retry. On its way
+      // (a retry, say): marked as chosen, so its answer keeps it.
       if (!retry && !s.capsPending) this.chooseYouTubeTrack(id, 'caps', trackId);
+      else if (!retry) s.capsPendingTrack = trackId;
       return;
     }
     if (!this.ytResolver) return;
@@ -1075,6 +1082,7 @@ var Core = class {
     s.capsPendingTrack = retry ? null : trackId; // a choice, carried to a screen made meanwhile
     this.ytResolver.captions(id, trackId).then(r => {
       if (this.nativeScreen !== s || s.destroyed || s.capsReq !== req) return;
+      const chosen = s.capsPendingTrack; // set by a choice (here, or of the same track while it came), not a retry
       s.capsPending = false;
       s.capsPendingTrack = null;
       if (!r.ok) {
@@ -1091,7 +1099,7 @@ var Core = class {
       }
       s.cues = r.cues;
       s.capsReady = true;
-      if (!retry) this.chooseYouTubeTrack(id, 'caps', trackId);
+      if (chosen) this.chooseYouTubeTrack(id, 'caps', chosen);
       s.capsHeldN = s.capsHeldCues = null;
       tracks.caption = r.caption || trackId;
       s.capsShown = tracks.caption;

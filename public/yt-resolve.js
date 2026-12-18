@@ -394,23 +394,58 @@
   // to the next. All of them together keep within INDEX_BUDGET_MS of the lookup's start, as the
   // world gives a lookup 15 s (youtube-native.js); a try isn't started with under INDEX_MIN_MS left.
   var INDEX_TIMEOUT_MS = 3000, INDEX_BUDGET_MS = 12000, INDEX_MIN_MS = 1000;
+  // YouTube often sends a stream's request on to another of its servers (a cache near the viewer).
+  // As an HTTP redirect to another host, that loses this page's origin on the way, and the answer
+  // can't be read here ("Failed to fetch": no Access-Control-Allow-Origin). So the index is asked
+  // for with alr=yes, as YouTube's own player asks for every stream: the server then names the
+  // next one in its answer's body instead, and that is asked here directly, at most MAX_HOPS times.
+  // The address kept for the playlist (f.url) stays as it was, without alr: the world's video player
+  // follows an HTTP redirect itself, with no origin to lose.
+  var MAX_HOPS = 3;
   function readIndexOnce(f, deadline) {
     var start = Number(f.indexRange.start), end = Number(f.indexRange.end);
+    var range = start + '-' + end;
     // Aborting stops the request and the reading of its answer alike.
     var controller = new AbortController();
     var wait = Math.max(INDEX_MIN_MS, Math.min(INDEX_TIMEOUT_MS, (deadline || Infinity) - Date.now()));
     var timer = setTimeout(function () { controller.abort(); }, wait);
-    return fetch(f.url + '&range=' + start + '-' + end, { credentials: 'omit', signal: controller.signal })
-      .then(function (r) {
-        if (!r.ok) throw new Error('The stream index answered ' + r.status + '.');
-        return r.arrayBuffer();
-      })
+    function ask(url, hops) {
+      return fetch(url, { credentials: 'omit', signal: controller.signal })
+        .then(function (r) {
+          if (!r.ok) throw new Error('The stream index answered ' + r.status + '.');
+          return r.arrayBuffer();
+        })
+        .then(function (buf) {
+          var next = redirectTarget(buf, range);
+          if (!next) return buf;
+          if (hops >= MAX_HOPS) throw new Error('The stream was sent on too many times.');
+          log('The stream index is on another server (' + new URL(next).hostname + '), asking it there.');
+          return ask(next, hops + 1);
+        });
+    }
+    var first = f.url + (/[?&]alr=/.test(f.url) ? '' : '&alr=yes') + '&range=' + range;
+    return ask(first, 0)
       .then(function (buf) {
         var sidx = parseSidx(buf, start);
         if (!sidx) throw new Error("Couldn't read the stream's index.");
         return sidx;
       })
       .finally(function () { clearTimeout(timer); });
+  }
+
+  // The address an alr=yes answer names in its body, or null when it's the index itself (a sidx box
+  // never starts with "https://"). Only another of YouTube's stream servers is followed, and with
+  // the same byte range.
+  function redirectTarget(buf, range) {
+    var head = new Uint8Array(buf, 0, Math.min(8, buf.byteLength));
+    if (String.fromCharCode.apply(null, head) !== 'https://') return null;
+    try {
+      var u = new URL(new TextDecoder().decode(buf).trim());
+      if (u.protocol !== 'https:' || !/\.googlevideo\.com$/i.test(u.hostname) || u.pathname !== '/videoplayback') return null;
+      if (!u.searchParams.get('range')) u.searchParams.set('range', range);
+      if (!u.searchParams.get('alr')) u.searchParams.set('alr', 'yes');
+      return u.href;
+    } catch (e) { return null; }
   }
 
   function track(f, sidx, video) {

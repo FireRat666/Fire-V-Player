@@ -1485,12 +1485,20 @@ const YT_ERROR_MEANINGS = {
       const p = this.player;
       if (!p || this.core.captions !== false) return;
       let list = [], videoId = '';
+      let cur = null;
       try {
         p.loadModule('captions');
+        // Automatic captions aren't in the track list, only the current track: offered too (not as shown).
+        try { cur = p.getOption('captions', 'track'); } catch (e) {}
         p.setOption('captions', 'track', {});
         list = p.getOption('captions', 'tracklist') || [];
         videoId = (p.getVideoData() || {}).video_id || '';
       } catch (e) {}
+      if (cur && cur.languageCode && !list.some(t => this.captionTrackId(t) === this.captionTrackId(cur))) {
+        const own = Object.assign({}, cur);
+        delete own.translationLanguage;
+        list = list.concat([own]);
+      }
       if (list.length || tries >= 20) {
         try { p.unloadModule('captions'); } catch (e) {}
         if (list.length) this.reportCaptionTracks(videoId, list, null, false);

@@ -2479,7 +2479,13 @@ var FirePlaylistPanel = class {
       const at = { pos, yaw: d.yaw };
       // A failed one forgets the last place, so the next tick writes again (Unity may have taken part of it).
       writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0))
-        .then(() => { d.last = at; this.placement = 'moved'; }, err => { d.last = null; throw err; }));
+        .then(() => { d.last = at; this.placement = 'moved'; }, err => {
+          d.last = null;
+          // Its position taken, its rotation not: the panel moved, so it isn't where it was placed
+          // (unless the ball has taken it since). A position that didn't take leaves it there.
+          if (err && err.fvpStep === 'euler' && this.panelDrag === d && !this.held && (this.grabs || 0) === d.grabs) this.placement = 'moved';
+          throw err;
+        }));
     }
     // The screen's place is used for the cursor only once Unity has taken all of it; until a write
     // of it does, the cursor isn't followed (its place may be anywhere).
@@ -2953,6 +2959,7 @@ var FirePlaylistPanel = class {
           this[key] = { pos: kept.pos, q: was.q };
         } else this[key] = before;
       }
+      try { if (e && typeof e === 'object') e.fvpStep = step; } catch (x) {} // which write failed, for the caller
       throw e;
     }
   }

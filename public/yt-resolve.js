@@ -284,16 +284,16 @@
     var own = streamsOf(a);
     var usual = chosen && best[0] && audioTrackId(best[0]) !== want ? streamsOf(best[0]) : [];
     var others = usual.length ? [] : best.filter(function (f) { return a && audioTrackId(f) !== audioTrackId(a); });
-    // With none chosen, at most 3 of its own when there's another sound, so one of those gets a try.
-    var mine = own.slice(0, usual.length || (!chosen && others.length) ? 3 : 4);
+    // The usual sound (chosen or not): at most 3 of its own when there's another sound, so one of those gets a try.
+    var mine = own.slice(0, usual.length || others.length ? 3 : 4);
     // With none chosen, tries the usual sound's streams leave go to the other tracks' (in the same
     // order), so a dubbed video whose original won't load plays with another sound before the browser.
     // The same when the one chosen is the usual sound.
     var alts = mine.concat(usual, others).slice(0, 4);
     // Where the usual sound's tries start (none: -1), for firstAudio to keep time for them; and,
-    // with none chosen, where another track's start (the usual sound still first).
+    // for the usual sound (chosen or not), where another track's start (the usual sound still first).
     alts.usualAt = usual.length ? mine.length : -1;
-    alts.otherAt = !chosen && others.length ? mine.length : -1;
+    alts.otherAt = !usual.length && others.length ? mine.length : -1;
     return { a: a, alts: alts, tracks: tracks.length > 1 ? tracks : [], id: a ? audioTrackId(a) : '' };
   }
 
@@ -379,9 +379,14 @@
   var USUAL_RESERVE_MS = 1500;
   function firstAudio(alts, deadline, i) {
     i = i || 0;
-    // With none chosen, the usual sound's tries keep the same time for another track's (alts.otherAt).
+    // The usual sound's tries keep the same time for another track's (alts.otherAt), but only when
+    // both fit: a whole try of its own (INDEX_TIMEOUT_MS) and the reserve; else it gets all of it.
     var at = alts.usualAt > 0 ? alts.usualAt : alts.otherAt > 0 ? alts.otherAt : -1;
-    var until = function (k) { return at > 0 && k < at ? deadline - USUAL_RESERVE_MS : deadline; };
+    var until = function (k) {
+      if (!(at > 0 && k < at)) return deadline;
+      if (alts.usualAt > 0) return deadline - USUAL_RESERVE_MS;
+      return deadline - Date.now() >= INDEX_TIMEOUT_MS + USUAL_RESERVE_MS ? deadline - USUAL_RESERVE_MS : deadline;
+    };
     // No time left for the chosen track's first try either: straight to the usual sound's.
     if (i === 0 && alts.usualAt > 0 && until(0) - Date.now() < INDEX_MIN_MS && deadline - Date.now() >= INDEX_MIN_MS) i = alts.usualAt;
     var f = alts[i];

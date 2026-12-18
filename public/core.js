@@ -862,7 +862,11 @@ var Core = class {
       // With the link and the message that brought it, as a run of these (the track changing many
       // times in a row) makes and drops the player each time.
       console.log(`[Core] This ${isDefault ? 'default video' : 'track'} plays on the world's video player, so it takes the browser's place: ${link}${path ? ` (${path})` : ''}.`);
-      this.embedCapsIntent = null; // the world's player again: captions handed to a browser before go with it
+      // The world's player again: captions handed to the browser for this video and not yet shown
+      // there are asked for on it (carried, see native-video.js), and kept only once they load.
+      const intent = this.embedCapsIntent;
+      if (intent && window.MediaSources && intent.id === MediaSources.youtubeId(link)) this.ytCapsCarry = { id: intent.id, trackId: intent.trackId };
+      this.embedCapsIntent = null;
       this.nativeScreen = new FireNativeScreen(this, link, isDefault ? { isDefault: true, start: this.params.start } : undefined);
       if (isDefault) this.askDefaultPlaylist();
       this.nativeScreen.countdownFor = countdown;
@@ -1036,7 +1040,11 @@ var Core = class {
     const earlier = this.ytSoundTrials.get(id);
     // was: the viewer's kept choice, theirs again if this one fails; playing: the sound that played
     // then, which the world's player's one more go uses (it may not be `was`, if that didn't load).
-    this.ytSoundTrials.set(id, { was: earlier ? earlier.was : this.youtubeTrackChoice(id).audio || '', playing: earlier ? earlier.playing : tracks.audio || '' });
+    // Not the sound this screen's lookup gave if it hasn't played yet: the last one seen playing
+    // (native-video.js), else the viewer's kept choice.
+    const proven = this.ytAudioPlayed && this.ytAudioPlayed.get(id);
+    const was = earlier ? earlier.was : this.youtubeTrackChoice(id).audio || '';
+    this.ytSoundTrials.set(id, { was, playing: earlier ? earlier.playing : proven != null ? proven || '' : was });
     while (this.ytSoundTrials.size > 50) this.ytSoundTrials.delete(this.ytSoundTrials.keys().next().value);
     this.chooseYouTubeTrack(id, 'audio', trackId);
     const t = tracks.audioTracks.find(x => x.id === trackId);

@@ -600,7 +600,16 @@ var FirePlaylistPanel = class {
   // A dropdown's entries in the current language (each entry is its text, so `;` is escaped).
   setDropdownChoices(dd, choices) {
     dd.fvpChoices = choices;
-    dd.fvpShown = choices.map(([key, text, keep]) => [key, keep ? text : this.tr(text)]);
+    // Each label once (a dropdown picks by its text): one met again gets its key, or a number.
+    const seen = new Set();
+    dd.fvpShown = choices.map(([key, text, keep]) => {
+      const t = keep ? text : this.tr(text);
+      let label = t, i = 2;
+      if (seen.has(label)) label = `${t} (${key || i++})`;
+      while (seen.has(label)) label = `${t} (${i++})`;
+      seen.add(label);
+      return [key, label];
+    });
     const list = dd.fvpShown.map(c => c[1].replace(/;/g, '\\;')).join(';');
     if (this._changed(dd, 'choices', list)) dd.choices = list;
   }
@@ -2144,6 +2153,7 @@ var FirePlaylistPanel = class {
         if (this.mover === go && t && t.position && t.rotation) this.moverWorld = { position: t.position, rotation: t.rotation };
       });
     } catch (e) {
+      if (this.watchedMover === go) this.watchedMover = null; // asked again next time
       console.warn('[PlaylistPanel] Could not watch the handle, so a drag after carrying it may start from where it was:', e);
     }
   }
@@ -2332,7 +2342,8 @@ var FirePlaylistPanel = class {
   pickHand(grab) {
     const poses = this.handPoses || {};
     const t = this.lastTrigger;
-    if (t && Date.now() - t.at < 800 && poses[t.side]) return t.side;
+    // The hand whose trigger it was, even with no pose for it yet (then the head), never the other.
+    if (t && Date.now() - t.at < 800 && (t.side === 'left' || t.side === 'right')) return poses[t.side] ? t.side : null;
     let best = null, bestDot = -2;
     for (const side of ['left', 'right']) {
       const h = poses[side];
@@ -2382,8 +2393,11 @@ var FirePlaylistPanel = class {
       const hp = this.v3(head.position), hq = this.q4(head.rotation);
       const v = [grab[0] - hp[0], grab[1] - hp[1], grab[2] - hp[2]];
       d.mode = 'head';
-      d.dist = Math.max(0.3, Math.hypot(v[0], v[1], v[2]));
-      d.dir = this.qRotate(this.qInv(hq), v.map(c => c / d.dist));
+      // The direction by its own length; the distance as taken, so picking it up doesn't move it
+      // (the wheel keeps it within its limits from then on). On the eyes: straight ahead.
+      const len = Math.hypot(v[0], v[1], v[2]);
+      d.dist = len > 1e-6 ? len : 0.3;
+      d.dir = len > 1e-6 ? this.qRotate(this.qInv(hq), v.map(c => c / len)) : [0, 0, 1];
       this.ensureCatchPlane().catch(err => console.warn('[PlaylistPanel] Could not make the drag screen:', err));
     }
     console.log(`[PlaylistPanel] Dragging by the bar, following the ${d.mode === 'hand' ? `${hand} hand` : 'head and cursor'}.`);
@@ -2411,15 +2425,21 @@ var FirePlaylistPanel = class {
     console.warn('[PlaylistPanel] Could not start the drag, so the panel stays where it was.');
     if (this.panelDrag === d) this.endPanelDrag();
     // Positions, then rotations, unless the ball is grabbed in between (it's theirs then).
-    await Promise.allSettled([
+    // Not all put back, and still this drag's to put back: where it is isn't where it was placed,
+    // so the next placing puts it there again (see toggle).
+    const ok = rs => rs.every(x => x.status === 'fulfilled' && x.value !== false);
+    const owned = () => !this.held && (this.grabs || 0) === d.grabs && (!this.panelDrag || this.panelDrag === d);
+    const pos = await Promise.allSettled([
       this.setLocal(this.root, v3(rootWas.pos), null),
       this.setLocal(this.mover, v3(moverWas.pos), null)
     ]);
-    if (this.held || (this.grabs || 0) !== d.grabs) return;
-    await Promise.allSettled([
+    if (!owned()) return;
+    if (!ok(pos)) { this.placement = null; return; }
+    const rot = await Promise.allSettled([
       this.setLocal(this.root, null, euler(rootWas.q)),
       this.setLocal(this.mover, null, euler(moverWas.q))
     ]);
+    if (!ok(rot) && owned()) this.placement = null;
   }
 
   // Puts the panel where the hand or the cursor's line has it now. One write at a time.
@@ -2834,17 +2854,23 @@ var FirePlaylistPanel = class {
   async placeNow(where, fromHand) {
     const root = this.root, mover = this.mover;
     if (!root || !mover) return;
+    // The ball grabbed since placing began: the panel is the hand's, so placing stops (writes
+    // already sent stand, nothing is undone) and isn't recorded.
+    const grabs = this.grabs || 0;
+    const grabbed = () => (this.grabs || 0) !== grabs;
     // A drag's ticks write the mover in world values, with the root at the origin: placing moves
     // the root, so the drag ends first, and its writes on their way land before placing's.
     this.endPanelDrag();
     if (this.dragWrites) await this.dragWrites.catch(() => {});
+    if (grabbed()) return;
     const fixed = this.places && this.places[where];
     if (fixed) {
       // The root at the world's origin, so the mover's values are world ones.
-      if (!(await this.setLocal(root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)))) return; // grabbed meanwhile: not placed
-      if (!(await this.setLocal(mover, fixed.moverPos, fixed.moverRot))) return;
+      if (grabbed() || !(await this.setLocal(root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)))) return; // grabbed meanwhile: not placed
+      if (grabbed() || !(await this.setLocal(mover, fixed.moverPos, fixed.moverRot))) return;
     } else if (where === 'front') {
       await this.core.freshHeadPose(); // where the player looks now, not at the last report
+      if (grabbed()) return;
       const pose = this.frontPose(fromHand);
       if (!pose) return;
       this.frontYaw = pose.yaw;
@@ -2855,19 +2881,20 @@ var FirePlaylistPanel = class {
         this.setStatus(`Head (${head.source}) ${f(head.position.x)} ${f(head.position.y)} ${f(head.position.z)}, facing ${Math.round(pose.yaw)}°`, 15000);
       }
       // The panel is seen from -Z, so facing the same way as the player turns its front to them.
-      if (!(await this.setLocal(root, pose.position, new BS.Vector3(0, pose.yaw, 0)))) return; // grabbed meanwhile: not placed
-      if (!(await this.setLocal(mover, new BS.Vector3(0, -this.handleDrop, 0), new BS.Vector3(0, 0, 0)))) return;
+      if (grabbed() || !(await this.setLocal(root, pose.position, new BS.Vector3(0, pose.yaw, 0)))) return; // grabbed meanwhile: not placed
+      if (grabbed() || !(await this.setLocal(mover, new BS.Vector3(0, -this.handleDrop, 0), new BS.Vector3(0, 0, 0)))) return;
     } else if (where === 'singer') {
       const pose = this.singerPose();
       if (!pose) return;
       // The grab handle sits just above the button, and the panel above the handle.
-      if (!(await this.setLocal(root, pose.position, new BS.Vector3(0, pose.yaw, 0)))) return; // grabbed meanwhile: not placed
-      if (!(await this.setLocal(mover, new BS.Vector3(0, 0.3, 0), new BS.Vector3(0, 0, 0)))) return;
+      if (grabbed() || !(await this.setLocal(root, pose.position, new BS.Vector3(0, pose.yaw, 0)))) return; // grabbed meanwhile: not placed
+      if (grabbed() || !(await this.setLocal(mover, new BS.Vector3(0, 0.3, 0), new BS.Vector3(0, 0, 0)))) return;
     } else {
       const h = this.home;
-      if (!(await this.setLocal(root, h.rootLocalPos, h.rootLocalRot))) return; // grabbed meanwhile: not placed
-      if (!(await this.setLocal(mover, h.moverPos, h.moverRot))) return;
+      if (grabbed() || !(await this.setLocal(root, h.rootLocalPos, h.rootLocalRot))) return; // grabbed meanwhile: not placed
+      if (grabbed() || !(await this.setLocal(mover, h.moverPos, h.moverRot))) return;
     }
+    if (grabbed()) return;
     this.stopDrift();
     this.moverHidden = false;
     this.placement = where;

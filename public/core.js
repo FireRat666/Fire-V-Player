@@ -686,7 +686,8 @@ var Core = class {
   // `here`: the default video goes on from where it is (another sound), not from its start.
   // `audioOnce`: the sound the new screen's lookup asks for instead of the viewer's choice (see
   // native-video.js retryEarlierSound); it goes with that screen.
-  rebuildNativeScreen(here, audioOnce) {
+  // `observed`: from where it was last seen playing, not a time worked out through a stall since.
+  rebuildNativeScreen(here, audioOnce, observed) {
     if (!this.nativeScreen || !this.screenReady) return;
     const old = this.nativeScreen;
     const link = old.link;
@@ -704,7 +705,7 @@ var Core = class {
     // A preview goes on from where it is anyway (a new quality too), as it has no room time to go to.
     let start = old.defaultStart, localStart = null;
     if (old.prepared && ((here && old.isDefault) || (!old.isDefault && old.isPreview()))) {
-      const t = Number(old.localTime());
+      const t = Number(observed ? old.localTimeAt(false) : old.localTime());
       if (Number.isFinite(t) && t >= 0) { if (old.isDefault) start = t; else localStart = t; }
     } else if (!old.prepared && !old.isDefault && old.isPreview() && old.localStart > 0) {
       // Made again before it had loaded: the place it was to go on from still stands.
@@ -861,6 +862,7 @@ var Core = class {
       // With the link and the message that brought it, as a run of these (the track changing many
       // times in a row) makes and drops the player each time.
       console.log(`[Core] This ${isDefault ? 'default video' : 'track'} plays on the world's video player, so it takes the browser's place: ${link}${path ? ` (${path})` : ''}.`);
+      this.embedCapsIntent = null; // the world's player again: captions handed to a browser before go with it
       this.nativeScreen = new FireNativeScreen(this, link, isDefault ? { isDefault: true, start: this.params.start } : undefined);
       if (isDefault) this.askDefaultPlaylist();
       this.nativeScreen.countdownFor = countdown;
@@ -993,21 +995,27 @@ var Core = class {
     // here, and kept as the choice once shown; dropped if this page doesn't have them.
     let intent = this.embedCapsIntent || null;
     if (intent && (intent.id !== videoId || !tracks.some(t => t.id === intent.trackId))) intent = this.embedCapsIntent = null;
+    // A choice is a string: '' is YouTube's English translation, chosen; none (undefined) asks nothing.
     const want = intent ? intent.trackId : this.youtubeTrackChoice(videoId).caps;
-    // Shown in YouTube's English translation, the track isn't what this viewer chose (the original).
-    const shows = want && want === this.embedCaptions.current && !translated;
+    const chose = typeof want === 'string';
+    // Shown in YouTube's English translation, the track isn't what this viewer chose (the original);
+    // the translation chosen shows when the page says it's translated.
+    const shows = chose && (want === '' ? translated : want === this.embedCaptions.current && !translated);
     if (intent && shows) { this.embedCapsIntent = null; this.chooseYouTubeTrack(videoId, 'caps', want); }
     const asked = this.embedCapsAsked;
     if (shows || !asked || asked.videoId !== videoId || asked.id !== want) this.embedCapsAsked = null;
     // Asked again at most twice for one choice, so a page that won't take it isn't asked forever.
     // Not while captions are off: choosing captions turns them on, and the page shows the choice then.
-    if (want && !shows && this.captions !== false && tracks.some(t => t.id === want) && !(this.embedCapsAsked && this.embedCapsAsked.n >= 2)) {
+    const has = want === '' ? this.embedCaptions.canTranslate : tracks.some(t => t.id === want);
+    if (chose && !shows && this.captions !== false && has && !(this.embedCapsAsked && this.embedCapsAsked.n >= 2)) {
       this.embedCapsAsked = { videoId, id: want, n: (this.embedCapsAsked ? this.embedCapsAsked.n : 0) + 1 };
       Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: want } }, true)).catch(() => {});
     }
     if (this.playlistPanel) this.playlistPanel.renderSoon();
   }
   chooseYouTubeTrack(id, kind, trackId) {
+    // A newer caption choice: one handed to the browser earlier isn't asked for any more.
+    if (kind === 'caps' && this.embedCapsIntent && this.embedCapsIntent.id === id) this.embedCapsIntent = null;
     if (!this.ytTrackChoices) this.ytTrackChoices = new Map();
     const c = Object.assign({}, this.ytTrackChoices.get(id), { [kind]: String(trackId || '') });
     this.ytTrackChoices.delete(id);
@@ -1035,7 +1043,7 @@ var Core = class {
     console.log(`[Core] ${id}: this viewer's sound is now "${t.name}", so their screen is made again.`);
     // Made again as for a new quality: a viewer away from the room's time (Auto Sync off) keeps
     // their offset, the rest go to the room's time.
-    this.rebuildNativeScreen(true);
+    this.rebuildNativeScreen(true, null); // not the earlier sound's one more go: this choice
     this.showToast('Changing the sound for you');
   }
   // The world's player played (ok) or gave up on (to the browser) a YouTube video: a sound this

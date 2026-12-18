@@ -283,14 +283,17 @@
     var streamsOf = function (f) { return f ? best.filter(function (g) { return audioTrackId(g) === audioTrackId(f); }) : []; };
     var own = streamsOf(a);
     var usual = chosen && best[0] && audioTrackId(best[0]) !== want ? streamsOf(best[0]) : [];
-    var mine = own.slice(0, usual.length ? 3 : 4);
+    var others = usual.length ? [] : best.filter(function (f) { return a && audioTrackId(f) !== audioTrackId(a); });
+    // With none chosen, at most 3 of its own when there's another sound, so one of those gets a try.
+    var mine = own.slice(0, usual.length || (!chosen && others.length) ? 3 : 4);
     // With none chosen, tries the usual sound's streams leave go to the other tracks' (in the same
     // order), so a dubbed video whose original won't load plays with another sound before the browser.
     // The same when the one chosen is the usual sound.
-    var others = usual.length ? [] : best.filter(function (f) { return a && audioTrackId(f) !== audioTrackId(a); });
     var alts = mine.concat(usual, others).slice(0, 4);
-    // Where the usual sound's tries start (none: -1), for firstAudio to keep time for them.
+    // Where the usual sound's tries start (none: -1), for firstAudio to keep time for them; and,
+    // with none chosen, where another track's start (the usual sound still first).
     alts.usualAt = usual.length ? mine.length : -1;
+    alts.otherAt = !chosen && others.length ? mine.length : -1;
     return { a: a, alts: alts, tracks: tracks.length > 1 ? tracks : [], id: a ? audioTrackId(a) : '' };
   }
 
@@ -376,14 +379,16 @@
   var USUAL_RESERVE_MS = 1500;
   function firstAudio(alts, deadline, i) {
     i = i || 0;
-    var until = function (k) { return alts.usualAt > 0 && k < alts.usualAt ? deadline - USUAL_RESERVE_MS : deadline; };
+    // With none chosen, the usual sound's tries keep the same time for another track's (alts.otherAt).
+    var at = alts.usualAt > 0 ? alts.usualAt : alts.otherAt > 0 ? alts.otherAt : -1;
+    var until = function (k) { return at > 0 && k < at ? deadline - USUAL_RESERVE_MS : deadline; };
     // No time left for the chosen track's first try either: straight to the usual sound's.
     if (i === 0 && alts.usualAt > 0 && until(0) - Date.now() < INDEX_MIN_MS && deadline - Date.now() >= INDEX_MIN_MS) i = alts.usualAt;
     var f = alts[i];
     return readIndex(f, until(i)).then(function (sidx) { return { f: f, sidx: sidx }; }, function (e) {
       var next = i + 1;
       // No time for another of the chosen track's: on to the usual sound's, with the full deadline.
-      if (alts.usualAt > 0 && next < alts.usualAt && until(next) - Date.now() < INDEX_MIN_MS) next = alts.usualAt;
+      if (at > 0 && next < at && until(next) - Date.now() < INDEX_MIN_MS) next = at;
       if (next >= Math.min(alts.length, 4) || until(next) - Date.now() < INDEX_MIN_MS) throw e;
       log('Trying another sound stream instead.');
       return firstAudio(alts, deadline, next);
@@ -552,8 +557,10 @@
     return own(en) || en[0] || own(list) || list[0] || null;
   }
   function captions(pick) {
-    var url = pick && String(pick.baseUrl || '');
-    if (!url || !/^(https:\/\/www\.youtube\.com)?\/api\/timedtext\?/.test(url)) return Promise.resolve([]);
+    if (!pick) return Promise.resolve([]); // none to show
+    var url = String(pick.baseUrl || '');
+    // A track whose address isn't YouTube's captions one can't be had (null), as in captionsOnly.
+    if (!/^(https:\/\/www\.youtube\.com)?\/api\/timedtext\?/.test(url)) return Promise.resolve(null);
     // Stopped at the deadline (asking and reading alike), so a stalled one isn't left running.
     var controller = new AbortController();
     var timer = setTimeout(function () { controller.abort(); }, CAPTIONS_TIMEOUT_MS);

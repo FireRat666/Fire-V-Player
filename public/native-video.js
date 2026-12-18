@@ -533,7 +533,7 @@ var FireNativeScreen = (() => {
       if (!this.core.ytSoundNoticed) this.core.ytSoundNoticed = new Map();
       this.core.ytSoundNoticed.set(this.youtubeId, trial.was); // told already (soundFailed)
       // The sound that played before (not necessarily the viewer's kept choice), for the new screen's lookup only.
-      this.core.rebuildNativeScreen(true, trial.playing || '');
+      this.core.rebuildNativeScreen(true, trial.playing || '', true);
       return true;
     }
 

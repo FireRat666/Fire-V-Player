@@ -717,6 +717,8 @@ var Core = class {
     old.destroy();
     // The default video stays the default video (from its start, unsynced: see updateScreen).
     const opts = old.isDefault ? { isDefault: true, start } : localStart != null ? { localStart } : {};
+    // The earlier sound's one more go, not yet playing (a new quality meanwhile): the new screen's.
+    if (audioOnce === undefined && !old.prepared && typeof old.audioOnce === 'string') audioOnce = old.audioOnce;
     if (typeof audioOnce === 'string') opts.audioOnce = audioOnce;
     this.nativeScreen = new FireNativeScreen(this, link, opts);
     if (offset != null && !old.isDefault) this.nativeScreen.localOffset = offset;
@@ -879,10 +881,12 @@ var Core = class {
       const sameYt = !!old.youtubeId && old.youtubeId === (window.MediaSources ? MediaSources.youtubeId(link || '') : null);
       const carry = this.ytCapsCarry && this.ytCapsCarry.id === old.youtubeId ? this.ytCapsCarry : null;
       if (carry) this.ytCapsCarry = null;
+      // Asked of the browser's player, and kept as the choice only once it shows them (see
+      // embedCaptionTracks): the last choice that worked stays till then.
       if (sameYt && old.capsPending && old.capsPendingTrack) {
-        this.chooseYouTubeTrack(old.youtubeId, 'caps', old.capsPendingTrack);
+        this.embedCapsIntent = { id: old.youtubeId, trackId: old.capsPendingTrack };
       } else if (sameYt && carry) {
-        this.chooseYouTubeTrack(old.youtubeId, 'caps', carry.trackId);
+        this.embedCapsIntent = { id: old.youtubeId, trackId: carry.trackId };
       }
       const preview = !old.isDefault && !isDefault && old.link === link && !!(this.previewVideo && this.previewVideo.link === link);
       if ((old.isDefault && isDefault && old.link === link) || preview) {
@@ -985,9 +989,14 @@ var Core = class {
     // current: what the page says it shows (the panel shows that); this viewer's choice is asked
     // for apart from it.
     this.embedCaptions = { videoId, tracks, current: String(data.current || ''), translated, canTranslate: this.ytTranslated.has(videoId), browser: this.browser };
-    const want = this.youtubeTrackChoice(videoId).caps;
+    // Captions chosen on the world's player and on their way when it went to the browser: asked for
+    // here, and kept as the choice once shown; dropped if this page doesn't have them.
+    let intent = this.embedCapsIntent || null;
+    if (intent && (intent.id !== videoId || !tracks.some(t => t.id === intent.trackId))) intent = this.embedCapsIntent = null;
+    const want = intent ? intent.trackId : this.youtubeTrackChoice(videoId).caps;
     // Shown in YouTube's English translation, the track isn't what this viewer chose (the original).
     const shows = want && want === this.embedCaptions.current && !translated;
+    if (intent && shows) { this.embedCapsIntent = null; this.chooseYouTubeTrack(videoId, 'caps', want); }
     const asked = this.embedCapsAsked;
     if (shows || !asked || asked.videoId !== videoId || asked.id !== want) this.embedCapsAsked = null;
     // Asked again at most twice for one choice, so a page that won't take it isn't asked forever.
@@ -1058,6 +1067,7 @@ var Core = class {
     if (tracks.embed) {
       // YouTube's own player, in the screen's browser: the page switches its captions.
       const videoId = this.embedCaptions.videoId;
+      this.embedCapsIntent = null; // a newer choice
       this.chooseYouTubeTrack(videoId, 'caps', trackId);
       if (this.captions === false) this.setCaptions(true);
       this.embedCapsAsked = { videoId, id: trackId, n: 1 }; // the page's answer shows what it took
@@ -1099,7 +1109,13 @@ var Core = class {
         // Back to the first lookup's captions: any that came meanwhile, and any still to come.
         if (s.capsHeldN != null) {
           s.lookupN = s.capsHeldN;
-          if (s.capsHeldCues) { s.cues = s.capsHeldCues; s.capsReady = true; }
+          if (s.capsHeldCues) {
+            s.cues = s.capsHeldCues;
+            s.capsReady = true;
+            // A carried choice of the track these are: kept now they're shown (as in youtube-native.js lateCaptions).
+            const carry = this.ytCapsCarry;
+            if (carry && carry.id === id && carry.trackId === before) { this.ytCapsCarry = null; this.chooseYouTubeTrack(id, 'caps', before); }
+          }
         }
         s.capsHeldN = s.capsHeldCues = null;
         this.showToast("Those captions didn't load");

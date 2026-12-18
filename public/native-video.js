@@ -309,7 +309,7 @@ var FireNativeScreen = (() => {
       this.defaultStart = this.isDefault ? Math.max(0, Number(opts.start) || 0) : 0;
       // A preview made again (another sound) goes on from where it was, once (see core.rebuildNativeScreen).
       this.localStart = opts && Number(opts.localStart) > 0 ? Number(opts.localStart) : 0;
-      // One more go with the sound before (retryEarlierSound): what this screen's lookup asks for, once.
+      // One more go with the sound before (retryEarlierSound): what this screen's lookups ask for.
       this.audioOnce = opts && typeof opts.audioOnce === 'string' ? opts.audioOnce : null;
       // A YouTube video plays from the HLS playlists this viewer's own lookup gives (see create).
       this.youtubeId = typeof MediaSources !== 'undefined' ? MediaSources.youtubeId(link) || null : null;
@@ -518,7 +518,7 @@ var FireNativeScreen = (() => {
     // one more go (retryEarlierSound) once.
     lookupChoice() {
       const choice = this.core.youtubeTrackChoice(this.youtubeId);
-      if (this.audioOnce != null) { choice.audio = this.audioOnce; this.audioOnce = null; }
+      if (this.audioOnce != null) choice.audio = this.audioOnce;
       return choice;
     }
 

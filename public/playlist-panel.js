@@ -2841,8 +2841,8 @@ var FirePlaylistPanel = class {
     const fixed = this.places && this.places[where];
     if (fixed) {
       // The root at the world's origin, so the mover's values are world ones.
-      await this.setLocal(root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0));
-      await this.setLocal(mover, fixed.moverPos, fixed.moverRot);
+      if (!(await this.setLocal(root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)))) return; // grabbed meanwhile: not placed
+      if (!(await this.setLocal(mover, fixed.moverPos, fixed.moverRot))) return;
     } else if (where === 'front') {
       await this.core.freshHeadPose(); // where the player looks now, not at the last report
       const pose = this.frontPose(fromHand);
@@ -2855,18 +2855,18 @@ var FirePlaylistPanel = class {
         this.setStatus(`Head (${head.source}) ${f(head.position.x)} ${f(head.position.y)} ${f(head.position.z)}, facing ${Math.round(pose.yaw)}°`, 15000);
       }
       // The panel is seen from -Z, so facing the same way as the player turns its front to them.
-      await this.setLocal(root, pose.position, new BS.Vector3(0, pose.yaw, 0));
-      await this.setLocal(mover, new BS.Vector3(0, -this.handleDrop, 0), new BS.Vector3(0, 0, 0));
+      if (!(await this.setLocal(root, pose.position, new BS.Vector3(0, pose.yaw, 0)))) return; // grabbed meanwhile: not placed
+      if (!(await this.setLocal(mover, new BS.Vector3(0, -this.handleDrop, 0), new BS.Vector3(0, 0, 0)))) return;
     } else if (where === 'singer') {
       const pose = this.singerPose();
       if (!pose) return;
       // The grab handle sits just above the button, and the panel above the handle.
-      await this.setLocal(root, pose.position, new BS.Vector3(0, pose.yaw, 0));
-      await this.setLocal(mover, new BS.Vector3(0, 0.3, 0), new BS.Vector3(0, 0, 0));
+      if (!(await this.setLocal(root, pose.position, new BS.Vector3(0, pose.yaw, 0)))) return; // grabbed meanwhile: not placed
+      if (!(await this.setLocal(mover, new BS.Vector3(0, 0.3, 0), new BS.Vector3(0, 0, 0)))) return;
     } else {
       const h = this.home;
-      await this.setLocal(root, h.rootLocalPos, h.rootLocalRot);
-      await this.setLocal(mover, h.moverPos, h.moverRot);
+      if (!(await this.setLocal(root, h.rootLocalPos, h.rootLocalRot))) return; // grabbed meanwhile: not placed
+      if (!(await this.setLocal(mover, h.moverPos, h.moverRot))) return;
     }
     this.stopDrift();
     this.moverHidden = false;
@@ -2879,7 +2879,7 @@ var FirePlaylistPanel = class {
    * @param {Object} o - Target GameObject.
    * @param {Object} [pos] - Local position.
    * @param {Object} [euler] - Local Euler angles.
-   * @returns {Promise<void>}
+   * @returns {Promise<boolean>} false when grabbed on the way, so its rotation wasn't written.
    */
   async setLocal(o, pos, euler) {
     // The mover's and the root's poses are kept, for dragging by the bar (see moverLocalPose).
@@ -2907,12 +2907,13 @@ var FirePlaylistPanel = class {
       // it (the position, already on its way, stands); the rotation kept is the one it had.
       if (euler && key && (this.grabs || 0) !== grabs) {
         if (this[key] === kept) this[key] = { pos: kept.pos, q: was.q };
-        return;
+        return false; // cut short: placing stops (see placeNow)
       }
       if (euler) {
         if (typeof o.SetLocalEulerAngles === 'function') await o.SetLocalEulerAngles(euler);
         else if (o.transform) o.transform.localEulerAngles = euler;
       }
+      return true;
     } catch (e) {
       // Not if a later write has been kept since (it stands for itself).
       if (key && this[key] === kept) {

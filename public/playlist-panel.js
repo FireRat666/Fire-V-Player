@@ -12,12 +12,25 @@
 // Each user gets their own local panel. It sits beside the screen and is shown/hidden by the
 // playlist button. It hides by moving out of view, because deactivating a UI Toolkit document
 // can drop the elements created at runtime. The hand's Playlist button puts it in
-// front of the player, and the pill under it can be grabbed to carry it.
+// front of the player. Players move it by pressing on the bar under it and dragging it with the
+// mouse or a controller's pointer (see startPanelDrag), or by grabbing the ball under the bar.
 // The list scrolls (the kit's scroll view) through this many rows at a time; the page buttons
 // move this window through longer lists. Each row is about ten UI elements, and Unity is slow to
 // make hundreds of them, so the rows are a fixed pool, built a few at a time after the panel
 // opens, and refilled as the window moves.
 var LIST_WINDOW = 20;
+// The drag bar under the panel (see buildDragBar), in its UI's pixels, and its grip's colour when
+// it isn't being dragged (it's the accent while it is).
+var DRAG_BAR_W = 440;
+var DRAG_BAR_H = 44;
+var DRAG_GRIP_IDLE = '#9a9aa0';
+var DRAG_GRIP_HOVER = '#d8d8de'; // under the pointer
+// The invisible screen that follows the mouse during a drag on desktop (see ensureCatchPlane):
+// its pixels, its width in metres, and how far in front of the eyes it is. At 0.3 m, 3 m wide
+// covers about 160 degrees, so the cursor can't leave it.
+var CATCH_PX = 512;
+var CATCH_W_M = 3;
+var CATCH_DEPTH_M = 0.3;
 var FIRST_ROWS = 8; // rows built with the panel; the rest follow in chunks of ROW_CHUNK
 var ROW_CHUNK = 4;
 // Successful searches kept on this device: how many, and for how long.
@@ -94,6 +107,10 @@ var SCREEN_SHARE_WATCH = 'https://screen.sdq.st:8443/?room=YOURNAME';
 // The server works on 3 list previews at a time per connection and refuses more, so the rest wait.
 /** Where Browse's window can go round the panel, in the order Move Browser takes them. */
 var BROWSE_PLACES = ['right', 'left', 'front'];
+// The hot pink button that points new viewers at the Search tab (see pulseSearchNudge): its fill
+// and its glowing edge, in step, deep then bright.
+var SEARCH_NUDGE_PINKS = ['#ff1493', '#ff4fb0'];
+var SEARCH_NUDGE_GLOWS = ['#ff80c8', '#ffd6ee'];
 // How long Browse waits for the server to say whether a station can play before asking again.
 var RADIO_CHECK_RETRY_MS = 15000;
 var LIST_PREVIEWS_AT_ONCE = 3;
@@ -583,7 +600,16 @@ var FirePlaylistPanel = class {
   // A dropdown's entries in the current language (each entry is its text, so `;` is escaped).
   setDropdownChoices(dd, choices) {
     dd.fvpChoices = choices;
-    dd.fvpShown = choices.map(([key, text, keep]) => [key, keep ? text : this.tr(text)]);
+    // Each label once (a dropdown picks by its text): one met again gets its key, or a number.
+    const seen = new Set();
+    dd.fvpShown = choices.map(([key, text, keep]) => {
+      const t = keep ? text : this.tr(text);
+      let label = t, i = 2;
+      if (seen.has(label)) label = `${t} (${key || i++})`;
+      while (seen.has(label)) label = `${t} (${i++})`;
+      seen.add(label);
+      return [key, label];
+    });
     const list = dd.fvpShown.map(c => c[1].replace(/;/g, '\\;')).join(';');
     if (this._changed(dd, 'choices', list)) dd.choices = list;
   }
@@ -1265,13 +1291,20 @@ var FirePlaylistPanel = class {
       localEulerAngles: worldPos ? new BS.Vector3(0, 0, 0) : this.toUnityEuler(screenRot)
     }).Async(), 15000, 'Creating the panel root object');
     this.checkAlive();
+    this.rootLocal = this.poseOf(worldPos ? [0, 0, 0] : this.toUnityPos(screenPos), worldPos ? [0, 0, 0] : this.toUnityEuler(screenRot));
 
     const UIClass = BS.UI || BS.BanterUI;
-    // root (the screen, or the world) > mover (the grab handle: a pill just under the
-    // panel's bottom edge, which players pick up to carry it) > panel (the UI, above the pill).
+    // root (the screen, or the world) > mover (the grab handle: a ball just under the
+    // panel's bottom edge, which players pick up to carry it) > panel (the UI, above the ball).
     // Closing sends the mover and the panel out of sight; opening puts them back.
     const panelHeightM = panelWidthM * this.H / this.W;
-    this.handleDrop = panelHeightM / 2 + 0.08; // from the panel's middle down to the handle
+    // The drag bar's middle, just under the panel's bottom edge, by its own half height at this
+    // scale (the bar scales with the panel), and the handle (the ball, 0.045 m) clear under the bar.
+    // At the default scale: 0.04 and 0.13 m under the panel's bottom edge.
+    const barHalf = DRAG_BAR_H / 2 * panelWidthM / this.W;
+    const barBelow = 0.0092 + barHalf;
+    this.handleDrop = panelHeightM / 2 + Math.max(0.13, barBelow + barHalf + 0.014 + 0.045); // from the panel's middle down to the handle
+    this.barY = this.handleDrop - panelHeightM / 2 - barBelow;
     // Where it sits by the screen, to go back to after being opened in front of a player.
     const moverRot = this.toUnityEuler(rot);
     const centre = this.toUnityPos(offset);
@@ -1510,6 +1543,18 @@ var FirePlaylistPanel = class {
     this.applyTabsLook();
     await this.div(tabs, { flexGrow: 1 });
     await this.buildPageNav(tabs);
+    // Some viewers don't see the Search tab among the others until someone points it out. Until
+    // Search has been opened once on this device, a hot pink button under the tabs, pulsing,
+    // opens it (see render and pulseSearchNudge). It doesn't point at the tab: the tabs' widths
+    // change with their counts and language. On a line of its own, so the tabs' row keeps its
+    // room for the page buttons.
+    this.searchFound = this.loadSetting('fvpSearchFound', ['1'], '') === '1';
+    this.searchNudgeRow = await row(this.mainView, { display: 'none', marginTop: '2px' });
+    // Its words come at render, translated, for the search tab there is (see render).
+    this.searchNudgeBtn = await this.button(this.searchNudgeRow, '', () => this.openSearch(), {
+      plain: true, backgroundColor: SEARCH_NUDGE_PINKS[0], color: '#ffffff', fontSize: '22px', fontWeight: 'bold',
+      borderRadius: '22px', borderWidth: '3px', borderColor: SEARCH_NUDGE_GLOWS[0], marginLeft: '2px'
+    });
 
     this.searchRow = await row(this.mainView, { marginTop: '4px' });
     const searchHint = this.karaoke ? 'Search for a song to sing, or paste a video link' : 'Search YouTube, or paste a YouTube / Twitch / Vimeo / video link';
@@ -1674,7 +1719,7 @@ var FirePlaylistPanel = class {
     this.qrEl = await this.div(guideCol, { width: `${qrSize}px`, height: `${qrSize}px`, flexShrink: 0, backgroundColor: '#ffffff', marginTop: '10px' });
     await colText(guideCol, 'Scan with your phone for the setup guide, or go to', { fontSize: '19px', textAlign: 'center', color: '#bbbbbb', marginTop: '8px' });
     await this.link(guideCol, SETUP_GUIDE_URL.replace(/^https:\/\//, ''), SETUP_GUIDE_URL, { fontSize: '30px', fontWeight: 'bold', color: '#80deea', marginTop: '2px' });
-    await colText(guideCol, 'Move this panel by grabbing the bar under it. Scroll down for more.', { fontSize: '19px', color: '#999999', marginTop: '16px', textAlign: 'center' });
+    await colText(guideCol, 'Move this panel by clicking the bar under it, then clicking again to put it down, or by grabbing the ball under the bar. Scroll down for more.', { fontSize: '19px', color: '#999999', marginTop: '16px', textAlign: 'center' });
     await colText(guideCol, 'Made by FireRat', { fontSize: '19px', color: '#999999', marginTop: '8px', textAlign: 'center' });
     this.donateBtn = await this.button(guideCol, '♥ Donate', () => this.toggleDonate(), { kitVariant: 'primary', backgroundColor: '#ff7a1a', marginTop: '8px', alignSelf: 'center' });
     this.infoVersionLabel = await colText(guideCol, '', { fontSize: '17px', color: '#888888', marginTop: '4px', textAlign: 'center' });
@@ -1758,6 +1803,13 @@ var FirePlaylistPanel = class {
     const footer = await row(rootEl, { marginTop: '4px' });
     this.statusLabel = await this.label(footer, '', { fontSize: '20px', color: '#ffcc66', flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' });
 
+    this.checkAlive();
+    try {
+      await this.buildDragBar();
+    } catch (e) {
+      if (this.destroyed) throw e;
+      console.warn('[PlaylistPanel] Could not make the drag bar:', e);
+    }
     this.checkAlive();
     try {
       await this.addGrabHandle();
@@ -1865,6 +1917,19 @@ var FirePlaylistPanel = class {
       this.core.setCaptions(v);
       this.render();
     });
+    // A YouTube video on the world's video player: which of its sounds (a dubbed video has one for
+    // each language) and which captions this viewer gets. Shown only when there's a choice.
+    this.ytAudioOption = this.kitOption(mine, 'Audio track', 'The language you hear this video in');
+    this.ytAudioDropdown = this.kitDropdown(this.ytAudioOption, [], k => {
+      this.core.setYouTubeAudio(k);
+      this.render();
+    }, { width: '300px' });
+    this.ytCaptionOption = this.kitOption(mine, 'Subtitles', 'The language of the captions on your screen');
+    this.ytCaptionDropdown = this.kitDropdown(this.ytCaptionOption, [], k => {
+      if (k === 'retry') { const yt = this.core.youtubeTracks(); if (yt) this.core.setYouTubeCaptions(yt.caption, true); }
+      else this.core.setYouTubeCaptions(k);
+      this.render();
+    }, { width: '300px' });
     const res = this.kitOption(mine, 'Resolution', 'Your screen\'s sharpness (resolution)');
     this.resolutionDropdown = this.kitDropdown(res, [], k => {
       this.core.setScreenResolution(k === 'default' ? null : Number(k));
@@ -2020,6 +2085,8 @@ var FirePlaylistPanel = class {
   // HeldEvents, and puts it on the Grabbable layer). The panel is the handle's child, so Unity
   // carries it along. Without the Rigidbody and WorldObject the grab held on to the world like a
   // climbing hold and pulled the player instead.
+  // The handle is a small ball. Its Rigidbody is kinematic except while it's held (as the World
+  // Space Locator's is), so a player walking into the panel or the ball can't push it about.
   async addGrabHandle() {
     if (!BS.Rigidbody || !(BS.Grababble || BS.GrabHandle) || !BS.BoxCollider) {
       console.log('[PlaylistPanel] This client has no Rigidbody / Grababble, so the panel is not grabbable.');
@@ -2027,24 +2094,17 @@ var FirePlaylistPanel = class {
     }
     const T = 15000;
     const handle = this.mover;
-    // Looks like a pill lying along the panel's bottom edge, like the one under the menu. A
-    // capsule stands along its Y axis, so it's on a child turned on its side; the collider stays
-    // on the handle itself, at scale 1, sized to the pill.
-    const length = 0.3, thick = 0.05;
-    const pill = await this.withTimeout(new BS.GameObject({
-      name: 'FireVPlayer_PlaylistHandlePill',
-      parent: handle,
-      localPosition: new BS.Vector3(0, 0, 0),
-      localEulerAngles: new BS.Vector3(0, 0, 90)
-    }).Async(), T, 'Creating the handle pill');
-    if (BS.Capsule) await this.withTimeout(pill.AddComponent(new BS.Capsule({ radius: thick, height: length, radialSegments: 24, heightSegments: 8 })), T, 'Adding the handle shape');
-    else if (BS.Box) await this.withTimeout(pill.AddComponent(new BS.Box({ width: thick, height: length, depth: thick })), T, 'Adding the handle shape');
-    if (BS.Material) await this.withTimeout(pill.AddComponent(new BS.Material({ shaderName: 'Unlit/Diffuse', color: new BS.Vector4(0.85, 0.87, 0.9, 1) })), T, 'Adding the handle material');
-    await this.withTimeout(handle.AddComponent(new BS.BoxCollider({ isTrigger: false, size: new BS.Vector3(length, thick + 0.02, thick + 0.02) })), T, 'Adding the handle collider');
+    const radius = 0.045;
+    if (BS.Sphere) await this.withTimeout(handle.AddComponent(new BS.Sphere({ radius, widthSegments: 24, heightSegments: 16 })), T, 'Adding the handle shape');
+    else if (BS.Box) await this.withTimeout(handle.AddComponent(new BS.Box({ width: radius * 2, height: radius * 2, depth: radius * 2 })), T, 'Adding the handle shape');
+    if (BS.Material) await this.withTimeout(handle.AddComponent(new BS.Material({ shaderName: 'Unlit/Diffuse', color: new BS.Vector4(0.85, 0.87, 0.9, 1) })), T, 'Adding the handle material');
+    // A little bigger than the ball, so it's easy to take hold of.
+    if (BS.SphereCollider) await this.withTimeout(handle.AddComponent(new BS.SphereCollider({ isTrigger: false, radius: radius + 0.015 })), T, 'Adding the handle collider');
+    else await this.withTimeout(handle.AddComponent(new BS.BoxCollider({ isTrigger: false, size: new BS.Vector3((radius + 0.015) * 2, (radius + 0.015) * 2, (radius + 0.015) * 2) })), T, 'Adding the handle collider');
     this.checkAlive();
-    // No gravity, and it only turns around the vertical, so the panel stays upright.
+    // No gravity, and it only turns around the vertical, so the panel stays upright while held.
     this.body = await this.withTimeout(handle.AddComponent(new BS.Rigidbody({
-      mass: 1, drag: 2, angularDrag: 10, useGravity: false, isKinematic: false,
+      mass: 1, drag: 2, angularDrag: 10, useGravity: false, isKinematic: true,
       freezeRotationX: true, freezeRotationZ: true
     })), T, 'Adding the handle Rigidbody');
     this.checkAlive();
@@ -2061,11 +2121,513 @@ var FirePlaylistPanel = class {
       await this.withTimeout(handle.AddComponent(new BS.GrabHandle({ grabType: soft, grabRadius: 0.01 })), T, 'Adding the grab handle');
     }
     this.checkAlive();
+    // Where Unity has the handle, so a drag on the bar starts from where a carry left it. Not
+    // waited for past T: the panel works without it (a drag then starts from where it was put).
+    await this.withTimeout(this.watchMover(), T, 'Watching the handle')
+      .catch(e => console.warn('[PlaylistPanel] Could not watch the handle, so a drag after carrying it may start from where it was:', e));
     // Once carried, the screen's Playlist button brings it back beside the screen.
-    handle.On('grab', () => { this.held = true; this.placement = 'moved'; });
-    handle.On('drop', () => { this.held = false; this.stopDrift(); });
-    console.log('[PlaylistPanel] The pill under the panel can be grabbed to carry it.');
+    handle.On('grab', () => {
+      this.held = true;
+      this.grabs = (this.grabs || 0) + 1; // a drag starting meanwhile leaves the panel where it's dropped
+      this.placement = 'moved';
+      this.moverCarried = true;
+      this.endPanelDrag();
+      this.setKinematic(false);
+    });
+    handle.On('drop', () => {
+      this.held = false;
+      this.stopDrift();
+      this.setKinematic(true);
+    });
+    console.log('[PlaylistPanel] The ball under the panel can be grabbed to carry it.');
   }
+
+  setKinematic(on) {
+    const b = this.body;
+    if (!b) return;
+    try { b.isKinematic = on; } catch (e) {}
+  }
+
+  // Keeps the mover's world pose as Unity reports it (it changes when the ball is carried).
+  // One registration at a time: a call while one is on its way shares it; once it's taken, none
+  // again; one that failed leaves the next call to try again.
+  watchMover() {
+    const go = this.mover, PN = BS.PN || BS.PropertyName;
+    if (!go || typeof go.WatchTransform !== 'function' || !PN || this.watchedMover === go) return Promise.resolve();
+    if (this.watchingMover && this.watchingMover.go === go) return this.watchingMover.p;
+    const p = Promise.resolve().then(() => go.WatchTransform([PN.position, PN.rotation], t => {
+      if (this.mover === go && t && t.position && t.rotation) this.moverWorld = { position: t.position, rotation: t.rotation };
+    })).then(() => {
+      this.watchedMover = go;
+    }, e => {
+      console.warn('[PlaylistPanel] Could not watch the handle, so a drag after carrying it may start from where it was:', e);
+    }).then(() => {
+      if (this.watchingMover && this.watchingMover.p === p) this.watchingMover = null;
+    });
+    this.watchingMover = { go, p };
+    return p;
+  }
+
+  // A position and rotation as arrays: [x, y, z] and a quaternion [x, y, z, w].
+  poseOf(pos, euler) {
+    const v = p => Array.isArray(p) ? p.slice() : [p.x, p.y, p.z];
+    return { pos: v(pos), q: this.qEuler(euler) };
+  }
+
+  // The mover's pose in the root's space: as this script last put it, or, after a carry, from
+  // the world pose Unity reports, turned into the root's space.
+  moverLocalPose() {
+    const m = this.moverLocal, w = this.moverWorld, r = this.rootLocal;
+    if (this.moverCarried && w && r) {
+      const inv = [-r.q[0], -r.q[1], -r.q[2], r.q[3]];
+      const pos = this.qRotate(inv, [w.position.x - r.pos[0], w.position.y - r.pos[1], w.position.z - r.pos[2]]);
+      const q = this.qMul(inv, [w.rotation.x, w.rotation.y, w.rotation.z, w.rotation.w]);
+      return { pos, q };
+    }
+    return m ? { pos: m.pos.slice(), q: m.q.slice() } : null;
+  }
+
+  // ---------------------------------------------------------------- dragging by the bar
+  // A bar of its own under the panel, above the ball. A click on it picks the panel up and takes
+  // it along, in 3D, until the next click puts it down:
+  // - In VR, the panel is held by the hand that pressed, as if on the end of its pointer: it
+  //   swings with the hand, comes closer or goes further as the hand pulls or pushes, and walks
+  //   along with the player. The pointer stays on the bar, as the bar moves with the pointer.
+  // - On desktop, an invisible screen goes up just in front of the eyes, so the cursor is always
+  //   on something that says where it is (as the World Space Locator's drag plane does). The
+  //   panel stays on the cursor's line at the distance it was taken at, and that line turns and
+  //   walks with the player. The scroll wheel brings it closer or sends it further.
+  // While dragged, the panel stays upright and turns to face the player.
+  async buildDragBar() {
+    const UIClass = BS.UI || BS.BanterUI;
+    if (!UIClass || !this.mover) return;
+    const s = this.panelWidthM / (this.W / 100); // the panel's scale: a UI is 100 pixels per metre
+    // On the mover beside the panel, not inside it: a UI on a child of the panel's UI object
+    // didn't show. The mover goes out of sight when the panel closes, so the bar goes with it.
+    this.barObj = await this.withTimeout(new BS.GameObject({
+      name: 'FireVPlayer_PlaylistDragBar',
+      parent: this.mover,
+      localPosition: new BS.Vector3(0, this.barY, 0),
+      localScale: new BS.Vector3(s, s, s)
+    }).Async(), 15000, 'Creating the drag bar object');
+    this.checkAlive();
+    const ui = new UIClass(new BS.Vector2(DRAG_BAR_W, DRAG_BAR_H), false);
+    const barUi = (await this.withTimeout(this.barObj.AddComponent(ui), 15000, 'Adding the drag bar UI')) || ui;
+    this.checkAlive();
+    if (typeof barUi.SetBackgroundColor === 'function') barUi.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
+    const bar = await barUi.CreateVisualElement();
+    bar.SetStyles({
+      display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+      width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0)'
+    });
+    // Just a grey pill, like the one under the menu's browser placed in the world. The bar around
+    // it is clear, but still there to point at, so it's easy to hit.
+    this.dragGrip = await barUi.CreateVisualElement(bar);
+    this.dragGrip.SetStyles({ width: '340px', height: '18px', borderRadius: '9px', backgroundColor: DRAG_GRIP_IDLE });
+    if (typeof bar.OnMouseDown !== 'function') return; // an SDK without mouse events
+    // A click picks the panel up and the next click puts it down: no holding the button.
+    bar.OnMouseDown(e => {
+      if (e && e.button) return; // the main button / trigger only
+      if (Date.now() - (this.dragEndedAt || 0) < 400) return; // the click that just put it down
+      if (this.panelDrag) { this.endPanelDrag(); return; }
+      this.startPanelDrag(e);
+    });
+    if (typeof bar.OnMouseEnter === 'function') {
+      bar.OnMouseEnter(() => { this.barHover = true; this.showGrip(); });
+      bar.OnMouseLeave(() => { this.barHover = false; this.showGrip(); });
+    }
+    // What kind of viewer this is, and in VR, where each hand is (the hand that presses holds it).
+    // Not waited for: the client can take a few seconds to say.
+    this.watchButtons();
+    this.core.isVR().then(vr => {
+      this.vr = vr;
+      if (this.destroyed) return;
+      if (vr) return this.setupHandMarkers();
+      // Made now, so the first drag on desktop follows the cursor straight away.
+      return this.ensureCatchPlane();
+    }).catch(e => console.warn('[PlaylistPanel] Could not follow the hands, so a drag in VR follows the head:', e));
+    this.watchMover();
+    console.log('[PlaylistPanel] The bar under the panel drags it.');
+  }
+
+  localUid() {
+    const scene = this.core.banterScene && this.core.banterScene();
+    return (scene && scene.localUser && scene.localUser.uid) || (window.user && window.user.id) || null;
+  }
+
+  // An empty object on each hand, whose world pose Unity reports as the hand moves. As for the hand
+  // controls, the SDK is given a moment before attaching, and the hand's Z runs toward the fingers.
+  // The SDK drops attachments when the player leaves, so the markers (and the hands' last poses)
+  // go then, ending a drag, and are made again when they come back, as the head marker is.
+  async setupHandMarkers() {
+    const scene = this.core.banterScene && this.core.banterScene();
+    const uid = this.localUid();
+    const PN = BS.PN || BS.PropertyName;
+    if (!scene || !uid || typeof scene.LegacyAttachObject !== 'function' || !PN) return;
+    if (!this.onHandUserLeft && typeof scene.On === 'function') {
+      this.onHandUserLeft = e => { if (e && e.detail && e.detail.isLocal) this.removeHandMarkers(); };
+      this.onHandUserJoined = e => {
+        if (!(e && e.detail && e.detail.isLocal) || this.destroyed) return;
+        clearTimeout(this.handRejoinTimer);
+        this.handRejoinTimer = setTimeout(() => this.setupHandMarkers().catch(err => console.warn('[PlaylistPanel] Could not follow the hands:', err)), 5000);
+      };
+      scene.On('user-left', this.onHandUserLeft);
+      scene.On('user-joined', this.onHandUserJoined);
+    }
+    this.removeHandMarkers();
+    const gen = this.handGen; // markers made for an earlier arrival stop reporting
+    const LAP = BS.LegacyAttachmentPosition || {};
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    for (const [side, attach] of [['left', LAP.LEFT_HAND !== undefined ? LAP.LEFT_HAND : 2], ['right', LAP.RIGHT_HAND !== undefined ? LAP.RIGHT_HAND : 3]]) {
+      if (this.destroyed || this.handGen !== gen) return;
+      // Each hand on its own: one that can't be attached or watched loses its marker, and the other still gets one.
+      let go = null;
+      try {
+        go = await new BS.GameObject({ name: `FireVPlayer_PlaylistHand_${side}` }).Async();
+        if (this.destroyed || this.handGen !== gen) { try { go.Destroy(); } catch (e) {} return; }
+        this.handMarkers.push(go);
+        await scene.LegacyAttachObject(go, uid, attach);
+        if (this.destroyed || this.handGen !== gen) return;
+        await go.WatchTransform([PN.position, PN.rotation], t => {
+          if (this.handGen === gen && t && t.position && t.rotation) this.handPoses[side] = { pos: this.v3(t.position), q: this.q4(t.rotation) };
+        });
+      } catch (e) {
+        console.warn(`[PlaylistPanel] Could not follow the ${side} hand:`, e);
+        if (go) {
+          this.handMarkers = (this.handMarkers || []).filter(m => m !== go);
+          try { if (typeof go.Destroy === 'function') go.Destroy(); } catch (x) {}
+        }
+      }
+    }
+    console.log('[PlaylistPanel] Following the hands, for dragging the panel.');
+  }
+
+  // The hand markers gone (the player left, or they're made again): a drag ends, and no pose of
+  // theirs is used after.
+  removeHandMarkers() {
+    this.handGen = (this.handGen || 0) + 1;
+    if (this.panelDrag && this.panelDrag.mode === 'hand') this.endPanelDrag();
+    for (const go of this.handMarkers || []) {
+      try { if (go && typeof go.Destroy === 'function') go.Destroy(); } catch (e) {}
+    }
+    this.handMarkers = [];
+    this.handPoses = {};
+  }
+
+  // Which hand pressed: the client's trigger events say so where it sends them. They also let go
+  // of a drag when that hand's trigger is let go, wherever its pointer is then.
+  watchButtons() {
+    const scene = this.core.banterScene && this.core.banterScene();
+    if (!scene || this.onButtonPressed) return;
+    const sideOf = d => {
+      const HS = BS.HandSide;
+      if (HS && d.side === HS.LEFT) return 'left';
+      if (HS && d.side === HS.RIGHT) return 'right';
+      if (d.side === 'left' || d.side === 'right') return d.side;
+      return null;
+    };
+    const isTrigger = d => BS.ButtonType && BS.ButtonType.TRIGGER !== undefined && d.button === BS.ButtonType.TRIGGER;
+    this.onButtonPressed = e => {
+      const d = e && e.detail;
+      if (!d) return;
+      if (!this.loggedButton) { this.loggedButton = true; console.log('[PlaylistPanel] First controller button event:', JSON.stringify(d)); }
+      const side = sideOf(d);
+      if (!side || !isTrigger(d)) return;
+      this.lastTrigger = { side, at: Date.now() };
+      // The holding hand's next trigger press puts the panel down, wherever it points.
+      const drag = this.panelDrag;
+      if (drag && drag.mode === 'hand' && drag.hand === side && Date.now() - drag.at > 400) this.endPanelDrag();
+    };
+    this.onButtonReleased = () => {};
+    try {
+      scene.On('button-pressed', this.onButtonPressed);
+      scene.On('button-released', this.onButtonReleased);
+    } catch (e) {}
+  }
+
+  v3(p) { return Array.isArray(p) ? p.slice() : [p.x, p.y, p.z]; }
+  q4(q) { return Array.isArray(q) ? q.slice() : [q.x, q.y, q.z, q.w]; }
+  qInv(q) { return [-q[0], -q[1], -q[2], q[3]]; }
+  // A quaternion as Unity's Euler angles (Z, then X, then Y), in degrees.
+  qToEuler(q) {
+    const [x, y, z, w] = q, R = 180 / Math.PI;
+    const sx = Math.max(-1, Math.min(1, 2 * (w * x - y * z)));
+    // Tipped straight up or down, the turns about Y and Z are about the same axis: all of it goes
+    // to Y (the formula below would lose it), so the same rotation comes back.
+    if (Math.abs(sx) > 1 - 1e-9) return new BS.Vector3(Math.sign(sx) * 90, 2 * Math.atan2(y, w) * R, 0);
+    return new BS.Vector3(Math.asin(sx) * R, Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)) * R, Math.atan2(2 * (w * z + x * y), 1 - 2 * (x * x + z * z)) * R);
+  }
+
+  // The hand that pressed the bar: the one whose trigger just went down, else the one pointing
+  // most nearly at it. Null without both hands' poses (then the drag follows the head).
+  pickHand(grab) {
+    const poses = this.handPoses || {};
+    const t = this.lastTrigger;
+    // The hand whose trigger it was, even with no pose for it yet (then the head), never the other.
+    if (t && Date.now() - t.at < 800 && (t.side === 'left' || t.side === 'right')) return poses[t.side] ? t.side : null;
+    let best = null, bestDot = -2;
+    for (const side of ['left', 'right']) {
+      const h = poses[side];
+      if (!h) continue;
+      const f = this.qRotate(h.q, [0, 0, 1]);
+      const v = [grab[0] - h.pos[0], grab[1] - h.pos[1], grab[2] - h.pos[2]];
+      const len = Math.hypot(v[0], v[1], v[2]) || 1;
+      const dot = (f[0] * v[0] + f[1] * v[1] + f[2] * v[2]) / len;
+      if (dot > bestDot) { bestDot = dot; best = side; }
+    }
+    return best;
+  }
+
+  // The drag is the panel's at once (a second click ends it), but starts after an earlier drag's
+  // writes still on their way (see dragWrites), from the pose they left.
+  startPanelDrag(e) {
+    if (this.core.blocked || !this.visible || this.held || this.placing || !this.mover || this.moverHidden || !this.root) return;
+    const d = { busy: true, moved: false, yaw: null, at: Date.now(), grabs: this.grabs || 0 };
+    this.panelDrag = d;
+    this.showGrip();
+    d.pending = this.dragWrites = Promise.resolve(this.dragWrites).then(() => this.beginPanelDrag(d, e))
+      .catch(() => {}).then(() => { d.busy = false; });
+  }
+
+  async beginPanelDrag(d, e) {
+    // Ended meanwhile (let go, or the ball grabbed): the mover, and whether it's carried, stay as they are.
+    if (this.panelDrag !== d) return;
+    const local = this.moverLocalPose(), r = this.rootLocal;
+    if (!local || !r || !this.mover || !this.root) { this.endPanelDrag(); return; }
+    // The mover's world pose, and the point on the bar that was pressed.
+    const moverPos = this.qRotate(r.q, local.pos).map((v, i) => v + r.pos[i]);
+    const moverQ = this.qMul(r.q, local.q);
+    d.start = { pos: moverPos.slice(), q: moverQ.slice() }; // where it is: a first tick that doesn't change it isn't a move
+    const metresPerPx = this.panelWidthM / this.W;
+    const x = e && Number(e.clientX);
+    // On the bar: its pixels first (a pointer reported past its ends), then metres.
+    const bx = Number.isFinite(x) ? Math.max(0, Math.min(DRAG_BAR_W, x)) : DRAG_BAR_W / 2;
+    const grabOff = [Math.max(-0.5, Math.min(0.5, (bx - DRAG_BAR_W / 2) * metresPerPx)), this.barY, 0];
+    const grab = this.qRotate(moverQ, grabOff).map((v, i) => v + moverPos[i]);
+    d.grabOff = grabOff;
+    const hand = this.vr ? this.pickHand(grab) : null;
+    if (hand) {
+      const h = this.handPoses[hand];
+      d.mode = 'hand';
+      d.hand = hand;
+      d.local = this.qRotate(this.qInv(h.q), [grab[0] - h.pos[0], grab[1] - h.pos[1], grab[2] - h.pos[2]]);
+    } else {
+      const head = this.core.headPose();
+      if (!head || !head.position || !head.rotation) { this.endPanelDrag(); return; }
+      const hp = this.v3(head.position), hq = this.q4(head.rotation);
+      const v = [grab[0] - hp[0], grab[1] - hp[1], grab[2] - hp[2]];
+      d.mode = 'head';
+      // The direction by its own length; the distance as taken, so picking it up doesn't move it
+      // (the wheel keeps it within its limits from then on). On the eyes: straight ahead.
+      const len = Math.hypot(v[0], v[1], v[2]);
+      d.dist = len > 1e-6 ? len : 0.3;
+      d.dir = len > 1e-6 ? this.qRotate(this.qInv(hq), v.map(c => c / len)) : [0, 0, 1];
+      this.ensureCatchPlane().catch(err => console.warn('[PlaylistPanel] Could not make the drag screen:', err));
+    }
+    console.log(`[PlaylistPanel] Dragging by the bar, following the ${d.mode === 'hand' ? `${hand} hand` : 'head and cursor'}.`);
+    // The root goes to the world's origin, so the mover's values are world ones; the mover is put
+    // where it is in the world, so nothing moves yet. Its ticks start only once both are in place.
+    // If either fails (even in part), and the drag is still the panel's, it ends and both are put
+    // back as they were, position and rotation, so the panel stays where it was.
+    const rootWas = { pos: r.pos.slice(), q: r.q.slice() }, moverWas = { pos: local.pos.slice(), q: local.q.slice() };
+    const euler = q => this.qToEuler(q), v3 = p => new BS.Vector3(p[0], p[1], p[2]);
+    const [root, mover] = await Promise.allSettled([
+      this.setLocal(this.root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)),
+      this.setLocal(this.mover, v3(moverPos), euler(moverQ))
+    ]);
+    if (root.status === 'fulfilled' && mover.status === 'fulfilled') {
+      // Both in place, which leaves the panel where it was, so a drag ended meanwhile needs nothing.
+      if (this.panelDrag === d) d.timer = setInterval(() => this.dragTick(), 33);
+      return;
+    }
+    // Failed in part. Put back (before dragWrites lets anything else go on) unless the ball has been
+    // grabbed since this drag began (held or dropped by now). A drag just ended (a second click) is
+    // put back too, and so is one ended for placing: placing waits for this, then puts the panel
+    // where it goes, or, if it finds nowhere (in front, with no head pose), leaves it where it was.
+    // A newer drag waits for this too, so it starts from where the panel is put back.
+    if (this.held || (this.grabs || 0) !== d.grabs) return;
+    console.warn('[PlaylistPanel] Could not start the drag, so the panel stays where it was.');
+    if (this.panelDrag === d) this.endPanelDrag();
+    // Positions, then rotations, unless the ball is grabbed in between (it's theirs then).
+    // Not all put back, and still this drag's to put back: where it is isn't where it was placed,
+    // so the next placing puts it there again (see toggle).
+    const ok = rs => rs.every(x => x.status === 'fulfilled' && x.value !== false);
+    const owned = () => !this.held && (this.grabs || 0) === d.grabs && (!this.panelDrag || this.panelDrag === d);
+    const pos = await Promise.allSettled([
+      this.setLocal(this.root, v3(rootWas.pos), null),
+      this.setLocal(this.mover, v3(moverWas.pos), null)
+    ]);
+    if (!owned()) return;
+    // Both rotations are put back even if a position wasn't; the placement stands only if all were.
+    const rot = await Promise.allSettled([
+      this.setLocal(this.root, null, euler(rootWas.q)),
+      this.setLocal(this.mover, null, euler(moverWas.q))
+    ]);
+    if ((!ok(pos) || !ok(rot)) && owned()) this.placement = null;
+  }
+
+  // Puts the panel where the hand or the cursor's line has it now. One write at a time.
+  dragTick() {
+    const d = this.panelDrag;
+    if (!d || d.busy || this.destroyed) return;
+    const head = this.core.headPose();
+    const hp = head && head.position ? this.v3(head.position) : null;
+    let target, plane = null;
+    if (d.mode === 'hand') {
+      const h = this.handPoses && this.handPoses[d.hand];
+      if (!h) return;
+      target = this.qRotate(h.q, d.local).map((v, i) => v + h.pos[i]);
+    } else {
+      if (!hp || !head.rotation) return;
+      const hq = this.q4(head.rotation);
+      target = this.qRotate(hq, d.dir).map((v, i) => hp[i] + v * d.dist);
+      // The invisible screen stays just in front of the eyes, square to them.
+      if (this.catchPlane) plane = { pos: this.qRotate(hq, [0, 0, CATCH_DEPTH_M]).map((v, i) => v + hp[i]), q: hq, head: { pos: hp, q: hq } };
+    }
+    // Upright, turned to face the player (seen from -Z, so facing the way they look at it).
+    if (hp) {
+      const dx = target[0] - hp[0], dz = target[2] - hp[2];
+      if (Math.hypot(dx, dz) > 0.05) d.yaw = Math.atan2(dx, dz) * 180 / Math.PI;
+    }
+    if (d.yaw == null) d.yaw = 0;
+    const q = this.qEuler([0, d.yaw, 0]);
+    const pos = this.qRotate(q, d.grabOff).map((v, i) => target[i] - v);
+    const last = d.last;
+    const still = last && Math.hypot(pos[0] - last.pos[0], pos[1] - last.pos[1], pos[2] - last.pos[2]) < 0.002 && Math.abs(d.yaw - last.yaw) < 0.5;
+    if (still && !plane) return;
+    d.busy = true;
+    const writes = [];
+    if (!still) {
+      d.moved = true;
+      // Kept as the last place only once Unity has taken it, so a failed one is tried again.
+      const at = { pos, yaw: d.yaw };
+      // A failed one forgets the last place, so the next tick writes again (Unity may have taken part of it).
+      // Moved only by a write that changes where it is or how it's turned, against the last place
+      // taken (or where the drag found it): a first tick that leaves it as it was keeps Home.
+      // Not once the ball has been grabbed since (the panel is the hand's then).
+      const base = last ? { pos: last.pos, q: this.qEuler([0, last.yaw, 0]) } : d.start;
+      const posChanged = !base || Math.hypot(pos[0] - base.pos[0], pos[1] - base.pos[1], pos[2] - base.pos[2]) >= 0.002;
+      const dot = base ? Math.min(1, Math.abs(q[0] * base.q[0] + q[1] * base.q[1] + q[2] * base.q[2] + q[3] * base.q[3])) : 0;
+      const rotChanged = !base || 2 * Math.acos(dot) * 180 / Math.PI >= 0.5;
+      const mark = changed => { if (changed && (this.grabs || 0) === d.grabs) this.placement = 'moved'; };
+      // Its position taken, its rotation still on its way (or failing after): moved already.
+      writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0), () => mark(posChanged))
+        .then(() => { d.last = at; mark(posChanged || rotChanged); }, err => {
+          d.last = null;
+          // A position that didn't take leaves it where it was.
+          if (err && err.fvpStep === 'euler') mark(posChanged);
+          throw err;
+        }));
+    }
+    // The screen's place is used for the cursor only once Unity has taken all of it; until a write
+    // of it does, the cursor isn't followed (its place may be anywhere).
+    if (plane) {
+      writes.push(this.setLocal(this.catchPlane, new BS.Vector3(plane.pos[0], plane.pos[1], plane.pos[2]), this.qToEuler(plane.q))
+        .then(() => { d.plane = plane; }, err => { d.plane = null; throw err; }));
+    }
+    // Kept past the drag's end too (dragWrites), so placing or a new drag waits for it: every
+    // write settled, so one that fails doesn't let it go while the others are on their way.
+    d.pending = this.dragWrites = Promise.allSettled(writes).then(() => {
+      d.busy = false;
+    });
+  }
+
+  // The invisible screen for a drag on desktop: made the first time, then kept out of sight
+  // between drags. Where the cursor is on it gives the line from the eyes the panel stays on.
+  async ensureCatchPlane() {
+    if (this.catchPlane || this.catchMaking) return;
+    const UIClass = BS.UI || BS.BanterUI;
+    if (!UIClass) return;
+    this.catchMaking = true;
+    let go = null;
+    try {
+      const k = CATCH_W_M / (CATCH_PX / 100); // a UI is 100 pixels per metre at scale 1
+      go = await new BS.GameObject({
+        name: 'FireVPlayer_PlaylistDragScreen',
+        localPosition: new BS.Vector3(0, -1000, 0),
+        localScale: new BS.Vector3(k, k, k)
+      }).Async();
+      if (this.destroyed) { try { go.Destroy(); } catch (e) {} return; }
+      this.catchPlane = go; // kept from here, so destroy() removes it while it's being made
+      const ui = new UIClass(new BS.Vector2(CATCH_PX, CATCH_PX), false);
+      const catchUi = (await go.AddComponent(ui)) || ui;
+      if (this.destroyed) { try { go.Destroy(); } catch (e) {} return; }
+      if (typeof catchUi.SetBackgroundColor === 'function') catchUi.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
+      const el = await catchUi.CreateVisualElement();
+      // All but invisible: still something for the pointer to land on.
+      el.SetStyles({ width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.01)' });
+      const m = CATCH_W_M / CATCH_PX;
+      el.OnMouseMove(e => {
+        const d = this.panelDrag, pl = d && d.plane;
+        if (!d || d.mode !== 'head' || !pl) return;
+        const x = e && Number(e.clientX), y = e && Number(e.clientY);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        // The cursor's place on the screen, in the world, then as a line from the eyes.
+        const w = this.qRotate(pl.q, [(x - CATCH_PX / 2) * m, -(y - CATCH_PX / 2) * m, 0]).map((v, i) => v + pl.pos[i]);
+        const v = [w[0] - pl.head.pos[0], w[1] - pl.head.pos[1], w[2] - pl.head.pos[2]];
+        const len = Math.hypot(v[0], v[1], v[2]);
+        if (len < 1e-6) return;
+        d.dir = this.qRotate(this.qInv(pl.head.q), v.map(c => c / len));
+      });
+      // The next click, wherever the cursor is, puts the panel down.
+      el.OnMouseDown(e => {
+        if (e && e.button) return;
+        const d = this.panelDrag;
+        if (d && d.mode === 'head' && Date.now() - d.at > 300) this.endPanelDrag();
+      });
+      if (typeof el.OnWheel === 'function') {
+        el.OnWheel(e => {
+          const d = this.panelDrag;
+          const dy = e && Number(e.deltaY);
+          if (!d || d.mode !== 'head' || !Number.isFinite(dy) || !dy) return;
+          d.dist = Math.max(0.4, Math.min(15, d.dist * Math.pow(1.1, -Math.sign(dy))));
+        });
+      }
+    } catch (err) {
+      // Not left half made: the next drag makes it again.
+      if (go) { try { go.Destroy(); } catch (e) {} }
+      if (this.catchPlane === go) this.catchPlane = null;
+      throw err;
+    } finally {
+      this.catchMaking = false;
+    }
+  }
+
+  // The grip: the accent while the panel is held, lighter under the pointer, else grey.
+  showGrip() {
+    const c = this.panelDrag ? this.themeColour('accent') : this.barHover ? DRAG_GRIP_HOVER : DRAG_GRIP_IDLE;
+    try { if (this.dragGrip) this.dragGrip.SetStyles({ backgroundColor: c }); } catch (e) {}
+  }
+
+  endPanelDrag() {
+    const d = this.panelDrag;
+    if (!d) return;
+    this.panelDrag = null;
+    this.dragEndedAt = Date.now();
+    clearInterval(d.timer);
+    this.showGrip();
+    // The drag screen goes out of sight after the drag's writes still on their way, so none puts it
+    // back in front of the eyes (unless another drag on desktop has it by then).
+    Promise.resolve(this.dragWrites).then(() => {
+      const next = this.panelDrag;
+      if (this.destroyed || !this.catchPlane || (next && next.mode === 'head')) return;
+      const plane = this.catchPlane;
+      return this.setLocal(plane, new BS.Vector3(0, -1000, 0), null).catch(err => {
+        // Couldn't be put out of sight: it's let go (unless a newer drag on desktop has it by now),
+        // so it can't catch the pointer, and the next drag makes it again.
+        const now = this.panelDrag;
+        if (this.catchPlane !== plane || (now && now.mode === 'head')) return;
+        console.warn('[PlaylistPanel] Could not hide the drag screen, so it is made again next time:', err);
+        this.catchPlane = null;
+        try { plane.Destroy(); } catch (e) {}
+      });
+    }).catch(() => {});
+    if (d.moved && d.last) {
+      const f = n => n.toFixed(2);
+      console.log(`[PlaylistPanel] Dragged to ${f(d.last.pos[0])} ${f(d.last.pos[1])} ${f(d.last.pos[2])}, facing ${Math.round(d.last.yaw)} degrees.`);
+    }
+  }
+
 
   // Rotations in Unity's convention: Euler degrees applied Z, then X, then Y.
   qMul(a, b) {
@@ -2111,8 +2673,8 @@ var FirePlaylistPanel = class {
     this.built = false;
     this.visible = false;
     if (this.core && this.core.previewVideo && typeof this.core.stopPreview === 'function') this.core.stopPreview();
-    [this.tickTimer, this.renderTimer, this.statusTimer, this.searchTimer, this.scrollTimer, this.listExpiryTimer, this.radioCheckTimer].forEach(t => { clearTimeout(t); clearInterval(t); });
-    this.tickTimer = this.renderTimer = this.statusTimer = this.searchTimer = this.scrollTimer = this.listExpiryTimer = this.radioCheckTimer = null;
+    [this.tickTimer, this.renderTimer, this.statusTimer, this.searchTimer, this.scrollTimer, this.listExpiryTimer, this.radioCheckTimer, this.nudgeTimer].forEach(t => { clearTimeout(t); clearInterval(t); });
+    this.tickTimer = this.renderTimer = this.statusTimer = this.searchTimer = this.scrollTimer = this.listExpiryTimer = this.radioCheckTimer = this.nudgeTimer = null;
     (this.thumbTimers || []).forEach(clearTimeout);
     this.thumbTimers = [];
     if (typeof this.core.removeMessageListener === 'function') this.core.removeMessageListener(this.onMessageFn);
@@ -2121,6 +2683,33 @@ var FirePlaylistPanel = class {
     if (this.siteBrowser) { this.siteBrowser.destroy(); this.siteBrowser = null; }
     this.closeDonate();
     if (this.stopLogListen) { this.stopLogListen(); this.stopLogListen = null; }
+    // The drag's own objects aren't under the root: the screen for desktop and the hand markers.
+    this.endPanelDrag();
+    for (const go of [this.catchPlane, ...(this.handMarkers || [])]) {
+      try { if (go && typeof go.Destroy === 'function') go.Destroy(); } catch (e) {}
+    }
+    this.catchPlane = null;
+    this.handMarkers = [];
+    this.handPoses = {};
+    this.handGen = (this.handGen || 0) + 1;
+    clearTimeout(this.handRejoinTimer);
+    {
+      const scene = this.core.banterScene && this.core.banterScene();
+      try {
+        if (scene && typeof scene.Off === 'function' && this.onHandUserLeft) {
+          scene.Off('user-left', this.onHandUserLeft);
+          scene.Off('user-joined', this.onHandUserJoined);
+        }
+      } catch (e) {}
+      this.onHandUserLeft = this.onHandUserJoined = null;
+      try {
+        if (scene && typeof scene.Off === 'function' && this.onButtonPressed) {
+          scene.Off('button-pressed', this.onButtonPressed);
+          scene.Off('button-released', this.onButtonReleased);
+        }
+      } catch (e) {}
+      this.onButtonPressed = this.onButtonReleased = null;
+    }
     clearTimeout(this.logTimer);
     if (this.onTranscription) {
       const scene = this.core.banterScene();
@@ -2158,6 +2747,9 @@ var FirePlaylistPanel = class {
     if (where && this.places && this.places[where]) want = where;
     else if (where === 'front' && this.frontPose(true)) want = 'front';
     else if (where === 'singer' && this.singerPose()) want = 'singer';
+    // A drag's writes on their way first: whether the panel moved decides it (see dragTick).
+    if (this.dragWrites) await Promise.resolve(this.dragWrites).catch(() => {});
+    if (this.destroyed) return;
     if (this.visible && this.placement === want && want !== 'front') return this.close();
     // In front, a press while it's open in front closes it only when the player hasn't turned
     // away from it; otherwise it comes round to where they're looking.
@@ -2290,16 +2882,36 @@ var FirePlaylistPanel = class {
    * @param {boolean} [fromHand] - Whether triggered from wrist controls.
    * @returns {Promise<void>}
    */
+  // No drag starts while the panel is being placed (it may wait for a fresh head pose first).
   async place(where, fromHand) {
+    this.placing = (this.placing || 0) + 1;
+    try {
+      await this.placeNow(where, fromHand);
+    } finally {
+      this.placing--;
+    }
+  }
+
+  async placeNow(where, fromHand) {
     const root = this.root, mover = this.mover;
     if (!root || !mover) return;
+    // The ball grabbed since placing began: the panel is the hand's, so placing stops (writes
+    // already sent stand, nothing is undone) and isn't recorded.
+    const grabs = this.grabs || 0;
+    const grabbed = () => (this.grabs || 0) !== grabs;
+    // A drag's ticks write the mover in world values, with the root at the origin: placing moves
+    // the root, so the drag ends first, and its writes on their way land before placing's.
+    this.endPanelDrag();
+    if (this.dragWrites) await this.dragWrites.catch(() => {});
+    if (grabbed()) return;
     const fixed = this.places && this.places[where];
     if (fixed) {
       // The root at the world's origin, so the mover's values are world ones.
-      await this.setLocal(root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0));
-      await this.setLocal(mover, fixed.moverPos, fixed.moverRot);
+      if (grabbed() || !(await this.setLocal(root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)))) return; // grabbed meanwhile: not placed
+      if (grabbed() || !(await this.setLocal(mover, fixed.moverPos, fixed.moverRot))) return;
     } else if (where === 'front') {
       await this.core.freshHeadPose(); // where the player looks now, not at the last report
+      if (grabbed()) return;
       const pose = this.frontPose(fromHand);
       if (!pose) return;
       this.frontYaw = pose.yaw;
@@ -2310,19 +2922,20 @@ var FirePlaylistPanel = class {
         this.setStatus(`Head (${head.source}) ${f(head.position.x)} ${f(head.position.y)} ${f(head.position.z)}, facing ${Math.round(pose.yaw)}°`, 15000);
       }
       // The panel is seen from -Z, so facing the same way as the player turns its front to them.
-      await this.setLocal(root, pose.position, new BS.Vector3(0, pose.yaw, 0));
-      await this.setLocal(mover, new BS.Vector3(0, -this.handleDrop, 0), new BS.Vector3(0, 0, 0));
+      if (grabbed() || !(await this.setLocal(root, pose.position, new BS.Vector3(0, pose.yaw, 0)))) return; // grabbed meanwhile: not placed
+      if (grabbed() || !(await this.setLocal(mover, new BS.Vector3(0, -this.handleDrop, 0), new BS.Vector3(0, 0, 0)))) return;
     } else if (where === 'singer') {
       const pose = this.singerPose();
       if (!pose) return;
       // The grab handle sits just above the button, and the panel above the handle.
-      await this.setLocal(root, pose.position, new BS.Vector3(0, pose.yaw, 0));
-      await this.setLocal(mover, new BS.Vector3(0, 0.3, 0), new BS.Vector3(0, 0, 0));
+      if (grabbed() || !(await this.setLocal(root, pose.position, new BS.Vector3(0, pose.yaw, 0)))) return; // grabbed meanwhile: not placed
+      if (grabbed() || !(await this.setLocal(mover, new BS.Vector3(0, 0.3, 0), new BS.Vector3(0, 0, 0)))) return;
     } else {
       const h = this.home;
-      await this.setLocal(root, h.rootLocalPos, h.rootLocalRot);
-      await this.setLocal(mover, h.moverPos, h.moverRot);
+      if (grabbed() || !(await this.setLocal(root, h.rootLocalPos, h.rootLocalRot))) return; // grabbed meanwhile: not placed
+      if (grabbed() || !(await this.setLocal(mover, h.moverPos, h.moverRot))) return;
     }
+    if (grabbed()) return;
     this.stopDrift();
     this.moverHidden = false;
     this.placement = where;
@@ -2334,16 +2947,57 @@ var FirePlaylistPanel = class {
    * @param {Object} o - Target GameObject.
    * @param {Object} [pos] - Local position.
    * @param {Object} [euler] - Local Euler angles.
-   * @returns {Promise<void>}
+   * @param {Function} [onPos] - Called once the position is taken, before the rotation is sent.
+   * @returns {Promise<boolean>} false when grabbed on the way, so its rotation wasn't written.
    */
-  async setLocal(o, pos, euler) {
-    if (pos) {
-      if (typeof o.SetLocalPosition === 'function') await o.SetLocalPosition(pos);
-      else if (o.transform) o.transform.localPosition = pos;
+  async setLocal(o, pos, euler, onPos) {
+    // The mover's and the root's poses are kept, for dragging by the bar (see moverLocalPose).
+    // Kept as written straight away (a drag reads them before Unity answers); a write that fails
+    // puts back what it changed, so the pose kept is the last one Unity took.
+    let key = null, before = null, carried = false, kept = null, was = null, grabs = 0;
+    if (o && (o === this.mover || o === this.root)) {
+      key = o === this.mover ? 'moverLocal' : 'rootLocal';
+      before = this[key];
+      carried = !!this.moverCarried;
+      grabs = this.grabs || 0; // a grab while it's on its way carries the panel: kept then
+      // After a carry, the mover's pose is the one Unity reports (its rotation, for a position-only write).
+      was = (key === 'moverLocal' && this.moverCarried && this.moverLocalPose()) || this[key] || this.poseOf([0, 0, 0], [0, 0, 0]);
+      kept = this[key] = { pos: pos ? [pos.x, pos.y, pos.z] : was.pos, q: euler ? this.qEuler(euler) : was.q };
+      if (o === this.mover && pos) this.moverCarried = false;
     }
-    if (euler) {
-      if (typeof o.SetLocalEulerAngles === 'function') await o.SetLocalEulerAngles(euler);
-      else if (o.transform) o.transform.localEulerAngles = euler;
+    let step = 'pos';
+    try {
+      if (pos) {
+        if (typeof o.SetLocalPosition === 'function') await o.SetLocalPosition(pos);
+        else if (o.transform) o.transform.localPosition = pos;
+        if (onPos) onPos(); // taken (see dragTick)
+      }
+      step = 'euler';
+      // The ball grabbed since this began: the panel is the hand's now, so no rotation is sent after
+      // it (the position, already on its way, stands); the rotation kept is the one it had.
+      if (euler && key && (this.grabs || 0) !== grabs) {
+        if (this[key] === kept) this[key] = { pos: kept.pos, q: was.q };
+        return false; // cut short: placing stops (see placeNow)
+      }
+      if (euler) {
+        if (typeof o.SetLocalEulerAngles === 'function') await o.SetLocalEulerAngles(euler);
+        else if (o.transform) o.transform.localEulerAngles = euler;
+      }
+      return true;
+    } catch (e) {
+      // Not if a later write has been kept since (it stands for itself).
+      if (key && this[key] === kept) {
+        if (step === 'pos' && pos) {
+          this[key] = before;
+          if (key === 'moverLocal' && (this.grabs || 0) === grabs) this.moverCarried = carried;
+        } else if (euler) {
+          // Its position was taken, its rotation not: the rotation it had (was, after a carry the
+          // one Unity reported).
+          this[key] = { pos: kept.pos, q: was.q };
+        } else this[key] = before;
+      }
+      try { if (e && typeof e === 'object') e.fvpStep = step; } catch (x) {} // which write failed, for the caller
+      throw e;
     }
   }
 
@@ -2406,15 +3060,19 @@ var FirePlaylistPanel = class {
     // So does the donate window, and one still opening is let go (toggleDonate then neither shows
     // it nor opens the page outside).
     if (this.donateWindow || this.donateOpening) this.closeDonate();
+    this.endPanelDrag();
     if (this.held && this.mover && typeof this.mover.ReleaseGrab === 'function') {
       try { await this.mover.ReleaseGrab(); } catch (e) {}
     }
     this.held = false;
+    this.setKinematic(true);
     this.visible = false;
     clearInterval(this.tickTimer);
     this.tickTimer = null;
     await this.moveTo(this.hiddenPos);
-    // The handle goes too; opening always places it again first.
+    // The handle goes too; opening always places it again first. After a drag's writes still on
+    // their way, so none lands after it and brings it back.
+    if (this.dragWrites) await this.dragWrites.catch(() => {});
     if (this.mover) {
       await this.setLocal(this.mover, new BS.Vector3(0, -1000, 0), null);
       this.moverHidden = true;
@@ -2809,12 +3467,34 @@ var FirePlaylistPanel = class {
   // Search covers the whole panel; Back returns to where it was opened from.
   openSearch() {
     if (this.tab !== 'search') this.tabBeforeSearch = this.tab;
+    if (!this.searchFound) {
+      this.searchFound = true; // found now: the pink button beside the tab goes (see render)
+      this.saveSetting('fvpSearchFound', '1');
+    }
     if (!this.visible) this.searchWhileClosed = true; // opening the panel shows it (see open)
     this.view = 'main';
     this.setTab('search');
     if (this.searchField && typeof this.searchField.Focus === 'function' && !this.searchResults.length) {
       try { this.searchField.Focus(); } catch (e) {}
     }
+  }
+  // The Search tab's pink button (see build) pulses between a brighter and a deeper pink, with a
+  // glowing edge, while it shows.
+  pulseSearchNudge(on) {
+    if (!on) {
+      clearInterval(this.nudgeTimer);
+      this.nudgeTimer = null;
+      return;
+    }
+    if (this.nudgeTimer) return;
+    let k = 0;
+    this.nudgeTimer = setInterval(() => {
+      const btn = this.searchNudgeBtn;
+      if (!btn || !this.visible || this.searchFound) return this.pulseSearchNudge(false);
+      k = (k + 1) % SEARCH_NUDGE_PINKS.length;
+      this.setStyle(btn, 'backgroundColor', SEARCH_NUDGE_PINKS[k]);
+      this.setStyle(btn, 'borderColor', SEARCH_NUDGE_GLOWS[k]);
+    }, 500);
   }
   closeSearch() {
     if (this.tab !== 'search') return;
@@ -3926,6 +4606,36 @@ var FirePlaylistPanel = class {
     // More view: its switches and dropdowns.
     this.setOnOff(this.autoSyncBtn, this.autoSync);
     this.setOnOff(this.captionsBtn, this.core.captions !== false);
+    // The video's own names for its tracks (YouTube's), not translated; a dropdown picks by its
+    // text, so a name two tracks share gets the track's id too.
+    const named = list => list.map(t => [t.id, list.filter(x => x.name === t.name).length > 1 ? `${t.name} (${t.id})` : t.name, true]);
+    const yt = this.core.youtubeTracks();
+    const sounds = (yt && yt.audioTracks) || [];
+    const subs = (yt && yt.captionTracks) || [];
+    this.display(this.ytAudioOption, sounds.length > 1);
+    // On YouTube's own player, captions in YouTube's English translation: that (the default) and
+    // the track itself are both choices, even when the video has just the one track.
+    // On the world's player, captions that didn't come: offered again (just the captions, not a choice).
+    const retry = yt && !yt.embed && subs.length >= 1 && yt.caption != null && this.core.youtubeCaptionsMissing();
+    const retryChoice = retry ? [['retry', 'Try loading the captions again']] : [];
+    // With captions off, a video's only track is a choice too (choosing it turns them on); with
+    // them on, it's the one shown, so there's nothing to choose.
+    const ccOff = this.core.captions === false;
+    // The same when it isn't the one shown (none is), captions on or off.
+    const shown = !ccOff && yt && yt.caption != null && subs.length === 1 && yt.caption === subs[0].id;
+    const subChoices = yt && yt.translated && subs.length ? [['', 'English (translated)']].concat(named(subs))
+      : subs.length > 1 || retry ? named(subs).concat(retryChoice)
+      : subs.length === 1 && !shown ? named(subs) : null;
+    this.display(this.ytCaptionOption, !!subChoices);
+    if (sounds.length > 1) {
+      this.setDropdownChoices(this.ytAudioDropdown, named(sounds));
+      this.setDropdownValue(this.ytAudioDropdown, yt.audio);
+    }
+    if (subChoices) {
+      this.setDropdownChoices(this.ytCaptionDropdown, subChoices);
+      // None shown while captions are off, so choosing the one shown before is a change.
+      this.setDropdownValue(this.ytCaptionDropdown, ccOff ? null : yt.caption);
+    }
     if (this.handBtn) this.setText(this.handBtn, `☚ ${this.core.handPlaceLabel()}`);
     this.setOnOff(this.fadeToggle, this.core.fadeOn());
     if (this.audioDropdown) this.setDropdownValue(this.audioDropdown, this.core.audioMode());
@@ -4049,7 +4759,10 @@ var FirePlaylistPanel = class {
       const up = t => clean(t).toLocaleUpperCase();
       const choices = [`playlist:${up(`${this.tr(this.karaoke ? 'Singers' : 'Playlist')} ${firstCount}`)}`];
       if (lists) choices.push(`lists:${up(`${this.tr('Lists')}${lists.length ? ` (${lists.length})` : ''}`)}`);
-      choices.push(`search:${up(this.tr(this.karaoke ? 'Search Songs' : 'Search'))}`);
+      const searchName = up(this.tr(this.karaoke ? 'Search Songs' : 'Search'));
+      choices.push(`search:${searchName}`);
+      // The pointer at the Search tab names it as the tab does, in the viewer's language.
+      this.setText(this.searchNudgeBtn, `${this.tr(this.karaoke ? 'Press {search} above to find a song' : 'Press {search} above to find a video', { search: searchName })}`, true);
       const joined = choices.join(';');
       if (this.kitTabsChoices !== joined) {
         this.kitTabsChoices = joined;
@@ -4060,6 +4773,10 @@ var FirePlaylistPanel = class {
     }
     if (this.nowBtn) this.display(this.nowBtn, !!(!onSearch && hasPlaylist && (this.tab !== 'playlist' || list.length > this.pageSize())));
     this.display(this.searchRow, onSearch);
+    const nudge = !this.searchFound && !onSearch;
+    this.display(this.searchNudgeRow, nudge);
+    // Pulsing only on the main view (not under More or Info), back when it's shown again.
+    this.pulseSearchNudge(nudge && this.view === 'main');
     this.display(this.phoneCard, onSearch && !!this.pasteCode);
     this.display(this.searchToolsRow, onSearch);
     const recent = this.recentSearches;

@@ -16,7 +16,7 @@ var FireYouTubeResolver = (() => {
   /** The page the hidden browser sits on: on YouTube's own site, and tiny. */
   const PAGE_URL = 'https://www.youtube.com/robots.txt';
   /** Bump when yt-resolve.js changes, so browsers don't keep an old copy. */
-  const SCRIPT_VERSION = 10;
+  const SCRIPT_VERSION = 12;
   /** How often the loader is put on the page until it says it's ready, and for how long. */
   const INJECT_EVERY_MS = 500;
   const READY_TIMEOUT_MS = 20000;
@@ -166,10 +166,15 @@ var FireYouTubeResolver = (() => {
      * @param {number} maxHeight - The sharpest quality wanted (1080, 720, 480, 360 or 240).
      * @param {number} [deadline] - performance.now() by which the world's player must have loaded
      *   it (native-video.js): asking for a short name stops in time for that.
-     * @returns {Promise<{ok: true, url: string, height: number, title: string, cues: Array<[number, number, string]>}|{ok: false, reason: string, unplayable?: boolean, live?: boolean, shorts?: boolean}>}
+     * @param {{audio?: string, caps?: string}} [choice] - the sound's and the captions' track this
+     *   viewer chose (core.youtubeTrackChoice): none is the original sound and English captions.
+     * @returns {Promise<{ok: true, url: string, height: number, title: string, cues: Array<[number, number, string]>, audioTracks: Array<{id: string, name: string, original: boolean}>, audio: string, captionTracks: Array<{id: string, name: string}>, caption: string}|{ok: false, reason: string, unplayable?: boolean, live?: boolean, shorts?: boolean}>}
      */
-    async resolve(id, maxHeight, deadline) {
-      const key = `${id}@${maxHeight}`;
+    async resolve(id, maxHeight, deadline, choice) {
+      const audio = String((choice && choice.audio) || '');
+      const caps = String((choice && choice.caps) || '');
+      // Each choice of sound and captions is a lookup of its own.
+      const key = `${id}@${maxHeight}@${audio}@${caps}`;
       const gen = this.generation(id);
       const cached = this.cache.get(key);
       const fresh = cached && Date.now() - cached.at < CACHE_MS ? cached.answer : null;
@@ -190,9 +195,9 @@ var FireYouTubeResolver = (() => {
           return fresh;
         }
         this.cache.delete(key);
-        return this.ask(id, maxHeight, key, false, deadline);
+        return this.ask(id, maxHeight, key, false, deadline, audio, caps);
       }
-      const found = await this.ask(id, maxHeight, key, false, deadline);
+      const found = await this.ask(id, maxHeight, key, false, deadline, audio, caps);
       if (found.ok || !fresh || this.generation(id) !== gen) return found;
       // The kept answer instead; one by a short name only once it's named again (see above).
       if (!/[?&]k=/.test(fresh.url)) return fresh;
@@ -216,7 +221,7 @@ var FireYouTubeResolver = (() => {
     /** How many times a video has been forgotten: a lookup from before the last forget is stale. */
     generation(id) { return this.generations.get(id) || 0; }
 
-    async ask(id, maxHeight, key, retried, deadline) {
+    async ask(id, maxHeight, key, retried, deadline, audio, caps) {
       const gen = this.generation(id);
       if (!(await this.whenReady())) return { ok: false, reason: this.failed || 'The YouTube lookup page is gone.' };
       const n = ++this.n;
@@ -231,7 +236,7 @@ var FireYouTubeResolver = (() => {
           resolve({ ok: false, reason: "YouTube didn't answer in time." });
         }, REQUEST_TIMEOUT_MS);
         this.pending.set(n, { resolve, timer });
-        const json = JSON.stringify({ actions: [{ actionType: 'postmessage', strParam1: JSON.stringify({ type: 'resolve', n, id, maxHeight, fresh, pot: this.allowsPoToken() }) }] });
+        const json = JSON.stringify({ actions: [{ actionType: 'postmessage', strParam1: JSON.stringify({ type: 'resolve', n, id, maxHeight, fresh, pot: this.allowsPoToken(), audio, caps }) }] });
         try { this.component.RunActions(json); } catch (e) {
           clearTimeout(timer);
           this.pending.delete(n);
@@ -247,7 +252,7 @@ var FireYouTubeResolver = (() => {
       // addresses, so it isn't kept or used, and YouTube is asked afresh (once).
       if (this.generation(id) !== gen) {
         console.log(`[YouTubeNative] ${id}: forgotten while it was looked up, so asked again.`);
-        return retried ? { ok: false, reason: 'The lookup was out of date.' } : this.ask(id, maxHeight, key, true, deadline);
+        return retried ? { ok: false, reason: 'The lookup was out of date.' } : this.ask(id, maxHeight, key, true, deadline, audio, caps);
       }
       const base = this.playlistBase();
       let url = `${base}?m=${msg.m}`;
@@ -263,7 +268,7 @@ var FireYouTubeResolver = (() => {
         // Forgotten meanwhile: as above.
         if (this.generation(id) !== gen) {
           console.log(`[YouTubeNative] ${id}: forgotten while it was looked up, so asked again.`);
-          return retried ? { ok: false, reason: 'The lookup was out of date.' } : this.ask(id, maxHeight, key, true, deadline);
+          return retried ? { ok: false, reason: 'The lookup was out of date.' } : this.ask(id, maxHeight, key, true, deadline, audio, caps);
         }
         if (k === null && url.length > PLAYER_URL_LIMIT) return this.noTimeToShorten();
         if (k) url = `${base}?k=${k}`;
@@ -274,11 +279,20 @@ var FireYouTubeResolver = (() => {
       if (late) msg.capsLate = false;
       // n: which lookup it was, so captions that come later find it (see lateCaptions).
       // m: the packed streams, for asking the server what the world's player came over (see native-video.js).
-      const answer = { ok: true, n, url, m: String(msg.m), height: Number(msg.height) || 0, title: String(msg.title || ''), cues, capsLate: !!msg.capsLate };
+      // audioTracks, captionTracks: what the viewer can choose from (see cleanTracks); audio, caption: what plays.
+      const answer = { ok: true, n, url, m: String(msg.m), height: Number(msg.height) || 0, title: String(msg.title || ''), cues, capsLate: !!msg.capsLate,
+        audioTracks: this.cleanTracks(msg.audioTracks), audio: String(msg.audio || ''), captionTracks: this.cleanTracks(msg.captionTracks), caption: String(msg.caption || '') };
+      if (answer.audioTracks.length) {
+        const playing = answer.audioTracks.find(t => t.id === answer.audio);
+        console.log(`[YouTubeNative] ${id}: ${answer.audioTracks.length} sound tracks, playing ${playing ? `"${playing.name}"` : answer.audio || 'the first'}${audio && audio !== answer.audio ? ` (${audio} was asked for, which it doesn't have)` : ''}.`);
+      }
       const ipv = Number(msg.ipv) === 4 || Number(msg.ipv) === 6 ? `, tied to IPv${msg.ipv}` : '';
       console.log(`[YouTubeNative] ${id}: ${answer.height}p${ipv}, ${fresh ? 'asked afresh' : 'looked up'} in ${Math.round(performance.now() - started)} ms.`);
       // Not kept without its short name: the next play asks the server for one again.
-      if (url.length <= MAX_PLAYER_URL) this.remember(key, answer);
+      // Nor one for a chosen sound or captions that has another: the next lookup for that choice
+      // tries it again. Nor one that fell back to another sound than the one it went for (a
+      // stream that failed in passing), so the next lookup tries that one again.
+      if (url.length <= MAX_PLAYER_URL && !msg.audioFallback && (!audio || answer.audio === audio) && (!caps || answer.caption === caps)) this.remember(key, answer);
       return answer;
     }
 
@@ -297,8 +311,53 @@ var FireYouTubeResolver = (() => {
       const screen = this.core.nativeScreen;
       if (screen && !screen.destroyed && screen.youtubeId === id && screen.lookupN === msg.n) {
         screen.cues = cues;
+        screen.capsReady = true;
+        // A choice carried from the screen this one replaced, the same track: kept now they've come.
+        const carry = this.core.ytCapsCarry;
+        if (carry && carry.id === id && screen.tracks && carry.trackId === screen.tracks.caption) {
+          this.core.ytCapsCarry = null;
+          this.core.chooseYouTubeTrack(id, 'caps', carry.trackId);
+        }
+        if (this.core.playlistPanel) this.core.playlistPanel.renderSoon(); // no Try again in Subtitles now
         console.log(`[YouTubeNative] ${id}: its captions came (${cues.length} lines).`);
+      } else if (screen && !screen.destroyed && screen.youtubeId === id && screen.capsHeldN === msg.n) {
+        screen.capsHeldCues = cues; // a caption change is on its way: shown if it fails
       }
+    }
+
+    /** A lookup's sound or caption tracks: { id, name, original } each, at most 60. */
+    cleanTracks(list) {
+      return (Array.isArray(list) ? list : []).filter(t => t && typeof t.id === 'string' && t.id)
+        .slice(0, 60).map(t => ({ id: t.id.slice(0, 80), name: String(t.name || t.id).slice(0, 80), original: !!t.original }));
+    }
+
+    /**
+     * Just a video's captions, in the language this viewer chose (a caption track's id, from a
+     * lookup's captionTracks): for the Subtitles choice, which doesn't need the video again.
+     * @returns {Promise<{ok: true, cues: Array<[number, number, string]>, caption: string}|{ok: false, reason: string}>}
+     */
+    async captions(id, caps) {
+      if (!(await this.whenReady())) return { ok: false, reason: this.failed || 'The YouTube lookup page is gone.' };
+      const n = ++this.n;
+      const msg = await new Promise(resolve => {
+        const timer = setTimeout(() => {
+          this.pending.delete(n);
+          this.handshake(); // as in ask(): the page may have loaded again, without the script
+          resolve({ ok: false, reason: "YouTube didn't answer in time." });
+        }, REQUEST_TIMEOUT_MS);
+        this.pending.set(n, { resolve, timer });
+        const json = JSON.stringify({ actions: [{ actionType: 'postmessage', strParam1: JSON.stringify({ type: 'captions-for', n, id, caps: String(caps || ''), pot: this.allowsPoToken() }) }] });
+        try { this.component.RunActions(json); } catch (e) {
+          clearTimeout(timer);
+          this.pending.delete(n);
+          resolve({ ok: false, reason: `Couldn't ask the lookup page: ${e && e.message || e}` });
+        }
+      });
+      if (!msg.ok) {
+        console.warn(`[YouTubeNative] ${id}: no captions (${msg.reason}).`);
+        return { ok: false, reason: String(msg.reason || '') };
+      }
+      return { ok: true, cues: this.cleanCues(msg.cues), caption: String(msg.caption || '') };
     }
 
     /** Captions as the world's player shows them: [startMs, durMs, text] each, in order. */

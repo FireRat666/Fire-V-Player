@@ -1229,6 +1229,15 @@ const YT_ERROR_MEANINGS = {
         this.core.captions = json.data !== false;
         this.applyCaptions(true);
         break;
+      case Commands.CAPTION_TRACK: {
+        // The caption language this viewer chose in the panel's Subtitles, for that video.
+        const d = json.data || {};
+        if (typeof d.videoId !== 'string' || typeof d.id !== 'string') break;
+        this.chosenCaption = { videoId: d.videoId, id: d.id };
+        this.captionAnswerDue = true; // the world waits to hear what shows now, even if unchanged
+        if (this.core.captions !== false) this.pickCaptionTrack(0);
+        break;
+      }
       case Commands.MUTE:
         this.core.params.mute = json.data;
         this.core.showToast(this.core.params.mute === true || this.core.params.mute === 'true' ? "mute" : "unmute");
@@ -1446,6 +1455,7 @@ const YT_ERROR_MEANINGS = {
       // Twitch, Vimeo, streams and files have their own captions (where they have any).
       if (typeof p.setCaptions === 'function') p.setCaptions(on);
       if (p.isYouTube && !p.isYouTube()) return;
+      this.logAudioApi(this.yt || p); // the YouTube player itself: MediaSwitch has no getApiInterface
       const key = `${(p.getVideoData() || {}).video_id || ''}:${on}`;
       if (!force && this.captionsApplied === key) return;
       this.captionsApplied = key;
@@ -1457,10 +1467,44 @@ const YT_ERROR_MEANINGS = {
         } else {
           p.setOption('captions', 'track', {});
           p.unloadModule('captions');
+          this.discoverCaptionTracks(0);
         }
       } catch (e) {
         console.warn('[PLAYER] Could not change captions:', e);
       }
+    }
+
+    /**
+     * With captions off: the video's caption languages are still reported, for the panel's
+     * Subtitles (choosing one turns captions on). The captions module is loaded just to read its
+     * track list, with no track shown, and unloaded again.
+     * @param {number} tries - Retries counter.
+     */
+    discoverCaptionTracks(tries) {
+      clearTimeout(this.captionsTimer);
+      const p = this.player;
+      if (!p || this.core.captions !== false) return;
+      let list = [], videoId = '';
+      let cur = null;
+      try {
+        p.loadModule('captions');
+        // Automatic captions aren't in the track list, only the current track: offered too (not as shown).
+        try { cur = p.getOption('captions', 'track'); } catch (e) {}
+        p.setOption('captions', 'track', {});
+        list = p.getOption('captions', 'tracklist') || [];
+        videoId = (p.getVideoData() || {}).video_id || '';
+      } catch (e) {}
+      if (cur && cur.languageCode && !list.some(t => this.captionTrackId(t) === this.captionTrackId(cur))) {
+        const own = Object.assign({}, cur);
+        delete own.translationLanguage;
+        list = list.concat([own]);
+      }
+      if (list.length || tries >= 20) {
+        try { p.unloadModule('captions'); } catch (e) {}
+        if (list.length) this.reportCaptionTracks(videoId, list, null, false);
+        return;
+      }
+      this.captionsTimer = setTimeout(() => this.discoverCaptionTracks(tries + 1), 500);
     }
 
     /**
@@ -1471,26 +1515,109 @@ const YT_ERROR_MEANINGS = {
      */
     pickCaptionTrack(tries) {
       clearTimeout(this.captionsTimer);
+      clearTimeout(this.captionCheckTimer); // an earlier choice's check is superseded
       const p = this.player;
       if (!p || this.core.captions === false) return;
       const isEnglish = t => /^en/i.test((t && t.languageCode) || '');
       let list = [], current = null, languages = [];
       try { list = p.getOption('captions', 'tracklist') || []; } catch (e) {}
       try { current = p.getOption('captions', 'track'); } catch (e) {}
-      const base = list.find(isEnglish) || list[0] || (current && current.languageCode ? current : null);
+      if (current && !current.languageCode) current = null;
+      let videoId = '';
+      try { videoId = (p.getVideoData() || {}).video_id || ''; } catch (e) {}
+      // The one this viewer chose for this video in the panel (CAPTION_TRACK), when it has it.
+      const want = this.chosenCaption && this.chosenCaption.videoId === videoId ? this.chosenCaption.id : '';
+      const chosen = want && list.concat(current ? [current] : []).find(t => this.captionTrackId(t) === want);
+      if (chosen) {
+        // The track itself, not a translation of it (`chosen` may be the current, translated track).
+        const original = Object.assign({}, chosen);
+        delete original.translationLanguage;
+        if (this.captionTrackId(current) === want && !current.translationLanguage) {
+          this.reportCaptionTracks(videoId, list, chosen, false);
+          return;
+        }
+        this.writeCaptionTrack(p, videoId, list, original);
+        return;
+      }
+      const base = list.find(isEnglish) || list[0] || current;
       if (base) {
         try { languages = p.getOption('captions', 'translationLanguages') || []; } catch (e) {}
         const english = languages.find(isEnglish);
-        try {
-          if (!isEnglish(base) && english && base.is_translateable !== false) {
-            p.setOption('captions', 'track', Object.assign({}, base, { translationLanguage: english }));
-          } else if (base !== current) {
-            p.setOption('captions', 'track', { languageCode: base.languageCode });
-          }
-        } catch (e) {}
+        const translated = !!(!isEnglish(base) && english && base.is_translateable !== false);
+        if (translated) this.writeCaptionTrack(p, videoId, list, Object.assign({}, base, { translationLanguage: english }));
+        else if (base !== current) this.writeCaptionTrack(p, videoId, list, { languageCode: base.languageCode });
+        else this.reportCaptionTracks(videoId, list, base, false);
         return;
       }
       if (tries < 20) this.captionsTimer = setTimeout(() => this.pickCaptionTrack(tries + 1), 500);
+    }
+
+    /**
+     * Puts a caption track on the player, then reports it as the player shows it once it's had a
+     * moment to take it: the track if it did, else what it still shows (so the world doesn't show
+     * captions the page didn't put on). For that video only: a later choice or video drops it.
+     */
+    writeCaptionTrack(p, videoId, list, track) {
+      const reportShown = () => {
+        let now = null, nowVideo = '';
+        try { nowVideo = (p.getVideoData() || {}).video_id || ''; } catch (e) {}
+        if (nowVideo !== videoId) return; // another video since: its own report says what it shows
+        try { now = p.getOption('captions', 'track'); } catch (e) {}
+        // None shown (the write didn't take, or nothing is on): reported as none.
+        if (now && now.languageCode) this.reportCaptionTracks(videoId, list, now, !!now.translationLanguage);
+        else this.reportCaptionTracks(videoId, list, null, false);
+      };
+      clearTimeout(this.captionCheckTimer);
+      try { p.setOption('captions', 'track', track); } catch (e) { reportShown(); return; }
+      this.captionCheckTimer = setTimeout(() => { if (this.player === p) reportShown(); }, 500);
+    }
+
+    /**
+     * A caption track's id: YouTube's vss_id (".en", "a.en" for automatic ones), as the world's
+     * YouTube lookup (yt-resolve.js) names them too, so a choice holds on either player.
+     */
+    captionTrackId(t) {
+      if (!t || !t.languageCode) return '';
+      return String(t.vss_id || t.vssId || `${t.kind === 'asr' ? 'a' : ''}.${t.languageCode}`);
+    }
+
+    /**
+     * Tells this viewer's world the video's caption languages and the one shown, for the panel's
+     * Subtitles (Commands.CAPTION_TRACKS); once for each change. `translated`: shown in YouTube's
+     * English translation, not as the track itself.
+     */
+    reportCaptionTracks(videoId, list, shown, translated) {
+      if (!videoId) return;
+      const tracks = [];
+      list.concat(shown ? [shown] : []).forEach(t => {
+        const id = this.captionTrackId(t);
+        if (!id || tracks.some(x => x.id === id)) return;
+        tracks.push({ id: id.slice(0, 80), name: String(t.displayName || t.languageName || t.languageCode).slice(0, 80) });
+      });
+      const current = this.captionTrackId(shown);
+      const key = JSON.stringify([videoId, tracks, current, !!translated]);
+      // The same as last time isn't sent again, unless it answers a choice (CAPTION_TRACK).
+      if (key === this.captionsReported && !this.captionAnswerDue) return;
+      this.captionAnswerDue = false;
+      this.captionsReported = key;
+      this.sendBrowserMessage({ path: Commands.CAPTION_TRACKS, data: { videoId, tracks: tracks.slice(0, 60), current, translated: !!translated } });
+    }
+
+    /**
+     * Logs, once, which audio track calls YouTube's embedded player offers this page: its
+     * documented API has none, so the panel's Audio track is only on the world's video player.
+     * Logged so a change on YouTube's side shows up in a shared log.
+     */
+    logAudioApi(p) {
+      if (this.audioApiLogged || typeof p.getApiInterface !== 'function') return;
+      let fns = [];
+      // Logged once it could be read: a failed read is tried again next time.
+      try { fns = (p.getApiInterface() || []).filter(n => /audio/i.test(n)); } catch (e) {
+        if (!this.audioApiFailLogged) { this.audioApiFailLogged = true; this.worldLog(`[PLAYER] Couldn't read YouTube's embedded player's calls: ${(e && e.message) || e}.`); }
+        return;
+      }
+      this.audioApiLogged = true;
+      this.worldLog(`[PLAYER] YouTube's embedded player offers ${fns.length ? `these audio calls: ${fns.join(', ')}` : 'no audio track calls'}.`);
     }
 
     /**
@@ -1839,8 +1966,10 @@ const YT_ERROR_MEANINGS = {
         clearTimeout(this.syncTimeout);
         try { this.player.setPlaybackRate(1.0); } catch (e) {}
         this.failure = null; // a new load: its own failure, if any, says so
-        if (this.player.loadMedia) this.player.loadMedia(video.link, 0, video);
-        else this.player.loadVideoById(this.core.getId(video.link), 0);
+        // `start`: handed over from the world's video player, where it was (see core.js createBrowser).
+        const start = Math.max(0, Number(video.start) || 0);
+        if (this.player.loadMedia) this.player.loadMedia(video.link, start, video);
+        else this.player.loadVideoById(this.core.getId(video.link), start);
         this.player.playVideo();
         this.restartLoading();
         this.setVolume("spatial");

@@ -8,13 +8,26 @@
  * taller than wide) and the AAC sound, reads each one's fragment index (its sidx box), and packs
  * that into one parameter for the server's /yt-hls/ playlists (server/youtube/hls.js).
  *
+ * A video YouTube has dubbed has a sound for each language: the original plays unless the viewer
+ * chose another (`audio`, see audioChoice), and the result lists them all, as it lists the
+ * captions' languages, for the viewer's playlist panel.
+ *
  * Messages in (BS Browser "postmessage" actions, as bsmessage events):
- *   { type: 'resolve', n, id, maxHeight, fresh, pot }   pot: false turns the PO-token try off (see potRetry)
+ *   { type: 'resolve', n, id, maxHeight, fresh, pot, audio, caps }   pot: false turns the PO-token try off (see potRetry);
+ *                                                                    audio, caps: the sound's and the captions' track
+ *                                                                    the viewer chose ('' or none: the original sound,
+ *                                                                    and the captions pickCaption chooses)
+ *   { type: 'captions-for', n, id, caps }                            just the captions, in another language
  * Messages out (window.O.sendMessage), all with from: 'yt-resolve':
  *   { type: 'ready' }                                                once, when it can take requests
- *   { type: 'result', n, ok: true, m, title, height, durMs, cues, capsLate }   cues: its captions, [startMs, durMs, text] each;
- *                                                                    capsLate: they didn't come in time
+ *   { type: 'result', n, ok: true, m, title, height, durMs, cues, capsLate, audioTracks, audio, captionTracks, caption }
+ *                                                                    cues: its captions, [startMs, durMs, text] each;
+ *                                                                    capsLate: they didn't come in time;
+ *                                                                    audioTracks: [{ id, name, original }] when there are
+ *                                                                    two or more, and audio the one playing;
+ *                                                                    captionTracks: [{ id, name }], and caption the one shown
  *   { type: 'result', n, ok: false, reason, unplayable, live }
+ *   { type: 'result', n, ok: true, cues, caption }                   for captions-for
  *   { type: 'captions', n, id, cues }    captions that came after a result with capsLate
  */
 (function () {
@@ -228,6 +241,63 @@
     return out;
   }
 
+  // The sound: AAC in MP4 (itag 140). A video YouTube has dubbed has one for each language, each
+  // with its audioTrack, and YouTube may list a dubbed one first (or call it the default, for a
+  // viewer it takes to speak that language), so the original is looked for: "acont=original" in
+  // the address's xtags, as YouTube's own player marks it, then audioIsDefault, then any not
+  // marked dubbed or described. The track the viewer chose (`want`, an audioTrack id) comes first
+  // when it's there. Within a track, the one without YouTube's loudness levelling (isDrc).
+  function audioMarks(f) {
+    var x = '';
+    try { x = new URL(f.url).searchParams.get('xtags') || ''; } catch (e) {}
+    var acont = /(?:^|:)acont=([a-z-]+)/.exec(x);
+    return { acont: acont ? acont[1] : '', isDefault: !!(f.audioTrack && f.audioTrack.audioIsDefault) };
+  }
+  function audioRank(f) {
+    var k = audioMarks(f);
+    if (k.acont === 'original') return 0;
+    if (k.isDefault && k.acont !== 'dubbed' && k.acont !== 'dubbed-auto' && k.acont !== 'descriptive') return 1;
+    if (!k.acont) return 2;
+    return k.isDefault ? 3 : 4;
+  }
+  function audioTrackId(f) { return String((f.audioTrack && f.audioTrack.id) || ''); }
+  function audioChoice(formats, want) {
+    var aac = formats.filter(function (f) { return Number(f.itag) === 140 && hasRanges(f); });
+    var ranked = aac.map(function (f, i) { return { f: f, i: i, r: audioRank(f) }; });
+    ranked.sort(function (x, y) { return x.r - y.r || (x.f.isDrc ? 1 : 0) - (y.f.isDrc ? 1 : 0) || x.i - y.i; });
+    var best = ranked.map(function (x) { return x.f; });
+    var chosen = want ? best.filter(function (f) { return audioTrackId(f) === want; })[0] : null;
+    // Each track once (its best stream), for the viewer to choose from: none when there's just one.
+    var seen = {}, tracks = [];
+    best.forEach(function (f) {
+      var id = audioTrackId(f);
+      if (!id || seen[id]) return;
+      seen[id] = true;
+      tracks.push({ id: id, name: String(f.audioTrack.displayName || id).slice(0, 80), original: audioMarks(f).acont === 'original' });
+    });
+    var a = chosen || best[0];
+    // To try in turn if a stream's index won't load (at most 4, see firstAudio): that track's
+    // streams, best first (its levelled one, isDrc, too). For a chosen track other than the usual
+    // one, the tries it doesn't use go to the usual sound's streams, at least one (the world then
+    // tells the viewer their choice didn't load).
+    var streamsOf = function (f) { return f ? best.filter(function (g) { return audioTrackId(g) === audioTrackId(f); }) : []; };
+    var own = streamsOf(a);
+    var usual = chosen && best[0] && audioTrackId(best[0]) !== want ? streamsOf(best[0]) : [];
+    // Other tracks' streams after those, while tries are left (chosen first, then the usual sound).
+    var others = best.filter(function (f) { return a && audioTrackId(f) !== audioTrackId(a) && (!usual.length || audioTrackId(f) !== audioTrackId(best[0])); });
+    // The usual sound (chosen or not): at most 3 of its own when there's another sound, so one of those gets a try.
+    var mine = own.slice(0, usual.length || others.length ? 3 : 4);
+    // With none chosen, tries the usual sound's streams leave go to the other tracks' (in the same
+    // order), so a dubbed video whose original won't load plays with another sound before the browser.
+    // The same when the one chosen is the usual sound.
+    var alts = mine.concat(usual, others).slice(0, 4);
+    // Where the usual sound's tries start (none: -1), for firstAudio to keep time for them; and,
+    // for the usual sound (chosen or not), where another track's start (the usual sound still first).
+    alts.usualAt = usual.length ? mine.length : -1;
+    alts.otherAt = !usual.length && others.length ? mine.length : -1;
+    return { a: a, alts: alts, tracks: tracks.length > 1 ? tracks : [], id: a ? audioTrackId(a) : '' };
+  }
+
   // The first sidx box in buf (which starts at byte idxStart of the file): each fragment's size in
   // bytes and length in ms, and the byte where the first one starts.
   function parseSidx(buf, idxStart) {
@@ -303,27 +373,93 @@
     });
   }
 
+  // The sound stream and its index: the first of `alts` (see audioChoice) whose index loads.
+  // A chosen track's tries stop USUAL_RESERVE_MS early, so a stalled one leaves time for the
+  // usual sound's (alts.usualAt): a whole try (INDEX_MIN_MS) and the moments a timed-out try takes
+  // to give way to it. With no other sound to fall back on, they get all of it.
+  var USUAL_RESERVE_MS = 1500;
+  function firstAudio(alts, deadline, i) {
+    i = i || 0;
+    // The usual sound's tries keep the same time for another track's (alts.otherAt), but only when
+    // both fit at the outset: a whole try of its own (INDEX_TIMEOUT_MS) and the reserve; else it
+    // gets all of it. Decided once (alts.reserve), so later tries keep to it.
+    if (alts.reserve === undefined) alts.reserve = alts.usualAt > 0 || (alts.otherAt > 0 && deadline - Date.now() >= INDEX_TIMEOUT_MS + USUAL_RESERVE_MS);
+    var at = alts.usualAt > 0 ? alts.usualAt : alts.otherAt > 0 && alts.reserve ? alts.otherAt : -1;
+    var until = function (k) { return at > 0 && k < at ? deadline - USUAL_RESERVE_MS : deadline; };
+    // No time left for the chosen track's first try either: straight to the usual sound's.
+    if (i === 0 && alts.usualAt > 0 && until(0) - Date.now() < INDEX_MIN_MS && deadline - Date.now() >= INDEX_MIN_MS) i = alts.usualAt;
+    var f = alts[i];
+    return readIndex(f, until(i)).then(function (sidx) { return { f: f, sidx: sidx }; }, function (e) {
+      var next = i + 1;
+      // No time for another of the chosen track's: on to the usual sound's, with the full deadline.
+      if (at > 0 && next < at && until(next) - Date.now() < INDEX_MIN_MS) next = at;
+      if (next >= Math.min(alts.length, 4) || until(next) - Date.now() < INDEX_MIN_MS) throw e;
+      log('Trying another sound stream instead.');
+      return firstAudio(alts, deadline, next);
+    });
+  }
+
   // How long one try at a stream's index may take (asking and reading it), so a slow one gives way
   // to the next. All of them together keep within INDEX_BUDGET_MS of the lookup's start, as the
   // world gives a lookup 15 s (youtube-native.js); a try isn't started with under INDEX_MIN_MS left.
   var INDEX_TIMEOUT_MS = 3000, INDEX_BUDGET_MS = 12000, INDEX_MIN_MS = 1000;
+  // YouTube often sends a stream's request on to another of its servers (a cache near the viewer).
+  // As an HTTP redirect to another host, that loses this page's origin on the way, and the answer
+  // can't be read here ("Failed to fetch": no Access-Control-Allow-Origin). So the index is asked
+  // for with alr=yes, as YouTube's own player asks for every stream: the server then names the
+  // next one in its answer's body instead, and that is asked here directly, at most MAX_HOPS times.
+  // The address kept for the playlist (f.url) stays as it was, without alr: the world's video player
+  // follows an HTTP redirect itself, with no origin to lose.
+  var MAX_HOPS = 3;
   function readIndexOnce(f, deadline) {
     var start = Number(f.indexRange.start), end = Number(f.indexRange.end);
+    var range = start + '-' + end;
     // Aborting stops the request and the reading of its answer alike.
     var controller = new AbortController();
     var wait = Math.max(INDEX_MIN_MS, Math.min(INDEX_TIMEOUT_MS, (deadline || Infinity) - Date.now()));
     var timer = setTimeout(function () { controller.abort(); }, wait);
-    return fetch(f.url + '&range=' + start + '-' + end, { credentials: 'omit', signal: controller.signal })
-      .then(function (r) {
-        if (!r.ok) throw new Error('The stream index answered ' + r.status + '.');
-        return r.arrayBuffer();
-      })
+    function ask(url, hops) {
+      return fetch(url, { credentials: 'omit', signal: controller.signal })
+        .then(function (r) {
+          if (!r.ok) throw new Error('The stream index answered ' + r.status + '.');
+          return r.arrayBuffer();
+        })
+        .then(function (buf) {
+          var next = redirectTarget(buf, range);
+          if (!next) return buf;
+          if (hops >= MAX_HOPS) throw new Error('The stream was sent on too many times.');
+          log('The stream index is on another server (' + new URL(next).hostname + '), asking it there.');
+          return ask(next, hops + 1);
+        });
+    }
+    var first = f.url + (/[?&]alr=/.test(f.url) ? '' : '&alr=yes') + '&range=' + range;
+    return ask(first, 0)
       .then(function (buf) {
         var sidx = parseSidx(buf, start);
         if (!sidx) throw new Error("Couldn't read the stream's index.");
         return sidx;
       })
       .finally(function () { clearTimeout(timer); });
+  }
+
+  // The address an alr=yes answer names in its body, or null when it's the index itself (a sidx box
+  // never starts with "https://"). Only another of YouTube's stream servers is followed, and with
+  // the same byte range.
+  function redirectTarget(buf, range) {
+    var head = new Uint8Array(buf, 0, Math.min(8, buf.byteLength));
+    if (String.fromCharCode.apply(null, head) !== 'https://') return null;
+    var u;
+    try {
+      u = new URL(new TextDecoder().decode(buf).trim());
+    } catch (e) { return null; }
+    if (u.protocol !== 'https:' || !/\.googlevideo\.com$/i.test(u.hostname) || u.pathname !== '/videoplayback') return null;
+    // The same bytes, as the answer is read from the index's start: a range it names must be
+    // that one (one missing is filled in); another can't be read as this index.
+    var named = u.searchParams.get('range');
+    if (named && named !== range) throw new Error('The stream index moved to another byte range (' + named + ').');
+    if (!named) u.searchParams.set('range', range);
+    if (!u.searchParams.get('alr')) u.searchParams.set('alr', 'yes');
+    return u.href;
   }
 
   function track(f, sidx, video) {
@@ -391,27 +527,54 @@
   // Each video's captions, kept while its player answer is (the same lookup again, after captions
   // came too late for the first one, gets them at once).
   var captionCache = {};
-  function captionsFor(id, json) {
-    var hit = captionCache[id];
-    if (hit && Date.now() - hit.at < PLAYER_CACHE_MS) return hit.p;
+  // Each by video and the track chosen ('' for pickCaption's), for that player answer only: the
+  // track picked ({ pick, p }: the track, and a promise of its cues), kept with its cues.
+  function captionsFor(id, json, want) {
+    var key = id + '|' + (want || '');
+    var hit = captionCache[key];
+    if (hit && hit.json === json && Date.now() - hit.at < PLAYER_CACHE_MS) return hit;
     Object.keys(captionCache).forEach(function (k) { if (Date.now() - captionCache[k].at >= PLAYER_CACHE_MS) delete captionCache[k]; });
     // One that failed or timed out (null) isn't kept, so the next lookup asks again.
-    var entry = { at: Date.now() };
+    var entry = { at: Date.now(), json: json, pick: pickCaption(json, want) };
     // null (couldn't be had) is passed on, so the lookup says capsLate and the world asks again.
-    entry.p = captions(json).then(function (cues) {
-      if (cues === null && captionCache[id] === entry) delete captionCache[id];
+    entry.p = captions(entry.pick).then(function (cues) {
+      if (cues === null && captionCache[key] === entry) delete captionCache[key];
       return cues;
     });
-    captionCache[id] = entry;
-    return entry.p;
+    captionCache[key] = entry;
+    return entry;
   }
-  function captions(json) {
-    var list = (((json && json.captions) || {}).playerCaptionsTracklistRenderer || {}).captionTracks || [];
+  function captionTrackList(json) {
+    return (((json && json.captions) || {}).playerCaptionsTracklistRenderer || {}).captionTracks || [];
+  }
+  // Its vssId, else as player.js names it (".en", "a.en" for automatic ones), so a choice holds on either player.
+  function captionTrackId(t) {
+    if (!t) return '';
+    if (t.vssId) return String(t.vssId);
+    return t.languageCode ? (t.kind === 'asr' ? 'a' : '') + '.' + String(t.languageCode) : '';
+  }
+  // The captions' languages, for the viewer to choose from.
+  function captionTracks(json) {
+    return captionTrackList(json).map(function (t) {
+      var n = t.name || {};
+      var name = n.simpleText || (Array.isArray(n.runs) ? n.runs.map(function (r) { return (r && r.text) || ''; }).join('') : '');
+      return { id: captionTrackId(t), name: String(name || t.languageCode || '?').slice(0, 80) };
+    }).filter(function (t) { return t.id; });
+  }
+  // The track to show: the one chosen (`want`, its vssId) when it's there, else an English one.
+  function pickCaption(json, want) {
+    var list = captionTrackList(json);
+    var chosen = want ? list.filter(function (t) { return captionTrackId(t) === want; })[0] : null;
+    if (chosen) return chosen;
     var en = list.filter(function (t) { return /^en/i.test(String(t.languageCode || '')); });
     var own = function (ts) { return ts.filter(function (t) { return t.kind !== 'asr'; })[0]; };
-    var pick = own(en) || en[0] || own(list) || list[0];
-    var url = pick && String(pick.baseUrl || '');
-    if (!url || !/^(https:\/\/www\.youtube\.com)?\/api\/timedtext\?/.test(url)) return Promise.resolve([]);
+    return own(en) || en[0] || own(list) || list[0] || null;
+  }
+  function captions(pick) {
+    if (!pick) return Promise.resolve([]); // none to show
+    var url = String(pick.baseUrl || '');
+    // A track whose address isn't YouTube's captions one can't be had (null), as in captionsOnly.
+    if (!/^(https:\/\/www\.youtube\.com)?\/api\/timedtext\?/.test(url)) return Promise.resolve(null);
     // Stopped at the deadline (asking and reading alike), so a stalled one isn't left running.
     var controller = new AbortController();
     var timer = setTimeout(function () { controller.abort(); }, CAPTIONS_TIMEOUT_MS);
@@ -466,30 +629,63 @@
       var formats = (json.streamingData && json.streamingData.adaptiveFormats) || [];
       var choices = videoChoices(formats, maxHeight);
       var v = choices[0];
-      var a = formats.filter(function (f) { return Number(f.itag) === 140 && hasRanges(f); })[0];
+      var sound = audioChoice(formats, String(req.audio || ''));
+      var a = sound.a;
+      var capsWant = String(req.caps || '');
       if (!v || !a) {
         var tall = formats.some(function (f) { return /^video\//.test(f.mimeType || '') && Number(f.width) < Number(f.height); });
         fail(n, tall ? "It's a vertical video (a Short)." : 'YouTube gave no H.264 and AAC streams for it.', { shorts: tall });
         return;
       }
+      var capsEntry = captionsFor(id, json, capsWant);
+      var capPick = capsEntry.pick;
       // Captions are asked for alongside, but the video doesn't wait for them: once the streams
       // are ready they get CAPTIONS_GRACE_MS more, and it plays without them after that.
       // capsLate: they didn't come in time (there may be some), so the world asks again later.
-      var caps = captionsFor(id, json).then(function (cues) { return { cues: cues || [], late: cues === null }; });
+      var caps = capsEntry.p.then(function (cues) { return { cues: cues || [], late: cues === null }; });
       var deadline = began + INDEX_BUDGET_MS;
       // Too little time left to read the indexes before the world stops waiting: given up now.
       if (deadline - Date.now() < INDEX_MIN_MS) throw new Error("YouTube took too long to answer.");
-      return Promise.all([firstVideo(choices, deadline), readIndex(a, deadline)]).then(function (idx) {
+      return Promise.all([firstVideo(choices, deadline), firstAudio(sound.alts, deadline)]).then(function (idx) {
         var late = new Promise(function (r) { setTimeout(function () { r({ cues: [], late: true }); }, CAPTIONS_GRACE_MS); });
         return Promise.race([caps, late]).then(function (c) { return [idx[0], idx[1], c.cues, !!c.late]; });
       }).then(function (idx) {
         v = idx[0].f;
-        var spec = { v: track(v, idx[0].sidx, true), a: track(a, idx[1], false), durMs: Number(v.approxDurationMs) || Number(a.approxDurationMs) || 0 };
+        a = idx[1].f;
+        var spec = { v: track(v, idx[0].sidx, true), a: track(a, idx[1].sidx, false), durMs: Number(v.approxDurationMs) || Number(a.approxDurationMs) || 0 };
         return packToFit(spec).then(function (m) {
-          send({ type: 'result', n: n, ok: true, m: m, title: details.title || '', height: labelOf(v), durMs: spec.durMs, cues: idx[2], capsLate: idx[3], ipv: ipFamily(v.url) });
+          send({ type: 'result', n: n, ok: true, m: m, title: details.title || '', height: labelOf(v), durMs: spec.durMs, cues: idx[2], capsLate: idx[3], ipv: ipFamily(v.url),
+            audioTracks: sound.tracks, audio: audioTrackId(a), audioFallback: !!sound.id && audioTrackId(a) !== sound.id, captionTracks: captionTracks(json), caption: captionTrackId(capPick) });
           // Captions that come after the video started are sent on their own, for its screen.
           if (idx[3]) caps.then(function (c) { if (!c.late) send({ type: 'captions', n: n, id: id, cues: c.cues }); });
         });
+      });
+    }).catch(function (e) {
+      fail(n, (e && e.message) || String(e));
+    });
+  }
+
+  // Just a video's captions, in the language the viewer chose (`caps`, a track's vssId): the
+  // player's answer is usually still kept from its lookup.
+  function captionsOnly(req) {
+    var n = req.n;
+    var id = String(req.id || '');
+    var want = String(req.caps || '');
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) { fail(n, 'Not a YouTube video id.'); return; }
+    // A bot check is met with a PO token as for a lookup (unless that's been given up for the
+    // visit), which may still not get the captions.
+    player(id, req.pot !== false, Date.now()).then(function (json) {
+      var ps = (json && json.playabilityStatus) || {};
+      if (ps.status !== 'OK') { fail(n, ps.reason || ps.status || "YouTube didn't say why."); return; }
+      // A track no longer there isn't swapped for another (a full lookup picks one; this doesn't),
+      // and nothing is fetched or kept for it.
+      if (want && !captionTrackList(json).some(function (t) { return captionTrackId(t) === want; })) { fail(n, "The video doesn't have those captions now."); return; }
+      var entry = captionsFor(id, json, want);
+      // A track whose address isn't YouTube's captions one can't be had (captions() gives none for it).
+      if (entry.pick && !/^(https:\/\/www\.youtube\.com)?\/api\/timedtext\?/.test(String((entry.pick && entry.pick.baseUrl) || ''))) { fail(n, "Those captions can't be had."); return; }
+      return entry.p.then(function (cues) {
+        if (cues === null) { fail(n, "The captions didn't come."); return; }
+        send({ type: 'result', n: n, ok: true, cues: cues, caption: captionTrackId(entry.pick) });
       });
     }).catch(function (e) {
       fail(n, (e && e.message) || String(e));
@@ -500,6 +696,7 @@
     var msg;
     try { msg = JSON.parse(e.detail.message); } catch (err) { return; }
     if (msg && msg.type === 'resolve') resolve(msg);
+    else if (msg && msg.type === 'captions-for') captionsOnly(msg);
   });
 
   try { visitor = localStorage.getItem(VISITOR_KEY) || ''; } catch (e) {}

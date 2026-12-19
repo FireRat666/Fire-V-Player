@@ -307,6 +307,10 @@ var FireNativeScreen = (() => {
       this.link = link;
       this.isDefault = !!(opts && opts.isDefault);
       this.defaultStart = this.isDefault ? Math.max(0, Number(opts.start) || 0) : 0;
+      // A preview made again (another sound) goes on from where it was, once (see core.rebuildNativeScreen).
+      this.localStart = opts && Number(opts.localStart) > 0 ? Number(opts.localStart) : 0;
+      // One more go with the sound before (retryEarlierSound): what this screen's lookups ask for.
+      this.audioOnce = opts && typeof opts.audioOnce === 'string' ? opts.audioOnce : null;
       // A YouTube video plays from the HLS playlists this viewer's own lookup gives (see create).
       this.youtubeId = typeof MediaSources !== 'undefined' ? MediaSources.youtubeId(link) || null : null;
       // A Bilibili video plays as the screen's own page instead: Bilibili's embed page in a BS
@@ -344,7 +348,9 @@ var FireNativeScreen = (() => {
         console.error('[NativeScreen] Could not set up the video player.', e);
         // Not twice: the setup's deadline (or the lookup) may have sent it to the browser already.
         if (this.destroyed || this.wentToBrowser) return;
+        if (this.retryEarlierSound()) return; // a sound being tried: the one before gets a go first
         this.wentToBrowser = true;
+        this.soundFailed();
         // The loading words go, and the browser plays it instead (its own toast says so).
         this.overlayDone = true;
         clearInterval(this.overlayTimer);
@@ -389,11 +395,15 @@ var FireNativeScreen = (() => {
       // finishes making the screen, the browser plays it (and anything made after is let go, as
       // this screen is gone by then). Once the player exists, poll's own check takes over.
       const u = typeof MediaSources !== 'undefined' ? MediaSources.parseUrl(String(this.link)) : null;
+      // A sound being tried for this video, which this screen's lookup asks for: taken now, so a
+      // setup that runs out of time (toBrowser) gives it back too.
+      if (this.youtubeId) this.soundTrial = core.youtubeSoundTrial(this.youtubeId);
       const limit = this.youtubeId ? YOUTUBE_PREPARE_TIMEOUT_MS : (!!u && /\.webm$/i.test(u.pathname)) ? WEBM_PREPARE_TIMEOUT_MS : PREPARE_TIMEOUT_MS;
       this.setupTimer = setTimeout(() => {
         if (this.destroyed || this.vp || this.warned) return;
         this.warned = true;
         console.warn(`[NativeScreen] ${this.link} wasn't set up after ${limit / 1000}s.`);
+        if (this.retryEarlierSound()) return; // a sound being tried: the one before gets a go first
         this.toBrowser(this.youtubeId ? 'not loaded in time' : 'setup failed');
       }, Math.max(0, limit - (performance.now() - this.startedAt)));
       const t = core.screenTransform();
@@ -417,7 +427,7 @@ var FireNativeScreen = (() => {
         let late;
         const left = YOUTUBE_PREPARE_TIMEOUT_MS - (performance.now() - this.startedAt);
         const found = await Promise.race([
-          core.youtubeResolver().resolve(this.youtubeId, this.maxHeight, this.startedAt + YOUTUBE_PREPARE_TIMEOUT_MS),
+          core.youtubeResolver().resolve(this.youtubeId, this.maxHeight, this.startedAt + YOUTUBE_PREPARE_TIMEOUT_MS, this.lookupChoice()),
           new Promise(resolve => { late = setTimeout(() => resolve(null), Math.max(0, left)); })
         ]);
         clearTimeout(late);
@@ -429,6 +439,8 @@ var FireNativeScreen = (() => {
           return;
         }
         if (!found.ok) {
+          // A sound being tried whose lookup failed in passing: one more go with the sound before.
+          if (!found.live && !found.shorts && !found.unplayable && this.retryEarlierSound()) return;
           // Live streams, Shorts, and anything else it can't play go to YouTube's own player.
           // One that YouTube didn't answer for in time (or the lookup page didn't start) is a passing
           // failure, which Reload Screen tries again (see core.js reloadScreen).
@@ -440,8 +452,43 @@ var FireNativeScreen = (() => {
         this.m = found.m; // for asking the server what the player came over (see checkAddresses)
         // Its captions, shown over the picture while the viewer has captions on (see updateCaptions).
         this.cues = Array.isArray(found.cues) ? found.cues : [];
+        this.capsReady = !found.capsLate; // false: they hadn't come (see core.setYouTubeCaptions)
         // The lookup they came from: captions that come after it (capsLate) are for this screen.
         this.lookupN = found.n;
+        // Its sound and caption tracks, for this viewer to choose from in the playlist panel
+        // (core.setYouTubeAudio, core.setYouTubeCaptions).
+        this.tracks = { audioTracks: found.audioTracks || [], audio: found.audio || '', captionTracks: found.captionTracks || [], caption: found.caption || '' };
+        // The sound this viewer chose is there but wouldn't load: the usual one plays instead
+        // (tracks.audio says so). Their choice isn't replaced by it: one being tried goes back to
+        // the one before (soundFailed), and one already kept stays, for the next lookup to try.
+        // A sound being tried that isn't the one playing (even one the video no longer lists) goes back.
+        const askedAudio = core.youtubeTrackChoice(this.youtubeId).audio;
+        if (askedAudio && askedAudio !== this.tracks.audio) {
+          // One being tried: one more go with the sound that played before, unless that's what this has.
+          if (this.soundTrial && (this.soundTrial.playing || '') !== this.tracks.audio && this.retryEarlierSound()) return;
+          if (this.soundTrial) this.soundFailed();
+          else {
+            // A kept choice stays, for later lookups to try; the viewer is told once for it (not
+            // again each time the screen is made again), even if the video no longer lists it.
+            if (!core.ytSoundNoticed) core.ytSoundNoticed = new Map();
+            if (core.ytSoundNoticed.get(this.youtubeId) !== askedAudio) {
+              core.ytSoundNoticed.set(this.youtubeId, askedAudio);
+              while (core.ytSoundNoticed.size > 50) core.ytSoundNoticed.delete(core.ytSoundNoticed.keys().next().value);
+              core.showToast("That sound didn't load");
+            }
+          }
+        }
+        // Captions chosen on the screen this one replaced, still on their way then: asked for here.
+        // The lookup's own captions being that track: kept as the choice once they're here (or
+        // when they come, see youtube-native.js lateCaptions, the carry staying till then).
+        // Carried, it leaves CC as the viewer has it.
+        const carry = core.ytCapsCarry;
+        if (carry && carry.id === this.youtubeId && core.nativeScreen === this) {
+          if (!this.tracks.captionTracks.some(t => t.id === carry.trackId)) core.ytCapsCarry = null;
+          else if (carry.trackId !== this.tracks.caption) core.setYouTubeCaptions(carry.trackId, false, true);
+          else if (this.capsReady !== false) { core.ytCapsCarry = null; core.chooseYouTubeTrack(this.youtubeId, 'caps', carry.trackId); }
+        }
+        if (core.playlistPanel) core.playlistPanel.renderSoon();
       }
       const [w, h] = this.size();
       // The plane's renderer has to exist before the video player, which draws onto its material.
@@ -467,10 +514,40 @@ var FireNativeScreen = (() => {
     }
 
     /** The world's player can't play it (or didn't set up in time): the browser plays it, and these words go. */
+    // The sound and captions this screen's lookup asks for: the viewer's choice, but the sound of a
+    // one more go (retryEarlierSound) once.
+    lookupChoice() {
+      const choice = this.core.youtubeTrackChoice(this.youtubeId);
+      if (this.audioOnce != null) choice.audio = this.audioOnce;
+      return choice;
+    }
+
+    // A sound being tried that didn't load or start: the one before it is theirs again, and the
+    // world's player has one more go with it, from where it is (core.rebuildNativeScreen). Once:
+    // the screen made again has no sound being tried. False when there's none (or it's settled).
+    retryEarlierSound() {
+      if (!this.soundTrial || this.soundSettled || this.core.nativeScreen !== this || typeof this.core.rebuildNativeScreen !== 'function') return false;
+      console.warn('[NativeScreen] The sound being tried didn\'t play, so the one before it gets another go.');
+      const trial = this.soundTrial;
+      this.soundFailed();
+      if (!this.core.ytSoundNoticed) this.core.ytSoundNoticed = new Map();
+      this.core.ytSoundNoticed.set(this.youtubeId, trial.was); // told already (soundFailed)
+      while (this.core.ytSoundNoticed.size > 50) this.core.ytSoundNoticed.delete(this.core.ytSoundNoticed.keys().next().value);
+      // The sound that played before (not necessarily the viewer's kept choice), for the new screen's lookup only.
+      this.core.rebuildNativeScreen(true, trial.playing || '', true);
+      return true;
+    }
+
+    // A sound this viewer just chose didn't play here: the one that did is theirs again.
+    soundFailed() {
+      if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, false, this.soundTrial); }
+    }
+
     toBrowser(why) {
       // Once per screen: a lookup answering after the setup's deadline doesn't send it (and count it) again.
       if (this.wentToBrowser) return;
       this.wentToBrowser = true;
+      this.soundFailed();
       this.overlayDone = true;
       clearInterval(this.overlayTimer);
       this.showOverlay(false);
@@ -650,7 +727,21 @@ var FireNativeScreen = (() => {
         // Playing on (not a seek's landing, which moves it a hair or a long way): see applyPaused.
         // Only while it's meant to play: the last second's report after a pause isn't playing.
         const meantToPlay = !this.wantPaused && !(this.held() && !this.warming);
-        if (meantToPlay && this.movedSinceRead(now)) this.lastAdvancedAt = now;
+        if (meantToPlay && this.movedSinceRead(now)) {
+          this.lastAdvancedAt = now;
+          // A sound this viewer just chose plays (its time moves on as playing moves it, not just
+          // a report that it plays): kept (see core.setYouTubeAudio).
+          // Not the muted warm-up's movement during a countdown: once the hold is over.
+          // The sound seen playing, for a later choice's rollback (see core.setYouTubeAudio).
+          if (this.youtubeId && !this.held()) this.playedOnce = true; // seen playing (see watchStart)
+          if (this.youtubeId && !this.held() && this.tracks) {
+            const played = this.core.ytAudioPlayed = this.core.ytAudioPlayed || new Map();
+            played.delete(this.youtubeId);
+            played.set(this.youtubeId, this.tracks.audio || '');
+            while (played.size > 50) played.delete(played.keys().next().value);
+          }
+          if (this.youtubeId && !this.soundSettled && !this.held()) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, true, this.soundTrial); }
+        }
         if (this.lastRaw != null && step > 0 && step <= since + 1.5 && !this.wantPaused && !this.held()) {
           this.playedMs = (this.playedMs || 0) + step * 1000;
           // Played smoothly: SMOOTH_PLAY_MS in one run, with no stall in it (a stall starts the run again, see watchStalls).
@@ -681,9 +772,11 @@ var FireNativeScreen = (() => {
         this.reportReadySoon();
         // YouTube that should play now: checked to start, as its first jump (to where the world
         // is) can leave it frozen. A countdown checks at its end instead.
-        if (this.youtubeId && !this.wantPaused && !this.held() && !this.isPreview()) this.watchStart(performance.now(), 0);
+        // The earlier sound's one more go (audioOnce) is checked too, preview or not.
+        if (this.youtubeId && !this.wantPaused && !this.held() && (!this.isPreview() || this.soundTrial || this.audioOnce != null)) this.watchStart(performance.now(), 0);
         // The default video starts at the snippet's start, as the browser's does (nobody to sync with).
         if (this.isDefault && this.defaultStart > 0) this.seek(this.defaultStart);
+        else if (this.localStart > 0 && this.isPreview()) this.seek(this.localStart);
       }
       // Not loaded in time: the browser tries it instead (it plays more formats). WebM gets less
       // time, as Unity's player takes only VP8 WebM on PC, and most WebM now is VP9.
@@ -695,7 +788,11 @@ var FireNativeScreen = (() => {
         this.warned = true;
         console.warn(`[NativeScreen] ${this.link} hasn't loaded after ${timeout / 1000}s.`);
         if (this.youtubeId && this.m) this.logSeen();
-        if (typeof this.core.playFileInBrowser === 'function') this.core.playFileInBrowser(this.link, 'not loaded in time');
+        // A sound being tried that didn't load: the one before it is theirs again, and the world's
+        // player has one more go with it, from where it is (rebuildNativeScreen); if that doesn't
+        // load either (no sound being tried then), the browser plays it.
+        if (this.retryEarlierSound()) return;
+        if (typeof this.core.playFileInBrowser === 'function') this.toBrowser('not loaded in time'); // gives back a sound being tried too
         else this.core.showToast("This file won't load on the world's video player. The link may be wrong, or the format unsupported.", 8000);
       }
       // YouTube not loaded yet: asked whether YouTube will refuse the player (see IP_CHECKS_MS).
@@ -795,6 +892,8 @@ var FireNativeScreen = (() => {
         return;
       }
       if (mismatch) { this.toBrowser('ip mismatch'); return; }
+      // A sound being tried that stalls: one more go with the sound before, ahead of a lower quality.
+      if (this.retryEarlierSound()) return;
       if (deadStop) {
         console.warn(`[NativeScreen] Stopped dead at ${this.height}p after playing smoothly: YouTube likely cut it off, so the browser plays it (no lower quality).`);
         this.toBrowser('cut off');
@@ -1197,16 +1296,29 @@ var FireNativeScreen = (() => {
       this.startKicks = kicks;
       this.startTimer = setTimeout(() => {
         this.startTimer = null;
-        if (this.destroyed || this.wantPaused || this.held() || this.isPreview() || this.endedAt != null) return;
+        if (this.destroyed || this.wantPaused || this.held() || this.endedAt != null) return;
         // Unity's own time, which it sends in whole seconds: counting its reports instead took a
         // start that was playing (at 3 s) for a stuck one, and the jump was heard as a stutter.
         const moved = (Number(this.vp && this.vp.time) || 0) - this.startFrom >= 1;
         console.log(`[NativeScreen] ${START_CHECK_MS / 1000}s after starting: time ${moved ? 'moving' : 'not moving'} (Unity: time ${Number(this.vp && this.vp.time).toFixed(2)}, ${this.state && this.state.isPlaying ? 'playing' : 'not playing'}).`);
         if (moved) return;
+        // The earlier sound's one more go didn't start either: the browser plays it, with no
+        // further go and no nudge to the room's time.
+        if (this.youtubeId && this.audioOnce != null && !this.soundTrial && !this.playedOnce) {
+          console.warn('[NativeScreen] The earlier sound didn\'t start either, so the browser plays it.');
+          this.toBrowser('never started');
+          return;
+        }
+        // A preview or the default video (nothing to sync with): only a sound being tried gets
+        // another go; no nudges to the room's time.
+        if (this.isPreview()) { this.retryEarlierSound(); return; }
         // Still frozen after its nudges: YouTube plays in the browser instead, as each nudge (a
         // jump) has left this viewer's player frozen again. Other files stay, as before.
         if (kicks >= START_KICKS) {
           if (this.youtubeId) {
+            // A sound being tried that never started: one more go with the one before (as for one
+            // that didn't load), and the browser if that doesn't start either.
+            if (this.retryEarlierSound()) return;
             console.warn(`[NativeScreen] Still not playing after ${START_KICKS} jumps to where the world is, so the browser plays it.`);
             this.toBrowser('never started');
           }
@@ -1422,6 +1534,8 @@ var FireNativeScreen = (() => {
       // Ended with no known length: the server keeps counting until someone skips, so only a
       // host seek or track change (hard) moves it.
       if (this.endedAt != null && !hard) return;
+      // The offset carried to it (core.js rebuildNativeScreen) is gone to now: its place is its own.
+      if (Number.isFinite(this.localOffset)) this.offsetSynced = true;
       const drift = serverTime - this.localTime();
       if (hard || ((this.autoSync || settling) && Math.abs(drift) > MAX_DRIFT_S)) {
         // Still off just after a jump: that is what the jump itself cost, so the next aims ahead by it.
@@ -1466,7 +1580,10 @@ var FireNativeScreen = (() => {
         case Commands.SKIP_BACK:
         case Commands.SKIP_FORWARD: {
           if (this.isPreview()) {
-            this.seek(this.localTime() + (msg.path === Commands.SKIP_FORWARD ? SKIP_S : -SKIP_S));
+            const step = msg.path === Commands.SKIP_FORWARD ? SKIP_S : -SKIP_S;
+            // Made again (another sound) and not playing yet: the place it goes on from moves.
+            if (!this.prepared && !this.isDefault) { this.localStart = Math.max(0, (this.localStart || 0) + step); break; }
+            this.seek(this.localTime() + step);
             break;
           }
           // A viewer's own skip: stop pulling them back into step until the next track or host seek.
@@ -1497,7 +1614,23 @@ var FireNativeScreen = (() => {
           // the end (it stays muted until then, as the countdown's warming does).
           if (this.warming) { clearTimeout(this.rewindTimer); this.rewindCancelled = true; }
           const amount = this.core.isKaraoke ? SKIP_KARAOKE_S : SKIP_S;
-          this.seek(this.localTime() + (msg.path === Commands.SKIP_FORWARD ? amount : -amount));
+          const delta = msg.path === Commands.SKIP_FORWARD ? amount : -amount;
+          // Made again with an offset it hasn't gone to yet (core.js rebuildNativeScreen): its own
+          // clock is still near the start, so the skip goes from the room's time plus that offset,
+          // which the skip moves on (and still stands, for a screen made again meanwhile).
+          const p = this.core.player;
+          const room = p ? (p.paused ? Number(p.currentTime) : Date.now() / 1000 - Number(p.lastStartTime)) : NaN;
+          if (Number.isFinite(this.localOffset) && !this.offsetSynced && Number.isFinite(room)) {
+            // Within the video, as seek keeps it, so the offset kept is where it really goes.
+            const d = this.duration();
+            const t = room + this.localOffset + delta;
+            const target = Math.max(0, d ? Math.min(t, d - 0.25) : t);
+            this.localOffset = target - room;
+            this.seek(target);
+            break;
+          }
+          this.offsetSynced = true; // where it is now is the viewer's (see core.js rebuildNativeScreen)
+          this.seek(this.localTime() + delta);
           break;
         }
         case Commands.PAUSE_STATE_CHANGED: {
@@ -1519,6 +1652,10 @@ var FireNativeScreen = (() => {
           }
           this.lastToggleAt = -Infinity;
           this.applyPaused();
+          // Resumed with a sound still on trial, or the earlier sound's one more go not yet seen
+          // playing: checked to start, as at loading (not while paused).
+          if (!this.wantPaused && this.prepared && this.youtubeId && !this.held() && !this.startTimer
+            && ((this.soundTrial && !this.soundSettled) || (this.audioOnce != null && !this.playedOnce))) this.watchStart(performance.now(), 0);
           // Once its pause has used it (above): time moving before the pause isn't proof it plays
           // after a quick resume (see applyPaused).
           if (this.wantPaused) this.lastAdvancedAt = null;

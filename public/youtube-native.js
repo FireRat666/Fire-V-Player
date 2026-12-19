@@ -285,7 +285,7 @@ var FireYouTubeResolver = (() => {
       if (answer.audioTracks.length) {
         const playing = answer.audioTracks.find(t => t.id === answer.audio);
         // Another than asked for: the one asked for isn't there, or its stream didn't load (audioFallback).
-        const missing = audio && !answer.audioTracks.some(t => t.id === audio);
+        const missing = audio && audio !== '-' && !answer.audioTracks.some(t => t.id === audio);
         const why = msg.audioFallback ? ` (${audio || 'the usual sound'}'s stream didn't load, so another plays)` : missing ? ` (${audio} was asked for, which it doesn't have)` : '';
         console.log(`[YouTubeNative] ${id}: ${answer.audioTracks.length} sound tracks, playing ${playing ? `"${playing.name}"` : answer.audio || 'the first'}${why}.`);
       }

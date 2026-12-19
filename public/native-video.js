@@ -77,6 +77,8 @@ var FireNativeScreen = (() => {
   const OVERLAY_W = 1600, OVERLAY_TICK_MS = 200, COUNTDOWN_NUMBERS_S = 3;
   /** How long after a countdown its video must be moving, and how often it's nudged if not (see watchStart). */
   const START_CHECK_MS = 3000, START_KICKS = 2;
+  // The sound asked for when the one that played had no track name (yt-resolve.js audioChoice).
+  const UNLABELLED_AUDIO = '-';
   // Unity's time moved on within this long: it's playing (see applyPaused). It sends it once a second.
   const ADVANCING_MS = 2500;
   /**
@@ -309,6 +311,9 @@ var FireNativeScreen = (() => {
       this.defaultStart = this.isDefault ? Math.max(0, Number(opts.start) || 0) : 0;
       // A preview made again (another sound) goes on from where it was, once (see core.rebuildNativeScreen).
       this.localStart = opts && Number(opts.localStart) > 0 ? Number(opts.localStart) : 0;
+      // A start to go to once loaded (startPending), apart from where: 0 too (made again at the start,
+      // or skipped back to it before loading).
+      this.startPending = !!opts && (this.isDefault ? opts.start != null && Number.isFinite(Number(opts.start)) : opts.localStart != null && Number.isFinite(Number(opts.localStart)));
       // One more go with the sound before (retryEarlierSound): what this screen's lookups ask for.
       this.audioOnce = opts && typeof opts.audioOnce === 'string' ? opts.audioOnce : null;
       // A YouTube video plays from the HLS playlists this viewer's own lookup gives (see create).
@@ -737,7 +742,8 @@ var FireNativeScreen = (() => {
           if (this.youtubeId && !this.held() && this.tracks) {
             const played = this.core.ytAudioPlayed = this.core.ytAudioPlayed || new Map();
             played.delete(this.youtubeId);
-            played.set(this.youtubeId, this.tracks.audio || '');
+            // A stream with no track name while others have one: UNLABELLED_AUDIO, not '' (none chosen).
+            played.set(this.youtubeId, this.tracks.audio || (this.tracks.audioTracks && this.tracks.audioTracks.length ? UNLABELLED_AUDIO : ''));
             while (played.size > 50) played.delete(played.keys().next().value);
           }
           if (this.youtubeId && !this.soundSettled && !this.held()) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, true, this.soundTrial); }
@@ -775,8 +781,8 @@ var FireNativeScreen = (() => {
         // The earlier sound's one more go (audioOnce) is checked too, preview or not.
         if (this.youtubeId && !this.wantPaused && !this.held() && (!this.isPreview() || this.soundTrial || this.audioOnce != null)) this.watchStart(performance.now(), 0);
         // The default video starts at the snippet's start, as the browser's does (nobody to sync with).
-        if (this.isDefault && this.defaultStart > 0) this.seek(this.defaultStart);
-        else if (this.localStart > 0 && this.isPreview()) this.seek(this.localStart);
+        if (this.isDefault && (this.startPending || this.defaultStart > 0)) { this.startPending = false; this.seek(this.defaultStart); }
+        else if (this.startPending && this.isPreview()) { this.startPending = false; this.seek(this.localStart); }
       }
       // Not loaded in time: the browser tries it instead (it plays more formats). WebM gets less
       // time, as Unity's player takes only VP8 WebM on PC, and most WebM now is VP9.
@@ -1533,19 +1539,19 @@ var FireNativeScreen = (() => {
       // where they were, relative to the room (see core.js rebuildNativeScreen), until a track
       // change, host seek or resume moves everyone.
       const d = this.duration();
+      // The offset first, so the near-end check is of where this viewer is to be.
+      const offset = Number.isFinite(this.localOffset);
+      if (offset) serverTime = Math.max(0, serverTime + this.localOffset);
       if (d && serverTime >= d - 0.5) return; // about to end; the server moves on
-      if (Number.isFinite(this.localOffset)) {
-        serverTime += this.localOffset;
-        if (d) serverTime = Math.min(serverTime, d - 0.5);
-        serverTime = Math.max(0, serverTime);
-      }
       // Ended with no known length: the server keeps counting until someone skips, so only a
       // host seek or track change (hard) moves it.
       if (this.endedAt != null && !hard) return;
-      // The offset carried to it (core.js rebuildNativeScreen) is gone to now: its place is its own.
-      if (Number.isFinite(this.localOffset)) this.offsetSynced = true;
       const drift = serverTime - this.localTime();
-      if (hard || ((this.autoSync || settling) && Math.abs(drift) > MAX_DRIFT_S)) {
+      const jump = hard || ((this.autoSync || settling) && Math.abs(drift) > MAX_DRIFT_S);
+      // The offset carried to it (core.js rebuildNativeScreen) is gone to once it's there: by this
+      // jump (below), or already within reach of it.
+      if (offset && (jump || Math.abs(drift) <= MAX_DRIFT_S)) this.offsetSynced = true;
+      if (jump) {
         // Still off just after a jump: that is what the jump itself cost, so the next aims ahead by it.
         const now = performance.now();
         // Not from a forced sync: a host seek or track change moves the world, not the jump's cost.
@@ -1594,6 +1600,7 @@ var FireNativeScreen = (() => {
             if (!this.prepared) {
               if (this.isDefault) this.defaultStart = Math.max(0, (this.defaultStart || 0) + step);
               else this.localStart = Math.max(0, (this.localStart || 0) + step);
+              this.startPending = true; // gone to once loaded, 0 included
               break;
             }
             this.seek(this.localTime() + step);

@@ -709,7 +709,7 @@ var Core = class {
     if (old.prepared && ((here && old.isDefault) || (!old.isDefault && old.isPreview()))) {
       const t = Number(observed ? old.localTimeAt(false) : old.localTime());
       if (Number.isFinite(t) && t >= 0) { if (old.isDefault) start = t; else localStart = t; }
-    } else if (!old.prepared && !old.isDefault && old.isPreview() && old.localStart > 0) {
+    } else if (!old.prepared && !old.isDefault && old.isPreview() && old.startPending) {
       // Made again before it had loaded: the place it was to go on from still stands.
       localStart = old.localStart;
     }

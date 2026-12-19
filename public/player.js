@@ -1565,6 +1565,15 @@ const YT_ERROR_MEANINGS = {
      * captions the page didn't put on). For that video only: a later choice or video drops it.
      */
     writeCaptionTrack(p, videoId, list, track) {
+      // An automatic track YouTube shows only as current (not in its list) stays a choice, whatever
+      // the write does; what shows is reported apart (none when nothing does).
+      let before = null;
+      try { before = p.getOption('captions', 'track'); } catch (e) {}
+      if (before && before.languageCode && !list.some(t => this.captionTrackId(t) === this.captionTrackId(before))) {
+        const own = Object.assign({}, before);
+        delete own.translationLanguage;
+        list = list.concat([own]);
+      }
       const reportShown = () => {
         let now = null, nowVideo = '';
         try { nowVideo = (p.getVideoData() || {}).video_id || ''; } catch (e) {}

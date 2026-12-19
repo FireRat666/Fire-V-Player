@@ -266,7 +266,10 @@
     var ranked = aac.map(function (f, i) { return { f: f, i: i, r: audioRank(f) }; });
     ranked.sort(function (x, y) { return x.r - y.r || (x.f.isDrc ? 1 : 0) - (y.f.isDrc ? 1 : 0) || x.i - y.i; });
     var best = ranked.map(function (x) { return x.f; });
-    var chosen = want ? best.filter(function (f) { return audioTrackId(f) === want; })[0] : null;
+    // '-': the stream with no track name (one that played while the others have names), as the
+    // world asks for it again (native-video.js UNLABELLED_AUDIO); '' is none chosen.
+    var chosen = want === '-' ? best.filter(function (f) { return !audioTrackId(f); })[0] || null
+      : want ? best.filter(function (f) { return audioTrackId(f) === want; })[0] : null;
     // Each track once (its best stream), for the viewer to choose from: none when there's just one.
     var seen = {}, tracks = [];
     best.forEach(function (f) {
@@ -282,7 +285,7 @@
     // tells the viewer their choice didn't load).
     var streamsOf = function (f) { return f ? best.filter(function (g) { return audioTrackId(g) === audioTrackId(f); }) : []; };
     var own = streamsOf(a);
-    var usual = chosen && best[0] && audioTrackId(best[0]) !== want ? streamsOf(best[0]) : [];
+    var usual = chosen && best[0] && audioTrackId(best[0]) !== audioTrackId(chosen) ? streamsOf(best[0]) : [];
     // Other tracks' streams after those, while tries are left (chosen first, then the usual sound).
     var others = best.filter(function (f) { return a && audioTrackId(f) !== audioTrackId(a) && (!usual.length || audioTrackId(f) !== audioTrackId(best[0])); });
     // The usual sound (chosen or not): at most 3 of its own when there's another sound, so one of those gets a try.

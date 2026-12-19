@@ -470,6 +470,13 @@ const YT_ERROR_MEANINGS = {
     }
 
     onYouTubeState(event) {
+      // A new load (the same video too): the last one's caption work stops, and this one does its
+      // own once it plays (applyCaptions, made to run again).
+      if (event.data === YT.PlayerState.UNSTARTED) {
+        clearTimeout(this.captionsTimer);
+        clearTimeout(this.captionCheckTimer);
+        this.captionsApplied = null;
+      }
       if (event.data === YT.PlayerState.PLAYING) {
         this.applyCaptions(); // each new video loads with the player's caption default
         this.startPlaying();

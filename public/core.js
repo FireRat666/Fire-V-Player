@@ -721,7 +721,8 @@ var Core = class {
     // The default video stays the default video (from its start, unsynced: see updateScreen).
     const opts = old.isDefault ? { isDefault: true, start } : localStart != null ? { localStart } : {};
     // The earlier sound's one more go, not yet playing (a new quality meanwhile): the new screen's.
-    if (audioOnce === undefined && !old.prepared && typeof old.audioOnce === 'string') audioOnce = old.audioOnce;
+    // Kept till it has played (playedOnce), not just loaded; a new choice passes null, which wins.
+    if (audioOnce === undefined && !old.playedOnce && typeof old.audioOnce === 'string') audioOnce = old.audioOnce;
     if (typeof audioOnce === 'string') opts.audioOnce = audioOnce;
     this.nativeScreen = new FireNativeScreen(this, link, opts);
     if (offset != null && !old.isDefault) this.nativeScreen.localOffset = offset;
@@ -866,7 +867,7 @@ var Core = class {
       if (this.nativeScreen && (fresh || sameVideo)) this.carryCaptions(this.nativeScreen);
       // The earlier sound's one more go, not yet playing, goes with the same video too.
       const prev = this.nativeScreen;
-      const audioOnce = sameVideo && !prev.prepared && typeof prev.audioOnce === 'string' ? prev.audioOnce : null;
+      const audioOnce = sameVideo && !prev.playedOnce && typeof prev.audioOnce === 'string' ? prev.audioOnce : null;
       if (this.nativeScreen) this.nativeScreen.destroy();
       // With the link and the message that brought it, as a run of these (the track changing many
       // times in a row) makes and drops the player each time.
@@ -951,7 +952,7 @@ var Core = class {
     this.nativeAnotherGo(link);
     // The earlier sound's one more go, not yet playing: the reloaded screen has it too.
     const old = this.nativeScreen;
-    const once = old && old.youtubeId && !old.prepared && typeof old.audioOnce === 'string' ? { id: old.youtubeId, audio: old.audioOnce } : null;
+    const once = old && old.youtubeId && !old.playedOnce && typeof old.audioOnce === 'string' ? { id: old.youtubeId, audio: old.audioOnce } : null;
     if (this.nativeScreen) {
       // Captions chosen and still on their way are asked for again on the new screen, as in rebuildNativeScreen.
       this.carryCaptions(this.nativeScreen);
@@ -1027,8 +1028,11 @@ var Core = class {
     // Not while captions are off: choosing captions turns them on, and the page shows the choice then.
     const has = want === '' ? this.embedCaptions.canTranslate : tracks.some(t => t.id === want);
     if (chose && !shows && this.captions !== false && has && !(this.embedCapsAsked && this.embedCapsAsked.n >= 2)) {
-      this.embedCapsAsked = { videoId, id: want, n: (this.embedCapsAsked ? this.embedCapsAsked.n : 0) + 1 };
-      Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: want } }, true)).catch(() => {});
+      // Counted as asked once sent: one that couldn't be sent isn't an attempt.
+      const prev = this.embedCapsAsked;
+      const next = this.embedCapsAsked = { videoId, id: want, n: (prev ? prev.n : 0) + 1 };
+      Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: want } }, true))
+        .catch(() => { if (this.embedCapsAsked === next) this.embedCapsAsked = prev; });
     }
     if (this.playlistPanel) this.playlistPanel.renderSoon();
   }
@@ -1101,8 +1105,10 @@ var Core = class {
       this.embedCapsIntent = null; // a newer choice
       this.chooseYouTubeTrack(videoId, 'caps', trackId);
       if (this.captions === false) this.setCaptions(true);
-      this.embedCapsAsked = { videoId, id: trackId, n: 1 }; // the page's answer shows what it took
-      Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: trackId } }, true)).catch(() => {});
+      const prev = this.embedCapsAsked;
+      const next = this.embedCapsAsked = { videoId, id: trackId, n: 1 }; // the page's answer shows what it took
+      Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: trackId } }, true))
+        .catch(() => { if (this.embedCapsAsked === next) this.embedCapsAsked = prev; }); // not sent: not an attempt
       console.log(`[Core] ${videoId}: this viewer's captions are now ${trackId} (YouTube's own player).`);
       return;
     }
@@ -4085,9 +4091,16 @@ var Core = class {
     }
     return new Promise((resolve, reject) => {
       if(this.browser) {
+        // Without an answer to wait for, done once it has gone (or failed to go).
+        if (!noAck) this.browserAcks[msg.id] = resolve;
+        let sent = false;
+        try { sent = this.runBrowserActions([{actionType: "postmessage", strParam1: JSON.stringify(msg)}]) !== false; } catch (e) {
+          delete this.browserAcks[msg.id];
+          reject(e);
+          return;
+        }
+        if (!sent) { delete this.browserAcks[msg.id]; reject(new Error("The browser screen is gone.")); return; }
         if (noAck) resolve();
-        else this.browserAcks[msg.id] = resolve;
-        this.runBrowserActions([{actionType: "postmessage", strParam1: JSON.stringify(msg)}]);
       }else{
         reject(new Error("Browser element not initialized. Cannot send message."));
       }

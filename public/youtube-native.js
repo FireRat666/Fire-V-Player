@@ -284,7 +284,10 @@ var FireYouTubeResolver = (() => {
         audioTracks: this.cleanTracks(msg.audioTracks), audio: String(msg.audio || ''), captionTracks: this.cleanTracks(msg.captionTracks), caption: String(msg.caption || '') };
       if (answer.audioTracks.length) {
         const playing = answer.audioTracks.find(t => t.id === answer.audio);
-        console.log(`[YouTubeNative] ${id}: ${answer.audioTracks.length} sound tracks, playing ${playing ? `"${playing.name}"` : answer.audio || 'the first'}${audio && audio !== answer.audio ? ` (${audio} was asked for, which it doesn't have)` : ''}.`);
+        // Another than asked for: the one asked for isn't there, or its stream didn't load (audioFallback).
+        const missing = audio && !answer.audioTracks.some(t => t.id === audio);
+        const why = msg.audioFallback ? ` (${audio || 'the usual sound'}'s stream didn't load, so another plays)` : missing ? ` (${audio} was asked for, which it doesn't have)` : '';
+        console.log(`[YouTubeNative] ${id}: ${answer.audioTracks.length} sound tracks, playing ${playing ? `"${playing.name}"` : answer.audio || 'the first'}${why}.`);
       }
       const ipv = Number(msg.ipv) === 4 || Number(msg.ipv) === 6 ? `, tied to IPv${msg.ipv}` : '';
       console.log(`[YouTubeNative] ${id}: ${answer.height}p${ipv}, ${fresh ? 'asked afresh' : 'looked up'} in ${Math.round(performance.now() - started)} ms.`);

@@ -733,7 +733,7 @@ var FireNativeScreen = (() => {
           // a report that it plays): kept (see core.setYouTubeAudio).
           // Not the muted warm-up's movement during a countdown: once the hold is over.
           // The sound seen playing, for a later choice's rollback (see core.setYouTubeAudio).
-          if (this.youtubeId && !this.held()) this.playedOnce = true; // seen playing (see watchStart)
+          if (this.youtubeId && !this.held() && !this.warming) this.playedOnce = true; // seen playing, not the countdown's warm-up (see watchStart)
           if (this.youtubeId && !this.held() && this.tracks) {
             const played = this.core.ytAudioPlayed = this.core.ytAudioPlayed || new Map();
             played.delete(this.youtubeId);
@@ -1288,6 +1288,14 @@ var FireNativeScreen = (() => {
      * @param {number} since - performance.now() when it was let go.
      * @param {number} kicks - How many times it has been nudged already.
      */
+    // After a viewer's own skip (which drops the start check): a sound on trial, or the earlier
+    // sound's one more go not yet seen playing, is still checked to start, with no nudges to the
+    // room's time (they'd undo the skip): the recovery alone (see watchStart, its nudges used up).
+    watchRecovery() {
+      if (!this.prepared || !this.youtubeId || this.wantPaused || this.held()) return;
+      if ((this.soundTrial && !this.soundSettled) || (this.audioOnce != null && !this.playedOnce)) this.watchStart(performance.now(), START_KICKS);
+    }
+
     watchStart(since, kicks) {
       clearTimeout(this.startTimer);
       // Where it's measured from: where it was let go, or where a jump meanwhile landed (seek
@@ -1581,9 +1589,15 @@ var FireNativeScreen = (() => {
         case Commands.SKIP_FORWARD: {
           if (this.isPreview()) {
             const step = msg.path === Commands.SKIP_FORWARD ? SKIP_S : -SKIP_S;
-            // Made again (another sound) and not playing yet: the place it goes on from moves.
-            if (!this.prepared && !this.isDefault) { this.localStart = Math.max(0, (this.localStart || 0) + step); break; }
+            // Not loaded yet (made again for another sound, say): the place it goes on from moves,
+            // the default video's start or the preview's.
+            if (!this.prepared) {
+              if (this.isDefault) this.defaultStart = Math.max(0, (this.defaultStart || 0) + step);
+              else this.localStart = Math.max(0, (this.localStart || 0) + step);
+              break;
+            }
             this.seek(this.localTime() + step);
+            this.watchRecovery();
             break;
           }
           // A viewer's own skip: stop pulling them back into step until the next track or host seek.
@@ -1627,10 +1641,12 @@ var FireNativeScreen = (() => {
             const target = Math.max(0, d ? Math.min(t, d - 0.25) : t);
             this.localOffset = target - room;
             this.seek(target);
+            this.watchRecovery();
             break;
           }
           this.offsetSynced = true; // where it is now is the viewer's (see core.js rebuildNativeScreen)
           this.seek(this.localTime() + delta);
+          this.watchRecovery();
           break;
         }
         case Commands.PAUSE_STATE_CHANGED: {

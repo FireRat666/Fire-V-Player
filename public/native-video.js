@@ -771,7 +771,8 @@ var FireNativeScreen = (() => {
         this.reportReadySoon();
         // YouTube that should play now: checked to start, as its first jump (to where the world
         // is) can leave it frozen. A countdown checks at its end instead.
-        if (this.youtubeId && !this.wantPaused && !this.held() && (!this.isPreview() || this.soundTrial)) this.watchStart(performance.now(), 0);
+        // The earlier sound's one more go (audioOnce) is checked too, preview or not.
+        if (this.youtubeId && !this.wantPaused && !this.held() && (!this.isPreview() || this.soundTrial || this.audioOnce != null)) this.watchStart(performance.now(), 0);
         // The default video starts at the snippet's start, as the browser's does (nobody to sync with).
         if (this.isDefault && this.defaultStart > 0) this.seek(this.defaultStart);
         else if (this.localStart > 0 && this.isPreview()) this.seek(this.localStart);
@@ -1300,6 +1301,13 @@ var FireNativeScreen = (() => {
         const moved = (Number(this.vp && this.vp.time) || 0) - this.startFrom >= 1;
         console.log(`[NativeScreen] ${START_CHECK_MS / 1000}s after starting: time ${moved ? 'moving' : 'not moving'} (Unity: time ${Number(this.vp && this.vp.time).toFixed(2)}, ${this.state && this.state.isPlaying ? 'playing' : 'not playing'}).`);
         if (moved) return;
+        // The earlier sound's one more go didn't start either: the browser plays it, with no
+        // further go and no nudge to the room's time.
+        if (this.youtubeId && this.audioOnce != null && !this.soundTrial) {
+          console.warn('[NativeScreen] The earlier sound didn\'t start either, so the browser plays it.');
+          this.toBrowser('never started');
+          return;
+        }
         // A preview or the default video (nothing to sync with): only a sound being tried gets
         // another go; no nudges to the room's time.
         if (this.isPreview()) { this.retryEarlierSound(); return; }
@@ -1575,7 +1583,6 @@ var FireNativeScreen = (() => {
             break;
           }
           // A viewer's own skip: stop pulling them back into step until the next track or host seek.
-          this.offsetSynced = true; // where it is now is the viewer's (see core.js rebuildNativeScreen)
           clearTimeout(this.settleTimer); // a check still to come would undo the skip
           clearTimeout(this.startTimer);  // so would the check that it started after its countdown (watchStart)
           this.startTimer = null;         // which the skip's own seek would otherwise start again
@@ -1603,7 +1610,19 @@ var FireNativeScreen = (() => {
           // the end (it stays muted until then, as the countdown's warming does).
           if (this.warming) { clearTimeout(this.rewindTimer); this.rewindCancelled = true; }
           const amount = this.core.isKaraoke ? SKIP_KARAOKE_S : SKIP_S;
-          this.seek(this.localTime() + (msg.path === Commands.SKIP_FORWARD ? amount : -amount));
+          const delta = msg.path === Commands.SKIP_FORWARD ? amount : -amount;
+          // Made again with an offset it hasn't gone to yet (core.js rebuildNativeScreen): its own
+          // clock is still near the start, so the skip goes from the room's time plus that offset,
+          // which the skip moves on (and still stands, for a screen made again meanwhile).
+          const p = this.core.player;
+          const room = p ? (p.paused ? Number(p.currentTime) : Date.now() / 1000 - Number(p.lastStartTime)) : NaN;
+          if (Number.isFinite(this.localOffset) && !this.offsetSynced && Number.isFinite(room)) {
+            this.localOffset += delta;
+            this.seek(Math.max(0, room + this.localOffset));
+            break;
+          }
+          this.offsetSynced = true; // where it is now is the viewer's (see core.js rebuildNativeScreen)
+          this.seek(this.localTime() + delta);
           break;
         }
         case Commands.PAUSE_STATE_CHANGED: {

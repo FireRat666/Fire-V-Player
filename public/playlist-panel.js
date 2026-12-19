@@ -2394,7 +2394,9 @@ var FirePlaylistPanel = class {
     const moverQ = this.qMul(r.q, local.q);
     const metresPerPx = this.panelWidthM / this.W;
     const x = e && Number(e.clientX);
-    const grabOff = [Number.isFinite(x) ? Math.max(-0.5, Math.min(0.5, (x - DRAG_BAR_W / 2) * metresPerPx)) : 0, this.barY, 0];
+    // On the bar: its pixels first (a pointer reported past its ends), then metres.
+    const bx = Number.isFinite(x) ? Math.max(0, Math.min(DRAG_BAR_W, x)) : DRAG_BAR_W / 2;
+    const grabOff = [Math.max(-0.5, Math.min(0.5, (bx - DRAG_BAR_W / 2) * metresPerPx)), this.barY, 0];
     const grab = this.qRotate(moverQ, grabOff).map((v, i) => v + moverPos[i]);
     d.grabOff = grabOff;
     const hand = this.vr ? this.pickHand(grab) : null;
@@ -2494,7 +2496,9 @@ var FirePlaylistPanel = class {
       // Kept as the last place only once Unity has taken it, so a failed one is tried again.
       const at = { pos, yaw: d.yaw };
       // A failed one forgets the last place, so the next tick writes again (Unity may have taken part of it).
-      writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0))
+      // Moved once its position is taken, its rotation still on its way (unless grabbed, or a newer drag's).
+      const moved = () => { if ((this.grabs || 0) === d.grabs && (!this.panelDrag || this.panelDrag === d)) this.placement = 'moved'; };
+      writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0), moved)
         .then(() => { d.last = at; this.placement = 'moved'; }, err => {
           d.last = null;
           // Its position taken, its rotation not: the panel moved, so it isn't where it was placed
@@ -2732,6 +2736,9 @@ var FirePlaylistPanel = class {
     if (where && this.places && this.places[where]) want = where;
     else if (where === 'front' && this.frontPose(true)) want = 'front';
     else if (where === 'singer' && this.singerPose()) want = 'singer';
+    // A drag's writes on their way first: whether the panel moved decides it (see dragTick).
+    if (this.dragWrites) await Promise.resolve(this.dragWrites).catch(() => {});
+    if (this.destroyed) return;
     if (this.visible && this.placement === want && want !== 'front') return this.close();
     // In front, a press while it's open in front closes it only when the player hasn't turned
     // away from it; otherwise it comes round to where they're looking.
@@ -2929,9 +2936,10 @@ var FirePlaylistPanel = class {
    * @param {Object} o - Target GameObject.
    * @param {Object} [pos] - Local position.
    * @param {Object} [euler] - Local Euler angles.
+   * @param {Function} [onPos] - Called once the position is taken, before the rotation is sent.
    * @returns {Promise<boolean>} false when grabbed on the way, so its rotation wasn't written.
    */
-  async setLocal(o, pos, euler) {
+  async setLocal(o, pos, euler, onPos) {
     // The mover's and the root's poses are kept, for dragging by the bar (see moverLocalPose).
     // Kept as written straight away (a drag reads them before Unity answers); a write that fails
     // puts back what it changed, so the pose kept is the last one Unity took.
@@ -2951,6 +2959,7 @@ var FirePlaylistPanel = class {
       if (pos) {
         if (typeof o.SetLocalPosition === 'function') await o.SetLocalPosition(pos);
         else if (o.transform) o.transform.localPosition = pos;
+        if (onPos) onPos(); // taken (see dragTick)
       }
       step = 'euler';
       // The ball grabbed since this began: the panel is the hand's now, so no rotation is sent after

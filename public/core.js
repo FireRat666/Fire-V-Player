@@ -812,9 +812,12 @@ var Core = class {
       .replace(/([?&]mute=)[^&]*/, `$1${this.params.mute}`)
       .replace(/([?&]volume=)[^&]*/, `$1${volume}`)
       // The default video going on from where the world's video player left it (see updateScreen).
+      // Once: the browser built for the handoff takes it, and later builds start as usual.
       .replace(/([?&]start=)[^&]*/, (all, key) => {
         const r = this.defaultResume;
-        return r && !this.currentLink() && r.link === this.defaultLink() ? `${key}${r.start}` : all;
+        if (!r || this.currentLink() || r.link !== this.defaultLink() || !Number.isFinite(r.start) || r.start < 0) return all;
+        this.defaultResume = null;
+        return `${key}${r.start}`;
       })
       .replace(/&notice=[^&]*/, '').replace(/&notice-until=[^&]*/, '');
     // A notice the page shows when it loads (a message sent before then would be lost), until it
@@ -941,6 +944,9 @@ var Core = class {
     // world's player again; one it can't play (a Short, a live stream, a format) stays in the browser.
     const link = this.screenLink();
     this.nativeAnotherGo(link);
+    // The earlier sound's one more go, not yet playing: the reloaded screen has it too.
+    const old = this.nativeScreen;
+    const once = old && old.youtubeId && !old.prepared && typeof old.audioOnce === 'string' ? { id: old.youtubeId, audio: old.audioOnce } : null;
     if (this.nativeScreen) {
       // Captions chosen and still on their way are asked for again on the new screen, as in rebuildNativeScreen.
       this.carryCaptions(this.nativeScreen);
@@ -949,6 +955,9 @@ var Core = class {
     }
     this.removeBrowser();
     this.updateScreen();
+    // Before its lookup starts (create waits for its object first).
+    const s = this.nativeScreen;
+    if (once && s && s !== old && s.youtubeId === once.id && s.audioOnce == null) s.audioOnce = once.audio;
     this.showToast('Reloading the video for you');
   }
   // A YouTube video's sound and captions on the world's video player, as this viewer chose them in

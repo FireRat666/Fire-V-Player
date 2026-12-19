@@ -671,7 +671,7 @@ var Core = class {
     this.youtubeQualityCap = next;
     console.log(`[Core] YouTube kept stalling at ${height}p, so it drops to ${next}p for this viewer.`);
     this.notice(`The video kept stalling, so it drops to ${next}p.`);
-    this.rebuildNativeScreen();
+    this.rebuildNativeScreen(undefined, undefined, true); // a preview from where it was last seen playing, not through the stall
     return true;
   }
   // A YouTube video played smoothly on the world's player: its failures before don't count
@@ -861,7 +861,11 @@ var Core = class {
       // Started again (a fresh countdown), or the same video in another role (the default video
       // queued by the room): captions chosen and still on their way are asked for again.
       const oldYt = this.nativeScreen && this.nativeScreen.youtubeId;
-      if (this.nativeScreen && (fresh || (oldYt && window.MediaSources && oldYt === MediaSources.youtubeId(link)))) this.carryCaptions(this.nativeScreen);
+      const sameVideo = !!(oldYt && window.MediaSources && oldYt === MediaSources.youtubeId(link));
+      if (this.nativeScreen && (fresh || sameVideo)) this.carryCaptions(this.nativeScreen);
+      // The earlier sound's one more go, not yet playing, goes with the same video too.
+      const prev = this.nativeScreen;
+      const audioOnce = sameVideo && !prev.prepared && typeof prev.audioOnce === 'string' ? prev.audioOnce : null;
       if (this.nativeScreen) this.nativeScreen.destroy();
       // With the link and the message that brought it, as a run of these (the track changing many
       // times in a row) makes and drops the player each time.
@@ -871,7 +875,7 @@ var Core = class {
       const intent = this.embedCapsIntent;
       if (intent && window.MediaSources && intent.id === MediaSources.youtubeId(link)) this.ytCapsCarry = { id: intent.id, trackId: intent.trackId };
       this.embedCapsIntent = null;
-      this.nativeScreen = new FireNativeScreen(this, link, isDefault ? { isDefault: true, start: this.params.start } : undefined);
+      this.nativeScreen = new FireNativeScreen(this, link, Object.assign(isDefault ? { isDefault: true, start: this.params.start } : {}, audioOnce != null ? { audioOnce } : {}));
       if (isDefault) this.askDefaultPlaylist();
       this.nativeScreen.countdownFor = countdown;
       this.audioBusyUntil = Date.now() + 20000; // its speakers appear as it starts (see applyAudio)

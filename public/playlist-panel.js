@@ -1298,9 +1298,13 @@ var FirePlaylistPanel = class {
     // panel's bottom edge, which players pick up to carry it) > panel (the UI, above the ball).
     // Closing sends the mover and the panel out of sight; opening puts them back.
     const panelHeightM = panelWidthM * this.H / this.W;
-    this.handleDrop = panelHeightM / 2 + 0.13; // from the panel's middle down to the handle (the ball)
-    // The drag bar's middle, above the ball: just under the panel's bottom edge.
-    this.barY = this.handleDrop - panelHeightM / 2 - 0.04;
+    // The drag bar's middle, just under the panel's bottom edge, by its own half height at this
+    // scale (the bar scales with the panel), and the handle (the ball, 0.045 m) clear under the bar.
+    // At the default scale: 0.04 and 0.13 m under the panel's bottom edge.
+    const barHalf = DRAG_BAR_H / 2 * panelWidthM / this.W;
+    const barBelow = 0.0092 + barHalf;
+    this.handleDrop = panelHeightM / 2 + Math.max(0.13, barBelow + barHalf + 0.014 + 0.045); // from the panel's middle down to the handle
+    this.barY = this.handleDrop - panelHeightM / 2 - barBelow;
     // Where it sits by the screen, to go back to after being opened in front of a player.
     const moverRot = this.toUnityEuler(rot);
     const centre = this.toUnityPos(offset);
@@ -1546,7 +1550,8 @@ var FirePlaylistPanel = class {
     // room for the page buttons.
     this.searchFound = this.loadSetting('fvpSearchFound', ['1'], '') === '1';
     this.searchNudgeRow = await row(this.mainView, { display: 'none', marginTop: '2px' });
-    this.searchNudgeBtn = await this.button(this.searchNudgeRow, this.karaoke ? 'To find a song, press SEARCH SONGS in the tabs above' : 'To find a video, press SEARCH in the tabs above', () => this.openSearch(), {
+    // Its words come at render, translated, for the search tab there is (see render).
+    this.searchNudgeBtn = await this.button(this.searchNudgeRow, '', () => this.openSearch(), {
       plain: true, backgroundColor: SEARCH_NUDGE_PINKS[0], color: '#ffffff', fontSize: '22px', fontWeight: 'bold',
       borderRadius: '22px', borderWidth: '3px', borderColor: SEARCH_NUDGE_GLOWS[0], marginLeft: '2px'
     });
@@ -2392,6 +2397,7 @@ var FirePlaylistPanel = class {
     // The mover's world pose, and the point on the bar that was pressed.
     const moverPos = this.qRotate(r.q, local.pos).map((v, i) => v + r.pos[i]);
     const moverQ = this.qMul(r.q, local.q);
+    d.start = { pos: moverPos.slice(), q: moverQ.slice() }; // where it is: a first tick that doesn't change it isn't a move
     const metresPerPx = this.panelWidthM / this.W;
     const x = e && Number(e.clientX);
     // On the bar: its pixels first (a pointer reported past its ends), then metres.
@@ -2496,15 +2502,20 @@ var FirePlaylistPanel = class {
       // Kept as the last place only once Unity has taken it, so a failed one is tried again.
       const at = { pos, yaw: d.yaw };
       // A failed one forgets the last place, so the next tick writes again (Unity may have taken part of it).
-      // Moved once its position is taken, its rotation still on its way (unless grabbed, or a newer drag's).
-      const moved = () => { if ((this.grabs || 0) === d.grabs && (!this.panelDrag || this.panelDrag === d)) this.placement = 'moved'; };
-      writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0), moved)
-        .then(() => { d.last = at; this.placement = 'moved'; }, err => {
+      // Moved only by a write that changes where it is or how it's turned, against the last place
+      // taken (or where the drag found it): a first tick that leaves it as it was keeps Home.
+      // Not once the ball has been grabbed since (the panel is the hand's then).
+      const base = last ? { pos: last.pos, q: this.qEuler([0, last.yaw, 0]) } : d.start;
+      const posChanged = !base || Math.hypot(pos[0] - base.pos[0], pos[1] - base.pos[1], pos[2] - base.pos[2]) >= 0.002;
+      const dot = base ? Math.min(1, Math.abs(q[0] * base.q[0] + q[1] * base.q[1] + q[2] * base.q[2] + q[3] * base.q[3])) : 0;
+      const rotChanged = !base || 2 * Math.acos(dot) * 180 / Math.PI >= 0.5;
+      const mark = changed => { if (changed && (this.grabs || 0) === d.grabs) this.placement = 'moved'; };
+      // Its position taken, its rotation still on its way (or failing after): moved already.
+      writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0), () => mark(posChanged))
+        .then(() => { d.last = at; mark(posChanged || rotChanged); }, err => {
           d.last = null;
-          // Its position taken, its rotation not: the panel moved, so it isn't where it was placed
-          // (unless the ball has taken it since). A position that didn't take leaves it there.
-          // Also once the drag has ended (dropped), but not after a grab or with a newer drag the panel's.
-          if (err && err.fvpStep === 'euler' && (this.grabs || 0) === d.grabs && (!this.panelDrag || this.panelDrag === d)) this.placement = 'moved';
+          // A position that didn't take leaves it where it was.
+          if (err && err.fvpStep === 'euler') mark(posChanged);
           throw err;
         }));
     }

@@ -1617,8 +1617,12 @@ var FireNativeScreen = (() => {
           const p = this.core.player;
           const room = p ? (p.paused ? Number(p.currentTime) : Date.now() / 1000 - Number(p.lastStartTime)) : NaN;
           if (Number.isFinite(this.localOffset) && !this.offsetSynced && Number.isFinite(room)) {
-            this.localOffset += delta;
-            this.seek(Math.max(0, room + this.localOffset));
+            // Within the video, as seek keeps it, so the offset kept is where it really goes.
+            const d = this.duration();
+            const t = room + this.localOffset + delta;
+            const target = Math.max(0, d ? Math.min(t, d - 0.25) : t);
+            this.localOffset = target - room;
+            this.seek(target);
             break;
           }
           this.offsetSynced = true; // where it is now is the viewer's (see core.js rebuildNativeScreen)

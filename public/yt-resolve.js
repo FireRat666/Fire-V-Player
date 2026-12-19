@@ -380,13 +380,11 @@
   function firstAudio(alts, deadline, i) {
     i = i || 0;
     // The usual sound's tries keep the same time for another track's (alts.otherAt), but only when
-    // both fit: a whole try of its own (INDEX_TIMEOUT_MS) and the reserve; else it gets all of it.
-    var at = alts.usualAt > 0 ? alts.usualAt : alts.otherAt > 0 ? alts.otherAt : -1;
-    var until = function (k) {
-      if (!(at > 0 && k < at)) return deadline;
-      if (alts.usualAt > 0) return deadline - USUAL_RESERVE_MS;
-      return deadline - Date.now() >= INDEX_TIMEOUT_MS + USUAL_RESERVE_MS ? deadline - USUAL_RESERVE_MS : deadline;
-    };
+    // both fit at the outset: a whole try of its own (INDEX_TIMEOUT_MS) and the reserve; else it
+    // gets all of it. Decided once (alts.reserve), so later tries keep to it.
+    if (alts.reserve === undefined) alts.reserve = alts.usualAt > 0 || (alts.otherAt > 0 && deadline - Date.now() >= INDEX_TIMEOUT_MS + USUAL_RESERVE_MS);
+    var at = alts.usualAt > 0 ? alts.usualAt : alts.otherAt > 0 && alts.reserve ? alts.otherAt : -1;
+    var until = function (k) { return at > 0 && k < at ? deadline - USUAL_RESERVE_MS : deadline; };
     // No time left for the chosen track's first try either: straight to the usual sound's.
     if (i === 0 && alts.usualAt > 0 && until(0) - Date.now() < INDEX_MIN_MS && deadline - Date.now() >= INDEX_MIN_MS) i = alts.usualAt;
     var f = alts[i];
@@ -646,7 +644,7 @@
         var spec = { v: track(v, idx[0].sidx, true), a: track(a, idx[1].sidx, false), durMs: Number(v.approxDurationMs) || Number(a.approxDurationMs) || 0 };
         return packToFit(spec).then(function (m) {
           send({ type: 'result', n: n, ok: true, m: m, title: details.title || '', height: labelOf(v), durMs: spec.durMs, cues: idx[2], capsLate: idx[3], ipv: ipFamily(v.url),
-            audioTracks: sound.tracks, audio: audioTrackId(a), captionTracks: captionTracks(json), caption: captionTrackId(capPick) });
+            audioTracks: sound.tracks, audio: audioTrackId(a), audioFallback: !!sound.id && audioTrackId(a) !== sound.id, captionTracks: captionTracks(json), caption: captionTrackId(capPick) });
           // Captions that come after the video started are sent on their own, for its screen.
           if (idx[3]) caps.then(function (c) { if (!c.late) send({ type: 'captions', n: n, id: id, cues: c.cues }); });
         });

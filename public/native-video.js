@@ -532,6 +532,7 @@ var FireNativeScreen = (() => {
       this.soundFailed();
       if (!this.core.ytSoundNoticed) this.core.ytSoundNoticed = new Map();
       this.core.ytSoundNoticed.set(this.youtubeId, trial.was); // told already (soundFailed)
+      while (this.core.ytSoundNoticed.size > 50) this.core.ytSoundNoticed.delete(this.core.ytSoundNoticed.keys().next().value);
       // The sound that played before (not necessarily the viewer's kept choice), for the new screen's lookup only.
       this.core.rebuildNativeScreen(true, trial.playing || '', true);
       return true;
@@ -1524,6 +1525,8 @@ var FireNativeScreen = (() => {
       // Ended with no known length: the server keeps counting until someone skips, so only a
       // host seek or track change (hard) moves it.
       if (this.endedAt != null && !hard) return;
+      // The offset carried to it (core.js rebuildNativeScreen) is gone to now: its place is its own.
+      if (Number.isFinite(this.localOffset)) this.offsetSynced = true;
       const drift = serverTime - this.localTime();
       if (hard || ((this.autoSync || settling) && Math.abs(drift) > MAX_DRIFT_S)) {
         // Still off just after a jump: that is what the jump itself cost, so the next aims ahead by it.
@@ -1572,6 +1575,7 @@ var FireNativeScreen = (() => {
             break;
           }
           // A viewer's own skip: stop pulling them back into step until the next track or host seek.
+          this.offsetSynced = true; // where it is now is the viewer's (see core.js rebuildNativeScreen)
           clearTimeout(this.settleTimer); // a check still to come would undo the skip
           clearTimeout(this.startTimer);  // so would the check that it started after its countdown (watchStart)
           this.startTimer = null;         // which the skip's own seek would otherwise start again

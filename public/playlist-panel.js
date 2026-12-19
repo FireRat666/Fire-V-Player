@@ -2144,18 +2144,23 @@ var FirePlaylistPanel = class {
   }
 
   // Keeps the mover's world pose as Unity reports it (it changes when the ball is carried).
-  async watchMover() {
+  // One registration at a time: a call while one is on its way shares it; once it's taken, none
+  // again; one that failed leaves the next call to try again.
+  watchMover() {
     const go = this.mover, PN = BS.PN || BS.PropertyName;
-    if (!go || typeof go.WatchTransform !== 'function' || !PN || this.watchedMover === go) return;
-    this.watchedMover = go;
-    try {
-      await go.WatchTransform([PN.position, PN.rotation], t => {
-        if (this.mover === go && t && t.position && t.rotation) this.moverWorld = { position: t.position, rotation: t.rotation };
-      });
-    } catch (e) {
-      if (this.watchedMover === go) this.watchedMover = null; // asked again next time
+    if (!go || typeof go.WatchTransform !== 'function' || !PN || this.watchedMover === go) return Promise.resolve();
+    if (this.watchingMover && this.watchingMover.go === go) return this.watchingMover.p;
+    const p = Promise.resolve().then(() => go.WatchTransform([PN.position, PN.rotation], t => {
+      if (this.mover === go && t && t.position && t.rotation) this.moverWorld = { position: t.position, rotation: t.rotation };
+    })).then(() => {
+      this.watchedMover = go;
+    }, e => {
       console.warn('[PlaylistPanel] Could not watch the handle, so a drag after carrying it may start from where it was:', e);
-    }
+    }).then(() => {
+      if (this.watchingMover && this.watchingMover.p === p) this.watchingMover = null;
+    });
+    this.watchingMover = { go, p };
+    return p;
   }
 
   // A position and rotation as arrays: [x, y, z] and a quaternion [x, y, z, w].
@@ -2270,13 +2275,24 @@ var FirePlaylistPanel = class {
     await new Promise(resolve => setTimeout(resolve, 1000));
     for (const [side, attach] of [['left', LAP.LEFT_HAND !== undefined ? LAP.LEFT_HAND : 2], ['right', LAP.RIGHT_HAND !== undefined ? LAP.RIGHT_HAND : 3]]) {
       if (this.destroyed || this.handGen !== gen) return;
-      const go = await new BS.GameObject({ name: `FireVPlayer_PlaylistHand_${side}` }).Async();
-      if (this.destroyed || this.handGen !== gen) { try { go.Destroy(); } catch (e) {} return; }
-      this.handMarkers.push(go);
-      await scene.LegacyAttachObject(go, uid, attach);
-      await go.WatchTransform([PN.position, PN.rotation], t => {
-        if (this.handGen === gen && t && t.position && t.rotation) this.handPoses[side] = { pos: this.v3(t.position), q: this.q4(t.rotation) };
-      });
+      // Each hand on its own: one that can't be attached or watched loses its marker, and the other still gets one.
+      let go = null;
+      try {
+        go = await new BS.GameObject({ name: `FireVPlayer_PlaylistHand_${side}` }).Async();
+        if (this.destroyed || this.handGen !== gen) { try { go.Destroy(); } catch (e) {} return; }
+        this.handMarkers.push(go);
+        await scene.LegacyAttachObject(go, uid, attach);
+        if (this.destroyed || this.handGen !== gen) return;
+        await go.WatchTransform([PN.position, PN.rotation], t => {
+          if (this.handGen === gen && t && t.position && t.rotation) this.handPoses[side] = { pos: this.v3(t.position), q: this.q4(t.rotation) };
+        });
+      } catch (e) {
+        console.warn(`[PlaylistPanel] Could not follow the ${side} hand:`, e);
+        if (go) {
+          this.handMarkers = (this.handMarkers || []).filter(m => m !== go);
+          try { if (typeof go.Destroy === 'function') go.Destroy(); } catch (x) {}
+        }
+      }
     }
     console.log('[PlaylistPanel] Following the hands, for dragging the panel.');
   }
@@ -2434,12 +2450,12 @@ var FirePlaylistPanel = class {
       this.setLocal(this.mover, v3(moverWas.pos), null)
     ]);
     if (!owned()) return;
-    if (!ok(pos)) { this.placement = null; return; }
+    // Both rotations are put back even if a position wasn't; the placement stands only if all were.
     const rot = await Promise.allSettled([
       this.setLocal(this.root, null, euler(rootWas.q)),
       this.setLocal(this.mover, null, euler(moverWas.q))
     ]);
-    if (!ok(rot) && owned()) this.placement = null;
+    if ((!ok(pos) || !ok(rot)) && owned()) this.placement = null;
   }
 
   // Puts the panel where the hand or the cursor's line has it now. One write at a time.
@@ -2483,7 +2499,8 @@ var FirePlaylistPanel = class {
           d.last = null;
           // Its position taken, its rotation not: the panel moved, so it isn't where it was placed
           // (unless the ball has taken it since). A position that didn't take leaves it there.
-          if (err && err.fvpStep === 'euler' && this.panelDrag === d && !this.held && (this.grabs || 0) === d.grabs) this.placement = 'moved';
+          // Also once the drag has ended (dropped), but not after a grab or with a newer drag the panel's.
+          if (err && err.fvpStep === 'euler' && (this.grabs || 0) === d.grabs && (!this.panelDrag || this.panelDrag === d)) this.placement = 'moved';
           throw err;
         }));
     }

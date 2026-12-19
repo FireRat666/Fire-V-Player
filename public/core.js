@@ -693,13 +693,14 @@ var Core = class {
     const link = old.link;
     const p = this.player;
     let offset = null;
-    if (old.autoSync === false && old.prepared && p && (p.paused || Number.isFinite(Number(p.lastStartTime)))) {
+    // An offset carried to it that it hasn't gone to yet (its first sync with the room, or the
+    // viewer's own skip, see native-video.js offsetSynced): it still stands, loaded or not.
+    if (!old.isDefault && Number.isFinite(old.localOffset) && (!old.prepared || !old.offsetSynced)) {
+      offset = old.localOffset;
+    } else if (old.autoSync === false && old.prepared && p && (p.paused || Number.isFinite(Number(p.lastStartTime)))) {
       // Paused, the room is at its currentTime; playing, at the time since its start.
       offset = old.localTime() - (p.paused ? Number(p.currentTime) : Date.now() / 1000 - Number(p.lastStartTime));
       if (!Number.isFinite(offset)) offset = null;
-    } else if (!old.prepared && Number.isFinite(old.localOffset)) {
-      // Made again before it had loaded: the offset it was given still stands.
-      offset = old.localOffset;
     }
     // `here`, for the default video or a viewer's preview (neither follows the room): where it is.
     // A preview goes on from where it is anyway (a new quality too), as it has no room time to go to.
@@ -1648,6 +1649,7 @@ var Core = class {
         material.texture = this.secondScreenLoadingUrl();
         material.texture = texture;
       } catch (e) {
+        delete material.__fvpShowing; // written again on the next scan (syncSecondScreens)
         console.warn('[Core] Could not update a second screen:', e);
       }
     });
@@ -1743,11 +1745,13 @@ var Core = class {
     if (!texture && !this.nativeScreen && !this.destroyed) texture = this.secondScreenLoadingUrl();
     screens.forEach(material => {
       if (material.__fvpShowing === texture) return;
-      material.__fvpShowing = texture;
+      // Marked only once written, so one that failed is tried again on the next scan.
       try {
         material.texture = texture || '';
         material.color = texture ? this.white() : new BS.Vector4(0, 0, 0, 1);
+        material.__fvpShowing = texture;
       } catch (e) {
+        delete material.__fvpShowing;
         console.warn('[Core] Could not update a second screen:', e);
       }
     });

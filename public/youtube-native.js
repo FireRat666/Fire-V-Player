@@ -290,8 +290,9 @@ var FireYouTubeResolver = (() => {
       console.log(`[YouTubeNative] ${id}: ${answer.height}p${ipv}, ${fresh ? 'asked afresh' : 'looked up'} in ${Math.round(performance.now() - started)} ms.`);
       // Not kept without its short name: the next play asks the server for one again.
       // Nor one for a chosen sound or captions that has another: the next lookup for that choice
-      // tries it again.
-      if (url.length <= MAX_PLAYER_URL && (!audio || answer.audio === audio) && (!caps || answer.caption === caps)) this.remember(key, answer);
+      // tries it again. Nor one that fell back to another sound than the one it went for (a
+      // stream that failed in passing), so the next lookup tries that one again.
+      if (url.length <= MAX_PLAYER_URL && !msg.audioFallback && (!audio || answer.audio === audio) && (!caps || answer.caption === caps)) this.remember(key, answer);
       return answer;
     }
 

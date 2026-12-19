@@ -1610,9 +1610,13 @@ const YT_ERROR_MEANINGS = {
      */
     logAudioApi(p) {
       if (this.audioApiLogged || typeof p.getApiInterface !== 'function') return;
-      this.audioApiLogged = true;
       let fns = [];
-      try { fns = (p.getApiInterface() || []).filter(n => /audio/i.test(n)); } catch (e) {}
+      // Logged once it could be read: a failed read is tried again next time.
+      try { fns = (p.getApiInterface() || []).filter(n => /audio/i.test(n)); } catch (e) {
+        if (!this.audioApiFailLogged) { this.audioApiFailLogged = true; this.worldLog(`[PLAYER] Couldn't read YouTube's embedded player's calls: ${(e && e.message) || e}.`); }
+        return;
+      }
+      this.audioApiLogged = true;
       this.worldLog(`[PLAYER] YouTube's embedded player offers ${fns.length ? `these audio calls: ${fns.join(', ')}` : 'no audio track calls'}.`);
     }
 

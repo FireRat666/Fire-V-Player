@@ -283,7 +283,8 @@
     var streamsOf = function (f) { return f ? best.filter(function (g) { return audioTrackId(g) === audioTrackId(f); }) : []; };
     var own = streamsOf(a);
     var usual = chosen && best[0] && audioTrackId(best[0]) !== want ? streamsOf(best[0]) : [];
-    var others = usual.length ? [] : best.filter(function (f) { return a && audioTrackId(f) !== audioTrackId(a); });
+    // Other tracks' streams after those, while tries are left (chosen first, then the usual sound).
+    var others = best.filter(function (f) { return a && audioTrackId(f) !== audioTrackId(a) && (!usual.length || audioTrackId(f) !== audioTrackId(best[0])); });
     // The usual sound (chosen or not): at most 3 of its own when there's another sound, so one of those gets a try.
     var mine = own.slice(0, usual.length || others.length ? 3 : 4);
     // With none chosen, tries the usual sound's streams leave go to the other tracks' (in the same
@@ -447,13 +448,18 @@
   function redirectTarget(buf, range) {
     var head = new Uint8Array(buf, 0, Math.min(8, buf.byteLength));
     if (String.fromCharCode.apply(null, head) !== 'https://') return null;
+    var u;
     try {
-      var u = new URL(new TextDecoder().decode(buf).trim());
-      if (u.protocol !== 'https:' || !/\.googlevideo\.com$/i.test(u.hostname) || u.pathname !== '/videoplayback') return null;
-      if (!u.searchParams.get('range')) u.searchParams.set('range', range);
-      if (!u.searchParams.get('alr')) u.searchParams.set('alr', 'yes');
-      return u.href;
+      u = new URL(new TextDecoder().decode(buf).trim());
     } catch (e) { return null; }
+    if (u.protocol !== 'https:' || !/\.googlevideo\.com$/i.test(u.hostname) || u.pathname !== '/videoplayback') return null;
+    // The same bytes, as the answer is read from the index's start: a range it names must be
+    // that one (one missing is filled in); another can't be read as this index.
+    var named = u.searchParams.get('range');
+    if (named && named !== range) throw new Error('The stream index moved to another byte range (' + named + ').');
+    if (!named) u.searchParams.set('range', range);
+    if (!u.searchParams.get('alr')) u.searchParams.set('alr', 'yes');
+    return u.href;
   }
 
   function track(f, sidx, video) {
@@ -541,7 +547,12 @@
   function captionTrackList(json) {
     return (((json && json.captions) || {}).playerCaptionsTracklistRenderer || {}).captionTracks || [];
   }
-  function captionTrackId(t) { return String((t && (t.vssId || t.languageCode)) || ''); }
+  // Its vssId, else as player.js names it (".en", "a.en" for automatic ones), so a choice holds on either player.
+  function captionTrackId(t) {
+    if (!t) return '';
+    if (t.vssId) return String(t.vssId);
+    return t.languageCode ? (t.kind === 'asr' ? 'a' : '') + '.' + String(t.languageCode) : '';
+  }
   // The captions' languages, for the viewer to choose from.
   function captionTracks(json) {
     return captionTrackList(json).map(function (t) {

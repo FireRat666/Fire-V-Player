@@ -699,7 +699,8 @@ var Core = class {
       offset = old.localOffset;
     } else if (old.autoSync === false && old.prepared && p && (p.paused || Number.isFinite(Number(p.lastStartTime)))) {
       // Paused, the room is at its currentTime; playing, at the time since its start.
-      offset = old.localTime() - (p.paused ? Number(p.currentTime) : Date.now() / 1000 - Number(p.lastStartTime));
+      // `observed` (the earlier sound's one more go): where it was last seen, not through a stall.
+      offset = (observed ? old.localTimeAt(false) : old.localTime()) - (p.paused ? Number(p.currentTime) : Date.now() / 1000 - Number(p.lastStartTime));
       if (!Number.isFinite(offset)) offset = null;
     }
     // `here`, for the default video or a viewer's preview (neither follows the room): where it is.

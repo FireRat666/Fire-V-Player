@@ -733,6 +733,7 @@ var FireNativeScreen = (() => {
           // a report that it plays): kept (see core.setYouTubeAudio).
           // Not the muted warm-up's movement during a countdown: once the hold is over.
           // The sound seen playing, for a later choice's rollback (see core.setYouTubeAudio).
+          if (this.youtubeId && !this.held()) this.playedOnce = true; // seen playing (see watchStart)
           if (this.youtubeId && !this.held() && this.tracks) {
             const played = this.core.ytAudioPlayed = this.core.ytAudioPlayed || new Map();
             played.delete(this.youtubeId);
@@ -1303,7 +1304,7 @@ var FireNativeScreen = (() => {
         if (moved) return;
         // The earlier sound's one more go didn't start either: the browser plays it, with no
         // further go and no nudge to the room's time.
-        if (this.youtubeId && this.audioOnce != null && !this.soundTrial) {
+        if (this.youtubeId && this.audioOnce != null && !this.soundTrial && !this.playedOnce) {
           console.warn('[NativeScreen] The earlier sound didn\'t start either, so the browser plays it.');
           this.toBrowser('never started');
           return;
@@ -1579,7 +1580,10 @@ var FireNativeScreen = (() => {
         case Commands.SKIP_BACK:
         case Commands.SKIP_FORWARD: {
           if (this.isPreview()) {
-            this.seek(this.localTime() + (msg.path === Commands.SKIP_FORWARD ? SKIP_S : -SKIP_S));
+            const step = msg.path === Commands.SKIP_FORWARD ? SKIP_S : -SKIP_S;
+            // Made again (another sound) and not playing yet: the place it goes on from moves.
+            if (!this.prepared && !this.isDefault) { this.localStart = Math.max(0, (this.localStart || 0) + step); break; }
+            this.seek(this.localTime() + step);
             break;
           }
           // A viewer's own skip: stop pulling them back into step until the next track or host seek.
@@ -1648,6 +1652,10 @@ var FireNativeScreen = (() => {
           }
           this.lastToggleAt = -Infinity;
           this.applyPaused();
+          // Resumed with a sound still on trial, or the earlier sound's one more go not yet seen
+          // playing: checked to start, as at loading (not while paused).
+          if (!this.wantPaused && this.prepared && this.youtubeId && !this.held() && !this.startTimer
+            && ((this.soundTrial && !this.soundSettled) || (this.audioOnce != null && !this.playedOnce))) this.watchStart(performance.now(), 0);
           // Once its pause has used it (above): time moving before the pause isn't proof it plays
           // after a quick resume (see applyPaused).
           if (this.wantPaused) this.lastAdvancedAt = null;

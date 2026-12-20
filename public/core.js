@@ -4637,14 +4637,16 @@ var Core = class {
    * Loads one of the player's own scripts, public/<name>.js. Through base-player.js's
    * FireVPlayer.loadOwnScript where there is one: by an address with this page's build in it, and
    * again by a new address if it came from another build (see there). The viewer is told if it
-   * still did (warnStaleFiles). Language files aren't checked, nor say-names.js, which can't run
-   * twice.
+   * still did (warnStaleFiles). Language files aren't checked, nor say-names.js and
+   * media-players.js, which can't run twice.
    * @returns {Promise<*>} Resolves once it has run, or failed to load.
    */
   setupScript(callback, name, attrs) {
     const FVP = window.FireVPlayer || {};
     if (typeof FVP.loadOwnScript === 'function') {
-      const check = !name.includes('/') && name !== 'say-names';
+      // Nor media-players.js, which has no build mark (so it would always look out of date) and
+      // can't run twice either.
+      const check = !name.includes('/') && name !== 'say-names' && name !== 'media-players';
       return FVP.loadOwnScript(`${this.getProtocol()}://${this.hostUrl}/${name}.js`, name, { attrs, check, track: s => this.createdElements.push(s) }).then(ok => {
         if (!ok) console.error(`[Core] Failed to load ${name}.js`);
         this.warnStaleFiles();

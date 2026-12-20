@@ -119,6 +119,15 @@ test('a script still from another build after loading it again is noted', async 
   assert.deepStrictEqual(plain(second.FVP.staleFiles), [{ name: 'core', build: '' }]);
 });
 
+test('a script noted as out of date is no longer noted once a load of it is up to date', async () => {
+  const { FVP } = loader({ serve: (src, n) => n <= 4 ? OLD : BUILD });
+  await FVP.loadOwnScript('https://h/core.js', 'core');
+  await FVP.loadOwnScript('https://h/qr.js', 'qr');
+  assert.deepStrictEqual(plain(FVP.staleFiles).map(x => x.name), ['core', 'qr']);
+  await FVP.loadOwnScript('https://h/core.js', 'core');
+  assert.deepStrictEqual(plain(FVP.staleFiles).map(x => x.name), ['qr']);
+});
+
 test('unchecked scripts, failed loads and unstamped pages', async () => {
   const unchecked = loader({ serve: () => OLD });
   assert.strictEqual(await unchecked.FVP.loadOwnScript('https://h/say-names.js', 'say-names', { check: false, attrs: { a: 'b' } }), true);

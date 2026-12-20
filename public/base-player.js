@@ -61,14 +61,17 @@ if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || 
     // Its mark goes first, so a copy from before builds were marked (which sets none) shows.
     if (check) delete builds[name];
     if (!(await load(false))) return false;
-    if (!check || !build || builds[name] === build) return true;
+    // Up to date now: an earlier note that it wasn't (an earlier load of it) goes.
+    const fresh = () => { if (FVP.staleFiles) FVP.staleFiles = FVP.staleFiles.filter(x => x.name !== name); return true; };
+    if (!check || !build) return true;
+    if (builds[name] === build) return fresh();
     const first = builds[name];
     console.warn(`Vidya: ${name}.js came from ${first ? `build ${first}` : 'an older build'}, not ${build}, so it's loaded again.`);
     delete builds[name];
     await load(true);
     if (builds[name] === build) {
       console.log(`Vidya: ${name}.js is from build ${build} now.`);
-      return true;
+      return fresh();
     }
     if (builds[name] === undefined && first !== undefined) builds[name] = first;
     FVP.addStaleFile(name, builds[name]);

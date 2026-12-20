@@ -470,7 +470,9 @@ var FireNativeScreen = (() => {
         const askedAudio = core.youtubeTrackChoice(this.youtubeId).audio;
         if (askedAudio && askedAudio !== this.tracks.audio) {
           // One being tried: one more go with the sound that played before, unless that's what this has.
-          if (this.soundTrial && (this.soundTrial.playing || '') !== this.tracks.audio && this.retryEarlierSound()) return;
+          // '' and '-' are the same unnamed stream.
+          const same = (x, y) => (x === '-' ? '' : x || '') === (y === '-' ? '' : y || '');
+          if (this.soundTrial && !same(this.soundTrial.playing, this.tracks.audio) && this.retryEarlierSound()) return;
           if (this.soundTrial) this.soundFailed();
           else {
             // A kept choice stays, for later lookups to try; the viewer is told once for it (not
@@ -1539,10 +1541,13 @@ var FireNativeScreen = (() => {
       // where they were, relative to the room (see core.js rebuildNativeScreen), until a track
       // change, host seek or resume moves everyone.
       const d = this.duration();
-      // The offset first, so the near-end check is of where this viewer is to be.
+      // A carried offset: where this viewer is to be, back or ahead, within the video (to just
+      // before its end, not given up near it). Without one, near the end the server moves on.
       const offset = Number.isFinite(this.localOffset);
-      if (offset) serverTime = Math.max(0, serverTime + this.localOffset);
-      if (d && serverTime >= d - 0.5) return; // about to end; the server moves on
+      if (offset) {
+        serverTime = Math.max(0, serverTime + this.localOffset);
+        if (d) serverTime = Math.min(serverTime, d - 0.5);
+      } else if (d && serverTime >= d - 0.5) return;
       // Ended with no known length: the server keeps counting until someone skips, so only a
       // host seek or track change (hard) moves it.
       if (this.endedAt != null && !hard) return;
@@ -1623,6 +1628,20 @@ var FireNativeScreen = (() => {
             if (typeof this.core.notifyListeners === 'function') {
               this.core.notifyListeners({ path: Commands.AUTO_SYNC_STATE_CHANGED, data: { enabled: false } });
             }
+          }
+          // Not loaded yet: the skip is kept as an offset from the room's time (on from one already
+          // carried), which its first sync goes to; a host seek or track change waiting wins.
+          if (!this.prepared) {
+            if (this.hostSyncPending) break;
+            const pr = this.core.player;
+            const roomNow = pr ? (pr.paused ? Number(pr.currentTime) : Date.now() / 1000 - Number(pr.lastStartTime)) : NaN;
+            if (Number.isFinite(roomNow)) {
+              const amt = this.core.isKaraoke ? SKIP_KARAOKE_S : SKIP_S;
+              const target = Math.max(0, roomNow + (Number.isFinite(this.localOffset) ? this.localOffset : 0) + (msg.path === Commands.SKIP_FORWARD ? amt : -amt));
+              this.localOffset = target - roomNow;
+              this.offsetSynced = false;
+            }
+            break;
           }
           // The skip wins over a resume sync still waiting or on its way (see PAUSE_STATE_CHANGED),
           // but not over a host seek or track change: its sync still moves everyone, the skipper too.

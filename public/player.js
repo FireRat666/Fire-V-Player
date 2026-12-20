@@ -1240,7 +1240,15 @@ const YT_ERROR_MEANINGS = {
         // The caption language this viewer chose in the panel's Subtitles, for that video.
         const d = json.data || {};
         if (typeof d.videoId !== 'string' || typeof d.id !== 'string') break;
-        this.chosenCaption = { videoId: d.videoId, id: d.id };
+        // Kept for its own video: one not loaded now waits for it (applyCaptions picks it up as it
+        // plays), and doesn't change this one's captions or choice.
+        if (!this.chosenCaptions) this.chosenCaptions = new Map();
+        this.chosenCaptions.delete(d.videoId);
+        this.chosenCaptions.set(d.videoId, d.id);
+        while (this.chosenCaptions.size > 20) this.chosenCaptions.delete(this.chosenCaptions.keys().next().value);
+        let nowVideo = '';
+        try { nowVideo = ((this.player && this.player.getVideoData && this.player.getVideoData()) || {}).video_id || ''; } catch (e) {}
+        if (nowVideo !== d.videoId) break;
         this.captionAnswerDue = true; // the world waits to hear what shows now, even if unchanged
         if (this.core.captions !== false) this.pickCaptionTrack(0);
         break;
@@ -1533,7 +1541,7 @@ const YT_ERROR_MEANINGS = {
       let videoId = '';
       try { videoId = (p.getVideoData() || {}).video_id || ''; } catch (e) {}
       // The one this viewer chose for this video in the panel (CAPTION_TRACK), when it has it.
-      const want = this.chosenCaption && this.chosenCaption.videoId === videoId ? this.chosenCaption.id : '';
+      const want = (this.chosenCaptions && this.chosenCaptions.get(videoId)) || '';
       const chosen = want && list.concat(current ? [current] : []).find(t => this.captionTrackId(t) === want);
       if (chosen) {
         // The track itself, not a translation of it (`chosen` may be the current, translated track).

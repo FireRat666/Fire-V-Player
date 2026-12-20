@@ -2452,7 +2452,8 @@ var FirePlaylistPanel = class {
     // Not all put back, and still this drag's to put back: where it is isn't where it was placed,
     // so the next placing puts it there again (see toggle).
     const ok = rs => rs.every(x => x.status === 'fulfilled' && x.value !== false);
-    const owned = () => !this.held && (this.grabs || 0) === d.grabs && (!this.panelDrag || this.panelDrag === d);
+    // A newer drag waits for this (dragWrites), so it doesn't take the panel from it: only a grab does.
+    const owned = () => !this.held && (this.grabs || 0) === d.grabs;
     const pos = await Promise.allSettled([
       this.setLocal(this.root, v3(rootWas.pos), null),
       this.setLocal(this.mover, v3(moverWas.pos), null)
@@ -2897,8 +2898,9 @@ var FirePlaylistPanel = class {
     if (!root || !mover) return;
     // The ball grabbed since placing began: the panel is the hand's, so placing stops (writes
     // already sent stand, nothing is undone) and isn't recorded.
+    // Or the panel destroyed meanwhile.
     const grabs = this.grabs || 0;
-    const grabbed = () => (this.grabs || 0) !== grabs;
+    const grabbed = () => this.destroyed || (this.grabs || 0) !== grabs;
     // A drag's ticks write the mover in world values, with the root at the origin: placing moves
     // the root, so the drag ends first, and its writes on their way land before placing's.
     this.endPanelDrag();

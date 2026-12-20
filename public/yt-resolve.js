@@ -270,13 +270,19 @@
     // world asks for it again (native-video.js UNLABELLED_AUDIO); '' is none chosen.
     var chosen = want === '-' ? best.filter(function (f) { return !audioTrackId(f); })[0] || null
       : want ? best.filter(function (f) { return audioTrackId(f) === want; })[0] : null;
+    // A stream with no track name is '-' while others have names (an unnamed original beside its
+    // dubs), so it can be chosen and asked for again; with none named, there's nothing to choose.
+    var named = best.some(function (f) { return !!audioTrackId(f); });
+    var idOf = function (f) { return f ? audioTrackId(f) || (named ? '-' : '') : ''; };
     // Each track once (its best stream), for the viewer to choose from: none when there's just one.
     var seen = {}, tracks = [];
     best.forEach(function (f) {
-      var id = audioTrackId(f);
+      var id = idOf(f);
       if (!id || seen[id]) return;
       seen[id] = true;
-      tracks.push({ id: id, name: String(f.audioTrack.displayName || id).slice(0, 80), original: audioMarks(f).acont === 'original' });
+      var marks = audioMarks(f);
+      var name = f.audioTrack && f.audioTrack.displayName ? f.audioTrack.displayName : marks.acont === 'original' || id === '-' ? 'Original' : id;
+      tracks.push({ id: id, name: String(name).slice(0, 80), original: marks.acont === 'original' });
     });
     var a = chosen || best[0];
     // To try in turn if a stream's index won't load (at most 4, see firstAudio): that track's
@@ -298,7 +304,7 @@
     // for the usual sound (chosen or not), where another track's start (the usual sound still first).
     alts.usualAt = usual.length ? mine.length : -1;
     alts.otherAt = !usual.length && others.length ? mine.length : -1;
-    return { a: a, alts: alts, tracks: tracks.length > 1 ? tracks : [], id: a ? audioTrackId(a) : '' };
+    return { a: a, alts: alts, tracks: tracks.length > 1 ? tracks : [], id: idOf(a), idOf: idOf };
   }
 
   // The first sidx box in buf (which starts at byte idxStart of the file): each fragment's size in
@@ -658,7 +664,7 @@
         var spec = { v: track(v, idx[0].sidx, true), a: track(a, idx[1].sidx, false), durMs: Number(v.approxDurationMs) || Number(a.approxDurationMs) || 0 };
         return packToFit(spec).then(function (m) {
           send({ type: 'result', n: n, ok: true, m: m, title: details.title || '', height: labelOf(v), durMs: spec.durMs, cues: idx[2], capsLate: idx[3], ipv: ipFamily(v.url),
-            audioTracks: sound.tracks, audio: audioTrackId(a), audioFallback: !!sound.id && audioTrackId(a) !== sound.id, captionTracks: captionTracks(json), caption: captionTrackId(capPick) });
+            audioTracks: sound.tracks, audio: sound.idOf(a), audioFallback: sound.idOf(a) !== sound.id, captionTracks: captionTracks(json), caption: captionTrackId(capPick) });
           // Captions that come after the video started are sent on their own, for its screen.
           if (idx[3]) caps.then(function (c) { if (!c.late) send({ type: 'captions', n: n, id: id, cues: c.cues }); });
         });

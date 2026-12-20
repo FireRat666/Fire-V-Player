@@ -808,17 +808,19 @@ var Core = class {
   // The browser page's address, with the mode, captions, mute and volume as they are now.
   browserUrl() {
     const volume = this.fadesVolume() && Number.isFinite(Number(this.tempVolume)) ? this.tempVolume : this.params.volume;
+    this.defaultResumeUrl = null; // set again below if this address carries it
     const url = String(this.initialUrl || '')
       .replace(/([?&]mode=)[^&]*/, `$1${this.getMode()}`)
       .replace(/([?&]captions=)[^&]*/, `$1${this.captions !== false}`)
       .replace(/([?&]mute=)[^&]*/, `$1${this.params.mute}`)
       .replace(/([?&]volume=)[^&]*/, `$1${volume}`)
       // The default video going on from where the world's video player left it (see updateScreen).
-      // Once: the browser built for the handoff takes it, and later builds start as usual.
+      // Kept for a page built in its place (a space-page screen, say) until one takes it: its page's
+      // first message (see onBrowserMessage) uses it up, and later builds start as usual.
       .replace(/([?&]start=)[^&]*/, (all, key) => {
         const r = this.defaultResume;
         if (!r || this.currentLink() || r.link !== this.defaultLink() || !Number.isFinite(r.start) || r.start < 0) return all;
-        this.defaultResume = null;
+        this.defaultResumeUrl = r; // for the browser built with this address (createBrowser)
         return `${key}${r.start}`;
       })
       .replace(/&notice=[^&]*/, '').replace(/&notice-until=[^&]*/, '');
@@ -837,6 +839,9 @@ var Core = class {
     const isDefault = !room && !!this.defaultLink();
     const link = room || this.defaultLink();
     const path = json && json.path;
+    // Captions carried for another video's screen aren't for this one: dropped, so coming back to
+    // that video later doesn't ask for them again.
+    if (this.ytCapsCarry && (!window.MediaSources || this.ytCapsCarry.id !== MediaSources.youtubeId(link || ''))) this.ytCapsCarry = null;
     if (this.wantsNativeScreen(link)) {
       const same = this.nativeScreen && this.nativeScreen.link === link && !!this.nativeScreen.isDefault === isDefault;
       // Back on the room's track from a preview of it, or counting down to a start again after it
@@ -1291,6 +1296,8 @@ var Core = class {
   // on it instead, and the screen draws the space page's texture.
   createBrowser(url, surface = this.spaceSurface) {
     const browser = this.browser = { url, go: null, component: null, queue: [], removed: false, surface: surface || null };
+    browser.resume = this.defaultResumeUrl || null; // the default video's start it was built with (see browserUrl)
+    this.defaultResumeUrl = null;
     if (this.previewVideo) {
       // A preview handed over from the world's player goes on from where it was, this once.
       const r = this.previewResume;
@@ -1404,6 +1411,9 @@ var Core = class {
     if (typeof msg === 'string') {
       try { msg = JSON.parse(msg); } catch { return; }
     }
+    // The page built with the default video's start (browserUrl) is up: it has it now.
+    const b = this.browser;
+    if (b && b.resume && this.defaultResume === b.resume) this.defaultResume = null;
     if (msg && typeof msg === 'object') this.recieveBrowserMessage(msg);
   }
   // `fx`/`fy` place the click as a fraction of the page (0.5 = the middle), as the page doesn't know

@@ -55,3 +55,13 @@ test('automatic English written by its language alone is reported by its own id'
   p.pickCaptionTrack(0);
   assert.equal((await report).current, 'a.en');
 });
+
+test('captions turned off before a choice\'s check: the choice isn\'t reported as shown', async () => {
+  const { p, choose } = page([track('en'), track('de')], track('en'));
+  const reports = [];
+  p.sendBrowserMessage = m => reports.push(m.data);
+  choose('.de');
+  p.core.captions = false;
+  await new Promise(r => setTimeout(r, 700));
+  assert.ok(!reports.some(r => r && r.current === '.de'));
+});

@@ -1652,7 +1652,12 @@ var FireNativeScreen = (() => {
             const roomNow = this.roomTime();
             if (Number.isFinite(roomNow)) {
               const amt = this.core.isKaraoke ? SKIP_KARAOKE_S : SKIP_S;
-              const target = Math.max(0, roomNow + (Number.isFinite(this.localOffset) ? this.localOffset : 0) + (msg.path === Commands.SKIP_FORWARD ? amt : -amt));
+              // Within the video, as a skip once it's loaded is: its length from the room's track
+              // until the screen has its own.
+              const track = this.currentTrack();
+              const d = this.duration() || (track && track.link === this.link ? Number(track.duration) || 0 : 0);
+              const t = roomNow + (Number.isFinite(this.localOffset) ? this.localOffset : 0) + (msg.path === Commands.SKIP_FORWARD ? amt : -amt);
+              const target = Math.max(0, d > 0 ? Math.min(t, d - 0.25) : t);
               this.localOffset = target - roomNow;
               this.offsetSynced = false;
             }

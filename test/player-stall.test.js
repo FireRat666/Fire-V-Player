@@ -45,3 +45,11 @@ test('a video still loading is left alone', () => {
   p.checkStall();
   assert.equal(did.length, 0);
 });
+
+test('a new load of the same link is a fresh try: it never started on this load', () => {
+  const { Player } = loadPlayer();
+  const p = Object.create(Player.prototype);
+  p.stall = { link: 'x', playedLink: 'x', stage: 0 };
+  p.restartLoading();
+  assert.equal(p.stall.playedLink, null);
+});

@@ -1958,14 +1958,18 @@ var FirePlaylistPanel = class {
     // A YouTube video on the world's video player: which of its sounds (a dubbed video has one for
     // each language) and which captions this viewer gets. Shown only when there's a choice.
     this.ytAudioOption = this.kitOption(mine, 'Audio track', 'The language you hear this video in');
+    // A pick for the video the dropdown was filled for, not one that has come since.
+    const sameVideo = () => this.ytChoicesFor === this.ytVideoNow();
     this.ytAudioDropdown = this.kitDropdown(this.ytAudioOption, [], k => {
-      this.core.setYouTubeAudio(k);
+      if (sameVideo()) this.core.setYouTubeAudio(k);
       this.render();
     }, { width: '300px' });
     this.ytCaptionOption = this.kitOption(mine, 'Subtitles', 'The language of the captions on your screen');
     this.ytCaptionDropdown = this.kitDropdown(this.ytCaptionOption, [], k => {
-      if (k === 'retry') { const yt = this.youtubeTracks(); if (yt) this.core.setYouTubeCaptions(yt.caption, true); }
-      else this.core.setYouTubeCaptions(k);
+      if (sameVideo()) {
+        if (k === 'retry') { const yt = this.youtubeTracks(); if (yt) this.core.setYouTubeCaptions(yt.caption, true); }
+        else this.core.setYouTubeCaptions(k);
+      }
       this.render();
     }, { width: '300px' });
     const res = this.kitOption(mine, 'Resolution', 'Your screen\'s sharpness (resolution)');
@@ -2396,13 +2400,19 @@ var FirePlaylistPanel = class {
     return new BS.Vector3(Math.asin(sx) * R, Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)) * R, Math.atan2(2 * (w * z + x * y), 1 - 2 * (x * x + z * z)) * R);
   }
 
+  // The YouTube video on this viewer's screen ('' for none), whose sounds and captions the
+  // dropdowns offer (see render).
+  ytVideoNow() {
+    const link = typeof this.core.screenLink === 'function' ? this.core.screenLink() : '';
+    return link && window.MediaSources ? MediaSources.youtubeId(link) || '' : '';
+  }
   // The hand that pressed the bar: the one whose trigger just went down, else the one pointing
   // most nearly at it. Null without both hands' poses (then the drag follows the head).
-  pickHand(grab) {
+  // `t`, `at`: the trigger and time of the press, for a drag that starts later (see startPanelDrag).
+  pickHand(grab, t = this.lastTrigger, at = Date.now()) {
     const poses = this.handPoses || {};
-    const t = this.lastTrigger;
     // The hand whose trigger it was, even with no pose for it yet (then the head), never the other.
-    if (t && Date.now() - t.at < 800 && (t.side === 'left' || t.side === 'right')) return poses[t.side] ? t.side : null;
+    if (t && at - t.at < 800 && (t.side === 'left' || t.side === 'right')) return poses[t.side] ? t.side : null;
     let best = null, bestDot = -2;
     for (const side of ['left', 'right']) {
       const h = poses[side];
@@ -2420,7 +2430,8 @@ var FirePlaylistPanel = class {
   // writes still on their way (see dragWrites), from the pose they left.
   startPanelDrag(e) {
     if (this.core.blocked || !this.visible || this.held || this.placing || !this.mover || this.moverHidden || !this.root) return;
-    const d = { busy: true, moved: false, yaw: null, at: Date.now(), grabs: this.grabs || 0 };
+    // The trigger that pressed the bar, kept for after earlier writes land (a later press may be the other hand's).
+    const d = { busy: true, moved: false, yaw: null, at: Date.now(), grabs: this.grabs || 0, trigger: this.lastTrigger };
     this.panelDrag = d;
     this.showGrip();
     d.pending = this.dragWrites = Promise.resolve(this.dragWrites).then(() => this.beginPanelDrag(d, e))
@@ -2443,7 +2454,7 @@ var FirePlaylistPanel = class {
     const grabOff = [Math.max(-0.5, Math.min(0.5, (bx - DRAG_BAR_W / 2) * metresPerPx)), this.barY, 0];
     const grab = this.qRotate(moverQ, grabOff).map((v, i) => v + moverPos[i]);
     d.grabOff = grabOff;
-    const hand = this.vr ? this.pickHand(grab) : null;
+    const hand = this.vr ? this.pickHand(grab, d.trigger, d.at) : null;
     if (hand) {
       const h = this.handPoses[hand];
       d.mode = 'hand';
@@ -2937,8 +2948,10 @@ var FirePlaylistPanel = class {
     // The ball grabbed since placing began: the panel is the hand's, so placing stops (writes
     // already sent stand, nothing is undone) and isn't recorded.
     // Or the panel destroyed meanwhile.
+    // Or placed again since (a later press): the newer placing wins, so this one stops too.
     const grabs = this.grabs || 0;
-    const grabbed = () => this.destroyed || (this.grabs || 0) !== grabs;
+    const gen = this.placeGen = (this.placeGen || 0) + 1;
+    const grabbed = () => this.destroyed || (this.grabs || 0) !== grabs || this.placeGen !== gen;
     // A drag's ticks write the mover in world values, with the root at the origin: placing moves
     // the root, so the drag ends first, and its writes on their way land before placing's.
     this.endPanelDrag();
@@ -4652,6 +4665,7 @@ var FirePlaylistPanel = class {
     // text, so a name two tracks share gets the track's id too.
     const named = list => list.map(t => [t.id, list.filter(x => x.name === t.name).length > 1 ? `${t.name} (${t.id})` : t.name, true]);
     const yt = this.youtubeTracks();
+    this.ytChoicesFor = this.ytVideoNow();
     const sounds = (yt && yt.audioTracks) || [];
     const subs = (yt && yt.captionTracks) || [];
     this.display(this.ytAudioOption, sounds.length > 1);

@@ -1489,6 +1489,7 @@ const YT_ERROR_MEANINGS = {
           p.loadModule('captions');
           this.pickCaptionTrack(0);
         } else {
+          clearTimeout(this.captionCheckTimer); // a choice's check would report it as shown
           p.setOption('captions', 'track', {});
           p.unloadModule('captions');
           this.discoverCaptionTracks(0);
@@ -1602,7 +1603,7 @@ const YT_ERROR_MEANINGS = {
       };
       clearTimeout(this.captionCheckTimer);
       try { p.setOption('captions', 'track', track); } catch (e) { reportShown(false); return; }
-      this.captionCheckTimer = setTimeout(() => { if (this.player === p) reportShown(true); }, 500);
+      this.captionCheckTimer = setTimeout(() => { if (this.player === p && this.core.captions !== false) reportShown(true); }, 500);
     }
 
     /**
@@ -1971,6 +1972,8 @@ const YT_ERROR_MEANINGS = {
 
     /** A new load (of a track or a preview, the same link again too): the "Loading..." counts from now (see updateLoading). */
     restartLoading() {
+      // A fresh try for the stall watch too: never started on this load, even if this link played before.
+      if (this.stall) this.stall.playedLink = null;
       this.loadedLink = null;
       this.loadingFor = null;
       this.loadingSince = 0;

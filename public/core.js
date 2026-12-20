@@ -806,6 +806,7 @@ var Core = class {
     const hadBrowser = this.browser;
     const sameNative = this.nativeScreen && this.nativeScreen.link === video.link;
     this.previewVideo = video;
+    this.previewResume = null; // a new preview starts from its own start, not where an earlier one was
     this.updateScreen();
     if (!this.nativeScreen && this.browser && this.browser === hadBrowser) {
       Promise.resolve(this.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data: video })).catch(() => {});
@@ -827,6 +828,7 @@ var Core = class {
     const link = this.previewVideo.link;
     if (link && this.browserFiles && NATIVE_PASSING_FAILURES.includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
     this.previewVideo = null;
+    this.previewResume = null;
     this.updateScreen();
     if (!this.nativeScreen && this.browser && this.browser === hadBrowser) {
       Promise.resolve(this.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data: null })).catch(() => {});
@@ -871,6 +873,8 @@ var Core = class {
     // Captions carried for another video's screen aren't for this one: dropped, so coming back to
     // that video later doesn't ask for them again.
     if (this.ytCapsCarry && (!window.MediaSources || this.ytCapsCarry.id !== MediaSources.youtubeId(link || ''))) this.ytCapsCarry = null;
+    // So are those handed to the browser for another video and not yet shown there.
+    if (this.embedCapsIntent && (!window.MediaSources || this.embedCapsIntent.id !== MediaSources.youtubeId(link || ''))) this.embedCapsIntent = null;
     if (this.wantsNativeScreen(link)) {
       const same = this.nativeScreen && this.nativeScreen.link === link && !!this.nativeScreen.isDefault === isDefault;
       // Back on the room's track from a preview of it, or counting down to a start again after it
@@ -1449,13 +1453,14 @@ var Core = class {
     }
     // The page built with the default video's start (browserUrl) is up: it has it now.
     const b = this.browser;
-    // Up, so it can be given the preview: one sent while the page was loading would be lost.
-    if (b && (!b.up || (msg && msg.path === Commands.SCREEN_PAGE_READY))) {
-      b.up = true;
-      this.sendPreviewToPage();
-    }
     if (b && b.resume && this.defaultResume === b.resume) this.defaultResume = null;
-    if (b && b.previewResume && this.previewResume === b.previewResume) this.previewResume = null;
+    // Ready for messages (once per page load), so it's given the preview now, from where the
+    // world's player left it: one sent while it was loading would be lost. Its other messages
+    // (a log line, say) can come before then, so they don't use up the resume point.
+    if (b && msg && msg.path === Commands.SCREEN_PAGE_READY) {
+      this.sendPreviewToPage();
+      if (b.previewResume && this.previewResume === b.previewResume) this.previewResume = null;
+    }
     if (msg && typeof msg === 'object') this.recieveBrowserMessage(msg);
   }
   // `fx`/`fy` place the click as a fraction of the page (0.5 = the middle), as the page doesn't know

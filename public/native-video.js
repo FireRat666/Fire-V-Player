@@ -33,6 +33,12 @@ var FireNativeScreen = (() => {
   /** The same for WebM, which most often fails for its codec (VP9), and loads as fast as MP4 when it plays. */
   const WEBM_PREPARE_TIMEOUT_MS = 10000;
   /**
+   * The biggest picture the world's player takes where it decodes on the CPU (Proton, say). It drops
+   * a bigger one but keeps its sound and says it's playing, so a file over this goes to the browser
+   * (see checkSize).
+   */
+  const MAX_PICTURE_W = 1920, MAX_PICTURE_H = 1088;
+  /**
    * The same for YouTube, counted from the start of its lookup (youtube-native.js), which takes
    * a few seconds, and the video starts in about 2 s after that when it plays.
    */
@@ -415,6 +421,7 @@ var FireNativeScreen = (() => {
         if (this.retryEarlierSound()) return; // a sound being tried: the one before gets a go first
         this.toBrowser(this.youtubeId ? 'not loaded in time' : 'setup failed');
       }, Math.max(0, limit - (performance.now() - this.startedAt)));
+      this.checkSize();
       const t = core.screenTransform();
       const home = this.findHome();
       const go = this.go = await core.makeObject('FireVPlayer_VideoScreen', { parent: home || undefined, position: t.position, rotation: t.rotation, scale: t.scale });
@@ -569,6 +576,39 @@ var FireNativeScreen = (() => {
       clearInterval(this.overlayTimer);
       this.showOverlay(false);
       this.core.playFileInBrowser(this.link, why);
+    }
+
+    /**
+     * A direct file with a picture too big for the world's player (see MAX_PICTURE_W) goes to the
+     * browser. The player doesn't give the size, or say it dropped the picture, so a video element
+     * that's never shown reads it from the file, only as far as its size (no CORS needed for that).
+     * Alongside the setup, so nothing waits for it; a file it can't read stays on the world's player.
+     */
+    checkSize() {
+      if (this.youtubeId || this.bilibili || typeof document === 'undefined') return;
+      const el = document.createElement('video');
+      this.stopSizeCheck = () => {
+        this.stopSizeCheck = null;
+        clearTimeout(timer);
+        el.onloadedmetadata = el.onerror = null;
+        // Lets go of the file, so it doesn't go on downloading.
+        el.removeAttribute('src');
+        el.load();
+      };
+      const stop = () => { if (this.stopSizeCheck) this.stopSizeCheck(); };
+      const timer = setTimeout(stop, PREPARE_TIMEOUT_MS);
+      el.onerror = stop;
+      el.onloadedmetadata = () => {
+        const w = el.videoWidth, h = el.videoHeight;
+        stop();
+        if (this.destroyed || this.warned || this.wentToBrowser || !(w > MAX_PICTURE_W || h > MAX_PICTURE_H)) return;
+        this.warned = true; // a setup still going stops there (see create)
+        console.warn(`[NativeScreen] ${this.link} is ${w}x${h}, bigger than the world's video player takes (${MAX_PICTURE_W}x${MAX_PICTURE_H}), so the browser plays it.`);
+        this.toBrowser('too big');
+      };
+      el.preload = 'metadata';
+      el.muted = true;
+      el.src = this.link;
     }
 
     /** Starts reading the player's state, and Auto Sync's checks. */
@@ -1757,6 +1797,7 @@ var FireNativeScreen = (() => {
       clearTimeout(this.startTimer);
       clearTimeout(this.rewindTimer);
       clearTimeout(this.setupTimer);
+      if (this.stopSizeCheck) this.stopSizeCheck();
       if (this.vp && typeof this.vp.destroy === 'function') this.vp.destroy();
       // Destroying the object destroys the video player (or a page's browser) with it, and the
       // objects made under it, which come off the world's list too.

@@ -248,8 +248,9 @@ var FireYouTubeResolver = (() => {
         }
       });
       if (!msg.ok) {
-        console.warn(`[YouTubeNative] ${id}: ${msg.reason}`);
-        return { ok: false, reason: String(msg.reason || ''), unplayable: !!msg.unplayable, live: !!msg.live, shorts: !!msg.shorts };
+        // YouTube's bot check: what the PO-token try did is said too (yt-resolve.js potRetry).
+        console.warn(`[YouTubeNative] ${id}: ${msg.reason}${msg.botCheck ? ` (PO token: ${msg.pot || 'no word from the lookup page'})` : ''}`);
+        return { ok: false, reason: String(msg.reason || ''), unplayable: !!msg.unplayable, live: !!msg.live, shorts: !!msg.shorts, botCheck: !!msg.botCheck };
       }
       // Forgotten while it was asked (YouTube refused what it had): this answer has the old
       // addresses, so it isn't kept or used, and YouTube is asked afresh (once).

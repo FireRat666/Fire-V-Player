@@ -69,8 +69,12 @@
   // started with under POT_MIN_MS. Once it fails or doesn't help, it's off for the visit.
   var POT_BUDGET_MS = 4000, POT_RESERVE_MS = 5000, POT_MIN_MS = 1500;
   var potOff = false, potTokens = null;
+  // What the PO-token try did for each video that met the bot check, sent with its failure so the
+  // player's own log shows it (this page's console isn't in it).
+  var potWhy = {};
 
   function log(msg) { try { console.log('[yt-resolve] ' + msg); } catch (e) {} }
+  function potNote(id, text) { potWhy[id] = text; log('PO token: ' + text); }
 
   // window.O appears a little after the page loads: keep trying for a while.
   function send(msg) {
@@ -156,7 +160,7 @@
   // Any error, a timeout or no help turns it off for the visit.
   function potRetry(id, json, began) {
     var deadline = Math.min(Date.now() + POT_BUDGET_MS, began + INDEX_BUDGET_MS - POT_RESERVE_MS);
-    if (deadline - Date.now() < POT_MIN_MS) { log('PO token: no time left to try one.'); return Promise.resolve(json); }
+    if (deadline - Date.now() < POT_MIN_MS) { potNote(id, 'no time left to try one'); return Promise.resolve(json); }
     var t0 = Date.now();
     var controller = new AbortController();
     var timer;
@@ -171,12 +175,12 @@
     return Promise.race([tried, late]).then(function (again) {
       var ps = (again && again.playabilityStatus) || {};
       var ok = ps.status === 'OK';
-      log('PO token: ' + (ok ? 'got past the bot check' : "didn't help (" + (ps.reason || ps.status || 'no answer') + ')') + ' in ' + (Date.now() - t0) + ' ms.');
+      potNote(id, (ok ? 'got past the bot check' : "tried, didn't help (" + (ps.reason || ps.status || 'no answer') + ')') + ' in ' + (Date.now() - t0) + ' ms');
       if (!ok) potOff = true;
       return ok ? again : json;
     }, function (e) {
       potOff = true;
-      log('PO token: failed (' + ((e && e.message) || e) + ') in ' + (Date.now() - t0) + ' ms, so not tried again this visit.');
+      potNote(id, 'tried, failed (' + ((e && e.message) || e) + ') in ' + (Date.now() - t0) + ' ms, so not tried again this visit');
       return json;
     }).finally(function () { clearTimeout(timer); });
   }
@@ -193,7 +197,10 @@
       if (status !== 'LOGIN_REQUIRED') return json;
       return fetchVisitor().then(function () { return playerRequest(id); }, function () { return json; });
     }).then(function (json) {
-      return pot && !potOff && isBotCheck(json) ? potRetry(id, json, began) : json;
+      if (!isBotCheck(json)) return json;
+      if (pot && !potOff) return potRetry(id, json, began);
+      potNote(id, pot ? "not tried, as it didn't help earlier this visit" : 'off (the youtube-po-token setting)');
+      return json;
     }).then(function (json) {
       var status = json && json.playabilityStatus && json.playabilityStatus.status;
       if (status === 'OK' && (playerEpoch[id] || 0) === epoch) keepPlayer(id, json);
@@ -630,7 +637,9 @@
     player(id, req.pot !== false, began).then(function (json) {
       var ps = (json && json.playabilityStatus) || {};
       if (ps.status !== 'OK') {
-        fail(n, ps.reason || ps.status || "YouTube didn't say why.", { unplayable: true });
+        var extra = { unplayable: true };
+        if (isBotCheck(json)) { extra.botCheck = true; extra.pot = potWhy[id] || ''; }
+        fail(n, ps.reason || ps.status || "YouTube didn't say why.", extra);
         return;
       }
       var details = json.videoDetails || {};

@@ -24,6 +24,11 @@ var NATIVE_PASSING_FAILURES = ['not loaded in time', 'setup failed', 'kept stall
 var NATIVE_HARD_FAILURES = ['cut off', 'never started'];
 // How long a notice shows (see notice).
 var NOTICE_MS = 12000;
+// YouTube's "Sign in to confirm you're not a bot", the reason a lookup (youtube-native.js) gives when
+// YouTube has flagged this viewer's connection. It's about them, not the video: it plays for others.
+function isYouTubeBotCheck(why) { return /not a bot/i.test(String(why || '')); }
+var YOUTUBE_BOT_NOTICE = 'YouTube is blocking this video for you because it thinks your connection is a bot.';
+var YOUTUBE_BOT_HELP = 'It still plays for everyone else. This usually clears after a while, or on another network.';
 // How long the warning about out-of-date files stays on the panel and the screen (see warnStaleFiles).
 var STALE_NOTICE_MS = 60000;
 // A live YouTube video goes back only 12 hours (the server keeps seeks inside it, see hostHandler's
@@ -585,7 +590,8 @@ var Core = class {
     } else if (youtube) {
       // Live streams and Shorts always go this way, so they get no notice.
       const off = this.youtubeNativeOff && failed ? ' YouTube plays in the browser for the rest of your visit.' : '';
-      if (why === 'ip mismatch') this.notice(`YouTube refused the world's video player: your connection mixes IPv4 and IPv6 (often a VPN). It plays in the browser.${off}`);
+      if (isYouTubeBotCheck(why)) this.notice(`${YOUTUBE_BOT_NOTICE} It plays in the browser instead.`);
+      else if (why === 'ip mismatch') this.notice(`YouTube refused the world's video player: your connection mixes IPv4 and IPv6 (often a VPN). It plays in the browser.${off}`);
       else if (why === 'cut off') this.notice(`YouTube stopped sending the video to the world's video player, so it plays in the browser.${off}`);
       else if (why === 'not loaded in time') this.notice(`The world's video player didn't start this video in time, so it plays in the browser.${off}`);
       else if (why === 'kept stalling') this.notice(`The video kept stalling on the world's video player, so it plays in the browser.${off}`);
@@ -1253,8 +1259,11 @@ var Core = class {
     const report = () => {
       if (!unavailable) return;
       // On the screen too: the screen's page leaves it to this, as the world's player may take it back.
-      const text = `Video unavailable in your region: ${title || link}`;
-      this.showToast(text);
+      // The world's player met YouTube's bot check for it: that's the reason to give, not the region.
+      const bot = isYouTubeBotCheck(this.browserFiles && this.browserFiles.get(link));
+      const text = bot ? `${YOUTUBE_BOT_NOTICE} ${YOUTUBE_BOT_HELP}` : `Video unavailable in your region: ${title || link}`;
+      if (bot) this.notice(text, NOTICE_MS * 2);
+      else this.showToast(text);
       if (this.browser) Promise.resolve(this.sendBrowserMessage({ path: Commands.SCREEN_NOTICE, data: { text } }, true)).catch(() => {});
       (this.unsentUnavailable = this.unsentUnavailable || new Set()).add(link);
       this.sendUnavailable();

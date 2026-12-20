@@ -24,13 +24,13 @@ const CODE_LENGTH = 6;
 /** Logs one address may share per window, and the most kept in memory without a database. */
 const MAX_SHARES = 10, SHARE_WINDOW_MS = 60 * 60 * 1000, MAX_IN_MEMORY = 500;
 /** How much of each log's start the admin list reads, for its header lines (FireLog.share's about). */
-const HEAD_CHARS = 2000;
+const HEAD_CHARS = 3000;
 
 /** The header lines of a log's start (playlist-panel.js shareLog's about lines). */
 function headerOf(start) {
-  const out = { version: '', mode: '', space: '' };
-  for (const line of String(start || '').split('\n').slice(0, 12)) {
-    const m = /^(Version|Mode|Space): (.*)$/.exec(line);
+  const out = { version: '', mode: '', space: '', viewer: '' };
+  for (const line of String(start || '').split('\n').slice(0, 30)) {
+    const m = /^(Version|Mode|Space|Viewer): (.*)$/.exec(line);
     if (m) out[m[1].toLowerCase()] = m[2].slice(0, 300);
   }
   return out;

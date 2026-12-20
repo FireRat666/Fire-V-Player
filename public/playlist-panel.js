@@ -3177,6 +3177,61 @@ var FirePlaylistPanel = class {
     this.logTimer = setTimeout(() => this.showLog(), 1000);
   }
 
+  /**
+   * More for a shared log (see shareLog), so whoever reads it can tell who sent it and what the
+   * player was doing: the viewer and the host, the clock (the log's times are this device's), the
+   * room, what's playing and where, the lookup pages, and the settings the world set. Logs go
+   * only to whoever the viewer sends the address to. Each line is its own try: one that breaks
+   * leaves the rest.
+   */
+  logDetails() {
+    const core = this.core || {};
+    let p = {};
+    try { p = core.player || {}; } catch (e) {}
+    const who = u => u ? `${u.name || '?'} (id ${u.id || '?'})` : '?';
+    const out = [];
+    const add = f => { try { const line = f(); if (line) out.push(line); } catch (e) {} };
+    const me = window.user;
+    const host = !!(p.host && me && p.host.id === me.id);
+    add(() => `Viewer: ${who(me)}${host ? ', the host' : ''}`);
+    add(() => (p.host && !host ? `Host: ${who(p.host)}` : ''));
+    add(() => {
+      const d = new Date(), off = -d.getTimezoneOffset();
+      const zone = `UTC${off < 0 ? '-' : '+'}${String(Math.floor(Math.abs(off) / 60)).padStart(2, '0')}:${String(Math.abs(off) % 60).padStart(2, '0')}`;
+      let name = '';
+      try { name = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+      return `Shared: ${d.toISOString()} (the log's times are ${zone}${name ? `, ${name}` : ''})`;
+    });
+    add(() => `Language: ${navigator.language || '?'}`);
+    add(() => `Room: ${core.params.instance || '?'}${core.params['legacy-instance'] ? ` (legacy ${core.params['legacy-instance']})` : ''}${p.locked ? ', locked' : ''}`);
+    add(() => {
+      const list = p.playlist || [];
+      const track = list[p.currentTrack];
+      if (!track) return `Playing: nothing (${list.length} in the playlist)`;
+      return `Playing: ${typeof p.currentTrack === 'number' ? p.currentTrack + 1 : '?'} of ${list.length}, ${track.link || '?'}${track.title ? ` "${track.title}"` : ''}, ${p.paused ? 'paused' : 'playing'} at ${this.timeCode(this.currentPlaybackTime())}${track.user ? `, added by ${who(track.user)}` : ''}`;
+    });
+    add(() => `Screen: ${core.nativeScreen ? "the world's video player" : 'the browser'}${core.youtubeNativeOff ? "; YouTube on the world's player is off for this visit" : ''}`);
+    add(() => {
+      const r = core.ytResolver;
+      const state = !r ? 'not made yet' : r.isReady ? 'ready' : r.failed ? `failed (${r.failed})` : 'starting';
+      return `YouTube lookup page: ${state}; youtube-native ${core.params['youtube-native'] || '?'}, youtube-po-token ${core.params['youtube-po-token'] == null ? 'unset (on)' : core.params['youtube-po-token']}`;
+    });
+    add(() => {
+      const r = core.tubiLookup;
+      return r ? `Tubi lookup page: ${r.isReady ? 'ready' : r.failed ? `failed (${r.failed})` : 'starting'}` : '';
+    });
+    add(() => {
+      // The settings the world put on the player's script (its own address left out), not the defaults.
+      const el = core.currentScript;
+      if (!el || !el.attributes) return '';
+      const set = Array.from(el.attributes)
+        .filter(a => a.name !== 'src' && !/token|secret|password|key$/i.test(a.name))
+        .map(a => `${a.name}="${String(a.value).slice(0, 120)}"`);
+      return set.length ? `Settings: ${set.join(' ')}` : '';
+    });
+    return out;
+  }
+
   /** Shares the log (FireLog.share), and shows its address, to read out or open. */
   async shareLog() {
     if (this.sharingLog || typeof FireLog === 'undefined') return;
@@ -3195,7 +3250,8 @@ var FirePlaylistPanel = class {
       ...this.mixedFiles().map(n => `Out-of-date file: ${n}.js (${((window.FireVPlayer || {}).builds || {})[n] || 'from before files said their build'}; this page is ${(window.FireVPlayer || {}).build || '?'})`),
       `Mode: ${core.isKaraoke ? 'karaoke' : 'playlist'}, in VR: ${vr}, screen ${typeof core.screenResolution === 'function' ? core.screenResolution() : '?'} wide`,
       `Space: ${String(location.origin || '')}`,
-      `Browser: ${navigator.userAgent}`
+      `Browser: ${navigator.userAgent}`,
+      ...(() => { try { return this.logDetails(); } catch (e) { return [`(The details couldn't be read: ${e && e.message || e})`]; } })()
     ];
     try {
       const r = await FireLog.share(`${core.getProtocol()}://${core.hostUrl}`, about);

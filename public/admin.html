@@ -113,7 +113,7 @@
       <p class="note" style="margin-bottom:10px">Logs viewers shared with the panel's Share Log button, newest first. Each is kept a week<span id="logs-memory" hidden>, but this server has no database, so they're lost when it restarts</span>. Click one to read it.</p>
       <p id="logs-msg" hidden></p>
       <div class="table-wrap"><table>
-        <thead><tr><th>Code</th><th>Shared</th><th>Size</th><th>Version</th><th>Mode</th><th>Space</th></tr></thead>
+        <thead><tr><th>Code</th><th>Shared</th><th>Size</th><th>Viewer</th><th>Version</th><th>Mode</th><th>Space</th></tr></thead>
         <tbody id="logs"></tbody>
       </table></div>
       <div id="log-view" hidden>
@@ -272,7 +272,7 @@
     const tbody = $('logs');
     tbody.textContent = '';
     $('logs-count').textContent = list.length;
-    if (!list.length) { const tr = tbody.insertRow(); const td = cell(tr, 'No logs have been shared this week.', 'empty'); td.colSpan = 6; }
+    if (!list.length) { const tr = tbody.insertRow(); const td = cell(tr, 'No logs have been shared this week.', 'empty'); td.colSpan = 7; }
     list.forEach(l => {
       const tr = document.createElement('tr');
       tr.className = 'log' + (l.code === openLog ? ' open' : '');
@@ -287,6 +287,7 @@
       cell(tr, '', 'code').appendChild(open);
       cell(tr, when(l.at), 'nowrap');
       cell(tr, size(l.bytes), 'nowrap');
+      cell(tr, l.viewer || '?');
       cell(tr, l.version);
       cell(tr, l.mode);
       cell(tr, l.space, 'where');

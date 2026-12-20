@@ -19,7 +19,7 @@ var FireYouTubeResolver = (() => {
   /** The page the hidden browser sits on: on YouTube's own site, and tiny. */
   const PAGE_URL = 'https://www.youtube.com/robots.txt';
   /** Bump when yt-resolve.js changes, so browsers don't keep an old copy. */
-  const SCRIPT_VERSION = 12;
+  const SCRIPT_VERSION = 13;
   /** How often the loader is put on the page until it says it's ready, and for how long. */
   const INJECT_EVERY_MS = 500;
   const READY_TIMEOUT_MS = 20000;
@@ -153,6 +153,8 @@ var FireYouTubeResolver = (() => {
         this.readyWaiters.splice(0).forEach(w => w(true));
         return;
       }
+      // The lookup page's own lines (its console isn't in the player's log, which Share Log sends).
+      if (msg.type === 'log') { console.log(`[YouTubeNative] Lookup page: ${String(msg.text || '').slice(0, 500)}`); return; }
       if (msg.type === 'captions') { this.lateCaptions(msg); return; }
       if (msg.type === 'result') {
         const p = this.pending.get(msg.n);

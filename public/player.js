@@ -369,6 +369,8 @@ const YT_ERROR_MEANINGS = {
             this.setMute();
             this.player.playVideo(); // Explicitly start playback.
             this.drainBrowserMessages();
+            // The world sends a preview now (while the page loads there may be no way to message it yet).
+            this.sendBrowserMessage({ path: Commands.SCREEN_PAGE_READY });
             this.startStallWatch();
             // The track waits for the default video to play, but YouTube can block it for some
             // viewers ("Sign in to confirm you're not a bot") without an error, so not for long.
@@ -1549,10 +1551,7 @@ const YT_ERROR_MEANINGS = {
         // The track itself, not a translation of it (`chosen` may be the current, translated track).
         const original = Object.assign({}, chosen);
         delete original.translationLanguage;
-        if (this.captionTrackId(current) === want && !current.translationLanguage) {
-          this.reportCaptionTracks(videoId, list, chosen, false);
-          return;
-        }
+        // Written even if YouTube says it's the one showing: what it says can be out of date (see writeCaptionTrack).
         this.writeCaptionTrack(p, videoId, list, original);
         return;
       }
@@ -1562,7 +1561,7 @@ const YT_ERROR_MEANINGS = {
         const english = languages.find(isEnglish);
         const translated = !!(!isEnglish(base) && english && base.is_translateable !== false);
         if (translated) this.writeCaptionTrack(p, videoId, list, Object.assign({}, base, { translationLanguage: english }));
-        else if (base !== current) this.writeCaptionTrack(p, videoId, list, { languageCode: base.languageCode });
+        else if (base !== current) this.writeCaptionTrack(p, videoId, list, { languageCode: base.languageCode }, base);
         else this.reportCaptionTracks(videoId, list, base, false);
         return;
       }
@@ -1570,11 +1569,13 @@ const YT_ERROR_MEANINGS = {
     }
 
     /**
-     * Puts a caption track on the player, then reports it as the player shows it once it's had a
-     * moment to take it: the track if it did, else what it still shows (so the world doesn't show
-     * captions the page didn't put on). For that video only: a later choice or video drops it.
+     * Puts a caption track on the player, then reports it as shown once the player has had a moment
+     * to take it. YouTube's embedded player goes on answering with the track from before, though
+     * it shows the new one, so its answer is used only when the track couldn't be written.
+     * For that video only: a later choice or video drops it.
+     * @param {Object} [shown] - The track to report, when `track` is only its language.
      */
-    writeCaptionTrack(p, videoId, list, track) {
+    writeCaptionTrack(p, videoId, list, track, shown = track) {
       // An automatic track YouTube shows only as current (not in its list) stays a choice, whatever
       // the write does; what shows is reported apart (none when nothing does).
       let before = null;
@@ -1584,18 +1585,19 @@ const YT_ERROR_MEANINGS = {
         delete own.translationLanguage;
         list = list.concat([own]);
       }
-      const reportShown = () => {
+      const reportShown = written => {
         let now = null, nowVideo = '';
         try { nowVideo = (p.getVideoData() || {}).video_id || ''; } catch (e) {}
         if (nowVideo !== videoId) return; // another video since: its own report says what it shows
-        try { now = p.getOption('captions', 'track'); } catch (e) {}
-        // None shown (the write didn't take, or nothing is on): reported as none.
+        if (written) now = shown;
+        else try { now = p.getOption('captions', 'track'); } catch (e) {}
+        // None shown (the write failed and nothing is on): reported as none.
         if (now && now.languageCode) this.reportCaptionTracks(videoId, list, now, !!now.translationLanguage);
         else this.reportCaptionTracks(videoId, list, null, false);
       };
       clearTimeout(this.captionCheckTimer);
-      try { p.setOption('captions', 'track', track); } catch (e) { reportShown(); return; }
-      this.captionCheckTimer = setTimeout(() => { if (this.player === p) reportShown(); }, 500);
+      try { p.setOption('captions', 'track', track); } catch (e) { reportShown(false); return; }
+      this.captionCheckTimer = setTimeout(() => { if (this.player === p) reportShown(true); }, 500);
     }
 
     /**

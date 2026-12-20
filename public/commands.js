@@ -51,6 +51,7 @@ var Commands = {
   CAPTIONS: 'captions', // in-world script -> its own player page: show or hide closed captions
   CAPTION_TRACKS: 'caption-tracks', // player page -> its in-world script: { videoId, tracks: [{ id, name }], current, translated }, YouTube's caption languages, for the panel's Subtitles. current: the track shown ('' when none is); translated: shown in YouTube's English translation of current, reported apart from it
   CAPTION_TRACK: 'caption-track', // in-world script -> its player page: { videoId, id }, the caption track this viewer chose: an id from CAPTION_TRACKS, or '' for English (translated), YouTube's default, which is a choice even though no track has that id (not the same as none shown)
+  SCREEN_PAGE_READY: 'screen-page-ready', // player page -> its in-world script: it takes messages now (one sent while it was loading is lost)
   PREVIEW_VIDEO: 'preview-video', // in-world script -> its own player page: play a preview video (or null to go back to the room's track)
   TUBI_STREAM: 'tubi-stream', // player page -> its in-world script: { n, link }, look a Tubi stream up from this device (tubi-native.js)
   TUBI_STREAM_RESULT: 'tubi-stream-result', // in-world script -> its player page: { n, ok: true, url, mature } or { n, ok: false, reason }

@@ -100,7 +100,7 @@ test('rebuildNativeScreen: the sound retry is inherited, unless a new choice (nu
 });
 
 test('a preview handed to the browser resumes there, kept until a page built for it is up', () => {
-  const { core } = setup();
+  const { s, core } = setup();
   const sent = [];
   Object.assign(core, {
     previewVideo: { link: LINK }, sendBrowserMessage(m) { sent.push(m); return Promise.resolve(); },
@@ -108,12 +108,24 @@ test('a preview handed to the browser resumes there, kept until a page built for
   });
   core.previewResume = { link: LINK, start: 42 };
   core.createBrowser('page', null);
-  assert.equal(sent[0].data.start, 42);
+  assert.equal(sent.length, 0); // its page isn't listening yet, so it would be lost
   // Replaced before its page answered: the next page still gets it.
   core.createBrowser('page', null);
-  assert.equal(sent[1].data.start, 42);
-  core.onBrowserMessage({ detail: '{}' });
+  const ready = { detail: JSON.stringify({ path: s.Commands.SCREEN_PAGE_READY }) };
+  core.onBrowserMessage(ready);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].data.start, 42);
   assert.equal(core.previewResume, null);
+  core.onBrowserMessage({ detail: '{}' });
+  assert.equal(sent.length, 1); // once per page
+  // The page loaded again: the preview again, from its start.
+  core.onBrowserMessage(ready);
+  assert.equal(sent[1].data.start, undefined);
+  // Stopped before a page is up: nothing to send.
+  core.createBrowser('page', null);
+  core.previewVideo = null;
+  core.onBrowserMessage(ready);
+  assert.equal(sent.length, 2);
 });
 
 test('the default video\'s resume is used up only by the page built with it', () => {

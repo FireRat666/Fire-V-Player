@@ -1297,14 +1297,9 @@ var Core = class {
     const browser = this.browser = { url, go: null, component: null, queue: [], removed: false, surface: surface || null };
     browser.resume = this.defaultResumeUrl || null; // the default video's start it was built with (see browserUrl)
     this.defaultResumeUrl = null;
-    if (this.previewVideo) {
-      // A preview handed over from the world's player goes on from where it was: kept for a page
-      // built in its place until one is up (see onBrowserMessage), as the default video's is.
-      const r = this.previewResume;
-      browser.previewResume = r || null;
-      const data = r && r.link === this.previewVideo.link && r.start > 0 ? Object.assign({}, this.previewVideo, { start: r.start }) : this.previewVideo;
-      Promise.resolve(this.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data })).catch(() => {});
-    }
+    // A preview handed over from the world's player goes on from where it was: kept for a page
+    // built in its place until one is up (see onBrowserMessage), as the default video's is.
+    browser.previewResume = (this.previewVideo && this.previewResume) || null;
     const build = browser.surface ? this.buildSpaceScreen(browser) : this.buildBrowser(browser);
     browser.ready = build.catch(e => {
       console.error('[Core] Could not create the browser screen:', e);
@@ -1405,6 +1400,14 @@ var Core = class {
     }
     if (browser.component) browser.component.url = url;
   }
+  // The preview playing, if any, for a page that has just come up, from where the world's player
+  // left it (previewResume).
+  sendPreviewToPage() {
+    const video = this.previewVideo, r = this.previewResume;
+    if (!video || this.nativeScreen) return;
+    const data = r && r.link === video.link && r.start > 0 ? Object.assign({}, video, { start: r.start }) : video;
+    Promise.resolve(this.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data })).catch(() => {});
+  }
   // Messages from the screen's page (window.O.sendMessage), such as the answer to a volume change.
   onBrowserMessage(e) {
     let msg = e && e.detail;
@@ -1413,6 +1416,11 @@ var Core = class {
     }
     // The page built with the default video's start (browserUrl) is up: it has it now.
     const b = this.browser;
+    // Up, so it can be given the preview: one sent while the page was loading would be lost.
+    if (b && (!b.up || (msg && msg.path === Commands.SCREEN_PAGE_READY))) {
+      b.up = true;
+      this.sendPreviewToPage();
+    }
     if (b && b.resume && this.defaultResume === b.resume) this.defaultResume = null;
     if (b && b.previewResume && this.previewResume === b.previewResume) this.previewResume = null;
     if (msg && typeof msg === 'object') this.recieveBrowserMessage(msg);

@@ -671,7 +671,7 @@ var Core = class {
     this.youtubeQualityCap = next;
     console.log(`[Core] YouTube kept stalling at ${height}p, so it drops to ${next}p for this viewer.`);
     this.notice(`The video kept stalling, so it drops to ${next}p.`);
-    this.rebuildNativeScreen(undefined, undefined, true); // a preview from where it was last seen playing, not through the stall
+    this.rebuildNativeScreen(undefined, true); // from where it was last seen playing, not through the stall
     return true;
   }
   // A YouTube video played smoothly on the world's player: its failures before don't count
@@ -683,11 +683,12 @@ var Core = class {
   // The world's video player made again for the same link (a new quality), where the world is.
   // A viewer who skipped away from the room (Auto Sync off) keeps that offset: the new one goes to
   // the room's time plus it, not to the room's time.
-  // `here`: the default video goes on from where it is (another sound), not from its start.
+  // The default video and a viewer's preview (neither follows the room) go on from where they are.
   // `audioOnce`: the sound the new screen's lookup asks for instead of the viewer's choice (see
-  // native-video.js retryEarlierSound); it goes with that screen.
+  // native-video.js retryEarlierSound); it goes with that screen. Left out, one the old screen had
+  // and hadn't played yet goes on to the new one (see handOver); null drops it (a new choice).
   // `observed`: from where it was last seen playing, not a time worked out through a stall since.
-  rebuildNativeScreen(here, audioOnce, observed) {
+  rebuildNativeScreen(audioOnce, observed) {
     if (!this.nativeScreen || !this.screenReady) return;
     const old = this.nativeScreen;
     const link = old.link;
@@ -703,26 +704,21 @@ var Core = class {
       offset = (observed ? old.localTimeAt(false) : old.localTime()) - (p.paused ? Number(p.currentTime) : Date.now() / 1000 - Number(p.lastStartTime));
       if (!Number.isFinite(offset)) offset = null;
     }
-    // `here`, for the default video or a viewer's preview (neither follows the room): where it is.
-    // A preview goes on from where it is anyway (a new quality too), as it has no room time to go to.
+    // The default video or a viewer's preview: where it is, as neither has a room time to go to.
     let start = old.defaultStart, localStart = null;
-    if (old.prepared && ((here && old.isDefault) || (!old.isDefault && old.isPreview()))) {
+    if (old.prepared && (old.isDefault || old.isPreview())) {
       const t = Number(observed ? old.localTimeAt(false) : old.localTime());
       if (Number.isFinite(t) && t >= 0) { if (old.isDefault) start = t; else localStart = t; }
     } else if (!old.prepared && !old.isDefault && old.isPreview() && old.startPending) {
       // Made again before it had loaded: the place it was to go on from still stands.
       localStart = old.localStart;
     }
-    // Captions chosen and still on their way: asked for again on the new screen once it has its
-    // tracks (see native-video.js), as the old screen's answer is ignored.
-    // One not yet taken by a screen made before (made again meanwhile) is kept for the next.
-    this.carryCaptions(old);
+    // Captions on their way, and the earlier sound's one more go (see handOver).
+    const carried = this.handOver(old, link);
     old.destroy();
-    // The default video stays the default video (from its start, unsynced: see updateScreen).
+    // The default video stays the default video (unsynced: see updateScreen).
     const opts = old.isDefault ? { isDefault: true, start } : localStart != null ? { localStart } : {};
-    // The earlier sound's one more go, not yet playing (a new quality meanwhile): the new screen's.
-    // Kept till it has played (playedOnce), not just loaded; a new choice passes null, which wins.
-    if (audioOnce === undefined && !old.playedOnce && typeof old.audioOnce === 'string') audioOnce = old.audioOnce;
+    if (audioOnce === undefined) audioOnce = carried.audioOnce;
     if (typeof audioOnce === 'string') opts.audioOnce = audioOnce;
     this.nativeScreen = new FireNativeScreen(this, link, opts);
     if (offset != null && !old.isDefault) this.nativeScreen.localOffset = offset;
@@ -866,13 +862,9 @@ var Core = class {
       if (fresh) console.log('[Core] The world\'s video player starts this track again from scratch.');
       this.removeBrowser();
       // Started again (a fresh countdown), or the same video in another role (the default video
-      // queued by the room): captions chosen and still on their way are asked for again.
-      const oldYt = this.nativeScreen && this.nativeScreen.youtubeId;
-      const sameVideo = !!(oldYt && window.MediaSources && oldYt === MediaSources.youtubeId(link));
-      if (this.nativeScreen && (fresh || sameVideo)) this.carryCaptions(this.nativeScreen);
-      // The earlier sound's one more go, not yet playing, goes with the same video too.
-      const prev = this.nativeScreen;
-      const audioOnce = sameVideo && !prev.playedOnce && typeof prev.audioOnce === 'string' ? prev.audioOnce : null;
+      // queued by the room): what's still on its way goes on to the new screen (see handOver).
+      const carried = this.nativeScreen ? this.handOver(this.nativeScreen, link) : {};
+      const audioOnce = carried.audioOnce;
       if (this.nativeScreen) this.nativeScreen.destroy();
       // With the link and the message that brought it, as a run of these (the track changing many
       // times in a row) makes and drops the player each time.
@@ -897,18 +889,9 @@ var Core = class {
       const old = this.nativeScreen;
       this.defaultResume = null;
       this.previewResume = null;
-      // Captions chosen and still on their way: kept, so the browser's player shows that track if it has it.
-      // So is one carried to this screen from one before it and not yet asked for here.
-      const sameYt = !!old.youtubeId && old.youtubeId === (window.MediaSources ? MediaSources.youtubeId(link || '') : null);
-      const carry = this.ytCapsCarry && this.ytCapsCarry.id === old.youtubeId ? this.ytCapsCarry : null;
-      if (carry) this.ytCapsCarry = null;
-      // Asked of the browser's player, and kept as the choice only once it shows them (see
-      // embedCaptionTracks): the last choice that worked stays till then.
-      if (sameYt && old.capsPending && old.capsPendingTrack) {
-        this.embedCapsIntent = { id: old.youtubeId, trackId: old.capsPendingTrack };
-      } else if (sameYt && carry) {
-        this.embedCapsIntent = { id: old.youtubeId, trackId: carry.trackId };
-      }
+      // Captions chosen and still on their way, for the same video: carried (handOver), then asked
+      // of the browser's player below.
+      this.handOver(old, link);
       const preview = !old.isDefault && !isDefault && old.link === link && !!(this.previewVideo && this.previewVideo.link === link);
       if ((old.isDefault && isDefault && old.link === link) || preview) {
         // Not yet playing (made again for another sound, say): where it was to start.
@@ -923,6 +906,14 @@ var Core = class {
       }
       this.nativeScreen.destroy();
       this.nativeScreen = null;
+    }
+    // Captions carried for this video (from a native screen just gone, or Reload Screen's): asked
+    // of the browser's player, and kept as the choice only once it shows them (see
+    // embedCaptionTracks), so the last choice that worked stays till then.
+    const capsCarry = this.ytCapsCarry;
+    if (capsCarry && window.MediaSources && capsCarry.id === MediaSources.youtubeId(link || '')) {
+      this.embedCapsIntent = { id: capsCarry.id, trackId: capsCarry.trackId };
+      this.ytCapsCarry = null;
     }
     // The space page when this player has it, unless the track needs clicking.
     // Nor when 2D sound or an audio position is needed: the space page's speakers aren't the world's, so the page can't set them.
@@ -945,6 +936,16 @@ var Core = class {
     const carried = this.ytCapsCarry && this.ytCapsCarry.id === old.youtubeId ? this.ytCapsCarry : null;
     this.ytCapsCarry = old.capsPending && old.capsPendingTrack && old.youtubeId ? { id: old.youtubeId, trackId: old.capsPendingTrack } : carried;
   }
+  // What a native screen being replaced passes on to the next screen for the same YouTube video
+  // (made again for a quality or a sound, started again, in another role, reloaded, or the
+  // browser): captions chosen and still on their way (ytCapsCarry, see carryCaptions), and the
+  // earlier sound's one more go while it hasn't played ({ audioOnce }). For another video, nothing.
+  handOver(old, link) {
+    const id = old && old.youtubeId;
+    if (!id || !window.MediaSources || MediaSources.youtubeId(link || '') !== id) return {};
+    this.carryCaptions(old);
+    return { audioOnce: !old.playedOnce && typeof old.audioOnce === 'string' ? old.audioOnce : undefined };
+  }
   reloadScreen() {
     if (this.blocked || !this.screenReady) return;
     const now = Date.now();
@@ -955,20 +956,18 @@ var Core = class {
     // world's player again; one it can't play (a Short, a live stream, a format) stays in the browser.
     const link = this.screenLink();
     this.nativeAnotherGo(link);
-    // The earlier sound's one more go, not yet playing: the reloaded screen has it too.
+    // What's still on its way goes on to the reloaded screen (see handOver).
     const old = this.nativeScreen;
-    const once = old && old.youtubeId && !old.playedOnce && typeof old.audioOnce === 'string' ? { id: old.youtubeId, audio: old.audioOnce } : null;
-    if (this.nativeScreen) {
-      // Captions chosen and still on their way are asked for again on the new screen, as in rebuildNativeScreen.
-      this.carryCaptions(this.nativeScreen);
-      this.nativeScreen.destroy();
+    const carried = old ? this.handOver(old, link) : {};
+    if (old) {
+      old.destroy();
       this.nativeScreen = null;
     }
     this.removeBrowser();
     this.updateScreen();
     // Before its lookup starts (create waits for its object first).
     const s = this.nativeScreen;
-    if (once && s && s !== old && s.youtubeId === once.id && s.audioOnce == null) s.audioOnce = once.audio;
+    if (typeof carried.audioOnce === 'string' && s && s !== old && s.youtubeId === old.youtubeId && s.audioOnce == null) s.audioOnce = carried.audioOnce;
     this.showToast('Reloading the video for you');
   }
   // A YouTube video's sound and captions on the world's video player, as this viewer chose them in
@@ -1075,7 +1074,7 @@ var Core = class {
     console.log(`[Core] ${id}: this viewer's sound is now "${t.name}", so their screen is made again.`);
     // Made again as for a new quality: a viewer away from the room's time (Auto Sync off) keeps
     // their offset, the rest go to the room's time.
-    this.rebuildNativeScreen(true, null); // not the earlier sound's one more go: this choice
+    this.rebuildNativeScreen(null); // not the earlier sound's one more go: this choice
     this.showToast('Changing the sound for you');
   }
   // The world's player played (ok) or gave up on (to the browser) a YouTube video: a sound this
@@ -1299,9 +1298,10 @@ var Core = class {
     browser.resume = this.defaultResumeUrl || null; // the default video's start it was built with (see browserUrl)
     this.defaultResumeUrl = null;
     if (this.previewVideo) {
-      // A preview handed over from the world's player goes on from where it was, this once.
+      // A preview handed over from the world's player goes on from where it was: kept for a page
+      // built in its place until one is up (see onBrowserMessage), as the default video's is.
       const r = this.previewResume;
-      this.previewResume = null;
+      browser.previewResume = r || null;
       const data = r && r.link === this.previewVideo.link && r.start > 0 ? Object.assign({}, this.previewVideo, { start: r.start }) : this.previewVideo;
       Promise.resolve(this.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data })).catch(() => {});
     }
@@ -1414,6 +1414,7 @@ var Core = class {
     // The page built with the default video's start (browserUrl) is up: it has it now.
     const b = this.browser;
     if (b && b.resume && this.defaultResume === b.resume) this.defaultResume = null;
+    if (b && b.previewResume && this.previewResume === b.previewResume) this.previewResume = null;
     if (msg && typeof msg === 'object') this.recieveBrowserMessage(msg);
   }
   // `fx`/`fy` place the click as a fraction of the page (0.5 = the middle), as the page doesn't know

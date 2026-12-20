@@ -541,7 +541,7 @@ var FireNativeScreen = (() => {
       this.core.ytSoundNoticed.set(this.youtubeId, trial.was); // told already (soundFailed)
       while (this.core.ytSoundNoticed.size > 50) this.core.ytSoundNoticed.delete(this.core.ytSoundNoticed.keys().next().value);
       // The sound that played before (not necessarily the viewer's kept choice), for the new screen's lookup only.
-      this.core.rebuildNativeScreen(true, trial.playing || '', true);
+      this.core.rebuildNativeScreen(trial.playing || '', true);
       return true;
     }
 
@@ -1288,14 +1288,12 @@ var FireNativeScreen = (() => {
       this.applyPaused();
     }
 
-    /**
-     * Checks that a video let go after its countdown (or, for YouTube, first loaded to play) really
-     * plays: its time moves. If it hasn't after START_CHECK_MS, it goes to where the world is (a
-     * seek) and plays, as a viewer's pause and play would, up to START_KICKS times; YouTube still
-     * frozen after that goes to the browser.
-     * @param {number} since - performance.now() when it was let go.
-     * @param {number} kicks - How many times it has been nudged already.
-     */
+    // The room's time now, from its state (paused: its currentTime; playing: since its start), or NaN.
+    roomTime() {
+      const p = this.core.player;
+      return p ? (p.paused ? Number(p.currentTime) : Date.now() / 1000 - Number(p.lastStartTime)) : NaN;
+    }
+
     // After a viewer's own skip (which drops the start check): a sound on trial, or the earlier
     // sound's one more go not yet seen playing, is still checked to start, with no nudges to the
     // room's time (they'd undo the skip): the recovery alone (see watchStart, its nudges used up).
@@ -1304,6 +1302,14 @@ var FireNativeScreen = (() => {
       if ((this.soundTrial && !this.soundSettled) || (this.audioOnce != null && !this.playedOnce)) this.watchStart(performance.now(), START_KICKS);
     }
 
+    /**
+     * Checks that a video let go after its countdown (or, for YouTube, first loaded to play) really
+     * plays: its time moves. If it hasn't after START_CHECK_MS, it goes to where the world is (a
+     * seek) and plays, as a viewer's pause and play would, up to START_KICKS times; YouTube still
+     * frozen after that goes to the browser.
+     * @param {number} since - performance.now() when it was let go.
+     * @param {number} kicks - How many times it has been nudged already.
+     */
     watchStart(since, kicks) {
       clearTimeout(this.startTimer);
       // Where it's measured from: where it was let go, or where a jump meanwhile landed (seek
@@ -1633,8 +1639,7 @@ var FireNativeScreen = (() => {
           // carried), which its first sync goes to; a host seek or track change waiting wins.
           if (!this.prepared) {
             if (this.hostSyncPending) break;
-            const pr = this.core.player;
-            const roomNow = pr ? (pr.paused ? Number(pr.currentTime) : Date.now() / 1000 - Number(pr.lastStartTime)) : NaN;
+            const roomNow = this.roomTime();
             if (Number.isFinite(roomNow)) {
               const amt = this.core.isKaraoke ? SKIP_KARAOKE_S : SKIP_S;
               const target = Math.max(0, roomNow + (Number.isFinite(this.localOffset) ? this.localOffset : 0) + (msg.path === Commands.SKIP_FORWARD ? amt : -amt));
@@ -1658,8 +1663,7 @@ var FireNativeScreen = (() => {
           // Made again with an offset it hasn't gone to yet (core.js rebuildNativeScreen): its own
           // clock is still near the start, so the skip goes from the room's time plus that offset,
           // which the skip moves on (and still stands, for a screen made again meanwhile).
-          const p = this.core.player;
-          const room = p ? (p.paused ? Number(p.currentTime) : Date.now() / 1000 - Number(p.lastStartTime)) : NaN;
+          const room = this.roomTime();
           if (Number.isFinite(this.localOffset) && !this.offsetSynced && Number.isFinite(room)) {
             // Within the video, as seek keeps it, so the offset kept is where it really goes.
             const d = this.duration();

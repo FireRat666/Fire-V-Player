@@ -7,6 +7,9 @@
  * @module public/player
  */
 
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['player'] = '__FVP_BUILD__';
+
 /** @constant {number} Jump seek time in seconds when skipping in playlist mode */
 const SkipJumpTimePlaylist = 5;
 /** @constant {number} Jump seek time in seconds when skipping in karaoke mode */
@@ -102,7 +105,9 @@ const YT_ERROR_MEANINGS = {
 
   const baseScript = document.createElement("script");
   const currentScriptUrl = new URL(playerScript.src);
-  baseScript.setAttribute("src", `${currentScriptUrl.origin}/base-player.js`);
+  // By an address no browser has kept, so it's this build's: it loads the rest by addresses with
+  // this build in them (see FireVPlayer.loadOwnScript there).
+  baseScript.setAttribute("src", `${currentScriptUrl.origin}/base-player.js?r=${Date.now()}`);
 
   baseScript.addEventListener("load", () => {
   /**

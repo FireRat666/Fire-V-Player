@@ -5,6 +5,9 @@
  * @module public/commands
  */
 
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['commands'] = '__FVP_BUILD__';
+
 /**
  * Enumeration of all WebSocket command action constants.
  * @readonly

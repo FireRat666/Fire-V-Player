@@ -8,6 +8,9 @@
  * @module public/native-video
  */
 
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['native-video'] = '__FVP_BUILD__';
+
 var FireNativeScreen = (() => {
   /** Default screen dimensions in meters [width, height] prior to snippet scale. */
   const DEFAULT_SIZE = [1, 0.5625];
@@ -402,7 +405,8 @@ var FireNativeScreen = (() => {
       const u = typeof MediaSources !== 'undefined' ? MediaSources.parseUrl(String(this.link)) : null;
       // A sound being tried for this video, which this screen's lookup asks for: taken now, so a
       // setup that runs out of time (toBrowser) gives it back too.
-      if (this.youtubeId) this.soundTrial = core.youtubeSoundTrial(this.youtubeId);
+      // (Not there beside a core.js kept from an older build: then no sound is tried.)
+      if (this.youtubeId && typeof core.youtubeSoundTrial === 'function') this.soundTrial = core.youtubeSoundTrial(this.youtubeId);
       const limit = this.youtubeId ? YOUTUBE_PREPARE_TIMEOUT_MS : (!!u && /\.webm$/i.test(u.pathname)) ? WEBM_PREPARE_TIMEOUT_MS : PREPARE_TIMEOUT_MS;
       this.setupTimer = setTimeout(() => {
         if (this.destroyed || this.vp || this.warned) return;
@@ -467,7 +471,7 @@ var FireNativeScreen = (() => {
         // (tracks.audio says so). Their choice isn't replaced by it: one being tried goes back to
         // the one before (soundFailed), and one already kept stays, for the next lookup to try.
         // A sound being tried that isn't the one playing (even one the video no longer lists) goes back.
-        const askedAudio = core.youtubeTrackChoice(this.youtubeId).audio;
+        const askedAudio = this.trackChoice().audio;
         if (askedAudio && askedAudio !== this.tracks.audio) {
           // One being tried: one more go with the sound that played before, unless that's what this has.
           // '' and '-' are the same unnamed stream.
@@ -521,10 +525,16 @@ var FireNativeScreen = (() => {
     }
 
     /** The world's player can't play it (or didn't set up in time): the browser plays it, and these words go. */
+    // The viewer's choice of sound and captions for this video (core.youtubeTrackChoice), or none
+    // beside a core.js kept from an older build that doesn't have it (see base-player.js).
+    trackChoice() {
+      return typeof this.core.youtubeTrackChoice === 'function' ? this.core.youtubeTrackChoice(this.youtubeId) : {};
+    }
+
     // The sound and captions this screen's lookup asks for: the viewer's choice, but the sound of a
     // one more go (retryEarlierSound) once.
     lookupChoice() {
-      const choice = this.core.youtubeTrackChoice(this.youtubeId);
+      const choice = this.trackChoice();
       if (this.audioOnce != null) choice.audio = this.audioOnce;
       return choice;
     }
@@ -547,7 +557,7 @@ var FireNativeScreen = (() => {
 
     // A sound this viewer just chose didn't play here: the one that did is theirs again.
     soundFailed() {
-      if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, false, this.soundTrial); }
+      if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; if (typeof this.core.youtubeSoundSettled === 'function') this.core.youtubeSoundSettled(this.youtubeId, false, this.soundTrial); }
     }
 
     toBrowser(why) {
@@ -748,7 +758,7 @@ var FireNativeScreen = (() => {
             played.set(this.youtubeId, this.tracks.audio || (this.tracks.audioTracks && this.tracks.audioTracks.length ? UNLABELLED_AUDIO : ''));
             while (played.size > 50) played.delete(played.keys().next().value);
           }
-          if (this.youtubeId && !this.soundSettled && !this.held()) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, true, this.soundTrial); }
+          if (this.youtubeId && !this.soundSettled && !this.held()) { this.soundSettled = true; if (typeof this.core.youtubeSoundSettled === 'function') this.core.youtubeSoundSettled(this.youtubeId, true, this.soundTrial); }
         }
         if (this.lastRaw != null && step > 0 && step <= since + 1.5 && !this.wantPaused && !this.held()) {
           this.playedMs = (this.playedMs || 0) + step * 1000;

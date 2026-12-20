@@ -5,6 +5,9 @@
  * @module public/playlist-player
  */
 
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['playlist-player'] = '__FVP_BUILD__';
+
 (() => {
   const FVP = window.FireVPlayer = window.FireVPlayer || {};
   if (FVP.startPlaylistPlayer) return;
@@ -105,7 +108,9 @@
     await FVP.waitForBanter(defaultMode);
 
     if (typeof BasePlayer === 'undefined') {
-      const loaded = await FVP.loadScript(`${origin}/base-player.js`);
+      // By an address no browser has kept, so it's this build's: base-player.js then loads the
+      // rest by addresses with this build in them (see FireVPlayer.loadOwnScript there).
+      const loaded = await FVP.loadScript(`${origin}/base-player.js?r=${Date.now()}`);
       if (!loaded || typeof BasePlayer === 'undefined') {
         console.error(`Vidya: could not load ${origin}/base-player.js, so the ${defaultMode} player can't start.`);
         return;

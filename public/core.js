@@ -1,3 +1,6 @@
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['core'] = '__FVP_BUILD__';
+
 // Protected space state key holding a space admin's mode choice (see switchMode).
 var MODE_STATE_KEY = 'fire-v-player-mode';
 var MODE_WRITE_TIMEOUT_MS = 6000;
@@ -21,6 +24,8 @@ var NATIVE_PASSING_FAILURES = ['not loaded in time', 'setup failed', 'kept stall
 var NATIVE_HARD_FAILURES = ['cut off', 'never started'];
 // How long a notice shows (see notice).
 var NOTICE_MS = 12000;
+// How long the warning about out-of-date files stays on the panel and the screen (see warnStaleFiles).
+var STALE_NOTICE_MS = 60000;
 // A live YouTube video goes back only 12 hours (the server keeps seeks inside it, see hostHandler's
 // LIVE_WINDOW_S), and within LIVE_NEAR_S of its live point it counts as at it.
 var LIVE_WINDOW_S = 12 * 3600;
@@ -218,7 +223,35 @@ var Core = class {
         return this.getProtocol() === 'http' ? 'ws' : 'wss';
     }
 
+  /**
+   * The player's files on this page that came from another build than the page's, which
+   * FireVPlayer.loadOwnScript couldn't load fresh, or that were loaded before core.js (such as
+   * player.js or config.js) and say another build. Notes them and tells the viewer.
+   */
+  checkBuildMarks() {
+    const FVP = window.FireVPlayer || {};
+    if (typeof FVP.addStaleFile !== 'function' || !FVP.realBuild(FVP.build)) return;
+    const builds = FVP.builds || {};
+    Object.keys(builds).forEach(name => {
+      if (FVP.realBuild(builds[name]) && builds[name] !== FVP.build) FVP.addStaleFile(name, builds[name]);
+    });
+    this.warnStaleFiles();
+  }
+  /** The words for the warning about files from another build, or '' when there are none. */
+  staleFilesText() {
+    const list = ((window.FireVPlayer || {}).staleFiles || []).map(x => `${x.name}.js`);
+    if (!list.length) return '';
+    return `Parts of the player on this device are out of date (${list.join(', ')}), so some things may not work. Rejoining, or restarting Banter, should fix it.`;
+  }
+  /** Tells the viewer about files from another build (on the panel, the screen and a toast), once for each new list. */
+  warnStaleFiles() {
+    const text = this.staleFilesText();
+    if (!text || text === this.staleWarned) return;
+    this.staleWarned = text;
+    this.notice(text, STALE_NOTICE_MS);
+  }
   async init() {
+    this.checkBuildMarks();
     await this.setupToastify();
     // Check the URL for the 'mode' parameter to determine behavior (e.g., skip times).
     this.isKaraoke = this.urlParams.get('mode') === 'karaoke';
@@ -4210,7 +4243,16 @@ var Core = class {
           this.countdownUntil = countdown > 0 && video.paused !== true ? performance.now() + countdown * 1000 : 0;
         }
         // The server's build (see server/version.js), shown in the panel. Older servers don't send it.
-        if (typeof json.data.version === 'string') this.serverVersion = json.data.version;
+        if (typeof json.data.version === 'string') {
+          const was = this.serverVersion;
+          this.serverVersion = json.data.version;
+          // A server updated since this page loaded its files: they still work together, but
+          // the log says so, as it explains new things not being there.
+          const FVP = window.FireVPlayer || {};
+          if (was !== this.serverVersion && typeof FVP.realBuild === 'function' && FVP.realBuild(FVP.build) && FVP.build !== this.serverVersion) {
+            console.log(`[Core] The server runs build ${this.serverVersion}; this page's files are from build ${FVP.build}.`);
+          }
+        }
         break;
       // Playlist mode: videos added while locked, waiting for the host. The host hears of new ones.
       case Commands.WAITING_VIDEOS:
@@ -4586,7 +4628,23 @@ var Core = class {
   setupCommandsScript(callback) {
     return this.setupScript(callback, "commands");
   }
+  /**
+   * Loads one of the player's own scripts, public/<name>.js. Through base-player.js's
+   * FireVPlayer.loadOwnScript where there is one: by an address with this page's build in it, and
+   * again by a new address if it came from another build (see there). The viewer is told if it
+   * still did (warnStaleFiles). Language files aren't checked, nor say-names.js, which can't run
+   * twice.
+   * @returns {Promise<*>} Resolves once it has run, or failed to load.
+   */
   setupScript(callback, name, attrs) {
+    const FVP = window.FireVPlayer || {};
+    if (typeof FVP.loadOwnScript === 'function') {
+      const check = !name.includes('/') && name !== 'say-names';
+      return FVP.loadOwnScript(`${this.getProtocol()}://${this.hostUrl}/${name}.js`, name, { attrs, check, track: s => this.createdElements.push(s) }).then(ok => {
+        if (!ok) console.error(`[Core] Failed to load ${name}.js`);
+        this.warnStaleFiles();
+      });
+    }
     return new Promise(resolve => {
       let myScript = document.createElement("script");
       myScript.setAttribute("src", `${this.getProtocol()}://${this.hostUrl}/${name}.js`);

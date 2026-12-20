@@ -4,6 +4,9 @@
  * @module public/say-names
  */
 
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['say-names'] = '__FVP_BUILD__';
+
 const currentScript = document.currentScript;
 const urlParams = new URLSearchParams(window.location.search);
 const params = {};

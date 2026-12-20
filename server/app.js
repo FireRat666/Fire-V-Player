@@ -31,6 +31,7 @@ const { Blacklist } = require('./blacklist.js');
 const PasteCodes = require('./paste.js');
 const SharedLogs = require('./logs.js');
 const VERSION = require('./version.js'); // this build, shown in the panel (see version.js)
+const buildStamp = require('./build-stamp.js');
 const traffic = require('./traffic.js');
 
 /** Seek skip increment in seconds for standard playlist mode. */
@@ -343,6 +344,9 @@ class App {
     // A browser may keep the files, but checks with the server each time a page loads: an
     // unchanged file is answered "not changed" with no body, and an updated one is sent in full,
     // so nobody is left on an older version after an update.
+    // The player's own scripts carry this build's label (see build-stamp.js), so a page can tell
+    // when a browser handed it scripts from two builds.
+    this.app.use(buildStamp.middleware(path.join(__dirname, '..', 'public'), VERSION));
     this.app.use(express.static(path.join(__dirname, '..', 'public'), {
       setHeaders: res => res.set('Cache-Control', 'no-cache')
     }));

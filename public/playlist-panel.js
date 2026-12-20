@@ -1,3 +1,6 @@
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['playlist-panel'] = '__FVP_BUILD__';
+
 // In-world playlist panel, built with the SDK's UI system (Unity UI Toolkit underneath).
 //
 // The new SideQuest/Altspace client may not open 2D "menu browser" pages, so this panel gives
@@ -1823,6 +1826,41 @@ var FirePlaylistPanel = class {
     this.render();
     console.log('[PlaylistPanel] Ready.');
     this.growRows();
+    this.warnMixedFiles();
+  }
+
+  /** The playing YouTube video's tracks (core.youtubeTracks), or null; null too beside a core.js from before it had them (see mixedFiles). */
+  youtubeTracks() {
+    return typeof this.core.youtubeTracks === 'function' ? this.core.youtubeTracks() : null;
+  }
+
+  /**
+   * The player's files on this page from another build than the page's (base-player.js's), such
+   * as a core.js a browser kept from an older build, by name. Worked out here too, not only in
+   * core.js, so it's found beside a core.js from before files said their build.
+   * @returns {string[]}
+   */
+  mixedFiles() {
+    const f = window.FireVPlayer || {};
+    const builds = f.builds || {};
+    const real = b => typeof b === 'string' && b !== '' && b.indexOf('__FVP') === -1;
+    const mine = builds['playlist-panel'];
+    const want = real(f.build) ? f.build : real(mine) ? mine : '';
+    if (!want) return [];
+    const names = new Set((f.staleFiles || []).map(x => x.name));
+    Object.keys(builds).forEach(n => { if (real(builds[n]) && builds[n] !== want) names.add(n); });
+    if (builds.core !== want) names.add('core');
+    if (mine !== want) names.add('playlist-panel');
+    return [...names];
+  }
+
+  /** Puts the warning about files from another build on the panel's status line, where it stays. */
+  warnMixedFiles() {
+    const names = this.mixedFiles();
+    if (!names.length) return;
+    const text = `Parts of the player on this device are out of date (${names.map(n => `${n}.js`).join(', ')}), so some things may not work. Rejoining, or restarting Banter, should fix it.`;
+    console.error(`[PlaylistPanel] ${text}`);
+    this.setStatus(text, 0);
   }
 
   // Page buttons beside the tabs: first, back, forward, last. They move the window of rows (see
@@ -1926,7 +1964,7 @@ var FirePlaylistPanel = class {
     }, { width: '300px' });
     this.ytCaptionOption = this.kitOption(mine, 'Subtitles', 'The language of the captions on your screen');
     this.ytCaptionDropdown = this.kitDropdown(this.ytCaptionOption, [], k => {
-      if (k === 'retry') { const yt = this.core.youtubeTracks(); if (yt) this.core.setYouTubeCaptions(yt.caption, true); }
+      if (k === 'retry') { const yt = this.youtubeTracks(); if (yt) this.core.setYouTubeCaptions(yt.caption, true); }
       else this.core.setYouTubeCaptions(k);
       this.render();
     }, { width: '300px' });
@@ -3140,6 +3178,8 @@ var FirePlaylistPanel = class {
     const about = [
       'Fire-V-Player log',
       `Version: ${core.serverVersion || '?'}`,
+      // Files from another build (see mixedFiles), with the build each says it's from.
+      ...this.mixedFiles().map(n => `Out-of-date file: ${n}.js (${((window.FireVPlayer || {}).builds || {})[n] || 'from before files said their build'}; this page is ${(window.FireVPlayer || {}).build || '?'})`),
       `Mode: ${core.isKaraoke ? 'karaoke' : 'playlist'}, in VR: ${vr}, screen ${typeof core.screenResolution === 'function' ? core.screenResolution() : '?'} wide`,
       `Space: ${String(location.origin || '')}`,
       `Browser: ${navigator.userAgent}`
@@ -4611,7 +4651,7 @@ var FirePlaylistPanel = class {
     // The video's own names for its tracks (YouTube's), not translated; a dropdown picks by its
     // text, so a name two tracks share gets the track's id too.
     const named = list => list.map(t => [t.id, list.filter(x => x.name === t.name).length > 1 ? `${t.name} (${t.id})` : t.name, true]);
-    const yt = this.core.youtubeTracks();
+    const yt = this.youtubeTracks();
     const sounds = (yt && yt.audioTracks) || [];
     const subs = (yt && yt.captionTracks) || [];
     this.display(this.ytAudioOption, sounds.length > 1);

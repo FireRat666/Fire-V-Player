@@ -6,6 +6,9 @@
  * FireQR.make('HTTPS://EXAMPLE.COM/P/ABC234') -> ['1111111010...', ...] (1 = dark), or null when
  * the text doesn't fit or has other characters.
  */
+
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['qr'] = '__FVP_BUILD__';
 var FireQR = (() => {
   const CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
   // [data codewords, error correction codewords] for versions 1-3 (one block each).

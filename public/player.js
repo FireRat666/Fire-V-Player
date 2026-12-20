@@ -44,7 +44,8 @@ const MAX_SPEED_ADJUSTMENT = 0.05;  // Max speed change is now 5% (0.95x to 1.05
 // YouTube can fail partway through a video ("Something went wrong. Refresh or try again later.")
 // without telling the page, and the screen stays on the error. A track that should be playing
 // but hasn't moved for this long is loaded again where the world is; if it still doesn't move,
-// the YouTube player is replaced with a new one, as reloading the page would.
+// the YouTube player is replaced with a new one, as reloading the page would. One that never
+// played here gets the new player at once: loading it again in the same one didn't start it.
 // Karaoke's countdown shows numbers for its last this many seconds (the server's karaoke
 // countdown). Before that the room is waiting for everyone's screen to load, which says Get ready.
 const COUNTDOWN_NUMBERS_S = 3;
@@ -619,9 +620,10 @@ const YT_ERROR_MEANINGS = {
       // On the space-page screen, which can't be clicked: YouTube's "confirm you're not a bot"
       // shows no error, only a video that never starts (or stops for good). The world gives
       // YouTube a screen that can be clicked (core.js needsClickableScreen), once per link.
-      const rebuild = s.stage === 1 && stalled > STALL_REBUILD_MS;
-      const askClick = spaceFrame && s.askedClick !== video.link && ((s.stage === 0 && stalled > STALL_RELOAD_MS && s.playedLink !== video.link) || rebuild);
-      // Reloading didn't help, or it never started on the space-page screen: the world's video
+      const neverStarted = s.stage === 0 && stalled > STALL_RELOAD_MS && s.playedLink !== video.link;
+      const rebuild = neverStarted || (s.stage === 1 && stalled > STALL_REBUILD_MS);
+      const askClick = spaceFrame && s.askedClick !== video.link && rebuild;
+      // Reloading didn't help, or it never started: the world's video
       // player may take it back first (core.js browserYouTubeStuck). Asking for a clickable screen
       // replaces this page, and the world takes no more messages from a page it has replaced, so
       // this has to go before that.
@@ -631,22 +633,22 @@ const YT_ERROR_MEANINGS = {
         this.worldLog(`[PLAYER] YouTube ${s.playedLink === video.link ? 'still isn\'t playing' : 'never started'} (state ${state}) on the space-page screen, which can't be clicked: asking for a screen that can.`, true);
         this.sendBrowserMessage({ path: Commands.NEEDS_CLICK, data: { link: video.link } });
       }
-      if (s.stage === 0 && stalled > STALL_RELOAD_MS) {
+      if (s.stage === 0 && stalled > STALL_RELOAD_MS && !neverStarted) {
         s.stage = 1; s.lastProgress = now;
         const at = this.worldTime();
         this.worldLog(`[PLAYER] YouTube hasn't moved for ${Math.round(stalled / 1000)}s (at ${t.toFixed(1)}s, state ${state}), loading it again at ${at.toFixed(1)}s.`, true,
           'YouTube stopped, reloading the video...');
         p.loadVideoById(id, this.startAt(video, at));
         p.playVideo();
-      } else if (s.stage === 1 && stalled > STALL_REBUILD_MS) {
+      } else if (rebuild) {
         s.stage = 2; s.lastProgress = now;
-        this.worldLog(`[PLAYER] YouTube still isn't playing (state ${state}), starting a new YouTube player.`, true,
-          'YouTube still stopped, restarting the player...');
+        this.worldLog(`[PLAYER] YouTube ${neverStarted ? `hasn't started after ${Math.round(stalled / 1000)}s` : 'still isn\'t playing'} (state ${state}), starting a new YouTube player.`, true,
+          neverStarted ? "YouTube didn't start, restarting the player..." : 'YouTube still stopped, restarting the player...');
         // The world's video player may take it back (sent above), which replaces this page; until
         // it does, a new YouTube player tries here.
         this.rebuildYouTube();
       } else if (s.stage === 2 && stalled > STALL_RETRY_MS) {
-        s.stage = 0; s.lastProgress = now - STALL_RELOAD_MS; // the next check loads it again
+        s.stage = 0; s.lastProgress = now - STALL_RELOAD_MS; // the next check tries again
       }
     }
 

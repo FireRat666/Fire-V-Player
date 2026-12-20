@@ -34,4 +34,23 @@ function load() {
   };
 }
 
-module.exports = { load };
+// The player page's class (player.js makes it once base-player.js has loaded), not started.
+function loadPlayer() {
+  const script = { src: 'https://player.test/player.js', setAttribute() {}, addEventListener(type, f) { script.loaded = f; } };
+  const window = { location: { search: '' } };
+  const sandbox = {
+    window, console, setTimeout, clearTimeout, setInterval, clearInterval, URL, URLSearchParams, location: window.location,
+    document: { hidden: false, currentScript: script, createElement: () => script, body: { appendChild() {} } },
+    BasePlayer: class {}, YT: { PlayerState: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 } }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(read('commands.js'), sandbox, { filename: 'commands.js' });
+  const start = 'window.playerInstance = new Player();';
+  const source = read('player.js');
+  if (!source.includes(start)) throw new Error('player.js no longer starts its player as loadPlayer expects');
+  vm.runInContext(source.replace(start, 'window.Player = Player;'), sandbox, { filename: 'player.js' });
+  script.loaded();
+  return { Player: window.Player, Commands: vm.runInContext('Commands', sandbox), YT: sandbox.YT };
+}
+
+module.exports = { load, loadPlayer };

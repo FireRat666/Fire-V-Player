@@ -96,6 +96,13 @@ var SURFACE_FLIP_Y = 1;
 // An object in the world's Unity scene with a BS Material, named "Fire-V-Player..." or with
 // "Fire-V-Player" as its Texture (in any case), shows the screen as well. See syncSecondScreens.
 var SECOND_SCREEN_TEXTURE = 'fire-v-player';
+// A BS Browser screen's texture is only in Unity's registry once the client's browser view has
+// started, which can be seconds after the component exists. A second screen pointed at it before
+// then finds nothing and stays white, so they wait for the page to answer (or this long).
+var BROWSER_TEXTURE_WAIT_MS = 8000;
+// After that, second screens are pointed at the browser's texture again this long after, in
+// case Unity still hadn't registered it (setting the same texture again isn't looked up anew).
+var BROWSER_TEXTURE_REPOINT_MS = [5000, 15000, 40000];
 // The player's pictures (button icons, labels, the loading picture) come from the static host,
 // not the player's server, to save its bandwidth. public/assets keeps copies for older links.
 var ASSETS_URL = 'https://firer.at/files/fvp';
@@ -664,7 +671,7 @@ var Core = class {
     this.youtubeQualityCap = next;
     console.log(`[Core] YouTube kept stalling at ${height}p, so it drops to ${next}p for this viewer.`);
     this.notice(`The video kept stalling, so it drops to ${next}p.`);
-    this.rebuildNativeScreen();
+    this.rebuildNativeScreen(undefined, true); // from where it was last seen playing, not through the stall
     return true;
   }
   // A YouTube video played smoothly on the world's player: its failures before don't count
@@ -676,23 +683,44 @@ var Core = class {
   // The world's video player made again for the same link (a new quality), where the world is.
   // A viewer who skipped away from the room (Auto Sync off) keeps that offset: the new one goes to
   // the room's time plus it, not to the room's time.
-  rebuildNativeScreen() {
+  // The default video and a viewer's preview (neither follows the room) go on from where they are.
+  // `audioOnce`: the sound the new screen's lookup asks for instead of the viewer's choice (see
+  // native-video.js retryEarlierSound); it goes with that screen. Left out, one the old screen had
+  // and hadn't played yet goes on to the new one (see handOver); null drops it (a new choice).
+  // `observed`: from where it was last seen playing, not a time worked out through a stall since.
+  rebuildNativeScreen(audioOnce, observed) {
     if (!this.nativeScreen || !this.screenReady) return;
     const old = this.nativeScreen;
     const link = old.link;
     const p = this.player;
     let offset = null;
-    if (old.autoSync === false && old.prepared && p && (p.paused || Number.isFinite(Number(p.lastStartTime)))) {
-      // Paused, the room is at its currentTime; playing, at the time since its start.
-      offset = old.localTime() - (p.paused ? Number(p.currentTime) : Date.now() / 1000 - Number(p.lastStartTime));
-      if (!Number.isFinite(offset)) offset = null;
-    } else if (!old.prepared && Number.isFinite(old.localOffset)) {
-      // Made again before it had loaded: the offset it was given still stands.
+    // An offset carried to it that it hasn't gone to yet (its first sync with the room, or the
+    // viewer's own skip, see native-video.js offsetSynced): it still stands, loaded or not.
+    if (!old.isDefault && Number.isFinite(old.localOffset) && (!old.prepared || !old.offsetSynced)) {
       offset = old.localOffset;
+    } else if (old.autoSync === false && old.prepared && p && (p.paused || Number.isFinite(Number(p.lastStartTime)))) {
+      // Paused, the room is at its currentTime; playing, at the time since its start.
+      // `observed` (the earlier sound's one more go): where it was last seen, not through a stall.
+      offset = (observed ? old.localTimeAt(false) : old.localTime()) - (p.paused ? Number(p.currentTime) : Date.now() / 1000 - Number(p.lastStartTime));
+      if (!Number.isFinite(offset)) offset = null;
     }
+    // The default video or a viewer's preview: where it is, as neither has a room time to go to.
+    let start = old.defaultStart, localStart = null;
+    if (old.prepared && (old.isDefault || old.isPreview())) {
+      const t = Number(observed ? old.localTimeAt(false) : old.localTime());
+      if (Number.isFinite(t) && t >= 0) { if (old.isDefault) start = t; else localStart = t; }
+    } else if (!old.prepared && !old.isDefault && old.isPreview() && old.startPending) {
+      // Made again before it had loaded: the place it was to go on from still stands.
+      localStart = old.localStart;
+    }
+    // Captions on their way, and the earlier sound's one more go (see handOver).
+    const carried = this.handOver(old, link);
     old.destroy();
-    // The default video stays the default video (from its start, unsynced: see updateScreen).
-    this.nativeScreen = new FireNativeScreen(this, link, old.isDefault ? { isDefault: true, start: old.defaultStart } : undefined);
+    // The default video stays the default video (unsynced: see updateScreen).
+    const opts = old.isDefault ? { isDefault: true, start } : localStart != null ? { localStart } : {};
+    if (audioOnce === undefined) audioOnce = carried.audioOnce;
+    if (typeof audioOnce === 'string') opts.audioOnce = audioOnce;
+    this.nativeScreen = new FireNativeScreen(this, link, opts);
     if (offset != null && !old.isDefault) this.nativeScreen.localOffset = offset;
     this.audioBusyUntil = Date.now() + 20000;
     this.syncSecondScreens();
@@ -776,11 +804,21 @@ var Core = class {
   // The browser page's address, with the mode, captions, mute and volume as they are now.
   browserUrl() {
     const volume = this.fadesVolume() && Number.isFinite(Number(this.tempVolume)) ? this.tempVolume : this.params.volume;
+    this.defaultResumeUrl = null; // set again below if this address carries it
     const url = String(this.initialUrl || '')
       .replace(/([?&]mode=)[^&]*/, `$1${this.getMode()}`)
       .replace(/([?&]captions=)[^&]*/, `$1${this.captions !== false}`)
       .replace(/([?&]mute=)[^&]*/, `$1${this.params.mute}`)
       .replace(/([?&]volume=)[^&]*/, `$1${volume}`)
+      // The default video going on from where the world's video player left it (see updateScreen).
+      // Kept for a page built in its place (a space-page screen, say) until one takes it: its page's
+      // first message (see onBrowserMessage) uses it up, and later builds start as usual.
+      .replace(/([?&]start=)[^&]*/, (all, key) => {
+        const r = this.defaultResume;
+        if (!r || this.currentLink() || r.link !== this.defaultLink() || !Number.isFinite(r.start) || r.start < 0) return all;
+        this.defaultResumeUrl = r; // for the browser built with this address (createBrowser)
+        return `${key}${r.start}`;
+      })
       .replace(/&notice=[^&]*/, '').replace(/&notice-until=[^&]*/, '');
     // A notice the page shows when it loads (a message sent before then would be lost), until it
     // would have gone (notice-until, ms since 1970), so the page connecting again later doesn't.
@@ -797,6 +835,9 @@ var Core = class {
     const isDefault = !room && !!this.defaultLink();
     const link = room || this.defaultLink();
     const path = json && json.path;
+    // Captions carried for another video's screen aren't for this one: dropped, so coming back to
+    // that video later doesn't ask for them again.
+    if (this.ytCapsCarry && (!window.MediaSources || this.ytCapsCarry.id !== MediaSources.youtubeId(link || ''))) this.ytCapsCarry = null;
     if (this.wantsNativeScreen(link)) {
       const same = this.nativeScreen && this.nativeScreen.link === link && !!this.nativeScreen.isDefault === isDefault;
       // Back on the room's track from a preview of it, or counting down to a start again after it
@@ -820,11 +861,20 @@ var Core = class {
       }
       if (fresh) console.log('[Core] The world\'s video player starts this track again from scratch.');
       this.removeBrowser();
+      // Started again (a fresh countdown), or the same video in another role (the default video
+      // queued by the room): what's still on its way goes on to the new screen (see handOver).
+      const carried = this.nativeScreen ? this.handOver(this.nativeScreen, link) : {};
+      const audioOnce = carried.audioOnce;
       if (this.nativeScreen) this.nativeScreen.destroy();
       // With the link and the message that brought it, as a run of these (the track changing many
       // times in a row) makes and drops the player each time.
       console.log(`[Core] This ${isDefault ? 'default video' : 'track'} plays on the world's video player, so it takes the browser's place: ${link}${path ? ` (${path})` : ''}.`);
-      this.nativeScreen = new FireNativeScreen(this, link, isDefault ? { isDefault: true, start: this.params.start } : undefined);
+      // The world's player again: captions handed to the browser for this video and not yet shown
+      // there are asked for on it (carried, see native-video.js), and kept only once they load.
+      const intent = this.embedCapsIntent;
+      if (intent && window.MediaSources && intent.id === MediaSources.youtubeId(link)) this.ytCapsCarry = { id: intent.id, trackId: intent.trackId };
+      this.embedCapsIntent = null;
+      this.nativeScreen = new FireNativeScreen(this, link, Object.assign(isDefault ? { isDefault: true, start: this.params.start } : {}, audioOnce != null ? { audioOnce } : {}));
       if (isDefault) this.askDefaultPlaylist();
       this.nativeScreen.countdownFor = countdown;
       this.audioBusyUntil = Date.now() + 20000; // its speakers appear as it starts (see applyAudio)
@@ -833,8 +883,37 @@ var Core = class {
     }
     if (this.nativeScreen) {
       console.log('[Core] Back to the browser screen.');
+      // The default video plays for this viewer alone, so the browser page can't take the room's
+      // time: it goes on from where the world's video player stopped (cut off, kept stalling),
+      // not from the snippet's start (see browserUrl).
+      const old = this.nativeScreen;
+      this.defaultResume = null;
+      this.previewResume = null;
+      // Captions chosen and still on their way, for the same video: carried (handOver), then asked
+      // of the browser's player below.
+      this.handOver(old, link);
+      const preview = !old.isDefault && !isDefault && old.link === link && !!(this.previewVideo && this.previewVideo.link === link);
+      if ((old.isDefault && isDefault && old.link === link) || preview) {
+        // Not yet playing (made again for another sound, say): where it was to start.
+        const unity = Number(old.vp && old.vp.time);
+        const t = !old.prepared ? (preview ? old.localStart : old.defaultStart) : Number.isFinite(unity) && unity > 0 ? unity : Number(old.localTimeAt(false));
+        if (Number.isFinite(t) && t >= 0) {
+          // A karaoke preview the same way, once: the page's preview starts there (see createBrowser).
+          if (preview) this.previewResume = { link, start: Math.floor(t) };
+          else this.defaultResume = { link, start: Math.floor(t) };
+          console.log(`[Core] The ${preview ? 'preview' : 'default video'} goes on in the browser from ${Math.floor(t)}s.`);
+        }
+      }
       this.nativeScreen.destroy();
       this.nativeScreen = null;
+    }
+    // Captions carried for this video (from a native screen just gone, or Reload Screen's): asked
+    // of the browser's player, and kept as the choice only once it shows them (see
+    // embedCaptionTracks), so the last choice that worked stays till then.
+    const capsCarry = this.ytCapsCarry;
+    if (capsCarry && window.MediaSources && capsCarry.id === MediaSources.youtubeId(link || '')) {
+      this.embedCapsIntent = { id: capsCarry.id, trackId: capsCarry.trackId };
+      this.ytCapsCarry = null;
     }
     // The space page when this player has it, unless the track needs clicking.
     // Nor when 2D sound or an audio position is needed: the space page's speakers aren't the world's, so the page can't set them.
@@ -850,6 +929,23 @@ var Core = class {
   // Builds this viewer's screen again from scratch, for when the video froze or didn't load for
   // them: only their own screen, so nobody else's playback is touched. The new page starts at the
   // host's current time, as for someone joining late.
+  // Captions chosen on `old` (a native screen being made again) and still on their way: asked for
+  // again on the next screen once it has its tracks (see native-video.js), as the old screen's
+  // answer is ignored. One not yet taken by a screen made before is kept for the next.
+  carryCaptions(old) {
+    const carried = this.ytCapsCarry && this.ytCapsCarry.id === old.youtubeId ? this.ytCapsCarry : null;
+    this.ytCapsCarry = old.capsPending && old.capsPendingTrack && old.youtubeId ? { id: old.youtubeId, trackId: old.capsPendingTrack } : carried;
+  }
+  // What a native screen being replaced passes on to the next screen for the same YouTube video
+  // (made again for a quality or a sound, started again, in another role, reloaded, or the
+  // browser): captions chosen and still on their way (ytCapsCarry, see carryCaptions), and the
+  // earlier sound's one more go while it hasn't played ({ audioOnce }). For another video, nothing.
+  handOver(old, link) {
+    const id = old && old.youtubeId;
+    if (!id || !window.MediaSources || MediaSources.youtubeId(link || '') !== id) return {};
+    this.carryCaptions(old);
+    return { audioOnce: !old.playedOnce && typeof old.audioOnce === 'string' ? old.audioOnce : undefined };
+  }
   reloadScreen() {
     if (this.blocked || !this.screenReady) return;
     const now = Date.now();
@@ -860,13 +956,228 @@ var Core = class {
     // world's player again; one it can't play (a Short, a live stream, a format) stays in the browser.
     const link = this.screenLink();
     this.nativeAnotherGo(link);
-    if (this.nativeScreen) {
-      this.nativeScreen.destroy();
+    // What's still on its way goes on to the reloaded screen (see handOver).
+    const old = this.nativeScreen;
+    const carried = old ? this.handOver(old, link) : {};
+    if (old) {
+      old.destroy();
       this.nativeScreen = null;
     }
     this.removeBrowser();
     this.updateScreen();
+    // Before its lookup starts (create waits for its object first).
+    const s = this.nativeScreen;
+    if (typeof carried.audioOnce === 'string' && s && s !== old && s.youtubeId === old.youtubeId && s.audioOnce == null) s.audioOnce = carried.audioOnce;
     this.showToast('Reloading the video for you');
+  }
+  // A YouTube video's sound and captions on the world's video player, as this viewer chose them in
+  // the playlist panel (Audio track, Subtitles): for the visit, each video its own. None is the
+  // video's original sound and the captions the lookup picks (English when there are some).
+  youtubeTrackChoice(id) {
+    return Object.assign({}, this.ytTrackChoices && this.ytTrackChoices.get(id));
+  }
+  // The sound and caption tracks of the YouTube video on this viewer's screen, to choose from:
+  // { audioTracks, audio, captionTracks, caption } (see native-video.js), or null.
+  // On YouTube's own player in the screen's browser, its caption languages (Commands.CAPTION_TRACKS)
+  // with no audio tracks, as its API can't change them; embed: true.
+  youtubeTracks() {
+    const s = this.nativeScreen;
+    if (s) return !s.destroyed && s.youtubeId && s.tracks ? s.tracks : null;
+    const e = this.embedCaptions;
+    // Only the current page's report: a page made again (Reload Screen) reports afresh.
+    if (!e || !this.browser || e.browser !== this.browser || !window.MediaSources || e.videoId !== MediaSources.youtubeId(this.screenLink() || '')) return null;
+    // translated: the page shows (or has shown) YouTube's English translation of the track; while
+    // it shows it, `caption` is '', the default, as the panel offers it beside the track itself.
+    return { audioTracks: [], audio: '', captionTracks: e.tracks, caption: e.translated ? '' : e.current || null, translated: !!e.canTranslate, embed: true };
+  }
+  // The world's player has the video's captions to ask for again: they didn't come, and none are
+  // on their way (Subtitles then offers to try again, see setYouTubeCaptions).
+  youtubeCaptionsMissing() {
+    const s = this.nativeScreen;
+    return !!(s && !s.destroyed && s.tracks && s.capsReady === false && !s.capsPending);
+  }
+  // The screen page's caption languages for its YouTube video: kept for the panel, and this
+  // viewer's earlier choice for that video sent back if the page isn't showing it (a new page).
+  embedCaptionTracks(data) {
+    const videoId = String((data && data.videoId) || '');
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return;
+    const tracks = (Array.isArray(data.tracks) ? data.tracks : []).filter(t => t && typeof t.id === 'string' && t.id)
+      .slice(0, 60).map(t => ({ id: t.id.slice(0, 80), name: String(t.name || t.id).slice(0, 80) }));
+    // canTranslate: the page has shown the translation for this video (at any time in the visit),
+    // so it stays a choice after the viewer picks the track itself, or comes back to the video.
+    const translated = data.translated === true;
+    if (!this.ytTranslated) this.ytTranslated = new Set();
+    if (translated) {
+      this.ytTranslated.delete(videoId);
+      this.ytTranslated.add(videoId);
+      while (this.ytTranslated.size > 50) this.ytTranslated.delete(this.ytTranslated.values().next().value);
+    }
+    // current: what the page says it shows (the panel shows that); this viewer's choice is asked
+    // for apart from it.
+    this.embedCaptions = { videoId, tracks, current: String(data.current || ''), translated, canTranslate: this.ytTranslated.has(videoId), browser: this.browser };
+    // Captions chosen on the world's player and on their way when it went to the browser: asked for
+    // here, and kept as the choice once shown; dropped if this page doesn't have them.
+    let intent = this.embedCapsIntent || null;
+    if (intent && (intent.id !== videoId || !tracks.some(t => t.id === intent.trackId))) intent = this.embedCapsIntent = null;
+    // A choice is a string: '' is YouTube's English translation, chosen; none (undefined) asks nothing.
+    const want = intent ? intent.trackId : this.youtubeTrackChoice(videoId).caps;
+    const chose = typeof want === 'string';
+    // Shown in YouTube's English translation, the track isn't what this viewer chose (the original);
+    // the translation chosen shows when the page says it's translated.
+    const shows = chose && (want === '' ? translated : want === this.embedCaptions.current && !translated);
+    if (intent && shows) { this.embedCapsIntent = null; this.chooseYouTubeTrack(videoId, 'caps', want); }
+    const asked = this.embedCapsAsked;
+    if (shows || !asked || asked.videoId !== videoId || asked.id !== want) this.embedCapsAsked = null;
+    // Asked again at most twice for one choice, so a page that won't take it isn't asked forever.
+    // Not while captions are off: choosing captions turns them on, and the page shows the choice then.
+    const has = want === '' ? this.embedCaptions.canTranslate : tracks.some(t => t.id === want);
+    if (chose && !shows && this.captions !== false && has && !(this.embedCapsAsked && this.embedCapsAsked.n >= 2)) {
+      // Counted as asked once sent: one that couldn't be sent isn't an attempt.
+      const prev = this.embedCapsAsked;
+      const next = this.embedCapsAsked = { videoId, id: want, n: (prev ? prev.n : 0) + 1 };
+      Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: want } }, true))
+        .catch(() => { if (this.embedCapsAsked === next) this.embedCapsAsked = prev; });
+    }
+    if (this.playlistPanel) this.playlistPanel.renderSoon();
+  }
+  chooseYouTubeTrack(id, kind, trackId) {
+    // A newer caption choice: one handed to the browser earlier isn't asked for any more.
+    if (kind === 'caps' && this.embedCapsIntent && this.embedCapsIntent.id === id) this.embedCapsIntent = null;
+    if (!this.ytTrackChoices) this.ytTrackChoices = new Map();
+    const c = Object.assign({}, this.ytTrackChoices.get(id), { [kind]: String(trackId || '') });
+    this.ytTrackChoices.delete(id);
+    this.ytTrackChoices.set(id, c);
+    while (this.ytTrackChoices.size > 50) this.ytTrackChoices.delete(this.ytTrackChoices.keys().next().value);
+  }
+  // Another sound for this viewer: their screen is made again with it, at the room's time (as
+  // Reload Screen does, but without asking YouTube afresh: the lookup page still has the video).
+  setYouTubeAudio(trackId) {
+    if (this.blocked || !this.screenReady) return;
+    const tracks = this.youtubeTracks();
+    const s = this.nativeScreen;
+    if (!tracks || !tracks.audioTracks.some(t => t.id === trackId) || tracks.audio === trackId) return;
+    const id = s.youtubeId;
+    // The sound that played, kept until this one plays (youtubeSoundSettled): each video its own,
+    // for the screen that looks it up with this one (see native-video.js).
+    if (!this.ytSoundTrials) this.ytSoundTrials = new Map();
+    const earlier = this.ytSoundTrials.get(id);
+    // was: the viewer's kept choice, theirs again if this one fails; playing: the sound that played
+    // then, which the world's player's one more go uses (it may not be `was`, if that didn't load).
+    // Not the sound this screen's lookup gave if it hasn't played yet: the last one seen playing
+    // (native-video.js), else the viewer's kept choice.
+    const proven = this.ytAudioPlayed && this.ytAudioPlayed.get(id);
+    const was = earlier ? earlier.was : this.youtubeTrackChoice(id).audio || '';
+    this.ytSoundTrials.set(id, { was, playing: earlier ? earlier.playing : proven != null ? proven || '' : was });
+    while (this.ytSoundTrials.size > 50) this.ytSoundTrials.delete(this.ytSoundTrials.keys().next().value);
+    this.chooseYouTubeTrack(id, 'audio', trackId);
+    const t = tracks.audioTracks.find(x => x.id === trackId);
+    console.log(`[Core] ${id}: this viewer's sound is now "${t.name}", so their screen is made again.`);
+    // Made again as for a new quality: a viewer away from the room's time (Auto Sync off) keeps
+    // their offset, the rest go to the room's time.
+    this.rebuildNativeScreen(null); // not the earlier sound's one more go: this choice
+    this.showToast('Changing the sound for you');
+  }
+  // The world's player played (ok) or gave up on (to the browser) a YouTube video: a sound this
+  // viewer just chose for it is kept if it played, else the one that played before is theirs
+  // again, so Reload Screen tries that and not the sound that stalled.
+  youtubeSoundTrial(id) {
+    return (this.ytSoundTrials && this.ytSoundTrials.get(id)) || null;
+  }
+  youtubeSoundSettled(id, ok, trial) {
+    if (!trial || !this.ytSoundTrials || this.ytSoundTrials.get(id) !== trial) return; // not this screen's
+    this.ytSoundTrials.delete(id);
+    if (ok) return;
+    this.chooseYouTubeTrack(id, 'audio', trial.was);
+    this.showToast("That sound didn't play here, so yours is back as it was");
+  }
+  // Other captions for this viewer: just the captions are asked for, and the video plays on.
+  // Choosing some turns captions on.
+  // `retry`: Subtitles' Try loading the captions again, which isn't a choice: the captions come,
+  // but this viewer's choice (or none) stays as it was.
+  // `carried`: a choice carried to a screen made again, which leaves CC as the viewer has it.
+  setYouTubeCaptions(trackId, retry, carried) {
+    if (this.blocked) return;
+    // A newer choice: one carried from a screen made again is no longer wanted.
+    if (!retry && this.ytCapsCarry) this.ytCapsCarry = null;
+    const tracks = this.youtubeTracks();
+    // '' on YouTube's own player: back to its default, the English translation.
+    const toDefault = trackId === '' && !!(tracks && tracks.embed && tracks.translated);
+    if (!tracks || (!toDefault && !tracks.captionTracks.some(t => t.id === trackId))) return;
+    if (tracks.embed) {
+      // YouTube's own player, in the screen's browser: the page switches its captions.
+      const videoId = this.embedCaptions.videoId;
+      this.embedCapsIntent = null; // a newer choice
+      this.chooseYouTubeTrack(videoId, 'caps', trackId);
+      if (this.captions === false) this.setCaptions(true);
+      const prev = this.embedCapsAsked;
+      const next = this.embedCapsAsked = { videoId, id: trackId, n: 1 }; // the page's answer shows what it took
+      Promise.resolve(this.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: trackId } }, true))
+        .catch(() => { if (this.embedCapsAsked === next) this.embedCapsAsked = prev; }); // not sent: not an attempt
+      console.log(`[Core] ${videoId}: this viewer's captions are now ${trackId} (YouTube's own player).`);
+      return;
+    }
+    const s = this.nativeScreen;
+    const id = s.youtubeId;
+    if (this.captions === false && !carried) this.setCaptions(true);
+    // The same track again is nothing to do once its captions have come (or are on their way);
+    // if they didn't come, it asks for them again.
+    if (tracks.caption === trackId && (s.capsReady !== false || s.capsPending)) {
+      // Already here: a choice all the same (over an older one kept), but not a retry. On its way
+      // (a retry, say): marked as chosen, so its answer keeps it.
+      if (!retry && !s.capsPending) this.chooseYouTubeTrack(id, 'caps', trackId);
+      else if (!retry) s.capsPendingTrack = trackId;
+      return;
+    }
+    if (!this.ytResolver) return;
+    // Kept as this viewer's choice (which a rebuilt screen asks for) only once these have come.
+    // The captions on screen now (not one asked for that hasn't come): restored if these fail.
+    if (s.capsShown === undefined) s.capsShown = tracks.caption;
+    const before = s.capsShown;
+    tracks.caption = trackId; // shown as chosen while they come
+    // The first lookup's late captions (capsLate) aren't these: held aside, for if these fail.
+    if (s.lookupN != null) { s.capsHeldN = s.lookupN; s.capsHeldCues = null; }
+    s.lookupN = null;
+    const req = s.capsReq = (s.capsReq || 0) + 1; // only the latest change is applied
+    s.capsPending = true;
+    s.capsPendingTrack = retry ? null : trackId; // a choice, carried to a screen made meanwhile
+    this.ytResolver.captions(id, trackId).then(r => {
+      if (this.nativeScreen !== s || s.destroyed || s.capsReq !== req) return;
+      const chosen = s.capsPendingTrack; // set by a choice (here, or of the same track while it came), not a retry
+      s.capsPending = false;
+      s.capsPendingTrack = null;
+      if (!r.ok) {
+        tracks.caption = before;
+        // Back to the first lookup's captions: any that came meanwhile, and any still to come.
+        if (s.capsHeldN != null) {
+          s.lookupN = s.capsHeldN;
+          if (s.capsHeldCues) {
+            s.cues = s.capsHeldCues;
+            s.capsReady = true;
+            // A carried choice of the track these are: kept now they're shown (as in youtube-native.js lateCaptions).
+            const carry = this.ytCapsCarry;
+            if (carry && carry.id === id && carry.trackId === before) { this.ytCapsCarry = null; this.chooseYouTubeTrack(id, 'caps', before); }
+          }
+        }
+        s.capsHeldN = s.capsHeldCues = null;
+        this.showToast("Those captions didn't load");
+        if (this.playlistPanel) this.playlistPanel.renderSoon();
+        return;
+      }
+      s.cues = r.cues;
+      s.capsReady = true;
+      if (chosen) this.chooseYouTubeTrack(id, 'caps', chosen);
+      // A carried choice of this track (a retry brought it, say): kept now, and no longer to ask for.
+      const carry = this.ytCapsCarry;
+      if (carry && carry.id === id && carry.trackId === trackId) {
+        this.ytCapsCarry = null;
+        if (!chosen) this.chooseYouTubeTrack(id, 'caps', trackId);
+      }
+      s.capsHeldN = s.capsHeldCues = null;
+      tracks.caption = r.caption || trackId;
+      s.capsShown = tracks.caption;
+      console.log(`[Core] ${id}: this viewer's captions are now ${trackId} (${r.cues.length} lines).`);
+      if (this.playlistPanel) this.playlistPanel.renderSoon();
+    });
   }
   // The world's video player gets another go at `link` (Reload Screen, or YouTube's own player
   // stuck on it in the browser): a link that went to the browser only because the world's player
@@ -962,6 +1273,8 @@ var Core = class {
     if (!browser) return;
     // A screen still being built destroys itself when it sees this.
     browser.removed = true;
+    clearTimeout(browser.textureTimer);
+    (browser.repointTimers || []).forEach(clearTimeout);
     this.destroyObject(browser.go);
     // The space-page screen's page goes too, so it doesn't play on behind the world's video
     // player. The space page itself stays claimed and sized for the next screen.
@@ -971,6 +1284,8 @@ var Core = class {
       browser.iframe = null;
     }
     this.browser = null;
+    this.embedCaptions = null; // its caption languages (this viewer's choices are kept)
+    this.embedCapsAsked = null; // the next page is asked for their choice afresh (twice at most)
     // Messages still waiting for the old page will never be answered.
     this.browserAcks = {};
   }
@@ -980,9 +1295,11 @@ var Core = class {
   // on it instead, and the screen draws the space page's texture.
   createBrowser(url, surface = this.spaceSurface) {
     const browser = this.browser = { url, go: null, component: null, queue: [], removed: false, surface: surface || null };
-    if (this.previewVideo) {
-      Promise.resolve(this.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data: this.previewVideo })).catch(() => {});
-    }
+    browser.resume = this.defaultResumeUrl || null; // the default video's start it was built with (see browserUrl)
+    this.defaultResumeUrl = null;
+    // A preview handed over from the world's player goes on from where it was: kept for a page
+    // built in its place until one is up (see onBrowserMessage), as the default video's is.
+    browser.previewResume = (this.previewVideo && this.previewResume) || null;
     const build = browser.surface ? this.buildSpaceScreen(browser) : this.buildBrowser(browser);
     browser.ready = build.catch(e => {
       console.error('[Core] Could not create the browser screen:', e);
@@ -994,7 +1311,10 @@ var Core = class {
     const t = this.screenTransform();
     const go = browser.go = await this.makeObject('FireVPlayer_Screen', { position: t.position, rotation: t.rotation, scale: this.browserScale(), layer: LAYER_UI });
     if (browser.removed) { this.destroyObject(go); return; }
-    go.On('browser-message', e => this.onBrowserMessage(e));
+    go.On('browser-message', e => {
+      this.browserTextureReady(browser, 'the page answered');
+      this.onBrowserMessage(e);
+    });
     const url = browser.url;
     const [w, h] = browser.size = this.screenPageSize();
     // pixelsPerUnit only matters to clients from before the SDK, which honour it.
@@ -1004,6 +1324,8 @@ var Core = class {
       'BanterBrowser', [url, p['mip-maps'], ppu, w, h, null]));
     if (browser.removed) { this.destroyObject(go); return; }
     browser.component = component;
+    // Second screens show the loading picture until the page answers (see secondScreenTexture).
+    browser.textureTimer = setTimeout(() => this.browserTextureReady(browser, `after ${BROWSER_TEXTURE_WAIT_MS / 1000}s`), BROWSER_TEXTURE_WAIT_MS);
     // Clicks on the page, except for a blacklisted person (see setBlocked).
     this.setScreenInteraction(!this.blocked);
     // The sound plays from the screen at the same volume everywhere (the SDK's Flat fade); the
@@ -1067,6 +1389,10 @@ var Core = class {
     if (!browser) return;
     // A new page in the same browser: answers meant for the page before don't go to it (see answerTubiStream).
     browser.navigation = (browser.navigation || 0) + 1;
+    // Its caption languages too: the new page reports its own, and is asked for this viewer's
+    // choice afresh (the choice is kept).
+    this.embedCaptions = null;
+    this.embedCapsAsked = null;
     browser.url = url;
     if (browser.iframe) {
       browser.loaded = false;
@@ -1074,12 +1400,29 @@ var Core = class {
     }
     if (browser.component) browser.component.url = url;
   }
+  // The preview playing, if any, for a page that has just come up, from where the world's player
+  // left it (previewResume).
+  sendPreviewToPage() {
+    const video = this.previewVideo, r = this.previewResume;
+    if (!video || this.nativeScreen) return;
+    const data = r && r.link === video.link && r.start > 0 ? Object.assign({}, video, { start: r.start }) : video;
+    Promise.resolve(this.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data })).catch(() => {});
+  }
   // Messages from the screen's page (window.O.sendMessage), such as the answer to a volume change.
   onBrowserMessage(e) {
     let msg = e && e.detail;
     if (typeof msg === 'string') {
       try { msg = JSON.parse(msg); } catch { return; }
     }
+    // The page built with the default video's start (browserUrl) is up: it has it now.
+    const b = this.browser;
+    // Up, so it can be given the preview: one sent while the page was loading would be lost.
+    if (b && (!b.up || (msg && msg.path === Commands.SCREEN_PAGE_READY))) {
+      b.up = true;
+      this.sendPreviewToPage();
+    }
+    if (b && b.resume && this.defaultResume === b.resume) this.defaultResume = null;
+    if (b && b.previewResume && this.previewResume === b.previewResume) this.previewResume = null;
     if (msg && typeof msg === 'object') this.recieveBrowserMessage(msg);
   }
   // `fx`/`fy` place the click as a fraction of the page (0.5 = the middle), as the page doesn't know
@@ -1317,7 +1660,38 @@ var Core = class {
     if (this.destroyed || !browser || browser.removed) return null;
     if (browser.surface) return browser.go ? SPACE_BROWSER_TEXTURE : null;
     const id = browser.component && browser.component.unityId;
-    return id != null && id !== '' ? `asset_browser_${id}` : null;
+    // Only once the browser has started: before then Unity has no texture by that name, and a
+    // second screen pointed at it stays white (see browserTextureReady).
+    return id != null && id !== '' && browser.textureReady ? `asset_browser_${id}` : null;
+  }
+  // The BS Browser screen's page is up (it sent a message), or it has had BROWSER_TEXTURE_WAIT_MS:
+  // second screens can show its texture now. They're pointed at it again a few times after, as
+  // Unity only looks a texture up when it's set, and one set too early left them white until
+  // the viewer rejoined.
+  browserTextureReady(browser, why) {
+    if (!browser || browser.textureReady || browser.removed || browser !== this.browser || this.destroyed) return;
+    browser.textureReady = true;
+    clearTimeout(browser.textureTimer);
+    if (this.secondScreenCount) console.log(`[Core] Second screens show the browser screen (${why}).`);
+    this.syncSecondScreens();
+    browser.repointTimers = BROWSER_TEXTURE_REPOINT_MS.map(ms => setTimeout(() => this.repointSecondScreens(browser), ms));
+  }
+  // Sets the second screens' texture again, by way of the loading picture so the change can't be
+  // taken for no change, to have Unity look it up afresh.
+  repointSecondScreens(browser) {
+    if (browser.removed || browser !== this.browser || this.destroyed || this.nativeScreen || !this.secondScreens) return;
+    const texture = this.secondScreenTexture();
+    if (!texture) return;
+    this.secondScreens.forEach(material => {
+      if (material.__fvpShowing !== texture) return;
+      try {
+        material.texture = this.secondScreenLoadingUrl();
+        material.texture = texture;
+      } catch (e) {
+        delete material.__fvpShowing; // written again on the next scan (syncSecondScreens)
+        console.warn('[Core] Could not update a second screen:', e);
+      }
+    });
   }
   // The picture second screens show while the player loads.
   secondScreenLoadingUrl() {
@@ -1410,11 +1784,13 @@ var Core = class {
     if (!texture && !this.nativeScreen && !this.destroyed) texture = this.secondScreenLoadingUrl();
     screens.forEach(material => {
       if (material.__fvpShowing === texture) return;
-      material.__fvpShowing = texture;
+      // Marked only once written, so one that failed is tried again on the next scan.
       try {
         material.texture = texture || '';
         material.color = texture ? this.white() : new BS.Vector4(0, 0, 0, 1);
+        material.__fvpShowing = texture;
       } catch (e) {
+        delete material.__fvpShowing;
         console.warn('[Core] Could not update a second screen:', e);
       }
     });
@@ -3672,6 +4048,9 @@ var Core = class {
         case Commands.TUBI_STREAM:
           this.answerTubiStream(msg.data);
           break;
+        case Commands.CAPTION_TRACKS:
+          this.embedCaptionTracks(msg.data);
+          break;
         case Commands.NEEDS_CLICK: {
           // Only from the space-page screen showing this link: a BS Browser screen can be clicked already.
           const link = msg.data && String(msg.data.link || '');
@@ -3731,9 +4110,16 @@ var Core = class {
     }
     return new Promise((resolve, reject) => {
       if(this.browser) {
+        // Without an answer to wait for, done once it has gone (or failed to go).
+        if (!noAck) this.browserAcks[msg.id] = resolve;
+        let sent = false;
+        try { sent = this.runBrowserActions([{actionType: "postmessage", strParam1: JSON.stringify(msg)}]) !== false; } catch (e) {
+          delete this.browserAcks[msg.id];
+          reject(e);
+          return;
+        }
+        if (!sent) { delete this.browserAcks[msg.id]; reject(new Error("The browser screen is gone.")); return; }
         if (noAck) resolve();
-        else this.browserAcks[msg.id] = resolve;
-        this.runBrowserActions([{actionType: "postmessage", strParam1: JSON.stringify(msg)}]);
       }else{
         reject(new Error("Browser element not initialized. Cannot send message."));
       }

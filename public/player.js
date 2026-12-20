@@ -44,7 +44,8 @@ const MAX_SPEED_ADJUSTMENT = 0.05;  // Max speed change is now 5% (0.95x to 1.05
 // YouTube can fail partway through a video ("Something went wrong. Refresh or try again later.")
 // without telling the page, and the screen stays on the error. A track that should be playing
 // but hasn't moved for this long is loaded again where the world is; if it still doesn't move,
-// the YouTube player is replaced with a new one, as reloading the page would.
+// the YouTube player is replaced with a new one, as reloading the page would. One that never
+// played here gets the new player at once: loading it again in the same one didn't start it.
 // Karaoke's countdown shows numbers for its last this many seconds (the server's karaoke
 // countdown). Before that the room is waiting for everyone's screen to load, which says Get ready.
 const COUNTDOWN_NUMBERS_S = 3;
@@ -368,6 +369,8 @@ const YT_ERROR_MEANINGS = {
             this.setMute();
             this.player.playVideo(); // Explicitly start playback.
             this.drainBrowserMessages();
+            // The world sends a preview now (while the page loads there may be no way to message it yet).
+            this.sendBrowserMessage({ path: Commands.SCREEN_PAGE_READY });
             this.startStallWatch();
             // The track waits for the default video to play, but YouTube can block it for some
             // viewers ("Sign in to confirm you're not a bot") without an error, so not for long.
@@ -470,6 +473,13 @@ const YT_ERROR_MEANINGS = {
     }
 
     onYouTubeState(event) {
+      // A new load (the same video too): the last one's caption work stops, and this one does its
+      // own once it plays (applyCaptions, made to run again).
+      if (event.data === YT.PlayerState.UNSTARTED) {
+        clearTimeout(this.captionsTimer);
+        clearTimeout(this.captionCheckTimer);
+        this.captionsApplied = null;
+      }
       if (event.data === YT.PlayerState.PLAYING) {
         this.applyCaptions(); // each new video loads with the player's caption default
         this.startPlaying();
@@ -612,9 +622,10 @@ const YT_ERROR_MEANINGS = {
       // On the space-page screen, which can't be clicked: YouTube's "confirm you're not a bot"
       // shows no error, only a video that never starts (or stops for good). The world gives
       // YouTube a screen that can be clicked (core.js needsClickableScreen), once per link.
-      const rebuild = s.stage === 1 && stalled > STALL_REBUILD_MS;
-      const askClick = spaceFrame && s.askedClick !== video.link && ((s.stage === 0 && stalled > STALL_RELOAD_MS && s.playedLink !== video.link) || rebuild);
-      // Reloading didn't help, or it never started on the space-page screen: the world's video
+      const neverStarted = s.stage === 0 && stalled > STALL_RELOAD_MS && s.playedLink !== video.link;
+      const rebuild = neverStarted || (s.stage === 1 && stalled > STALL_REBUILD_MS);
+      const askClick = spaceFrame && s.askedClick !== video.link && rebuild;
+      // Reloading didn't help, or it never started: the world's video
       // player may take it back first (core.js browserYouTubeStuck). Asking for a clickable screen
       // replaces this page, and the world takes no more messages from a page it has replaced, so
       // this has to go before that.
@@ -624,22 +635,22 @@ const YT_ERROR_MEANINGS = {
         this.worldLog(`[PLAYER] YouTube ${s.playedLink === video.link ? 'still isn\'t playing' : 'never started'} (state ${state}) on the space-page screen, which can't be clicked: asking for a screen that can.`, true);
         this.sendBrowserMessage({ path: Commands.NEEDS_CLICK, data: { link: video.link } });
       }
-      if (s.stage === 0 && stalled > STALL_RELOAD_MS) {
+      if (s.stage === 0 && stalled > STALL_RELOAD_MS && !neverStarted) {
         s.stage = 1; s.lastProgress = now;
         const at = this.worldTime();
         this.worldLog(`[PLAYER] YouTube hasn't moved for ${Math.round(stalled / 1000)}s (at ${t.toFixed(1)}s, state ${state}), loading it again at ${at.toFixed(1)}s.`, true,
           'YouTube stopped, reloading the video...');
         p.loadVideoById(id, this.startAt(video, at));
         p.playVideo();
-      } else if (s.stage === 1 && stalled > STALL_REBUILD_MS) {
+      } else if (rebuild) {
         s.stage = 2; s.lastProgress = now;
-        this.worldLog(`[PLAYER] YouTube still isn't playing (state ${state}), starting a new YouTube player.`, true,
-          'YouTube still stopped, restarting the player...');
+        this.worldLog(`[PLAYER] YouTube ${neverStarted ? `hasn't started after ${Math.round(stalled / 1000)}s` : 'still isn\'t playing'} (state ${state}), starting a new YouTube player.`, true,
+          neverStarted ? "YouTube didn't start, restarting the player..." : 'YouTube still stopped, restarting the player...');
         // The world's video player may take it back (sent above), which replaces this page; until
         // it does, a new YouTube player tries here.
         this.rebuildYouTube();
       } else if (s.stage === 2 && stalled > STALL_RETRY_MS) {
-        s.stage = 0; s.lastProgress = now - STALL_RELOAD_MS; // the next check loads it again
+        s.stage = 0; s.lastProgress = now - STALL_RELOAD_MS; // the next check tries again
       }
     }
 
@@ -1229,6 +1240,23 @@ const YT_ERROR_MEANINGS = {
         this.core.captions = json.data !== false;
         this.applyCaptions(true);
         break;
+      case Commands.CAPTION_TRACK: {
+        // The caption language this viewer chose in the panel's Subtitles, for that video.
+        const d = json.data || {};
+        if (typeof d.videoId !== 'string' || typeof d.id !== 'string') break;
+        // Kept for its own video: one not loaded now waits for it (applyCaptions picks it up as it
+        // plays), and doesn't change this one's captions or choice.
+        if (!this.chosenCaptions) this.chosenCaptions = new Map();
+        this.chosenCaptions.delete(d.videoId);
+        this.chosenCaptions.set(d.videoId, d.id);
+        while (this.chosenCaptions.size > 20) this.chosenCaptions.delete(this.chosenCaptions.keys().next().value);
+        let nowVideo = '';
+        try { nowVideo = ((this.player && this.player.getVideoData && this.player.getVideoData()) || {}).video_id || ''; } catch (e) {}
+        if (nowVideo !== d.videoId) break;
+        this.captionAnswerDue = true; // the world waits to hear what shows now, even if unchanged
+        if (this.core.captions !== false) this.pickCaptionTrack(0);
+        break;
+      }
       case Commands.MUTE:
         this.core.params.mute = json.data;
         this.core.showToast(this.core.params.mute === true || this.core.params.mute === 'true' ? "mute" : "unmute");
@@ -1446,6 +1474,7 @@ const YT_ERROR_MEANINGS = {
       // Twitch, Vimeo, streams and files have their own captions (where they have any).
       if (typeof p.setCaptions === 'function') p.setCaptions(on);
       if (p.isYouTube && !p.isYouTube()) return;
+      this.logAudioApi(this.yt || p); // the YouTube player itself: MediaSwitch has no getApiInterface
       const key = `${(p.getVideoData() || {}).video_id || ''}:${on}`;
       if (!force && this.captionsApplied === key) return;
       this.captionsApplied = key;
@@ -1457,10 +1486,44 @@ const YT_ERROR_MEANINGS = {
         } else {
           p.setOption('captions', 'track', {});
           p.unloadModule('captions');
+          this.discoverCaptionTracks(0);
         }
       } catch (e) {
         console.warn('[PLAYER] Could not change captions:', e);
       }
+    }
+
+    /**
+     * With captions off: the video's caption languages are still reported, for the panel's
+     * Subtitles (choosing one turns captions on). The captions module is loaded just to read its
+     * track list, with no track shown, and unloaded again.
+     * @param {number} tries - Retries counter.
+     */
+    discoverCaptionTracks(tries) {
+      clearTimeout(this.captionsTimer);
+      const p = this.player;
+      if (!p || this.core.captions !== false) return;
+      let list = [], videoId = '';
+      let cur = null;
+      try {
+        p.loadModule('captions');
+        // Automatic captions aren't in the track list, only the current track: offered too (not as shown).
+        try { cur = p.getOption('captions', 'track'); } catch (e) {}
+        p.setOption('captions', 'track', {});
+        list = p.getOption('captions', 'tracklist') || [];
+        videoId = (p.getVideoData() || {}).video_id || '';
+      } catch (e) {}
+      if (cur && cur.languageCode && !list.some(t => this.captionTrackId(t) === this.captionTrackId(cur))) {
+        const own = Object.assign({}, cur);
+        delete own.translationLanguage;
+        list = list.concat([own]);
+      }
+      if (list.length || tries >= 20) {
+        try { p.unloadModule('captions'); } catch (e) {}
+        if (list.length) this.reportCaptionTracks(videoId, list, null, false);
+        return;
+      }
+      this.captionsTimer = setTimeout(() => this.discoverCaptionTracks(tries + 1), 500);
     }
 
     /**
@@ -1471,26 +1534,118 @@ const YT_ERROR_MEANINGS = {
      */
     pickCaptionTrack(tries) {
       clearTimeout(this.captionsTimer);
+      clearTimeout(this.captionCheckTimer); // an earlier choice's check is superseded
       const p = this.player;
       if (!p || this.core.captions === false) return;
       const isEnglish = t => /^en/i.test((t && t.languageCode) || '');
       let list = [], current = null, languages = [];
       try { list = p.getOption('captions', 'tracklist') || []; } catch (e) {}
       try { current = p.getOption('captions', 'track'); } catch (e) {}
-      const base = list.find(isEnglish) || list[0] || (current && current.languageCode ? current : null);
+      if (current && !current.languageCode) current = null;
+      let videoId = '';
+      try { videoId = (p.getVideoData() || {}).video_id || ''; } catch (e) {}
+      // The one this viewer chose for this video in the panel (CAPTION_TRACK), when it has it.
+      const want = (this.chosenCaptions && this.chosenCaptions.get(videoId)) || '';
+      const chosen = want && list.concat(current ? [current] : []).find(t => this.captionTrackId(t) === want);
+      if (chosen) {
+        // The track itself, not a translation of it (`chosen` may be the current, translated track).
+        const original = Object.assign({}, chosen);
+        delete original.translationLanguage;
+        // Written even if YouTube says it's the one showing: what it says can be out of date (see writeCaptionTrack).
+        this.writeCaptionTrack(p, videoId, list, original);
+        return;
+      }
+      const base = list.find(isEnglish) || list[0] || current;
       if (base) {
         try { languages = p.getOption('captions', 'translationLanguages') || []; } catch (e) {}
         const english = languages.find(isEnglish);
-        try {
-          if (!isEnglish(base) && english && base.is_translateable !== false) {
-            p.setOption('captions', 'track', Object.assign({}, base, { translationLanguage: english }));
-          } else if (base !== current) {
-            p.setOption('captions', 'track', { languageCode: base.languageCode });
-          }
-        } catch (e) {}
+        const translated = !!(!isEnglish(base) && english && base.is_translateable !== false);
+        if (translated) this.writeCaptionTrack(p, videoId, list, Object.assign({}, base, { translationLanguage: english }));
+        else if (base !== current) this.writeCaptionTrack(p, videoId, list, { languageCode: base.languageCode }, base);
+        else this.reportCaptionTracks(videoId, list, base, false);
         return;
       }
       if (tries < 20) this.captionsTimer = setTimeout(() => this.pickCaptionTrack(tries + 1), 500);
+    }
+
+    /**
+     * Puts a caption track on the player, then reports it as shown once the player has had a moment
+     * to take it. YouTube's embedded player goes on answering with the track from before, though
+     * it shows the new one, so its answer is used only when the track couldn't be written.
+     * For that video only: a later choice or video drops it.
+     * @param {Object} [shown] - The track to report, when `track` is only its language.
+     */
+    writeCaptionTrack(p, videoId, list, track, shown = track) {
+      // An automatic track YouTube shows only as current (not in its list) stays a choice, whatever
+      // the write does; what shows is reported apart (none when nothing does).
+      let before = null;
+      try { before = p.getOption('captions', 'track'); } catch (e) {}
+      if (before && before.languageCode && !list.some(t => this.captionTrackId(t) === this.captionTrackId(before))) {
+        const own = Object.assign({}, before);
+        delete own.translationLanguage;
+        list = list.concat([own]);
+      }
+      const reportShown = written => {
+        let now = null, nowVideo = '';
+        try { nowVideo = (p.getVideoData() || {}).video_id || ''; } catch (e) {}
+        if (nowVideo !== videoId) return; // another video since: its own report says what it shows
+        if (written) now = shown;
+        else try { now = p.getOption('captions', 'track'); } catch (e) {}
+        // None shown (the write failed and nothing is on): reported as none.
+        if (now && now.languageCode) this.reportCaptionTracks(videoId, list, now, !!now.translationLanguage);
+        else this.reportCaptionTracks(videoId, list, null, false);
+      };
+      clearTimeout(this.captionCheckTimer);
+      try { p.setOption('captions', 'track', track); } catch (e) { reportShown(false); return; }
+      this.captionCheckTimer = setTimeout(() => { if (this.player === p) reportShown(true); }, 500);
+    }
+
+    /**
+     * A caption track's id: YouTube's vss_id (".en", "a.en" for automatic ones), as the world's
+     * YouTube lookup (yt-resolve.js) names them too, so a choice holds on either player.
+     */
+    captionTrackId(t) {
+      if (!t || !t.languageCode) return '';
+      return String(t.vss_id || t.vssId || `${t.kind === 'asr' ? 'a' : ''}.${t.languageCode}`);
+    }
+
+    /**
+     * Tells this viewer's world the video's caption languages and the one shown, for the panel's
+     * Subtitles (Commands.CAPTION_TRACKS); once for each change. `translated`: shown in YouTube's
+     * English translation, not as the track itself.
+     */
+    reportCaptionTracks(videoId, list, shown, translated) {
+      if (!videoId) return;
+      const tracks = [];
+      list.concat(shown ? [shown] : []).forEach(t => {
+        const id = this.captionTrackId(t);
+        if (!id || tracks.some(x => x.id === id)) return;
+        tracks.push({ id: id.slice(0, 80), name: String(t.displayName || t.languageName || t.languageCode).slice(0, 80) });
+      });
+      const current = this.captionTrackId(shown);
+      const key = JSON.stringify([videoId, tracks, current, !!translated]);
+      // The same as last time isn't sent again, unless it answers a choice (CAPTION_TRACK).
+      if (key === this.captionsReported && !this.captionAnswerDue) return;
+      this.captionAnswerDue = false;
+      this.captionsReported = key;
+      this.sendBrowserMessage({ path: Commands.CAPTION_TRACKS, data: { videoId, tracks: tracks.slice(0, 60), current, translated: !!translated } });
+    }
+
+    /**
+     * Logs, once, which audio track calls YouTube's embedded player offers this page: its
+     * documented API has none, so the panel's Audio track is only on the world's video player.
+     * Logged so a change on YouTube's side shows up in a shared log.
+     */
+    logAudioApi(p) {
+      if (this.audioApiLogged || typeof p.getApiInterface !== 'function') return;
+      let fns = [];
+      // Logged once it could be read: a failed read is tried again next time.
+      try { fns = (p.getApiInterface() || []).filter(n => /audio/i.test(n)); } catch (e) {
+        if (!this.audioApiFailLogged) { this.audioApiFailLogged = true; this.worldLog(`[PLAYER] Couldn't read YouTube's embedded player's calls: ${(e && e.message) || e}.`); }
+        return;
+      }
+      this.audioApiLogged = true;
+      this.worldLog(`[PLAYER] YouTube's embedded player offers ${fns.length ? `these audio calls: ${fns.join(', ')}` : 'no audio track calls'}.`);
     }
 
     /**
@@ -1839,8 +1994,10 @@ const YT_ERROR_MEANINGS = {
         clearTimeout(this.syncTimeout);
         try { this.player.setPlaybackRate(1.0); } catch (e) {}
         this.failure = null; // a new load: its own failure, if any, says so
-        if (this.player.loadMedia) this.player.loadMedia(video.link, 0, video);
-        else this.player.loadVideoById(this.core.getId(video.link), 0);
+        // `start`: handed over from the world's video player, where it was (see core.js createBrowser).
+        const start = Math.max(0, Number(video.start) || 0);
+        if (this.player.loadMedia) this.player.loadMedia(video.link, start, video);
+        else this.player.loadVideoById(this.core.getId(video.link), start);
         this.player.playVideo();
         this.restartLoading();
         this.setVolume("spatial");

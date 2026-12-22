@@ -2213,7 +2213,8 @@ const YT_ERROR_MEANINGS = {
       if(this.player.getVolume() != this.core.params.volume) {
         this.player.setVolume(this.core.params.volume);
         // A world script's scale (core.js setVolumeScale) can change every frame: never a toast.
-        if (type === "world") return;
+        // One still to come from the distance fade goes too, as it would show this volume.
+        if (type === "world") { clearTimeout(this.spatialUpdateTimeout); return; }
         const isSpatial = type === "spatial";
         // The world can hide the distance fade's (the `spatial-toasts` setting).
         if (isSpatial && this.core.params["spatial-toasts"] === "false") return;

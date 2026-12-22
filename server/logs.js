@@ -1,11 +1,12 @@
 /**
  * @fileoverview Shared logs. A viewer without the developer tools can share the player's log from
  * the panel's Info view (public/core.js FireLog): it's kept here for a week at a short address,
- * /log/CODE, to send to whoever is helping them. In the database when there is one, else in
+ * /log/CODE, to send to whoever is helping them. Anyone can share one, but reading one needs the
+ * admin page's password (server/blacklist.js), as it holds names, ids and full links. In the database when there is one, else in
  * memory (lost when the server restarts).
  *
  *   POST /api/logs     the log as plain text -> { code }
- *   GET  /log/:code    the log, as plain text
+ *   GET  /log/:code    (admin password only) the log, as plain text
  *   GET  /admin/api/logs   (admin only) the logs still kept, newest first, with their header lines
  * @module server/logs
  */
@@ -175,7 +176,7 @@ class SharedLogs {
       }
     });
     // Codes are all capitals, so /log/abc123 works too.
-    expressApp.get('/log/:code', async (req, res) => {
+    expressApp.get('/log/:code', this.app.blacklist.requireAdminLogin(), async (req, res) => {
       const code = String(req.params.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
       res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       try {

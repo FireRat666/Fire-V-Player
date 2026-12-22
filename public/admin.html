@@ -255,7 +255,7 @@
     $('log-text').textContent = 'Loading...';
     let text;
     try {
-      const res = await fetch('/log/' + encodeURIComponent(code), { cache: 'no-store' });
+      const res = await fetch('/log/' + encodeURIComponent(code), { cache: 'no-store', headers: { 'Authorization': 'Bearer ' + password } });
       text = await res.text();
     } catch (e) { text = "Couldn't load the log."; }
     if (gen === logGen && openLog === code) $('log-text').textContent = text;

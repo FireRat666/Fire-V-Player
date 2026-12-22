@@ -112,3 +112,44 @@ test('startup checks accept progress inside the window but still fall back on a 
   check();
   assert.equal(screen.reason, 'never started');
 });
+
+test("a world's scale drops a distance fade notice still to come, and the next fade still shows one", () => {
+  const { Player } = loadPlayer();
+  const shown = [];
+  let volume = 0;
+  const page = Object.assign(Object.create(Player.prototype), {
+    core: { params: { volume: 34 }, showToast(text) { shown.push(text); } },
+    player: { getVolume: () => volume, setVolume(v) { volume = v; } }
+  });
+  page.setVolume('spatial');
+  const pending = page.spatialUpdateTimeout;
+  page.core.params.volume = 20;
+  page.setVolume('world');
+  assert.equal(pending._destroyed, true);
+  page.core.params.volume = 15;
+  page.setVolume('spatial');
+  page.spatialUpdateTimeout._onTimeout();
+  clearTimeout(page.spatialUpdateTimeout);
+  assert.deepEqual(shown, ['(spatial) vol: 15%']);
+});
+
+test('a volume change while the world\'s player is being made is on it once made', async () => {
+  const { sandbox, FireNativeScreen, Commands } = load();
+  sandbox.BS = { VideoPlayer: class {} };
+  let screen;
+  const core = {
+    inWorld: () => true, screenTransform: () => ({}), makeObject: async () => ({}), bsComponent: (type, settings) => ({ type, settings }),
+    async addComponent(go, c) {
+      if (c.type === 'VideoPlayer') screen.handle({ path: Commands.SET_VOLUME, data: 0, type: 'world' }); // left the area meanwhile
+      return { volume: c.settings.volume };
+    }
+  };
+  screen = Object.assign(Object.create(FireNativeScreen.prototype), {
+    core, link: 'https://files.test/clip.mp4', volume: 45, muted: false, startedAt: performance.now(), traceUntil: 0,
+    checkSize() {}, findHome: () => null, updateOverlay() {}, updateCaptions() {}, updateSecondScreens() {}, held: () => false,
+    size: () => [1, 1], startPolling() {}
+  });
+  await screen.create();
+  clearInterval(screen.overlayTimer);
+  assert.equal(screen.vp.volume, 0);
+});

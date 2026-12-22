@@ -1,0 +1,77 @@
+'use strict';
+// Anyone can share a log, but reading one needs the admin page's password.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const express = require('express');
+const { Blacklist } = require('../server/blacklist.js');
+const SharedLogs = require('../server/logs.js');
+
+const PASSWORD = 'p\u00e4ss:word with colon';
+const TEXT = 'Fire-V-Player log\nPlaying: 1 of 1, https://h/v.mp4?token=abc&signature=def';
+const basic = (password, user = 'any') => ({ Authorization: 'Basic ' + Buffer.from(`${user}:${password}`).toString('base64') });
+
+// The server's log and admin routes on a port of their own, without a database.
+async function server(t, password = PASSWORD) {
+  const was = { hash: process.env.ADMIN_PASSWORD_HASH, plain: process.env.ADMIN_PASSWORD };
+  const put = (name, value) => { if (value == null) delete process.env[name]; else process.env[name] = value; };
+  put('ADMIN_PASSWORD_HASH', null);
+  put('ADMIN_PASSWORD', password);
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const app = { dbConnected: false, videoPlayers: {} };
+  app.blacklist = new Blacklist(app, {});
+  const logs = new SharedLogs(app, {});
+  const web = express();
+  app.blacklist.setupRoutes(web);
+  logs.setupRoutes(web);
+  logs.setupAdminRoutes(app.blacklist.adminRouter);
+  const http = await new Promise(resolve => { const s = web.listen(0, '127.0.0.1', () => resolve(s)); });
+  t.after(() => {
+    clearInterval(logs.sweeper);
+    http.closeAllConnections();
+    http.close();
+    put('ADMIN_PASSWORD_HASH', was.hash);
+    put('ADMIN_PASSWORD', was.plain);
+  });
+  const url = `http://127.0.0.1:${http.address().port}`;
+  const shared = await fetch(`${url}/api/logs`, { method: 'POST', body: TEXT, headers: { 'Content-Type': 'text/plain' } });
+  assert.equal(shared.status, 200); // with no password
+  const { code } = await shared.json();
+  return { url, log: `${url}/log/${code}` };
+}
+
+test('a shared log is read with the admin password, whole', async t => {
+  const { log } = await server(t);
+  const asked = await fetch(log);
+  assert.equal(asked.status, 401);
+  assert.match(asked.headers.get('www-authenticate'), /^Basic /);
+  assert.doesNotMatch(await asked.text(), /token=abc/);
+  for (const headers of [basic(PASSWORD), basic(PASSWORD, '')]) {
+    const r = await fetch(log, { headers });
+    assert.equal(r.status, 200);
+    assert.equal(await r.text(), TEXT);
+  }
+});
+
+test('opening a log without a password is no wrong guess, but wrong ones are limited', async t => {
+  const { log } = await server(t);
+  for (let k = 0; k < 8; k++) assert.equal((await fetch(log)).status, 401);
+  assert.equal((await fetch(log, { headers: basic(PASSWORD) })).status, 200);
+  for (let k = 0; k < 5; k++) assert.equal((await fetch(log, { headers: basic('wrong') })).status, 401);
+  assert.equal((await fetch(log, { headers: basic(PASSWORD) })).status, 429);
+});
+
+test("the admin page's own header reads a log, and the admin API takes only that one", async t => {
+  const { url, log } = await server(t, 'plain password');
+  const bearer = { Authorization: 'Bearer plain password' };
+  assert.equal(await (await fetch(log, { headers: bearer })).text(), TEXT);
+  assert.equal((await fetch(`${url}/admin/api/logs`, { headers: bearer })).status, 200);
+  assert.equal((await fetch(`${url}/admin/api/logs`, { headers: basic('plain password') })).status, 401);
+});
+
+test('with no admin password set, logs can be shared but not read', async t => {
+  const { log } = await server(t, null);
+  const r = await fetch(log);
+  assert.equal(r.status, 404);
+  assert.doesNotMatch(await r.text(), /token=abc/);
+});

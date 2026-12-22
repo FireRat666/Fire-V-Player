@@ -288,7 +288,7 @@ test('captions handed to the browser for another video are dropped when the scre
 test('a skip before the screen loads stays within the room track\'s length', () => {
   const { s } = setup();
   const n = nativeScreen(s, { prepared: false, state: null });
-  n.core.player = { paused: true, currentTime: 197, currentTrack: 0, playlist: [{ link: LINK, duration: 200 }] };
+  n.core.player = { paused: true, currentTime: 197, currentTrack: 0, playlist: [{ link: LINK, duration: 200000 }] }; // milliseconds, as the server sends it
   n.handle({ path: s.Commands.SKIP_FORWARD });
   assert.equal(n.localOffset, 199.75 - 197);
   n.handle({ path: s.Commands.SKIP_BACK });

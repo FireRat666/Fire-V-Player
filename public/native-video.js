@@ -1371,7 +1371,9 @@ var FireNativeScreen = (() => {
         if (this.destroyed || this.wantPaused || this.held() || this.endedAt != null) return;
         // Unity's own time, which it sends in whole seconds: counting its reports instead took a
         // start that was playing (at 3 s) for a stuck one, and the jump was heard as a stutter.
-        const moved = (Number(this.vp && this.vp.time) || 0) - this.startFrom >= 1;
+        // A clock correction can hide progress between these two samples. Count actual
+        // playback observed by the poller during this check, never an earlier warm-up.
+        const moved = this.lastAdvancedAt > since || (Number(this.vp && this.vp.time) || 0) - this.startFrom >= 1;
         console.log(`[NativeScreen] ${START_CHECK_MS / 1000}s after starting: time ${moved ? 'moving' : 'not moving'} (Unity: time ${Number(this.vp && this.vp.time).toFixed(2)}, ${this.state && this.state.isPlaying ? 'playing' : 'not playing'}).`);
         if (moved) return;
         // The earlier sound's one more go didn't start either: the browser plays it, with no

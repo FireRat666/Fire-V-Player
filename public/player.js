@@ -2206,13 +2206,17 @@ const YT_ERROR_MEANINGS = {
 
     /**
      * Sets playback volume on the active player.
-     * @param {string} [type] - Volume update origin (e.g. "spatial" for positional falloff).
+     * @param {string} [type] - Volume update origin ("spatial": distance fade, "world": a world script's scale).
      */
     setVolume(type) {
       this.core.params.volume = Number(this.core.params.volume);
       if(this.player.getVolume() != this.core.params.volume) {
         this.player.setVolume(this.core.params.volume);
+        // A world script's scale (core.js setVolumeScale) can change every frame: never a toast.
+        if (type === "world") return;
         const isSpatial = type === "spatial";
+        // The world can hide the distance fade's (the `spatial-toasts` setting).
+        if (isSpatial && this.core.params["spatial-toasts"] === "false") return;
         const showToast = () => this.core.showToast((isSpatial ? "(spatial) " : "") + "vol: " + (this.core.params.volume) + "%");
         if(isSpatial) {
           clearTimeout(this.spatialUpdateTimeout);

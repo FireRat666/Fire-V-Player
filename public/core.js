@@ -211,6 +211,7 @@ var Core = class {
         this.createdElements = [];
         // GameObjects made in the world, destroyed again by destroy().
         this.worldObjects = [];
+        Core.volumeShare().cores.add(this); // see setVolumeScale
     }
 
     getProtocol() {
@@ -844,7 +845,7 @@ var Core = class {
   }
   // The browser page's address, with the mode, captions, mute and volume as they are now.
   browserUrl() {
-    const volume = this.fadesVolume() && Number.isFinite(Number(this.tempVolume)) ? this.tempVolume : this.params.volume;
+    const volume = this.blocked ? this.params.volume : this.heardVolume();
     this.defaultResumeUrl = null; // set again below if this address carries it
     const url = String(this.initialUrl || '')
       .replace(/([?&]mode=)[^&]*/, `$1${this.getMode()}`)
@@ -1467,6 +1468,10 @@ var Core = class {
     // world's player left it: one sent while it was loading would be lost. Its other messages
     // (a log line, say) can come before then, so they don't use up the resume point.
     if (b && msg && msg.path === Commands.SCREEN_PAGE_READY) {
+      // A volume scale set while the page was loading was lost too (its address has the older volume).
+      if (Core.volumeShare().used && !this.blocked && !this.nativeScreen) {
+        Promise.resolve(this.sendVolume('world')).catch(() => {});
+      }
       this.sendPreviewToPage();
       if (b.previewResume && this.previewResume === b.previewResume) this.previewResume = null;
     }
@@ -2111,18 +2116,50 @@ var Core = class {
       }
     }
   }
-  // The volume this viewer hears: the setting, faded by their distance while `spatial` is on.
+  // The volume this viewer hears: the setting, faded by their distance while `spatial` is on, and
+  // scaled by the world's script (setVolumeScale).
   heardVolume() {
     const fade = this.fadesVolume() && Number.isFinite(this.spatialFade) ? this.spatialFade : 1;
-    return Math.round(this.params.volume * fade);
+    return Math.round(this.params.volume * fade * Core.volumeShare().scale);
+  }
+  // The world's own volume scale, 0 to 1 (see setVolumeScale), shared by every player on the page.
+  // It's kept on the window so a player made later (or by a reloaded core.js) starts with it.
+  static volumeShare() {
+    return window.__fvpVolume || (window.__fvpVolume = { scale: 1, used: false, cores: new Set() });
+  }
+  /**
+   * For world scripts: scales the volume heard here, such as fading the music out as the viewer
+   * leaves a room. It multiplies the viewer's volume and any distance fade, and leaves their volume
+   * setting as it is. It applies to every player on the page, and to ones made later, until the page
+   * reloads. It can be called every frame: the screen is only told when the volume changes.
+   * @param {number} scale - 0 (silent) to 1 (unchanged). Anything outside is clamped.
+   */
+  setVolumeScale(scale) {
+    if (typeof scale !== 'number' || !Number.isFinite(scale)) {
+      console.warn('[Core] setVolumeScale needs a number from 0 to 1, so it was ignored.');
+      return;
+    }
+    const share = Core.volumeShare();
+    share.used = true;
+    share.scale = Math.max(0, Math.min(1, scale));
+    share.cores.forEach(core => core.applyVolumeScale());
+  }
+  // Sends the screen the volume with the world's scale, when that changes it. A blocked viewer's
+  // stays full (see forceFullVolume); the scale is back with their next fade or volume change.
+  applyVolumeScale() {
+    if (this.blocked || this.destroyed || !this.params) return;
+    const volume = this.heardVolume();
+    if (volume === this.tempVolume) return;
+    // Rejected while there's no screen: the next one starts at this volume (see browserUrl).
+    Promise.resolve(this.sendVolume('world')).catch(() => {});
   }
   // Sends the screen the volume this viewer hears. The buttons go through here, so with `spatial`
   // on a press changes the faded volume; sending the setting itself was louder until the next
   // head movement faded it again, which sounded like the volume dropping by itself.
-  sendVolume() {
+  sendVolume(type) {
     this.updateHandVolume();
     this.tempVolume = this.heardVolume();
-    return this.sendBrowserMessage({path: Commands.SET_VOLUME, data: this.tempVolume});
+    return this.sendBrowserMessage({path: Commands.SET_VOLUME, data: this.tempVolume, type});
   }
   setAbsoluteVolume(amount) {
     if (this.blocked) return;
@@ -3778,6 +3815,8 @@ var Core = class {
     this.setOrDefault("geometry", "false");
     this.setOrDefault("spatial-min-distance", '5');
     this.setOrDefault("spatial-max-distance", '40');
+    // "false" hides the "(spatial) vol" notices as the volume fades with distance (see player.js setVolume).
+    this.setOrDefault("spatial-toasts", 'true');
     // true = 3D sound from the screen, false = 2D in both ears, and where the sound comes from ("x y z", empty: the screen).
     this.setOrDefault("audio-3d", 'true');
     this.setOrDefault("audio-position", '');
@@ -3814,7 +3853,7 @@ var Core = class {
     
     this.params.volume = Number(this.params.volume);
     this.params['mip-maps'] = Number(this.params['mip-maps']);
-    this.tempVolume = this.params.volume;
+    this.tempVolume = Math.round(this.params.volume * Core.volumeShare().scale);
     this.params.mute = this.params.mute === 'true' ? 'true' : 'false';
     // Closed captions, for this viewer only. The setting is the default; loadCaptionsPref() and
     // setCaptions() change it.
@@ -4710,6 +4749,7 @@ var Core = class {
     console.log("Cleaning up Fire-V-Player instance...");
     // Builds still running (buttons, screen, hand controls) stop when they see this.
     this.destroyed = true;
+    Core.volumeShare().cores.delete(this);
     clearInterval(this.audioTimer);
     clearTimeout(this.handRejoinTimer);
     clearTimeout(this.headRejoinTimer);

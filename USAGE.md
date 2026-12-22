@@ -113,6 +113,7 @@ In a Creator SDK world (`Assets/WebRoot/index.html`), add the player as a snippe
   spatial="true"
   spatial-min-distance="5"
   spatial-max-distance="40"
+  spatial-toasts="true"
   audio-3d="true"
   audio-position=""
   controls-follow-screen="false"
@@ -494,6 +495,7 @@ All parameters are optional unless marked as **(Required)**.
 | `spatial` | Set to `true` to make the volume fade as you move away from the screen. Turned off, the volume is the same wherever you stand. It works with both `audio-3d` settings. Each viewer can pick their own with the panel's **◔ Fade** button (in ☰), which their device remembers. | `true` |
 | `spatial-min-distance` | The distance at which the sound starts to fade (with `spatial` on). | `5` |
 | `spatial-max-distance` | How far past `spatial-min-distance` the sound reaches zero. | `40` |
+| `spatial-toasts` | Whether the screen shows the volume (`(spatial) vol: 45%`) as it fades with distance. `false` hides those notices. The volume buttons still show theirs. | `true` |
 | `audio-3d` | `true`: 3D sound from the direction of the screen (or the audio positions). `false`: 2D sound, the same in both ears. See [2D and 3D sound](#2d-and-3d-sound). Each viewer can pick their own with the panel's **♫ Sound** button (in ☰), which their device remembers. | `true` |
 | `audio-position` | The `x y z` position the sound comes from, in the same terms as `position`. Empty: the screen. | *(empty)* |
 | `audio-position-left`, `audio-position-right` | Separate `x y z` positions for the left and right speakers of anything on the world's video player (**video files**, and **YouTube** while it plays there), for stereo across a room. Links in the browser play through one speaker, which uses `audio-position`. | *(empty)* |
@@ -507,6 +509,8 @@ All parameters are optional unless marked as **(Required)**.
 | `false` | 2D sound, the same in both ears. |
 
 Whether the sound gets quieter with distance is the separate `spatial` setting, which works with both: full volume within `spatial-min-distance`, silent `spatial-max-distance` further on.
+
+To fade the sound from your world's own script instead, such as when players leave a room, see [Volume scale](#volume-scale).
 
 `audio-3d` and the audio positions set the Unity Audio Sources the sound plays through, on PC and on Quest:
 
@@ -601,3 +605,29 @@ window.videoPlayerCore.setVolumeIncrement(10);
 // Decreases volume by 15%
 window.videoPlayerCore.setVolumeIncrement(-15);
 ```
+
+#### Volume scale
+
+`setVolumeScale(scale)` multiplies the volume the local player hears by `scale`, from `0` (silent) to `1` (unchanged). Use it to fade the music out when someone leaves an area:
+
+```javascript
+let scale = 1;
+function applyScale() {
+  // The player can take a moment to start after your script does.
+  if (window.videoPlayerCore) window.videoPlayerCore.setVolumeScale(scale);
+  else setTimeout(applyScale, 500);
+}
+function setAreaVolume(value) {
+  scale = value;
+  applyScale();
+}
+
+setAreaVolume(0);   // left the club
+setAreaVolume(0.5); // on the stairs
+setAreaVolume(1);   // inside
+```
+
+- It works together with the viewer's own volume and the distance fade (`spatial`), and doesn't change their volume setting.
+- It applies to every player on the page, including ones made later, until the page reloads.
+- It shows no volume notice on the screen, and it's safe to call every frame.
+- Don't replace `heardVolume()` or call `sendVolume()` yourself. Remove any such override first.

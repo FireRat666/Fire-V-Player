@@ -1008,7 +1008,8 @@ const YT_ERROR_MEANINGS = {
         const amount = this.core.isKaraoke ? SkipJumpTimeKaraoke : SkipJumpTimePlaylist;
         const forward = json.path === Commands.SKIP_FORWARD;
         const hostPaused = !!(this.playerData && this.playerData.paused);
-        const to = this.player.getCurrentTime() + (forward ? amount : -amount);
+        const base = this.pausedFrame ? this.pausedFrame.start : this.player.getCurrentTime();
+        const to = base + (forward ? amount : -amount);
         if (hostPaused) this.holdPausedAt(to);
         else {
           this.player.seekTo(to);

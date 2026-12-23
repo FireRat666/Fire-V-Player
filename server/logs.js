@@ -80,6 +80,8 @@ class SharedLogs {
     for (let tries = 0; tries < 5; tries++) {
       const code = this.makeCode();
       if (this.useDb()) {
+        // Still an older log's address (one shared before LOCKED): another code is tried.
+        if (await this.models.SharedLog.findByPk(code, { attributes: ['code'], raw: true })) continue;
         const key = LOCKED + code;
         const [, created] = await this.models.SharedLog.findOrCreate({ where: { code: key }, defaults: { code: key, text } });
         if (created) return code;

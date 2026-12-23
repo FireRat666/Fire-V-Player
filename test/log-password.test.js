@@ -96,4 +96,9 @@ test('a log kept in the database is not under its bare code, which servers witho
   assert.deepEqual((await logs.list()).map(l => l.code), [code]);
   rows.set('OLD234', { code: 'OLD234', text: 'older', createdAt: new Date() }); // shared before this
   assert.equal(await logs.load('OLD234'), 'older');
+  // A new log doesn't take the older one's address.
+  const codes = ['OLD234', 'NEW234'];
+  logs.makeCode = () => codes.shift();
+  assert.equal(await logs.save('newer'), 'NEW234');
+  assert.equal(await logs.load('OLD234'), 'older');
 });

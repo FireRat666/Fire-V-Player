@@ -101,10 +101,11 @@ var FireNativeScreen = (() => {
    * plays its sound over a black picture. WARM_REWIND_MS before the countdown ends it jumps back to
    * its start (still muted): such a jump took about 1.3 s to play again on PC, so it's playing from
    * the start as the countdown ends and its sound comes on. The server starts a track 2 s after
-   * every screen has loaded it (READY_LEAD_S), which leaves room for that. With less than
-   * WARM_MIN_MS of the countdown left once it has loaded, it waits paused as before.
+   * every screen has loaded it (READY_LEAD_S), which leaves room for that. One that loads later than
+   * that still does it: it plays muted for WARM_RUN_MS first (so the jump isn't made from the first
+   * frame), and its sound comes on WARM_REWIND_MS after the jump, a moment after the countdown ends.
    */
-  const WARM_REWIND_MS = 1500, WARM_MIN_MS = 2000;
+  const WARM_REWIND_MS = 1500, WARM_RUN_MS = 400;
   /**
    * Where it goes back to: just after the start, not 0:00 itself. Every start that went back to
    * exactly 0:00 played its sound over a black (or frozen) picture; jumps to anywhere later didn't.
@@ -1312,10 +1313,10 @@ var FireNativeScreen = (() => {
      * @param {number} seconds
      */
     setHold(seconds) {
-      if (!this.holding()) { this.warmSkipped = false; this.rewindCancelled = false; } // a new countdown: it may warm (and go back) this time
+      if (!this.holding()) this.rewindCancelled = false; // a new countdown: it may go back to its start this time
       this.holdUntil = performance.now() + seconds * 1000;
       clearTimeout(this.countdownTimer);
-      this.countdownTimer = setTimeout(() => {
+      const letGo = () => {
         const warmed = this.warming;
         this.clearHold(); // its sound comes on now, at the viewer's own level (see clearHold)
         this.lastToggleAt = -Infinity;
@@ -1331,6 +1332,13 @@ var FireNativeScreen = (() => {
         // Once it has had a moment to start. Not a forced jump, which would be heard on every
         // screen as the song starts.
         this.countdownTimer = setTimeout(() => this.requestSync(false), 1000);
+      };
+      this.countdownTimer = setTimeout(() => {
+        // Loaded late: it's still going back to its start, so it stays muted until that has landed.
+        const wait = this.rewindLeft();
+        if (!wait) { letGo(); return; }
+        console.log(`[NativeScreen] Countdown over, but it loaded late: its sound comes on in ${(wait / 1000).toFixed(2)}s, once it's back at its start.`);
+        this.countdownTimer = setTimeout(letGo, wait);
       }, seconds * 1000);
       if (this.warming) this.scheduleRewind(); // the countdown's end may have moved
       else if (this.prepared && this.localTime() > 0.2) this.seek(0);
@@ -1413,15 +1421,11 @@ var FireNativeScreen = (() => {
      * (see WARM_REWIND_MS). It goes back to its start before the end (scheduleRewind).
      */
     warmUp() {
-      if (this.warming || this.warmSkipped || !this.vp || typeof this.vp.read === 'function' || !this.prepared) return;
+      if (this.warming || !this.vp || typeof this.vp.read === 'function' || !this.prepared) return;
       if (!this.held() || this.wantPaused || this.endedAt != null) return;
       const left = this.holdUntil - performance.now();
-      if (left < WARM_MIN_MS) {
-        this.warmSkipped = true;
-        console.log(`[NativeScreen] Loaded with ${(left / 1000).toFixed(2)}s of the countdown left, too little to play it muted first: it waits at its start.`);
-        return;
-      }
       this.warming = true;
+      this.warmedAt = performance.now();
       this.applyVolume();
       console.log(`[NativeScreen] Loaded with ${(left / 1000).toFixed(2)}s of the countdown left: playing it muted until then (Unity's time ${this.vp.time}).`);
       this.lastToggleAt = -Infinity;
@@ -1429,19 +1433,31 @@ var FireNativeScreen = (() => {
       this.scheduleRewind();
     }
 
-    /** While warming: back to the start WARM_REWIND_MS before the countdown ends, still muted. */
+    /** While warming: back to the start WARM_REWIND_MS before the countdown ends (or WARM_RUN_MS after it began playing, if later), still muted. */
     scheduleRewind() {
       // Already back at the start for this countdown: a sync that moves its end by a moment (as
       // each sync's own delay does) doesn't send it back again.
       if (this.rewindCancelled || (this.rewoundFor != null && Math.abs(this.holdUntil - this.rewoundFor) < 500)) return;
       clearTimeout(this.rewindTimer);
+      this.rewindAt = Math.max(performance.now(), this.holdUntil - WARM_REWIND_MS, this.warmedAt + WARM_RUN_MS);
       this.rewindTimer = setTimeout(() => {
         if (this.destroyed || !this.warming || !this.vp) return;
         this.rewoundAt = performance.now();
         this.rewoundFor = this.holdUntil;
-        console.log(`[NativeScreen] Back to ${WARM_START_S}s, muted, ${((this.holdUntil - this.rewoundAt) / 1000).toFixed(2)}s before the countdown ends (Unity's time ${this.vp.time}).`);
+        console.log(`[NativeScreen] Back to ${WARM_START_S}s, muted, ${(Math.abs(this.holdUntil - this.rewoundAt) / 1000).toFixed(2)}s ${this.holdUntil >= this.rewoundAt ? 'before the countdown ends' : 'after the countdown ended'} (Unity's time ${this.vp.time}).`);
         this.seek(WARM_START_S);
-      }, Math.max(0, this.holdUntil - WARM_REWIND_MS - performance.now()));
+      }, this.rewindAt - performance.now());
+    }
+
+    /**
+     * While warming: how much longer the jump back to the start needs before the sound can come on,
+     * or 0 when it has had its time (or a skip took its place).
+     * @returns {number} Milliseconds.
+     */
+    rewindLeft() {
+      if (!this.warming || this.rewindCancelled) return 0;
+      const left = this.rewindAt + WARM_REWIND_MS - performance.now();
+      return left > 100 ? left : 0; // timers are a little early or late: that isn't a late load
     }
 
     /** Ends a hold, so the next applyPaused may play. @returns {boolean} whether there was one. */
@@ -1595,7 +1611,9 @@ var FireNativeScreen = (() => {
         return;
       }
       // Held, but the world has started: play, and go to where it is.
-      if (this.clearHold()) { hard = true; this.applyPaused(); }
+      // One that loaded late is past its countdown but still muted, going back to its start: it finishes that.
+      const finishing = !this.holding() && this.rewindLeft() > 0;
+      if (!finishing && this.clearHold()) { hard = true; this.applyPaused(); }
       // Made again for a new quality after the viewer had skipped away from the room: it keeps to
       // where they were, relative to the room (see core.js rebuildNativeScreen), until a track
       // change, host seek or resume moves everyone.
@@ -1626,6 +1644,7 @@ var FireNativeScreen = (() => {
         this.lastJumpAt = now;
         const lead = this.wantPaused ? 0 : this.seekLead;
         if (!hard) console.log(`[NativeScreen] ${drift > 0 ? 'Behind' : 'Ahead'} by ${Math.abs(drift).toFixed(2)}s, jumping${lead ? ` (${lead.toFixed(2)}s ahead, for the time a jump takes here)` : ''}.`);
+        if (this.warming) clearTimeout(this.rewindTimer); // where the world is, not back to the start after it
         this.seek(serverTime + lead);
         // A forced jump is checked once it has had time to play again (twice at most), as the
         // jump itself takes time and nothing else corrects it while Auto Sync is off.

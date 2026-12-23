@@ -22,6 +22,11 @@ const MAX_BYTES = 300 * 1024;
 /** Letters and digits that can't be mistaken for each other (no 0/O, 1/I/L), as paste codes. */
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 6;
+/**
+ * Goes before each code in the database. Servers from before reading needed the password look a log
+ * up by its bare code (letters and digits only), so one rolled back to can't show these logs.
+ */
+const LOCKED = '*';
 /** Logs one address may share per window, and the most kept in memory without a database. */
 const MAX_SHARES = 10, SHARE_WINDOW_MS = 60 * 60 * 1000, MAX_IN_MEMORY = 500;
 /** How much of each log's start the admin list reads, for its header lines (FireLog.share's about). */
@@ -75,7 +80,8 @@ class SharedLogs {
     for (let tries = 0; tries < 5; tries++) {
       const code = this.makeCode();
       if (this.useDb()) {
-        const [, created] = await this.models.SharedLog.findOrCreate({ where: { code }, defaults: { code, text } });
+        const key = LOCKED + code;
+        const [, created] = await this.models.SharedLog.findOrCreate({ where: { code: key }, defaults: { code: key, text } });
         if (created) return code;
       } else if (!this.memory.has(code)) {
         this.memory.set(code, { text, at: Date.now() });
@@ -88,7 +94,9 @@ class SharedLogs {
 
   async load(code) {
     if (this.useDb()) {
-      const row = await this.models.SharedLog.findByPk(code, { raw: true });
+      // The bare code: one shared before LOCKED.
+      const row = await this.models.SharedLog.findByPk(LOCKED + code, { raw: true })
+        || await this.models.SharedLog.findByPk(code, { raw: true });
       return row && Date.now() - new Date(row.createdAt).getTime() < KEEP_MS ? row.text : null;
     }
     const entry = this.memory.get(code);
@@ -108,7 +116,7 @@ class SharedLogs {
         order: [['createdAt', 'DESC']],
         raw: true
       });
-      return rows.map(r => Object.assign({ code: r.code, at: new Date(r.createdAt).getTime(), bytes: Number(r.bytes) || 0 }, headerOf(r.head)));
+      return rows.map(r => Object.assign({ code: r.code.replace(LOCKED, ''), at: new Date(r.createdAt).getTime(), bytes: Number(r.bytes) || 0 }, headerOf(r.head)));
     }
     const out = [];
     for (const [code, entry] of this.memory) {

@@ -3001,13 +3001,13 @@ var FirePlaylistPanel = class {
    * @param {Object} [pos] - Local position.
    * @param {Object} [euler] - Local Euler angles.
    * @param {Function} [onPos] - Called once the position is taken, before the rotation is sent.
-   * @returns {Promise<boolean>} false when grabbed on the way, so its rotation wasn't written.
+   * @returns {Promise<boolean>} false when grabbed or turned again on the way, so its rotation wasn't written.
    */
   async setLocal(o, pos, euler, onPos) {
     // The mover's and the root's poses are kept, for dragging by the bar (see moverLocalPose).
     // Kept as written straight away (a drag reads them before Unity answers); a write that fails
     // puts back what it changed, so the pose kept is the last one Unity took.
-    let key = null, before = null, carried = false, kept = null, was = null, grabs = 0;
+    let key = null, before = null, carried = false, kept = null, was = null, grabs = 0, turn = 0;
     if (o && (o === this.mover || o === this.root)) {
       key = o === this.mover ? 'moverLocal' : 'rootLocal';
       before = this[key];
@@ -3017,6 +3017,7 @@ var FirePlaylistPanel = class {
       was = (key === 'moverLocal' && this.moverCarried && this.moverLocalPose()) || this[key] || this.poseOf([0, 0, 0], [0, 0, 0]);
       kept = this[key] = { pos: pos ? [pos.x, pos.y, pos.z] : was.pos, q: euler ? this.qEuler(euler) : was.q };
       if (o === this.mover && pos) this.moverCarried = false;
+      if (euler) turn = this[key + 'Turn'] = (this[key + 'Turn'] || 0) + 1;
     }
     let step = 'pos';
     try {
@@ -3027,8 +3028,10 @@ var FirePlaylistPanel = class {
       }
       step = 'euler';
       // The ball grabbed since this began: the panel is the hand's now, so no rotation is sent after
-      // it (the position, already on its way, stands); the rotation kept is the one it had.
-      if (euler && key && (this.grabs || 0) !== grabs) {
+      // it (the position, already on its way, stands); the rotation kept is the one it had. The
+      // same when a newer write turns it (placed again meanwhile): this older rotation, sent now,
+      // could land after the newer one.
+      if (euler && key && ((this.grabs || 0) !== grabs || this[key + 'Turn'] !== turn)) {
         if (this[key] === kept) this[key] = { pos: kept.pos, q: was.q };
         return false; // cut short: placing stops (see placeNow)
       }

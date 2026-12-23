@@ -10,7 +10,7 @@ const LINK = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
 const ID = 'dQw4w9WgXcQ';
 
 function page({ paused = true, mute = 'false' } = {}) {
-  const { Player, YT } = loadPlayer();
+  const { Player, YT, Commands } = loadPlayer();
   const did = [];
   let videoId = 'default';
   const p = Object.create(Player.prototype);
@@ -28,7 +28,7 @@ function page({ paused = true, mute = 'false' } = {}) {
   });
   p.yt = p.player;
   const playing = () => p.onYouTubeState({ data: YT.PlayerState.PLAYING });
-  return { p, did, playing, clear: () => did.splice(0) };
+  return { p, did, playing, Commands, clear: () => did.splice(0) };
 }
 
 test('joining a paused room plays the track muted, then pauses at the room\'s point once its frame is up', () => {
@@ -72,6 +72,23 @@ test('a host seek while the frame loads moves where it pauses, without pausing i
   assert.deepEqual(did, []);
   playing();
   assert.deepEqual(did, ['pause', 'seek 90', 'unmute']);
+});
+
+test('a paused live video opening at its live point pauses there, moved by skips made while it loads', () => {
+  for (const [skips, expected] of [[[], ['pause', 'unmute']], [['SKIP_FORWARD', 'SKIP_BACK', 'SKIP_BACK'], null]]) {
+    const { p, did, playing, clear, Commands } = page();
+    p.startAt = () => undefined; // its live point isn't known yet
+    p.playVidya(0, 42, true);
+    assert.equal(did[0], 'load undefined'); // YouTube opens it at the live point
+    p.player.getCurrentTime = () => 9000;
+    skips.forEach(s => p.parseMessage(JSON.stringify({ path: Commands[s] })));
+    const by = p.pausedFrame.skip;
+    assert.equal(by < 0, skips.length > 0);
+    clear();
+    playing();
+    assert.deepEqual(did, expected || ['pause', `seek ${9000 + by}`, 'unmute']);
+    clearTimeout(p.pausedFrameTimer);
+  }
 });
 
 test('a playing room still just plays', () => {

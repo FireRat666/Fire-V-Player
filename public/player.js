@@ -1008,12 +1008,18 @@ const YT_ERROR_MEANINGS = {
         const amount = this.core.isKaraoke ? SkipJumpTimeKaraoke : SkipJumpTimePlaylist;
         const forward = json.path === Commands.SKIP_FORWARD;
         const hostPaused = !!(this.playerData && this.playerData.paused);
-        const base = this.pausedFrame ? this.pausedFrame.start : this.player.getCurrentTime();
-        const to = base + (forward ? amount : -amount);
-        if (hostPaused) this.holdPausedAt(to);
+        const by = forward ? amount : -amount;
+        const frame = this.pausedFrame;
+        // A live video still loading at its live point: where that is isn't known until its frame
+        // is up, so the skip is kept until then (see endPausedFrame).
+        if (hostPaused && frame && frame.start === null) frame.skip += by;
         else {
-          this.player.seekTo(to);
-          this.player.playVideo(); // seeking can stop playback
+          const to = (frame && frame.start !== null ? frame.start : this.player.getCurrentTime()) + by;
+          if (hostPaused) this.holdPausedAt(to);
+          else {
+            this.player.seekTo(to);
+            this.player.playVideo(); // seeking can stop playback
+          }
         }
         this.core.showToast(`${forward ? '+' : '-'}${amount}s${hostPaused ? ' (the host has paused it)' : ''}`);
         break;
@@ -2146,10 +2152,11 @@ const YT_ERROR_MEANINGS = {
      * resumes (see holdStart). So it plays muted until its first frame is up (onYouTubeState),
      * then pauses at the room's point (endPausedFrame).
      * @param {Object} video - The track.
-     * @param {number} start - Where the room has it paused, in seconds.
+     * @param {number} [start] - Where the room has it paused, in seconds. Nothing for a live video
+     *   that opens at its live point (startAt): it pauses there, moved by any skip made meanwhile.
      */
     showPausedFrame(video, start) {
-      this.pausedFrame = { link: video.link, start };
+      this.pausedFrame = { link: video.link, start: Number.isFinite(start) ? start : null, skip: 0 };
       try { this.player.mute(); } catch (e) {}
       this.player.playVideo();
       clearTimeout(this.pausedFrameTimer);
@@ -2186,7 +2193,8 @@ const YT_ERROR_MEANINGS = {
       if (pause && this.playerData && this.playerData.paused && !this.previewVideo && video && video.link === f.link) {
         try {
           this.player.pauseVideo();
-          this.player.seekTo(f.start);
+          if (f.start !== null) this.player.seekTo(f.start);
+          else if (f.skip && this.hasTrackLoaded(video)) this.player.seekTo(Math.max(0, this.player.getCurrentTime() + f.skip));
         } catch (e) {}
       }
       try { this.setMute(); } catch (e) {}

@@ -630,4 +630,6 @@ setAreaVolume(1);   // inside
 - It works together with the viewer's own volume and the distance fade (`spatial`), and doesn't change their volume setting.
 - It applies to every player on the page, including ones made later, until the page reloads.
 - It shows no volume notice on the screen, and it's safe to call every frame.
+- It doesn't quieten the player for someone on the server's [blacklist](#blacklist): their volume stays at 100%.
+- Bilibili's videos, when they play in a frame inside the player page, can't be turned down, only muted: they stay at full volume until the volume reaches `0`. Twitch clips can't be turned down or muted.
 - Don't replace `heardVolume()` or call `sendVolume()` yourself. Remove any such override first.

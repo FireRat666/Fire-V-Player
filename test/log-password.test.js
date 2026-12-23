@@ -75,3 +75,25 @@ test('with no admin password set, logs can be shared but not read', async t => {
   assert.equal(r.status, 404);
   assert.doesNotMatch(await r.text(), /token=abc/);
 });
+
+test('a log kept in the database is not under its bare code, which servers without the password look up', async t => {
+  const rows = new Map();
+  const SharedLog = {
+    async findOrCreate({ where, defaults }) {
+      const created = !rows.has(where.code);
+      if (created) rows.set(where.code, { ...defaults, createdAt: new Date() });
+      return [rows.get(where.code), created];
+    },
+    async findByPk(code) { return rows.get(code) || null; },
+    async findAll() { return [...rows.values()].map(r => ({ code: r.code, createdAt: r.createdAt, bytes: r.text.length, head: r.text })); }
+  };
+  const logs = new SharedLogs({ dbConnected: true }, { SharedLog });
+  t.after(() => clearInterval(logs.sweeper));
+  const code = await logs.save(TEXT);
+  assert.match(code, /^[A-Z0-9]{6}$/);
+  assert.equal(await SharedLog.findByPk(code), null);
+  assert.equal(await logs.load(code), TEXT);
+  assert.deepEqual((await logs.list()).map(l => l.code), [code]);
+  rows.set('OLD234', { code: 'OLD234', text: 'older', createdAt: new Date() }); // shared before this
+  assert.equal(await logs.load('OLD234'), 'older');
+});

@@ -1931,6 +1931,7 @@ var FirePlaylistPanel = class {
     if (!this.karaoke) {
       const hostRow = await buttons(this.hostSection);
       this.clearBtn = await this.button(hostRow, '✕ Clear Playlist', () => this.send(Commands.CLEAR_PLAYLIST), { backgroundColor: '#c62828' });
+      this.shuffleBtn = await this.button(hostRow, '⇄ Shuffle Playlist', () => this.send(Commands.SHUFFLE_PLAYLIST), { backgroundColor: '#1565c0' });
       this.loadDefaultBtn = await this.button(hostRow, '↻ Load Default Playlist', () => {
         this.send(Commands.FROM_PLAYLIST, { id: this.core.params.playlist, shouldClear: true, fromPlaylist: true });
         this.setStatus('Loading playlist...');
@@ -4805,6 +4806,7 @@ var FirePlaylistPanel = class {
     } else {
       this.setOnOff(this.votingBtn, !!player.canVote);
       this.display(this.clearBtn, host && hasPlaylist);
+      this.display(this.shuffleBtn, host && hasPlaylist);
       this.display(this.loadDefaultBtn, host && !hasPlaylist && !!this.core.params.playlist);
     }
 

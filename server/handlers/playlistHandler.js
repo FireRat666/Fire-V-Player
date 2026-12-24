@@ -764,6 +764,45 @@ async function clearPlaylist(app, ws, skipUpdate) {
 }
 
 /**
+ * Puts the playlist in a random order. The playing video keeps playing and goes to the top, so
+ * every other video comes after it. With voting on, votes still decide the order, and only videos
+ * with the same number of votes are shuffled among themselves.
+ *
+ * @param {Object} app - Express application and state controller.
+ * @param {Object} ws - Client WebSocket requesting the shuffle.
+ * @returns {Promise<void>}
+ */
+async function shufflePlaylist(app, ws) {
+  if (app.videoPlayers[ws.i]) {
+    return app.onlyIfHost(ws, async () => {
+      const player = app.videoPlayers[ws.i];
+      const playlist = player.playlist;
+      if (playlist.length < 3) {
+        app.send(ws, Commands.ERROR, { message: 'Shuffling needs at least 2 videos besides the one playing.' });
+        return;
+      }
+      // Nothing in it when the playing video was the last one and was just removed.
+      const playing = playlist.splice(player.currentTrack, 1);
+      // The order they would have played in: the ones after it, then round to the start.
+      const before = [...playlist.slice(player.currentTrack), ...playlist.slice(0, player.currentTrack)];
+      for (let i = playlist.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [playlist[i], playlist[j]] = [playlist[j], playlist[i]];
+      }
+      // A short playlist often comes out in the order it had, as if the button did nothing.
+      if (playlist.every((v, i) => v === before[i])) playlist.push(playlist.shift());
+      playlist.unshift(...playing);
+      player.currentTrack = 0;
+      app.updateVotes(ws.i);
+      player.sockets.forEach(socket => {
+        app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: player.playlist, currentTrack: player.currentTrack });
+      });
+      await app.savePlayerState(ws.i);
+    }); // the host's, even under Everyone
+  }
+}
+
+/**
  * Whether a requested video is the song a singer queued: the same YouTube video, or the same link.
  * No request (nothing named) counts as the queued song; a link that isn't text never matches.
  *
@@ -968,6 +1007,7 @@ module.exports = {
   saveList,
   removeList,
   clearPlaylist,
+  shufflePlaylist,
   addAndPlay,
   addAndPlayNext,
   setVote,

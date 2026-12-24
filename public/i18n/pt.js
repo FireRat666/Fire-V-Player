@@ -208,6 +208,7 @@ FVP_STRINGS["pt"] = {
   "Sharing...": "Compartilhando...",
   "Shoutcast is open beside the panel. Press Play on a station there to add it.": "O Shoutcast está aberto ao lado do painel. Pressione Play numa estação para adicioná-la.",
   "Shows a code. Send a link from your phone into your search, no typing in VR.": "Mostra um código. Envie um link do telefone para sua pesquisa, sem digitar em VR.",
+  "Shuffle Playlist": "Embaralhar lista de reprodução",
   "Sing": "Cantar",
   "Sing It": "Cante",
   "Sing: join the queue, or start your song": "Cante: junte-se à fila ou inicie sua música",

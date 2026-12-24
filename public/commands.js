@@ -44,6 +44,7 @@ var Commands = {
   RADIO_CHECK_RESULT: 'radio-check-result', // server -> that UI: { link, ok } or { link, ok: false, error }
   NOW_PLAYING: 'now-playing', // server -> everyone in the room: { link, text, start } (start: the play's lastStartTime), the song a radio station playing there says it's playing ('' when none)
   CLEAR_PLAYLIST: 'clear-playlist',
+  SHUFFLE_PLAYLIST: 'shuffle-playlist', // the host's UI -> server: the playing video goes to the top and the rest into a random order after it
   USER_VIDEO_PLAYER: 'user-video-player',
   ADD_TO_PLAYERS: 'add-to-players',
   REMOVE_FROM_PLAYERS: 'remove-from-players',

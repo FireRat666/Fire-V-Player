@@ -678,6 +678,9 @@ class App {
       case Commands.CLEAR_PLAYLIST:
         await playlistHandler.clearPlaylist(this, ws, msg.skipUpdate);
         break;
+      case Commands.SHUFFLE_PLAYLIST:
+        await playlistHandler.shufflePlaylist(this, ws);
+        break;
       case Commands.USER_VIDEO_PLAYER:
         ws.is_video_player = true;
         this.setUserVideoPlayer(msg.data, ws);

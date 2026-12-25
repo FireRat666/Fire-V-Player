@@ -35,13 +35,15 @@ function load() {
 }
 
 // The player page's class (player.js makes it once base-player.js has loaded), not started.
-function loadPlayer() {
+// `timers` ({ setTimeout, clearTimeout }) replaces the page's own, for a test that runs them itself.
+function loadPlayer(timers = {}) {
   const script = { src: 'https://player.test/player.js', setAttribute() {}, addEventListener(type, f) { script.loaded = f; } };
   const window = { location: { search: '' } };
   const sandbox = {
     window, console, setTimeout, clearTimeout, setInterval, clearInterval, URL, URLSearchParams, location: window.location,
     document: { hidden: false, currentScript: script, createElement: () => script, body: { appendChild() {} } },
-    BasePlayer: class {}, YT: { PlayerState: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 } }
+    BasePlayer: class {}, YT: { PlayerState: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 } },
+    ...timers
   };
   vm.createContext(sandbox);
   vm.runInContext(read('commands.js'), sandbox, { filename: 'commands.js' });

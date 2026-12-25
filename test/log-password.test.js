@@ -34,7 +34,7 @@ async function server(t, password = PASSWORD) {
     put('ADMIN_PASSWORD', was.plain);
   });
   const url = `http://127.0.0.1:${http.address().port}`;
-  const shared = await fetch(`${url}/api/logs`, { method: 'POST', body: TEXT, headers: { 'Content-Type': 'text/plain' } });
+  const shared = await fetch(`${url}/api/locked-logs`, { method: 'POST', body: TEXT, headers: { 'Content-Type': 'text/plain' } });
   assert.equal(shared.status, 200); // with no password
   const { code } = await shared.json();
   return { url, log: `${url}/log/${code}` };
@@ -51,6 +51,13 @@ test('a shared log is read with the admin password, whole', async t => {
     assert.equal(r.status, 200);
     assert.equal(await r.text(), TEXT);
   }
+});
+
+test('a page open since before the address changed can still share', async t => {
+  const { url } = await server(t);
+  const r = await fetch(`${url}/api/logs`, { method: 'POST', body: TEXT, headers: { 'Content-Type': 'text/plain' } });
+  assert.equal(r.status, 200);
+  assert.equal((await fetch(`${url}/log/${(await r.json()).code}`)).status, 401);
 });
 
 test('opening a log without a password is no wrong guess, but wrong ones are limited', async t => {

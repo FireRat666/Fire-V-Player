@@ -75,20 +75,39 @@ test('a host seek while the frame loads moves where it pauses, without pausing i
 });
 
 test('a paused live video opening at its live point pauses there, moved by skips made while it loads', () => {
-  for (const [skips, expected] of [[[], ['pause', 'unmute']], [['SKIP_FORWARD', 'SKIP_BACK', 'SKIP_BACK'], null]]) {
+  for (const [skips, expected] of [[[], ['pause', 'unmute']], [['SKIP_FORWARD', 'SKIP_BACK', 'SKIP_BACK'], ['pause', 'seek 8995', 'unmute']]]) {
     const { p, did, playing, clear, Commands } = page();
     p.startAt = () => undefined; // its live point isn't known yet
     p.playVidya(0, 42, true);
     assert.equal(did[0], 'load undefined'); // YouTube opens it at the live point
     p.player.getCurrentTime = () => 9000;
     skips.forEach(s => p.parseMessage(JSON.stringify({ path: Commands[s] })));
-    const by = p.pausedFrame.skip;
-    assert.equal(by < 0, skips.length > 0);
+    assert.equal(p.pausedFrame.skip, skips.length ? -5 : 0);
     clear();
     playing();
-    assert.deepEqual(did, expected || ['pause', `seek ${9000 + by}`, 'unmute']);
+    assert.deepEqual(did, expected);
     clearTimeout(p.pausedFrameTimer);
   }
+});
+
+test('a playlist shuffled before the player is ready: the waiting track change takes the new order, and its own times', () => {
+  const { p, did, clear, Commands } = page({ paused: false });
+  const other = { link: 'https://www.youtube.com/watch?v=aaaaaaaaaaa', title: 'Other', duration: 200 };
+  const song = p.playerData.playlist[0];
+  p.readyToPlay = false;
+  p.core.fixTrackMismatch = (state, data) => assert.equal(state.playlist[data.newTrackIndex].link, data.track.link);
+  const send = (path, data) => p.parseMessage(JSON.stringify({ path, data }));
+  send(Commands.TRACK_CHANGED, { newTrackIndex: 1, track: song, paused: false, newLastStartTime: 1000, newCurrentTime: 7, playlist: [other, song] });
+  send(Commands.PLAYLIST_UPDATED, { playlist: [song, other], currentTrack: 0 });
+  clear();
+  p.startPlaying();
+  clearInterval(p.holdTimer);
+  clearTimeout(p.resumeSyncTimer);
+  clearTimeout(p.syncTimeout);
+  assert.equal(did[0], 'load 7');
+  assert.equal(p.playerData.currentTrack, 0);
+  assert.equal(p.playerData.lastStartTime, 1000);
+  assert.equal(p.playerData.playlist.map(v => v.title).join(), 'Song,Other');
 });
 
 test('a playing room still just plays', () => {

@@ -21,7 +21,7 @@ function page() {
   vm.runInContext(read('tubi-native.js'), sandbox, { filename: 'tubi-native.js' });
   vm.runInContext(read('playlist-panel.js'), sandbox, { filename: 'playlist-panel.js' });
   return {
-    window, FireLog: vm.runInContext('FireLog', sandbox),
+    window, sandbox, FireLog: vm.runInContext('FireLog', sandbox),
     Resolver: vm.runInContext('FireYouTubeResolver', sandbox),
     Tubi: vm.runInContext('FireTubiResolver', sandbox),
     Panel: vm.runInContext('FirePlaylistPanel', sandbox)
@@ -98,4 +98,14 @@ test("yt-resolve.js sends its lines to the world, and its page's errors", async 
   listeners.error({ message: 'boom', filename: 'https://h/yt-potoken.js?v=1', lineno: 7 });
   assert.ok(sent.some(m => m.type === 'log' && m.text === 'Page error: boom (https://h/yt-potoken.js:7)'));
   assert.ok(sent.every(m => m.from === 'yt-resolve'));
+});
+
+test('a log is only sent to the address that servers with password-protected logs have', async () => {
+  const { FireLog, sandbox } = page();
+  const asked = [];
+  sandbox.AbortController = AbortController;
+  sandbox.fetch = async url => { asked.push(url); return { ok: false, status: 404, json: async () => { throw new Error('not JSON'); } }; };
+  const r = await FireLog.share('https://old.test', ['Fire-V-Player log']);
+  assert.equal(r.ok, false);
+  assert.deepEqual(asked, ['https://old.test/api/locked-logs']);
 });

@@ -190,8 +190,10 @@ var FireLog = typeof FireLog !== 'undefined' ? FireLog : (() => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 15000);
       try {
-        // Plain text, so the browser sends it straight away, without asking the server first.
-        const r = await fetch(`${serverUrl}/api/logs`, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' }, credentials: 'omit', signal: controller.signal });
+        // Plain text, so the browser sends it straight away, without asking the server first. To
+        // the address only servers that need the password for reading have: an older one (the
+        // server rolled back while this page is open) refuses it, rather than keep it for anyone.
+        const r = await fetch(`${serverUrl}/api/locked-logs`, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' }, credentials: 'omit', signal: controller.signal });
         const answer = await r.json().catch(() => ({}));
         if (!r.ok || !answer.code) return { ok: false, reason: answer.error || `The server answered ${r.status}.` };
         return { ok: true, code: String(answer.code), url: `${serverUrl}/log/${answer.code}` };
@@ -211,7 +213,6 @@ var Core = class {
         this.createdElements = [];
         // GameObjects made in the world, destroyed again by destroy().
         this.worldObjects = [];
-        Core.volumeShare().cores.add(this); // see setVolumeScale
     }
 
     getProtocol() {
@@ -257,6 +258,9 @@ var Core = class {
     this.notice(text, STALE_NOTICE_MS);
   }
   async init() {
+    // For setVolumeScale. Here, not when it's made: core.js loaded twice (an old copy, then a fresh
+    // one, see base-player.js) makes two, and only the one used is started.
+    Core.volumeShare().cores.add(this);
     this.checkBuildMarks();
     await this.setupToastify();
     // Check the URL for the 'mode' parameter to determine behavior (e.g., skip times).

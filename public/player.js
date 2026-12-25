@@ -1064,6 +1064,12 @@ const YT_ERROR_MEANINGS = {
           this.playerData.playlist = json.data.playlist;
           this.playerData.currentTrack = json.data.currentTrack;
         }
+        // A track change not applied yet (the player wasn't ready) takes the new order too, or it
+        // would put the old one back. Its track and times stay.
+        if (this.pendingTrackChange) {
+          this.pendingTrackChange.playlist = json.data.playlist;
+          this.pendingTrackChange.newTrackIndex = json.data.currentTrack;
+        }
         break;
       // --- Add granular playlist management to keep the player's state in sync ---
       case Commands.ITEM_REMOVED:

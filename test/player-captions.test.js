@@ -9,8 +9,8 @@ const VIDEO = 'dQw4w9WgXcQ';
 const track = (languageCode, kind = '') => ({ languageCode, kind, vss_id: `${kind === 'asr' ? 'a' : ''}.${languageCode}` });
 
 // A page whose YouTube player always says `stale` shows; next() is its next report to the world.
-function page(list, stale, setOption = () => {}) {
-  const { Player, Commands } = loadPlayer();
+function page(list, stale, setOption = () => {}, timers) {
+  const { Player, Commands } = loadPlayer(timers);
   const written = [];
   let got;
   const p = Object.create(Player.prototype);
@@ -56,12 +56,16 @@ test('automatic English written by its language alone is reported by its own id'
   assert.equal((await report).current, 'a.en');
 });
 
-test('captions turned off before a choice\'s check: the choice isn\'t reported as shown', async () => {
-  const { p, choose } = page([track('en'), track('de')], track('en'));
+test('captions turned off before a choice\'s check: the choice isn\'t reported as shown', () => {
+  const waiting = new Map();
+  let id = 0;
+  const timers = { setTimeout(f) { waiting.set(++id, f); return id; }, clearTimeout(n) { waiting.delete(n); } };
+  const { p, choose } = page([track('en'), track('de')], track('en'), undefined, timers);
   const reports = [];
   p.sendBrowserMessage = m => reports.push(m.data);
   choose('.de');
   p.core.captions = false;
-  await new Promise(r => setTimeout(r, 700));
+  assert.ok(waiting.has(p.captionCheckTimer));
+  waiting.get(p.captionCheckTimer)();
   assert.ok(!reports.some(r => r && r.current === '.de'));
 });

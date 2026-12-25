@@ -66,11 +66,14 @@ test('a short playlist always plays on in another order', async () => {
   }
 });
 
-test('the playing video was last and just removed: the rest is shuffled, with no gap in it', async () => {
-  const r = room(5, 5);
-  await playlists.shufflePlaylist(r.app, r.host);
-  assert.deepEqual(r.links().sort(), ['v0', 'v1', 'v2', 'v3', 'v4']);
-  assert.equal(r.player.currentTrack, 0);
+test('the playing video was last and just removed: the rest is shuffled, and none of it is made current', async () => {
+  for (const canVote of [false, true]) {
+    const r = room(5, 5, { canVote });
+    await playlists.shufflePlaylist(r.app, r.host);
+    assert.deepEqual(r.links().sort(), ['v0', 'v1', 'v2', 'v3', 'v4']);
+    assert.equal(r.player.currentTrack, 5);
+    assert.equal(r.sent[0].data.currentTrack, 5);
+  }
 });
 
 test('too few videos to shuffle: the host is told and nothing moves', async () => {

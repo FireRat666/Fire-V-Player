@@ -6,6 +6,7 @@ const { load, loadPlayer } = require('./browser-scripts.js');
 // A player as a world has it once its settings are read, with what it sends its screen kept.
 function player(Core, volume = 45, extra = {}) {
   const core = new Core();
+  Core.volumeShare().cores.add(core); // as init does
   core.sent = [];
   Object.assign(core, {
     params: { volume, spatial: 'false' }, tempVolume: volume,
@@ -152,4 +153,14 @@ test('a volume change while the world\'s player is being made is on it once made
   await screen.create();
   clearInterval(screen.overlayTimer);
   assert.equal(screen.vp.volume, 0);
+});
+
+test('a player made but never started (an old core.js, loaded again) gets no volume scale', () => {
+  const { Core, sandbox } = load();
+  new Core();
+  const used = new Core();
+  used.checkBuildMarks = () => { throw new Error('far enough'); };
+  return assert.rejects(used.init(), /far enough/).then(() => {
+    assert.deepEqual([...sandbox.window.__fvpVolume.cores], [used]);
+  });
 });

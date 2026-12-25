@@ -781,7 +781,9 @@ async function shufflePlaylist(app, ws) {
         app.send(ws, Commands.ERROR, { message: 'Shuffling needs at least 2 videos besides the one playing.' });
         return;
       }
-      // Nothing in it when the playing video was the last one and was just removed.
+      // Nothing in it when the playing video was the last one and was just removed. The room then
+      // stays past the end of the list, as it was: another video made current here would take on
+      // the removed one's time, with no screen told to load it.
       const playing = playlist.splice(player.currentTrack, 1);
       // The order they would have played in: the ones after it, then round to the start.
       const before = [...playlist.slice(player.currentTrack), ...playlist.slice(0, player.currentTrack)];
@@ -792,7 +794,7 @@ async function shufflePlaylist(app, ws) {
       // A short playlist often comes out in the order it had, as if the button did nothing.
       if (playlist.every((v, i) => v === before[i])) playlist.push(playlist.shift());
       playlist.unshift(...playing);
-      player.currentTrack = 0;
+      if (playing.length) player.currentTrack = 0;
       app.updateVotes(ws.i);
       player.sockets.forEach(socket => {
         app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: player.playlist, currentTrack: player.currentTrack });
@@ -974,7 +976,7 @@ function updateVotes(app, instanceId) {
   // Only sort if voting is on and there's something to sort.
   if (player && player.canVote && player.playlist.length > 1) {
     // Identify and temporarily remove the currently playing track.
-    const currentTrackObject = player.playlist.splice(player.currentTrack, 1)[0];
+    const playing = player.playlist.splice(player.currentTrack, 1);
 
     // Calculate votes for the rest of the playlist.
     player.playlist.forEach(d => {
@@ -986,11 +988,12 @@ function updateVotes(app, instanceId) {
     // Sort the rest of the playlist based on votes.
     player.playlist.sort((a, b) => b.votes - a.votes);
 
-    // Add the currently playing track back to the top.
-    player.playlist.unshift(currentTrackObject);
-
-    // The current track is now always at index 0.
-    player.currentTrack = 0;
+    // Add the currently playing track back to the top, at index 0. There's none when it was the
+    // last one and was just removed: the room then stays past the end of the list.
+    if (playing.length) {
+      player.playlist.unshift(playing[0]);
+      player.currentTrack = 0;
+    }
   }
 }
 

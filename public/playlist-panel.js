@@ -1931,7 +1931,9 @@ var FirePlaylistPanel = class {
     if (!this.karaoke) {
       const hostRow = await buttons(this.hostSection);
       this.clearBtn = await this.button(hostRow, '✕ Clear Playlist', () => this.send(Commands.CLEAR_PLAYLIST), { backgroundColor: '#c62828' });
-      this.shuffleBtn = await this.button(hostRow, '⇄ Shuffle Playlist', () => this.send(Commands.SHUFFLE_PLAYLIST), { backgroundColor: '#1565c0' });
+      this.shuffleBtn = await this.button(hostRow, '⇄ Shuffle Playlist', () => {
+        if (!this.send(Commands.SHUFFLE_PLAYLIST)) this.setStatus('Not connected to the server. Reconnecting...', 4000);
+      }, { backgroundColor: '#1565c0' });
       this.loadDefaultBtn = await this.button(hostRow, '↻ Load Default Playlist', () => {
         this.send(Commands.FROM_PLAYLIST, { id: this.core.params.playlist, shouldClear: true, fromPlaylist: true });
         this.setStatus('Loading playlist...');
@@ -3033,7 +3035,7 @@ var FirePlaylistPanel = class {
       // same when a newer write turns it (placed again meanwhile): this older rotation, sent now,
       // could land after the newer one.
       if (euler && key && ((this.grabs || 0) !== grabs || this[key + 'Turn'] !== turn)) {
-        if (this[key] === kept) this[key] = { pos: kept.pos, q: was.q };
+        kept.q = was.q; // in place: a newer write that fails puts this pose back
         return false; // cut short: placing stops (see placeNow)
       }
       if (euler) {
@@ -3052,6 +3054,10 @@ var FirePlaylistPanel = class {
           // one Unity reported).
           this[key] = { pos: kept.pos, q: was.q };
         } else this[key] = before;
+      } else if (key) {
+        // That later write puts this pose back if it fails too, so it says what Unity has.
+        if (step === 'pos' && pos) kept.pos = was.pos;
+        if (euler) kept.q = was.q;
       }
       try { if (e && typeof e === 'object') e.fvpStep = step; } catch (x) {} // which write failed, for the caller
       throw e;

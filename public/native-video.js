@@ -425,7 +425,8 @@ var FireNativeScreen = (() => {
       this.checkSize();
       const t = core.screenTransform();
       const home = this.findHome();
-      const go = this.go = await core.makeObject('FireVPlayer_VideoScreen', { parent: home || undefined, position: t.position, rotation: t.rotation, scale: t.scale });
+      // "Music" in its name puts its sound on the app's Music volume slider: keep it there.
+      const go = this.go = await core.makeObject('FireVPlayer_Music_VideoScreen', { parent: home || undefined, position: t.position, rotation: t.rotation, scale: t.scale });
       if (this.destroyed || this.warned) { core.destroyObject(go); if (this.go === go) this.go = null; return; }
       this.overlayTimer = setInterval(() => { this.updateOverlay(); this.updateCaptions(); this.updateSecondScreens(); }, OVERLAY_TICK_MS);
       this.updateOverlay();

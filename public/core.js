@@ -28,7 +28,8 @@ var NOTICE_MS = 12000;
 // YouTube has flagged this viewer's connection. It's about them, not the video: it plays for others.
 function isYouTubeBotCheck(why) { return /not a bot/i.test(String(why || '')); }
 var YOUTUBE_BOT_NOTICE = 'YouTube is blocking this video for you because it thinks your connection is a bot.';
-var YOUTUBE_BOT_HELP = 'It still plays for everyone else. This usually clears after a while, or on another network.';
+// With the notice, within the 300 characters the screen shows (player.js SCREEN_NOTICE). USAGE.md has more.
+var YOUTUBE_BOT_HELP = 'It still plays for everyone else. Try turning off IPv6, switching to a hotspot or another network, changing your IP or location, or using a VPN (or turning yours off).';
 // How long the warning about out-of-date files stays on the panel and the screen (see warnStaleFiles).
 var STALE_NOTICE_MS = 60000;
 // A live YouTube video goes back only 12 hours (the server keeps seeks inside it, see hostHandler's
@@ -3757,6 +3758,9 @@ var Core = class {
     this.setOrDefault("youtube-native", this.currentScript && this.currentScript.snippet ? 'true' : 'false');
     // "false": no PO-token try after YouTube's bot check in YouTube lookups (yt-resolve.js potRetry).
     this.setOrDefault("youtube-po-token", 'true');
+    // "true": after YouTube's bot check, the log says which ways of asking YouTube it refuses
+    // (youtube-native.js testBlock). Off: it's more asks from a connection YouTube already distrusts.
+    this.setOrDefault("youtube-block-test", 'false');
     this.setOrDefault("one-for-each-instance", "false");
     // The longest a new playlist track waits for every screen to load it, in seconds (0: no wait).
     this.setOrDefault("ready-delay", '8');

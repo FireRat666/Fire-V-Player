@@ -42,6 +42,8 @@ test('bot check, then the embed refuses it twice: the bot notice, not the region
   const last = notices[notices.length - 1];
   assert.match(last, /thinks your connection is a bot/);
   assert.match(last, /still plays for everyone else/);
+  for (const tip of [/turning off IPv6/, /hotspot or another network/, /changing your IP or location/, /using a VPN/, /turning yours off/]) assert.match(last, tip);
+  assert.ok(last.length <= 300, 'the screen cuts a notice at 300 characters (player.js SCREEN_NOTICE)');
   assert.ok(!toasts.some(t => /region/.test(t)));
   assert.deepEqual(reported, [LINK]);
 });

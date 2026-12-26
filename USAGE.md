@@ -242,6 +242,14 @@ When the player has to do something you'd want to know about, it says so at the 
 
 The panel's **Info** view ends with **What the player is doing**: the player's last 40 log lines, newest at the top, in a box of their own that scrolls (so scrolling the page doesn't carry Share Log out of sight), which you can read without the developer tools. **Share Log** sends the log to the player's server and shows a short address, such as `vidya.firer.at/log/ABC123`. Send that address to whoever runs that server; **Open** opens it in your browser. Sharing needs no password, but reading a shared log needs the server's admin password (see [DEPLOYMENT.md](DEPLOYMENT.md)), as it says who shared it, who the host is, which room and world it was, and the full link of what was playing. It holds no other scripts' lines, and it's kept for a week when the server has a database. Without one, logs are kept in the server's memory: all of them go when the server restarts, and only the newest 500 are kept, so an address can stop working sooner. Each IP address can share 10 logs an hour, shared by everyone on that address, and a share the server couldn't keep still counts towards it.
 
+**"YouTube is blocking this video for you because it thinks your connection is a bot."** YouTube distrusts that viewer's internet connection, not the video, so it still plays for everyone else. Any of these may help, and it's worth trying more than one:
+
+- Turn off IPv6, in the device's network settings or on the router. This fixed it for one viewer who had been blocked for a week.
+- Switch to a phone hotspot or another network.
+- Change your IP address or location: restarting the router sometimes gives you a new address.
+- Use a VPN.
+- If you already use a VPN, turn it off or pick another location, as YouTube distrusts many VPN addresses.
+
 ### Saved lists
 
 The panel's **☰ Lists** tab (and **More... > Saved Lists** on the 2D playlist page) shows the snippet's playlists: the default `playlist` first, then each one in `playlists`, a comma separated list of YouTube playlists and [playlists of links](#playlists-of-links), up to 10 in all:
@@ -483,6 +491,7 @@ All parameters are optional unless marked as **(Required)**.
 | `native-screen-size` | The size (`"width height"`, before `scale`) of the world video player that video files (and YouTube, see `youtube-native`) play on. Empty matches the browser screen. | `""` (1 x 0.5625) |
 | `youtube-native` | Whether YouTube videos play on the world's video player instead of the browser screen. See [YouTube on the world's video player](#links-from-other-sites). | `true` in a snippet, `false` on the script tag |
 | `youtube-po-token` | When YouTube answers a viewer's lookup with "Sign in to confirm you're not a bot", whether their lookup tries once more with a token from YouTube's own bot check (BotGuard), run in the hidden lookup browser. It stops trying for the visit the first time it fails or doesn't help, and never makes the lookup wait more than about 4 seconds. `"false"` turns it off. | `true` |
+| `youtube-block-test` | For finding out why YouTube blocks a viewer. `"true"`: the first time in a visit that YouTube answers a viewer's lookup with "Sign in to confirm you're not a bot", the player asks YouTube for the video in three ways, from the hidden lookup browser and from a second one with another user agent, and writes the answers in the log ("Block test" lines, which Share Log sends). It fixes nothing by itself, and it's about eight more requests from a connection YouTube already distrusts, so turn it on only while you need it. | `false` |
 | `screen-debug` | Set to `true` to show, in a corner of the screen, the page's size, zoom and pixel ratio as the screen's browser reports them. For checking how the page fits the screen on a headset. | `false` |
 
 ### 3D Environment Parameters

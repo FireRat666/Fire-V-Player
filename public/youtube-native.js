@@ -158,7 +158,7 @@ var FireYouTubeResolver = (() => {
     }
 
     /**
-     * After YouTube's bot check, once a visit: which ways of asking YouTube refuses, for the log
+     * With the `youtube-block-test` setting on, after YouTube's bot check, once a visit: which ways of asking YouTube refuses, for the log
      * (yt-resolve.js testBlock). First on the lookup page, then on a second hidden browser with a
      * user agent that fits the lookup, which is removed after. The lookup itself doesn't wait for it.
      */
@@ -333,7 +333,7 @@ var FireYouTubeResolver = (() => {
       if (!msg.ok) {
         // YouTube's bot check: what the PO-token try did is said too (yt-resolve.js potRetry).
         console.warn(`[YouTubeNative] ${id}: ${msg.reason}${msg.botCheck ? ` (PO token: ${msg.pot || 'no word from the lookup page'})` : ''}`);
-        if (msg.botCheck) this.testBlock(id);
+        if (msg.botCheck && String(this.core.params['youtube-block-test']).toLowerCase() === 'true') this.testBlock(id);
         return { ok: false, reason: String(msg.reason || ''), unplayable: !!msg.unplayable, live: !!msg.live, shorts: !!msg.shorts, botCheck: !!msg.botCheck };
       }
       // Forgotten while it was asked (YouTube refused what it had): this answer has the old

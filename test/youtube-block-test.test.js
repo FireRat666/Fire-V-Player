@@ -61,7 +61,7 @@ test('the page asks in three ways, signed out, and logs each answer', async () =
 
 // youtube-native.js with stand-in browsers: each says it's ready when given the loader, and done
 // when asked for the test (unless `silent`).
-function world({ silent = false } = {}) {
+function world({ silent = false, params = { 'youtube-block-test': 'true' } } = {}) {
   const made = [], destroyed = [], logs = [];
   const sandbox = {
     window: {}, setTimeout, clearTimeout, performance, AbortController,
@@ -69,7 +69,7 @@ function world({ silent = false } = {}) {
     BS: { Vector3: class {} }
   };
   const core = {
-    params: {}, hostUrl: 'x', getProtocol: () => 'https',
+    params, hostUrl: 'x', getProtocol: () => 'https',
     screenTransform: () => ({ position: { x: 0, y: 0, z: 0 } }),
     makeObject: async name => ({ name, On(_, f) { this.hear = f; } }),
     destroyObject: go => destroyed.push(go.name),
@@ -108,6 +108,16 @@ test('a bot check is tested once a visit, on both browsers, and the second one i
   assert.deepEqual(destroyed, ['FireVPlayer_YouTubeBlockTest']);
   assert.ok(logs.includes('[YouTubeNative] Second lookup page: Block test: x'));
   r.destroy();
+});
+
+test('off unless youtube-block-test is on', async () => {
+  for (const params of [{}, { 'youtube-block-test': 'false' }]) {
+    const { r, made } = world({ params });
+    assert.equal((await r.resolve(ID, 1080)).botCheck, true);
+    await new Promise(res => setTimeout(res, 20));
+    assert.deepEqual(made.map(m => [m.name, m.c.tests]), [['FireVPlayer_YouTubeLookup', 0]]);
+    r.destroy();
+  }
 });
 
 test('the player removed during the test leaves no browser behind', async () => {

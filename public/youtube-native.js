@@ -19,12 +19,20 @@ var FireYouTubeResolver = (() => {
   /** The page the hidden browser sits on: on YouTube's own site, and tiny. */
   const PAGE_URL = 'https://www.youtube.com/robots.txt';
   /** Bump when yt-resolve.js changes, so browsers don't keep an old copy. */
-  const SCRIPT_VERSION = 13;
+  const SCRIPT_VERSION = 14;
   /** How often the loader is put on the page until it says it's ready, and for how long. */
   const INJECT_EVERY_MS = 500;
   const READY_TIMEOUT_MS = 20000;
   /** The longest one lookup may take. */
   const REQUEST_TIMEOUT_MS = 15000;
+  /**
+   * The user agent of the second browser testBlock makes: Safari's, which fits the lookup (it asks
+   * as a Vision Pro), as yt-dlp sends with the same kind of ask. Apps too old for
+   * useCustomUserAgent ignore it; the test's log line says which one the page really had.
+   */
+  const FITTING_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+  /** The longest testBlock waits for one browser: starting (the second one only), then its asks. */
+  const BLOCK_TEST_TIMEOUT_MS = 30000;
   /** How long a lookup is kept: YouTube's addresses last about 6 hours. */
   const CACHE_MS = 60 * 60 * 1000;
   /** The most lookups kept (each with its captions): the oldest go first. */
@@ -73,22 +81,36 @@ var FireYouTubeResolver = (() => {
     }
 
     async create() {
+      await this.makeBrowser(this, 'FireVPlayer_YouTubeLookup', {}, e => this.onMessage(e));
+      if (this.component) this.inject();
+    }
+
+    /**
+     * Makes a hidden browser on YouTube's site: its object and component go on `holder` (`go`,
+     * `component`), unless the lookups are over by then.
+     * @param {Object} settings - BS.Browser settings besides the page and its size.
+     */
+    async makeBrowser(holder, name, settings, onMessage) {
       const core = this.core;
       const t = core.screenTransform();
       // Out of sight (50 m below the screen) and too small to see or click.
       const position = new BS.Vector3(t.position.x, t.position.y - 50, t.position.z);
-      const go = await core.makeObject('FireVPlayer_YouTubeLookup', { position, scale: new BS.Vector3(0.0001, 0.0001, 0.0001) });
+      const go = await core.makeObject(name, { position, scale: new BS.Vector3(0.0001, 0.0001, 0.0001) });
       // Removed meanwhile: what was made goes.
       if (this.destroyed) { core.destroyObject(go); return; }
-      this.go = go;
-      go.On('browser-message', e => this.onMessage(e));
+      holder.go = go;
+      go.On('browser-message', onMessage);
       const component = await core.addComponent(go, core.bsComponent('Browser',
-        { url: PAGE_URL, pageWidth: 320, pageHeight: 180 }, 'BanterBrowser', [PAGE_URL, false, 1300, 320, 180, null]));
+        Object.assign({ url: PAGE_URL, pageWidth: 320, pageHeight: 180 }, settings), 'BanterBrowser', [PAGE_URL, false, 1300, 320, 180, null]));
       if (this.destroyed) return; // destroy() has destroyed the object
-      this.component = component;
+      holder.component = component;
       try { if (typeof component.ToggleInteraction === 'function') component.ToggleInteraction(false); } catch (e) {}
       // Quiet: it has no sound of its own, but it's a browser all the same.
       try { if ('volume' in component) component.volume = 0; } catch (e) {}
+    }
+
+    /** The action that puts yt-resolve.js on the page. */
+    loader() {
       // The browser starts on about:blank, so the loader is put on the page until it's there.
       // Already on the page, it's asked to say it's ready again (see handshake).
       const code = `(function(){if(location.hostname!=="www.youtube.com")return;if(window.__fvpYtLoader){if(window.__fvpYtHello)window.__fvpYtHello();return;}window.__fvpYtLoader=1;`
@@ -96,15 +118,14 @@ var FireYouTubeResolver = (() => {
         // A script that fails to load clears the mark, so the next try puts it on again.
         + `s.onerror=function(){window.__fvpYtLoader=0;s.remove();};`
         + `(document.head||document.documentElement).appendChild(s);})();`;
-      this.injectJson = JSON.stringify({ actions: [{ actionType: 'runscript', strParam1: code }] });
-      this.inject();
+      return JSON.stringify({ actions: [{ actionType: 'runscript', strParam1: code }] });
     }
 
     /** Puts the loader on the page every INJECT_EVERY_MS until it says it's ready (or it's given up on). */
     inject() {
       clearTimeout(this.injectTimer);
       if (this.isReady || this.destroyed || this.failed || !this.component) return;
-      try { this.component.RunActions(this.injectJson); } catch (e) {}
+      try { this.component.RunActions(this.loader()); } catch (e) {}
       this.injectTimer = setTimeout(() => this.inject(), INJECT_EVERY_MS);
     }
 
@@ -136,13 +157,72 @@ var FireYouTubeResolver = (() => {
       return new Promise(resolve => this.readyWaiters.push(resolve));
     }
 
-    /** Answers from the hidden page (window.O.sendMessage), as browser-message events. */
-    onMessage(e) {
+    /**
+     * After YouTube's bot check, once a visit: which ways of asking YouTube refuses, for the log
+     * (yt-resolve.js testBlock). First on the lookup page, then on a second hidden browser with a
+     * user agent that fits the lookup, which is removed after. The lookup itself doesn't wait for it.
+     */
+    async testBlock(id) {
+      if (this.blockTested || this.destroyed) return;
+      this.blockTested = true;
+      const ask = JSON.stringify({ actions: [{ actionType: 'postmessage', strParam1: JSON.stringify({ type: 'test-block', id }) }] });
+      // Settles when `start`'s browser says it's done, when the time is up, or when the player goes.
+      const wait = start => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`no answer in ${BLOCK_TEST_TIMEOUT_MS / 1000} s`)), BLOCK_TEST_TIMEOUT_MS);
+        this.endBlockTest = () => { clearTimeout(timer); resolve(); };
+        Promise.resolve().then(start).catch(e => { clearTimeout(timer); reject(e); });
+      });
+      try {
+        await wait(() => this.component.RunActions(ask));
+      } catch (e) { console.warn(`[YouTubeNative] Block test on the lookup page: ${e && e.message || e}`); }
+      if (this.destroyed) return;
+      const second = this.second = { go: null, component: null, ready: false, over: false, timer: null };
+      try {
+        await wait(async () => {
+          await this.makeBrowser(second, 'FireVPlayer_YouTubeBlockTest', { useCustomUserAgent: true, userAgent: FITTING_USER_AGENT }, e => {
+            const msg = this.pageMessage(e);
+            if (!msg || second.over) return;
+            if (msg.type === 'log') console.log(`[YouTubeNative] Second lookup page: ${String(msg.text || '').slice(0, 500)}`);
+            else if (msg.type === 'block-tested') this.endBlockTest();
+            else if (msg.type === 'ready' && !second.ready) {
+              second.ready = true;
+              clearTimeout(second.timer);
+              try { second.component.RunActions(ask); } catch (err) {}
+            }
+          });
+          const put = () => {
+            if (second.ready || second.over || !second.component) return;
+            try { second.component.RunActions(this.loader()); } catch (e) {}
+            second.timer = setTimeout(put, INJECT_EVERY_MS);
+          };
+          // Made after the time was up: it goes at once.
+          if (second.over) this.removeSecond(second); else put();
+        });
+      } catch (e) { console.warn(`[YouTubeNative] Block test on a second lookup page: ${e && e.message || e}`); }
+      this.removeSecond(second);
+    }
+
+    removeSecond(second) {
+      second.over = true;
+      clearTimeout(second.timer);
+      if (second.go) this.core.destroyObject(second.go);
+      second.go = null;
+      second.component = null;
+    }
+
+    /** A hidden page's message (yt-resolve.js), or null when it's something else. */
+    pageMessage(e) {
       let msg = e && e.detail;
       if (typeof msg === 'string') {
-        try { msg = JSON.parse(msg); } catch (err) { return; }
+        try { msg = JSON.parse(msg); } catch (err) { return null; }
       }
-      if (!msg || typeof msg !== 'object' || msg.from !== 'yt-resolve') return;
+      return msg && typeof msg === 'object' && msg.from === 'yt-resolve' ? msg : null;
+    }
+
+    /** Answers from the hidden page (window.O.sendMessage), as browser-message events. */
+    onMessage(e) {
+      const msg = this.pageMessage(e);
+      if (!msg) return;
       if (msg.type === 'ready') {
         if (this.isReady) return;
         this.isReady = true;
@@ -155,6 +235,7 @@ var FireYouTubeResolver = (() => {
       }
       // The lookup page's own lines (its console isn't in the player's log, which Share Log sends).
       if (msg.type === 'log') { console.log(`[YouTubeNative] Lookup page: ${String(msg.text || '').slice(0, 500)}`); return; }
+      if (msg.type === 'block-tested') { if (this.endBlockTest && !this.second) this.endBlockTest(); return; }
       if (msg.type === 'captions') { this.lateCaptions(msg); return; }
       if (msg.type === 'result') {
         const p = this.pending.get(msg.n);
@@ -252,6 +333,7 @@ var FireYouTubeResolver = (() => {
       if (!msg.ok) {
         // YouTube's bot check: what the PO-token try did is said too (yt-resolve.js potRetry).
         console.warn(`[YouTubeNative] ${id}: ${msg.reason}${msg.botCheck ? ` (PO token: ${msg.pot || 'no word from the lookup page'})` : ''}`);
+        if (msg.botCheck) this.testBlock(id);
         return { ok: false, reason: String(msg.reason || ''), unplayable: !!msg.unplayable, live: !!msg.live, shorts: !!msg.shorts, botCheck: !!msg.botCheck };
       }
       // Forgotten while it was asked (YouTube refused what it had): this answer has the old
@@ -488,6 +570,8 @@ var FireYouTubeResolver = (() => {
       this.pending.forEach(p => { clearTimeout(p.timer); p.resolve({ ok: false, reason: 'The player was removed.' }); });
       this.pending.clear();
       this.readyWaiters.splice(0).forEach(w => w(false));
+      if (this.endBlockTest) this.endBlockTest();
+      if (this.second) this.removeSecond(this.second);
       if (this.go) this.core.destroyObject(this.go);
       this.go = null;
       this.component = null;

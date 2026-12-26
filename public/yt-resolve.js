@@ -18,6 +18,7 @@
  *                                                                    the viewer chose ('' or none: the original sound,
  *                                                                    and the captions pickCaption chooses)
  *   { type: 'captions-for', n, id, caps }                            just the captions, in another language
+ *   { type: 'test-block', id }                                       which ways of asking YouTube refuses (see testBlock)
  * Messages out (window.O.sendMessage), all with from: 'yt-resolve':
  *   { type: 'ready' }                                                once, when it can take requests
  *   { type: 'result', n, ok: true, m, title, height, durMs, cues, capsLate, audioTracks, audio, captionTracks, caption }
@@ -29,6 +30,7 @@
  *   { type: 'result', n, ok: false, reason, unplayable, live }
  *   { type: 'result', n, ok: true, cues, caption }                   for captions-for
  *   { type: 'captions', n, id, cues }    captions that came after a result with capsLate
+ *   { type: 'block-tested' }             test-block is done (what it found is in the log)
  *   { type: 'log', text }                a line of this page's log, for the player's own log
  */
 (function () {
@@ -79,6 +81,9 @@
   // when fetchVisitor reads one, kept on this device.
   var WEB_VERSION_KEY = 'fvpYtWebVersion';
   var webVersion = '2.20261209.09.00';
+  // The signature timestamp of YouTube's current player, from the watch page too: its web clients
+  // send it with each ask (testBlock). 0: not had yet.
+  var webSts = 0;
   // The PO-token try after YouTube's bot check (see potRetry): its time, at most POT_BUDGET_MS, and
   // never into the last POT_RESERVE_MS of INDEX_BUDGET_MS, which the stream indexes need; it isn't
   // started with under POT_MIN_MS. Once it fails or doesn't help, it's off for the visit.
@@ -122,6 +127,8 @@
         try { localStorage.setItem(VISITOR_KEY, visitor); localStorage.setItem(VISITOR_AT_KEY, String(visitorAt)); } catch (e) {}
         var v = /"INNERTUBE_CLIENT_VERSION"\s*:\s*"(2\.\d{8}\.\d{2}\.\d{2})"/.exec(html);
         if (v) { webVersion = v[1]; try { localStorage.setItem(WEB_VERSION_KEY, webVersion); } catch (e) {} }
+        var sts = /"STS"\s*:\s*(\d{5})\b/.exec(html);
+        if (sts) webSts = Number(sts[1]);
         log('A new visitor id from the watch page' + (v ? ' (web client ' + webVersion + ')' : '') + '.');
         return visitor;
       });
@@ -169,6 +176,67 @@
     if (!visitorAt) return 'kept from before its age was noted';
     var h = (Date.now() - visitorAt) / 3600000;
     return h < 1 ? Math.round(h * 60) + ' min old' : h < 48 ? Math.round(h) + ' h old' : Math.round(h / 24) + ' days old';
+  }
+
+  // After YouTube's bot check: the same video asked for in three ways, each answer a line in the
+  // log, to tell what YouTube is refusing. The usual lookup alone, with the others answered: that
+  // kind of lookup, not the viewer's address. All of them: the address, or this browser. The world
+  // asks for this on this page and on one with a user agent that fits the lookup (youtube-native.js
+  // testBlock), so the two sets of lines show whether the user agent matters. Signed out, like the
+  // lookups. It only logs: nothing here is played.
+  var BLOCK_TESTS = [
+    { name: 'the usual lookup', id: CLIENT_ID, client: CLIENT },
+    { name: "YouTube's embedded player", id: '56', web: 'WEB_EMBEDDED_PLAYER', embed: true },
+    { name: "YouTube's website", id: '1', web: 'WEB' }
+  ];
+  var BLOCK_TEST_MS = 5000;
+
+  // Whether this browser is signed in to YouTube, by the name of a cookie its pages can read.
+  function signedIn() {
+    try { return /(?:^|;\s*)(?:__Secure-[13]P)?S?APISID=/.test(document.cookie); } catch (e) { return false; }
+  }
+
+  function blockTest(t, id, who) {
+    var client = Object.assign({}, t.client || { clientName: t.web, clientVersion: webVersion, hl: 'en', gl: 'US' }, { visitorData: who });
+    var body = { videoId: id, context: { client: client }, contentCheckOk: true, racyCheckOk: true };
+    if (t.embed) body.context.thirdParty = { embedUrl: 'https://www.youtube.com/' };
+    if (t.web && webSts) body.playbackContext = { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS', signatureTimestamp: webSts } };
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, BLOCK_TEST_MS);
+    return fetch('/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST',
+      credentials: 'omit',
+      signal: controller.signal,
+      headers: { 'content-type': 'application/json', 'x-youtube-client-name': t.id, 'x-youtube-client-version': client.clientVersion, 'x-goog-visitor-id': who },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      if (!r.ok) throw new Error('YouTube answered ' + r.status);
+      return r.json();
+    }).then(function (json) {
+      // What it gave to play: streams with a plain address, ones whose address is scrambled, HLS.
+      var sd = (json && json.streamingData) || {};
+      var all = (sd.adaptiveFormats || []).concat(sd.formats || []);
+      var plain = all.filter(function (f) { return f && f.url; }).length;
+      var scrambled = all.filter(function (f) { return f && !f.url && (f.signatureCipher || f.cipher); }).length;
+      return playabilityText(json) + (all.length || sd.hlsManifestUrl ? ', ' + all.length + ' streams (' + plain + ' with an address, ' + scrambled + ' scrambled), HLS ' + (sd.hlsManifestUrl ? 'yes' : 'no') : ', no streams');
+    }).catch(function (e) {
+      return 'failed (' + (controller.signal.aborted ? 'no answer in ' + BLOCK_TEST_MS / 1000 + ' s' : (e && e.message) || e) + ')';
+    }).finally(function () { clearTimeout(timer); });
+  }
+
+  function testBlock(req) {
+    var id = String(req.id || '');
+    var done = function () { send({ type: 'block-tested' }); };
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) { done(); return; }
+    // The watch page has the signature timestamp, and a visitor id made with this user agent.
+    fetchVisitor().catch(function (e) { log('Block test: no watch page (' + ((e && e.message) || e) + ').'); }).then(function () {
+      var who = visitor;
+      log('Block test: ' + id + ', signed in to YouTube here: ' + (signedIn() ? 'yes' : 'no') + ' (asked signed out), signature timestamp ' + (webSts || 'none')
+        + ', client hints ' + (navigator.userAgentData ? 'yes' : 'no') + ', user agent ' + navigator.userAgent);
+      return BLOCK_TESTS.reduce(function (before, t) {
+        return before.then(function () { return blockTest(t, id, who); }).then(function (said) { log('Block test: ' + t.name + ': ' + said + '.'); });
+      }, Promise.resolve());
+    }).then(done, function (e) { log('Block test: stopped (' + ((e && e.message) || e) + ').'); done(); });
   }
 
   function loadScript(src) {
@@ -760,6 +828,7 @@
     try { msg = JSON.parse(e.detail.message); } catch (err) { return; }
     if (msg && msg.type === 'resolve') resolve(msg);
     else if (msg && msg.type === 'captions-for') captionsOnly(msg);
+    else if (msg && msg.type === 'test-block') testBlock(msg);
   });
 
   try { visitor = localStorage.getItem(VISITOR_KEY) || ''; } catch (e) {}

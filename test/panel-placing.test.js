@@ -32,6 +32,28 @@ test('an older placement still on its way does not turn the panel after a newer 
   assert.deepEqual(Array.from(panel.rootLocal.pos), [2, 0, 0]);
 });
 
+test('a newer placement whose position took but not its rotation keeps no rotation from the older one', async () => {
+  const Panel = loadPanel();
+  for (const olderTaken of [true, false]) {
+    const calls = [];
+    const root = {
+      SetLocalPosition: () => new Promise((resolve, reject) => calls.push({ resolve, reject })),
+      SetLocalEulerAngles: async () => { throw new Error('no'); }
+    };
+    const panel = Object.assign(Object.create(Panel.prototype), { root, mover: {} });
+    panel.rootLocal = panel.poseOf([5, 0, 0], [0, 0, 0]);
+    const q = Array.from(panel.rootLocal.q);
+    const older = panel.setLocal(root, v(1, 0, 0), v(0, 10, 0)).catch(() => 'failed');
+    const newer = panel.setLocal(root, v(2, 0, 0), v(0, 90, 0)).catch(() => 'failed');
+    calls[1].resolve();
+    assert.equal(await newer, 'failed');
+    if (olderTaken) calls[0].resolve(); else calls[0].reject(new Error('no'));
+    await older;
+    assert.deepEqual(Array.from(panel.rootLocal.pos), [2, 0, 0]);
+    assert.deepEqual(Array.from(panel.rootLocal.q), q);
+  }
+});
+
 test('two placements that both stop short leave the pose kept as the one Unity has', async () => {
   const Panel = loadPanel();
   for (const olderTaken of [true, false]) {

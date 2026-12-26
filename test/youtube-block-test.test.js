@@ -15,7 +15,7 @@ const until = async (f, what) => {
 };
 
 // yt-resolve.js on a stand-in for YouTube, which answers each client as `answers` says.
-function page(answers, send) {
+function page(answers, send, extra) {
   const listeners = {}, asked = [];
   const window = { addEventListener: (t, f) => { listeners[t] = f; }, O: { sendMessage: (_, json) => send(JSON.parse(json)) } };
   const store = {};
@@ -30,7 +30,8 @@ function page(answers, send) {
       const a = answers[body.context.client.clientName];
       if (a instanceof Error) throw a;
       return { ok: true, json: async () => a };
-    }
+    },
+    ...extra
   };
   vm.runInNewContext(read('yt-resolve.js'), sandbox);
   return { asked, post: msg => listeners.bsmessage({ detail: { message: JSON.stringify(msg) } }) };
@@ -57,6 +58,22 @@ test('the page asks in three ways, signed out, and logs each answer', async () =
   assert.equal(p.asked[0].body.playbackContext, undefined);
   assert.equal(p.asked[1].body.context.thirdParty.embedUrl, 'https://www.youtube.com/');
   assert.equal(p.asked[1].body.playbackContext.contentPlaybackContext.signatureTimestamp, 20444);
+});
+
+test('a watch page that never answers is given up on, and the page still asks', async () => {
+  const out = [], asked = [];
+  const p = page({}, m => out.push(m), {
+    setTimeout: (f, ms) => setTimeout(f, ms >= 1000 ? 5 : ms),
+    fetch: (url, init) => {
+      asked.push(url);
+      if (!url.startsWith('/watch')) return Promise.resolve({ ok: true, json: async () => BOT });
+      return new Promise((_, reject) => init.signal && init.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+    }
+  });
+  p.post({ type: 'test-block', id: ID });
+  await until(() => out.some(m => m.type === 'block-tested'), 'block-tested');
+  assert.ok(out.some(m => m.text === 'Block test: no watch page (no answer in 5 s).'));
+  assert.equal(asked.filter(url => !url.startsWith('/watch')).length, 3);
 });
 
 // youtube-native.js with stand-in browsers: each says it's ready when given the loader, and done

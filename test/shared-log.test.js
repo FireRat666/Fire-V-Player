@@ -108,4 +108,9 @@ test('a log is only sent to the address that servers with password-protected log
   const r = await FireLog.share('https://old.test', ['Fire-V-Player log']);
   assert.equal(r.ok, false);
   assert.deepEqual(asked, ['https://old.test/api/locked-logs']);
+  // Not unencrypted either, except to this computer.
+  assert.match((await FireLog.share('http://old.test:3000', [])).reason, /https/);
+  assert.equal(asked.length, 1);
+  await FireLog.share('http://localhost:3000', []);
+  assert.equal(asked[1], 'http://localhost:3000/api/locked-logs');
 });

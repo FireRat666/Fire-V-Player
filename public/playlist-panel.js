@@ -3022,6 +3022,12 @@ var FirePlaylistPanel = class {
       if (o === this.mover && pos) this.moverCarried = false;
       if (euler) turn = this[key + 'Turn'] = (this[key + 'Turn'] || 0) + 1;
     }
+    // This rotation never reached Unity: it goes from this pose (in place, as a newer write that
+    // fails puts it back) and from the one kept now, if a newer write took it over from this one.
+    const unturn = () => {
+      if (this[key] && this[key].q === kept.q) this[key].q = was.q;
+      kept.q = was.q;
+    };
     let step = 'pos';
     try {
       if (pos) {
@@ -3035,7 +3041,7 @@ var FirePlaylistPanel = class {
       // same when a newer write turns it (placed again meanwhile): this older rotation, sent now,
       // could land after the newer one.
       if (euler && key && ((this.grabs || 0) !== grabs || this[key + 'Turn'] !== turn)) {
-        kept.q = was.q; // in place: a newer write that fails puts this pose back
+        unturn();
         return false; // cut short: placing stops (see placeNow)
       }
       if (euler) {
@@ -3057,7 +3063,7 @@ var FirePlaylistPanel = class {
       } else if (key) {
         // That later write puts this pose back if it fails too, so it says what Unity has.
         if (step === 'pos' && pos) kept.pos = was.pos;
-        if (euler) kept.q = was.q;
+        if (euler) unturn();
       }
       try { if (e && typeof e === 'object') e.fvpStep = step; } catch (x) {} // which write failed, for the caller
       throw e;

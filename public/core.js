@@ -177,6 +177,12 @@ var FireLog = typeof FireLog !== 'undefined' ? FireLog : (() => {
      * @returns {Promise<{ok: true, code: string, url: string}|{ok: false, reason: string}>}
      */
     async share(serverUrl, about) {
+      // Names, ids and full links aren't sent unencrypted, except to this computer (as for reading
+      // one: server/blacklist.js requireAdminLogin).
+      const to = new URL(serverUrl);
+      if (to.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(to.hostname)) {
+        return { ok: false, reason: "The server isn't on https, so the log would be sent unencrypted." };
+      }
       const head = [...(about || []), `Log started ${Math.round((Date.now() - started) / 1000)}s before it was shared.`, ''].join('\n');
       const bytes = str => new TextEncoder().encode(str).length;
       let left = MAX_SHARE_BYTES - bytes(head);

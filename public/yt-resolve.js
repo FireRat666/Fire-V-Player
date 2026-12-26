@@ -116,8 +116,9 @@
   }
 
   // Without a visitor id YouTube asks to sign in. One from a watch page, kept on this device.
-  function fetchVisitor() {
-    return fetch('/watch?v=jNQXAC9IVRw&bpctr=9999999999&has_verified=1', { credentials: 'omit' })
+  // signal (testBlock only): to stop it.
+  function fetchVisitor(signal) {
+    return fetch('/watch?v=jNQXAC9IVRw&bpctr=9999999999&has_verified=1', { credentials: 'omit', signal: signal })
       .then(function (r) { return r.text(); })
       .then(function (html) {
         var m = /"VISITOR_DATA"\s*:\s*"([^"]+)"/.exec(html) || /"visitorData"\s*:\s*"([^"]+)"/.exec(html);
@@ -229,7 +230,13 @@
     var done = function () { send({ type: 'block-tested' }); };
     if (!/^[A-Za-z0-9_-]{11}$/.test(id)) { done(); return; }
     // The watch page has the signature timestamp, and a visitor id made with this user agent.
-    fetchVisitor().catch(function (e) { log('Block test: no watch page (' + ((e && e.message) || e) + ').'); }).then(function () {
+    // Without an answer in time, the asks go with the visitor id already kept.
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, BLOCK_TEST_MS);
+    fetchVisitor(controller.signal).catch(function (e) {
+      log('Block test: no watch page (' + (controller.signal.aborted ? 'no answer in ' + BLOCK_TEST_MS / 1000 + ' s' : (e && e.message) || e) + ').');
+    }).then(function () {
+      clearTimeout(timer);
       var who = visitor;
       log('Block test: ' + id + ', signed in to YouTube here: ' + (signedIn() ? 'yes' : 'no') + ' (asked signed out), signature timestamp ' + (webSts || 'none')
         + ', client hints ' + (navigator.userAgentData ? 'yes' : 'no') + ', user agent ' + navigator.userAgent);

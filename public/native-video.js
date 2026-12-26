@@ -570,7 +570,32 @@ var FireNativeScreen = (() => {
       if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; if (typeof this.core.youtubeSoundSettled === 'function') this.core.youtubeSoundSettled(this.youtubeId, false, this.soundTrial); }
     }
 
-    toBrowser(why) {
+    /**
+     * Why the SDK's player stopped for good, in its own words (a host that answered 403, say), or ''.
+     * The SDK sends it to the page as it changes; readState asks too, while it isn't playing. SDKs
+     * from before 4.0.45 never say.
+     * @returns {string}
+     */
+    sdkFailure() {
+      const said = (this.state && this.state.failure) || (this.vp && this.vp.failure);
+      return String(said || '').trim(); // unset, the SDK's is a String object
+    }
+
+    /**
+     * The SDK's player has stopped for good: no play or jump starts it again, so the browser takes
+     * over at once. The log says why, where it was, and which IP version the lookup and player used.
+     * @param {string} reason - sdkFailure().
+     */
+    playerFailed(reason) {
+      this.warned = true;
+      console.warn(`[NativeScreen] The SDK's video player stopped ${this.link}: ${reason} (${this.prepared ? `loaded, at ${this.localTimeAt(false).toFixed(1)}s` : 'before it loaded'}${this.youtubeId ? `, ${this.height}p` : ''}).`);
+      if (this.youtubeId && this.m) this.logSeen();
+      // A sound being tried: one more go with the one before it, as when it doesn't load.
+      if (this.retryEarlierSound()) return;
+      this.toBrowser('player failed', reason);
+    }
+
+    toBrowser(why, reason) {
       // Once per screen: a lookup answering after the setup's deadline doesn't send it (and count it) again.
       if (this.wentToBrowser) return;
       this.wentToBrowser = true;
@@ -578,7 +603,8 @@ var FireNativeScreen = (() => {
       this.overlayDone = true;
       clearInterval(this.overlayTimer);
       this.showOverlay(false);
-      this.core.playFileInBrowser(this.link, why);
+      if (this.vp && ['cut off', 'never started', 'kept stalling', 'not loaded in time'].includes(why)) console.log(`[NativeScreen] The SDK's video player gave no reason (${this.vp.failure === undefined ? "this SDK can't say" : 'it reports no failure'}).`);
+      this.core.playFileInBrowser(this.link, why, reason);
     }
 
     /**
@@ -720,6 +746,8 @@ var FireNativeScreen = (() => {
         names.push('duration');
         if (this.prepared) this.durationTries = (this.durationTries || 0) + 1;
       }
+      // Why it stopped, if it has: sent as it changes too (see sdkFailure).
+      if (P && P.failure != null && !this.state.isPlaying) names.push('failure');
       const values = await Promise.all(names.map(get));
       if (this.destroyed || vp !== this.vp) return;
       const said = names.map((n, i) => `${n} ${values[i]}`).join(', ');
@@ -728,6 +756,7 @@ var FireNativeScreen = (() => {
         const v = values[i];
         if (v === undefined || v === null) return;
         if (n === 'duration') { const d = Number(v); this.state.duration = Number.isFinite(d) && d > 0 ? d : 0; }
+        else if (n === 'failure') this.state.failure = typeof v === 'string' ? v : '';
         else this.state[n] = v === true || v === 'true' || v === 1;
       });
       // Stopped by itself while it should be playing: the file has ended. Without a length that's
@@ -775,6 +804,8 @@ var FireNativeScreen = (() => {
       try { await this.readState(); } finally { this.polling = false; }
       const vp = this.vp;
       if (!vp || this.destroyed) return;
+      const reason = this.warned || this.wentToBrowser ? '' : this.sdkFailure();
+      if (reason && typeof this.core.playFileInBrowser === 'function') { this.playerFailed(reason); return; }
       const now = performance.now();
       // Unity sends the time once a second, as each second starts, so it is exact when it arrives.
       if (vp.time !== this.lastRaw) {
@@ -980,7 +1011,7 @@ var FireNativeScreen = (() => {
     }
 
     /**
-     * For the log, once a YouTube video hasn't loaded: whether this lookup's playlists were
+     * For the log, once a YouTube video hasn't loaded, or has failed: whether this lookup's playlists were
      * fetched from this server, and over which IP, so a player that never asked (or couldn't
      * reach the server) is told apart from one YouTube refused the video to. The server keeps
      * this by lookup, which a kept lookup shares with earlier players of the same video in the
@@ -993,7 +1024,7 @@ var FireNativeScreen = (() => {
         // The server notes only playlists it sent: one it refused (a short name it no longer has,
         // after a restart) leaves no note either.
         : !r.seen ? "the server has no playlist for this lookup on record as sent: the world's player didn't ask, or the server refused it"
-        : `this lookup's playlists were fetched over ${ip(r.client)} (by this player, or an earlier one of the same video; the lookup is tied to ${ip(r.bound)}), but the video never loaded from YouTube`;
+        : `this lookup's playlists were fetched over ${ip(r.client)} (by this player, or an earlier one of the same video; the lookup is tied to ${ip(r.bound)})${this.prepared ? '' : ', but the video never loaded from YouTube'}`;
       console.warn(`[NativeScreen] ${this.youtubeId}: ${what}.`);
     }
 

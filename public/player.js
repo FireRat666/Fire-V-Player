@@ -542,7 +542,7 @@ const YT_ERROR_MEANINGS = {
         // A video that can't play here isn't reloaded by the stall watch.
         if (YT_PERMANENT_ERRORS.includes(event.data) && currentVideo) this.unplayableLink = currentVideo.link;
         // Refused only to embedded players: the world's video player, which isn't one, may take it
-        // back (core.js browserYouTubeStuck), if it gave it up only in passing. The world says it's
+        // back (core.js browserYouTubeStuck). The world says it's
         // unavailable only if it doesn't; with no world to ask, this page says so.
         const world = !!(spaceFrame || (window.O && typeof window.O.sendMessage === 'function') || window.bantermessage);
         if ([101, 150, 153].includes(event.data) && currentVideo && youtube && world) {
@@ -635,11 +635,6 @@ const YT_ERROR_MEANINGS = {
       const neverStarted = s.stage === 0 && stalled > STALL_RELOAD_MS && s.playedLink !== video.link;
       const rebuild = neverStarted || (s.stage === 1 && stalled > STALL_REBUILD_MS);
       const askClick = spaceFrame && s.askedClick !== video.link && rebuild;
-      // Reloading didn't help, or it never started: the world's video
-      // player may take it back first (core.js browserYouTubeStuck). Asking for a clickable screen
-      // replaces this page, and the world takes no more messages from a page it has replaced, so
-      // this has to go before that.
-      if (rebuild || askClick) this.sendBrowserMessage({ path: Commands.BROWSER_YOUTUBE_STUCK, data: { link: video.link } });
       if (askClick) {
         s.askedClick = video.link;
         this.worldLog(`[PLAYER] YouTube ${s.playedLink === video.link ? 'still isn\'t playing' : 'never started'} (state ${state}) on the space-page screen, which can't be clicked: asking for a screen that can.`, true);

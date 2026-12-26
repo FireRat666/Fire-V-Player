@@ -22,13 +22,13 @@ function page({ played, stage = 0, stalledS = 16 }) {
   return { p, did };
 }
 
-test('a video that never started gets a new player at once, offered to the world\'s player first', () => {
+test('a video that never started gets a new player at once, and stays in the browser', () => {
   const { p, did } = page({ played: false });
   p.checkStall();
-  assert.deepEqual(did, ['stuck', 'new player']);
+  assert.deepEqual(did, ['new player']);
   assert.equal(p.stall.stage, 2);
   p.checkStall(); // not again straight after
-  assert.equal(did.length, 2);
+  assert.equal(did.length, 1);
 });
 
 test('a video that had played is loaded again first, then gets a new player', () => {
@@ -37,7 +37,7 @@ test('a video that had played is loaded again first, then gets a new player', ()
   assert.deepEqual(did, ['reload']);
   p.stall.lastProgress = Date.now() - 16000;
   p.checkStall();
-  assert.deepEqual(did, ['reload', 'stuck', 'new player']);
+  assert.deepEqual(did, ['reload', 'new player']);
 });
 
 test('a video still loading is left alone', () => {

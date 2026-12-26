@@ -18,10 +18,10 @@ var BLOCKED_VOLUME_MS = 5000;
 var CAPTIONS_PREF_KEY = 'fire-v-player-captions';
 // Why a link went to the browser that the world's video player may try again (see nativeAnotherGo):
 // it was slow or failed in passing, not a link it can't play.
-var NATIVE_PASSING_FAILURES = ['not loaded in time', 'setup failed', 'kept stalling', 'ip mismatch', 'cut off', 'never started'];
+var NATIVE_PASSING_FAILURES = ['not loaded in time', 'setup failed', 'kept stalling', 'ip mismatch', 'cut off', 'never started', 'player failed'];
 // Failures of the world's player that a smooth play in between doesn't excuse: they came after it
-// had played, or after it had loaded fine (see playFileInBrowser).
-var NATIVE_HARD_FAILURES = ['cut off', 'never started'];
+// had played, or after it had loaded fine, or the SDK's player stopped for good (see playFileInBrowser).
+var NATIVE_HARD_FAILURES = ['cut off', 'never started', 'player failed'];
 // How long a notice shows (see notice).
 var NOTICE_MS = 12000;
 // YouTube's "Sign in to confirm you're not a bot", the reason a lookup (youtube-native.js) gives when
@@ -571,7 +571,8 @@ var Core = class {
   // The world's video player couldn't start this file (native-video.js gives up on it), so it plays
   // in the browser for this viewer from now on, as the browser plays more formats (VP9, AV1...).
   // A YouTube video it couldn't play goes back to YouTube's own player in the browser the same way.
-  playFileInBrowser(link, why) {
+  // `reason`: the SDK's own words for why its player stopped, when it gave any (native-video.js sdkFailure).
+  playFileInBrowser(link, why, reason) {
     if (!link) return;
     // Why, too: Reload Screen tries the world's player again after a passing failure (see reloadScreen).
     (this.browserFiles = this.browserFiles || new Map()).set(link, why || '');
@@ -583,6 +584,8 @@ var Core = class {
     // Screen, which give the world's player another go.
     // Cut off, or never started after loading: twice in a visit is enough even with smooth play in
     // between, as a video can play smoothly for its first minute and then be cut off.
+    // Until then only the failed video stays in the browser, until the room's next video or Reload
+    // Screen (see forgetNativeFailures).
     const failed = NATIVE_PASSING_FAILURES.includes(why);
     if (youtube && failed) {
       this.youtubeRefusals = (this.youtubeRefusals || 0) + 1;
@@ -596,7 +599,7 @@ var Core = class {
       }
     }
     const bilibili = !!(window.MediaSources && MediaSources.detect(link) && MediaSources.detect(link).type === 'bilibili');
-    console.log(`[Core] The world's video player couldn't start ${link}${why ? ` (${why})` : ''}, so it plays in the browser.`);
+    console.log(`[Core] The world's video player couldn't start ${link}${why ? ` (${why}${reason ? `: ${reason}` : ''})` : ''}, so it plays in the browser.`);
     if (bilibili) {
       this.notice("Bilibili's player didn't load as the screen, so it plays inside the player page instead, where its volume can't be turned down.");
     } else if (youtube) {
@@ -604,19 +607,15 @@ var Core = class {
       const off = this.youtubeNativeOff && failed ? ' YouTube plays in the browser for the rest of your visit.' : '';
       if (isYouTubeBotCheck(why)) this.notice(`${YOUTUBE_BOT_NOTICE} It plays in the browser instead.`);
       else if (why === 'ip mismatch') this.notice(`YouTube refused the world's video player: your connection mixes IPv4 and IPv6 (often a VPN). It plays in the browser.${off}`);
+      else if (why === 'player failed') this.notice(`The world's video player stopped${reason ? ` (${reason})` : ''}, so it plays in the browser.${off}`);
       else if (why === 'cut off') this.notice(`YouTube stopped sending the video to the world's video player, so it plays in the browser.${off}`);
       else if (why === 'not loaded in time') this.notice(`The world's video player didn't start this video in time, so it plays in the browser.${off}`);
       else if (why === 'kept stalling') this.notice(`The video kept stalling on the world's video player, so it plays in the browser.${off}`);
       else if (why === 'never started') this.notice(`The video didn't start on the world's video player, so it plays in the browser.${off}`);
       else if (why !== 'live' && why !== 'shorts') this.notice(`This video can't play on the world's video player, so it plays in the browser.${off}`);
     } else {
-      this.notice("The world's video player can't play this file, so it plays in the browser instead.");
+      this.notice(`The world's video player can't play this file${reason ? ` (${reason})` : ''}, so it plays in the browser instead.`);
     }
-    // The space-page screen had asked for a clickable one before the world's player took this
-    // back (see browserYouTubeStuck).
-    const wantsClick = this.clickIfNativeFails === link;
-    if (wantsClick) this.clickIfNativeFails = null;
-    if (wantsClick && youtube && !this.youtubeNeedsClick && this.screenLink() === link) return this.youtubeGetsClickableScreen();
     if (this.screenLink() === link) this.updateScreen();
   }
 
@@ -726,7 +725,8 @@ var Core = class {
     return true;
   }
   // A YouTube video played smoothly on the world's player: its failures before don't count
-  // towards turning it off (see playFileInBrowser), except being cut off or never starting.
+  // towards turning it off (see playFileInBrowser), except being cut off, never starting or the
+  // SDK's player stopping for good.
   youtubeNativePlayed() {
     if (this.youtubeRefusals) console.log('[Core] YouTube is playing smoothly on the world\'s video player again.');
     this.youtubeRefusals = 0;
@@ -888,6 +888,11 @@ var Core = class {
     const isDefault = !room && !!this.defaultLink();
     const link = room || this.defaultLink();
     const path = json && json.path;
+    // The next video tries the world's player first again. Not a preview, nor the same video after one.
+    if (!this.previewVideo && link !== this.lastRoomLink) {
+      this.lastRoomLink = link;
+      this.forgetNativeFailures();
+    }
     // Captions carried for another video's screen aren't for this one: dropped, so coming back to
     // that video later doesn't ask for them again.
     if (this.ytCapsCarry && (!window.MediaSources || this.ytCapsCarry.id !== MediaSources.youtubeId(link || ''))) this.ytCapsCarry = null;
@@ -1234,11 +1239,21 @@ var Core = class {
       if (this.playlistPanel) this.playlistPanel.renderSoon();
     });
   }
-  // The world's video player gets another go at `link` (Reload Screen, or YouTube's own player
-  // stuck on it in the browser): a link that went to the browser only because the world's player
-  // was slow or failed in passing is let back, YouTube on the world's player is on again for the
-  // visit (failing once more turns it off again), and YouTube is asked afresh, as a kept lookup's
-  // addresses may be what stopped it. One the world's player can't play (a Short, a live stream,
+  // The room moved on to another video: links the world's player failed only in passing may try it
+  // again when they next come up, with YouTube asked afresh. Until then they stay in the browser.
+  forgetNativeFailures() {
+    for (const [link, why] of [...(this.browserFiles || [])]) {
+      if (!NATIVE_PASSING_FAILURES.includes(why)) continue;
+      this.browserFiles.delete(link);
+      const ytId = window.MediaSources ? MediaSources.youtubeId(link) : null;
+      if (ytId && this.ytResolver && typeof this.ytResolver.forget === 'function') this.ytResolver.forget(ytId);
+    }
+  }
+  // The world's video player gets another go at `link` (Reload Screen, or YouTube refusing it to
+  // embedded players): a link that went to the browser only because the world's player was slow or
+  // failed in passing is let back, and YouTube is asked afresh, as a kept lookup's addresses may
+  // be what stopped it. YouTube on the world's player is on again for the visit (failing once more
+  // turns it off again). One the world's player can't play (a Short, a live stream,
   // a format) stays in the browser.
   nativeAnotherGo(link) {
     if (this.browserFiles && NATIVE_PASSING_FAILURES.includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
@@ -1251,11 +1266,10 @@ var Core = class {
       this.ytResolver = null;
     }
   }
-  // The browser page says YouTube's own player is stuck on `link` even after reloading it (error 5
-  // partway, often YouTube cutting off its embedded player): the world's video player gets it back
-  // if it gave it up only in passing or after turning itself off for the visit, once per link, so a
-  // video that fails in both doesn't go back and forth. The same when YouTube refuses it to
-  // embedded players (`embed`, error 101, 150 or 153), which the world's player isn't. One that's
+  // The browser page says YouTube refuses `link` to embedded players (`embed`, error 101, 150 or
+  // 153), which the world's video player isn't: that gets it back, once per link, as the browser
+  // can't play it at all. A video that only got stuck in the browser stays there until the next
+  // video or Reload Screen. One that's
   // `unavailable` (101 or 150) and that the world's player doesn't take back is reported to the
   // room (VIDEO_UNAVAILABLE, which offers the host another version), as the page would without a world.
   // YouTube didn't start on the space-page screen, which can't be clicked (Commands.NEEDS_CLICK):
@@ -1291,28 +1305,22 @@ var Core = class {
     // so that gets one more go whatever stopped it there (YouTube's bot check, say), except a
     // live stream or a Short, which it never takes.
     const anotherGo = embed && why !== 'live' && why !== 'shorts';
-    if (!(anotherGo || this.youtubeNativeOff || NATIVE_PASSING_FAILURES.includes(why))) return report();
-    const before = { off: this.youtubeNativeOff, refusals: this.youtubeRefusals, hard: this.youtubeHardFailures, why };
+    if (!anotherGo) return report();
+    const before = { off: this.youtubeNativeOff, refusals: this.youtubeRefusals, hard: this.youtubeHardFailures };
     this.nativeAnotherGo(link);
-    if (anotherGo && this.browserFiles) this.browserFiles.delete(link);
+    if (this.browserFiles) this.browserFiles.delete(link);
     // Counted only when the world's player can take it: one that still can't (YouTube on it is off
     // in this snippet, say) doesn't use up the video's one go, and the visit's fallback stays as it was.
     if (!this.wantsNativeScreen(link)) {
       this.youtubeNativeOff = before.off;
       this.youtubeRefusals = before.refusals;
       this.youtubeHardFailures = before.hard;
-      if (before.why !== undefined) (this.browserFiles = this.browserFiles || new Map()).set(link, before.why);
+      if (why !== undefined) (this.browserFiles = this.browserFiles || new Map()).set(link, why);
       return report();
     }
     this.nativeRetried.add(link);
-    console.log(`[Core] YouTube's own player ${embed ? "isn't allowed to play" : 'is stuck on'} ${link} in the browser${embed ? '' : ' too'}, so the world's video player tries it again.`);
-    this.notice(embed ? "YouTube doesn't allow this video in the browser, so the world's video player tries it again."
-      : "YouTube stopped in the browser, so the world's video player tries this video again.");
-    // Stuck on the space-page screen, the page also asks for a clickable one (player.js
-    // checkStall), but after this, which replaces the page, so the world never hears it. Kept
-    // here instead: if the world's player fails this video again, it comes back on a screen that
-    // can be clicked (see playFileInBrowser) rather than after another stall.
-    this.clickIfNativeFails = !embed && this.browser && this.browser.surface ? link : null;
+    console.log(`[Core] YouTube's own player isn't allowed to play ${link} in the browser, so the world's video player tries it again.`);
+    this.notice("YouTube doesn't allow this video in the browser, so the world's video player tries it again.");
     this.updateScreen();
   }
   // Tells the room about videos YouTube won't play here (VIDEO_UNAVAILABLE, the host's offer of

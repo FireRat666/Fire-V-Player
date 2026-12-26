@@ -1,11 +1,14 @@
 /**
  * @fileoverview Shared logs. A viewer without the developer tools can share the player's log from
  * the panel's Info view (public/core.js FireLog): it's kept here for a week at a short address,
- * /log/CODE, to send to whoever is helping them. In the database when there is one, else in
+ * /log/CODE, to send to whoever is helping them. Anyone can share one, but reading one needs the
+ * admin page's password (server/blacklist.js), as it holds names, ids and full links. In the database when there is one, else in
  * memory (lost when the server restarts).
  *
- *   POST /api/logs     the log as plain text -> { code }
- *   GET  /log/:code    the log, as plain text
+ *   POST /api/locked-logs  the log as plain text -> { code }. Servers from before reading needed the
+ *                      password don't have it, so a page open through a rollback can't share to one.
+ *   POST /api/logs     the same, for pages open since before that address
+ *   GET  /log/:code    (admin password only) the log, as plain text
  *   GET  /admin/api/logs   (admin only) the logs still kept, newest first, with their header lines
  * @module server/logs
  */
@@ -20,17 +23,28 @@ const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_BYTES = 300 * 1024;
 /** Letters and digits that can't be mistaken for each other (no 0/O, 1/I/L), as paste codes. */
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const CODE_LENGTH = 6;
+/**
+ * One longer than servers from before reading needed the password make (6), so a code made by one,
+ * before or after this server ran, is never the code of a log here.
+ */
+const CODE_LENGTH = 7;
+/**
+ * Goes before each code in the database. Servers from before reading needed the password look a log
+ * up by its bare code (letters and digits only), so one rolled back to can't show these logs.
+ */
+const LOCKED = '*';
+/** Where logs are sent (see the top of this file). */
+const SHARE_PATHS = ['/api/locked-logs', '/api/logs'];
 /** Logs one address may share per window, and the most kept in memory without a database. */
 const MAX_SHARES = 10, SHARE_WINDOW_MS = 60 * 60 * 1000, MAX_IN_MEMORY = 500;
 /** How much of each log's start the admin list reads, for its header lines (FireLog.share's about). */
-const HEAD_CHARS = 2000;
+const HEAD_CHARS = 3000;
 
 /** The header lines of a log's start (playlist-panel.js shareLog's about lines). */
 function headerOf(start) {
-  const out = { version: '', mode: '', space: '' };
-  for (const line of String(start || '').split('\n').slice(0, 12)) {
-    const m = /^(Version|Mode|Space): (.*)$/.exec(line);
+  const out = { version: '', mode: '', space: '', viewer: '' };
+  for (const line of String(start || '').split('\n').slice(0, 30)) {
+    const m = /^(Version|Mode|Space|Viewer): (.*)$/.exec(line);
     if (m) out[m[1].toLowerCase()] = m[2].slice(0, 300);
   }
   return out;
@@ -74,7 +88,8 @@ class SharedLogs {
     for (let tries = 0; tries < 5; tries++) {
       const code = this.makeCode();
       if (this.useDb()) {
-        const [, created] = await this.models.SharedLog.findOrCreate({ where: { code }, defaults: { code, text } });
+        const key = LOCKED + code;
+        const [, created] = await this.models.SharedLog.findOrCreate({ where: { code: key }, defaults: { code: key, text } });
         if (created) return code;
       } else if (!this.memory.has(code)) {
         this.memory.set(code, { text, at: Date.now() });
@@ -87,7 +102,9 @@ class SharedLogs {
 
   async load(code) {
     if (this.useDb()) {
-      const row = await this.models.SharedLog.findByPk(code, { raw: true });
+      // The bare code: one shared before LOCKED.
+      const row = await this.models.SharedLog.findByPk(LOCKED + code, { raw: true })
+        || await this.models.SharedLog.findByPk(code, { raw: true });
       return row && Date.now() - new Date(row.createdAt).getTime() < KEEP_MS ? row.text : null;
     }
     const entry = this.memory.get(code);
@@ -107,7 +124,7 @@ class SharedLogs {
         order: [['createdAt', 'DESC']],
         raw: true
       });
-      return rows.map(r => Object.assign({ code: r.code, at: new Date(r.createdAt).getTime(), bytes: Number(r.bytes) || 0 }, headerOf(r.head)));
+      return rows.map(r => Object.assign({ code: r.code.replace(LOCKED, ''), at: new Date(r.createdAt).getTime(), bytes: Number(r.bytes) || 0 }, headerOf(r.head)));
     }
     const out = [];
     for (const [code, entry] of this.memory) {
@@ -139,7 +156,7 @@ class SharedLogs {
 
   setupRoutes(expressApp) {
     // From the space page, which is on the world's own site: plain text, so no preflight.
-    expressApp.options('/api/logs', (req, res) => {
+    expressApp.options(SHARE_PATHS, (req, res) => {
       res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' }).sendStatus(204);
     });
     const readText = express.text({ type: () => true, limit: MAX_BYTES });
@@ -158,7 +175,7 @@ class SharedLogs {
       res.set({ 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' })
         .status(429).json({ error: 'Too many logs shared. Wait an hour and try again.' });
     };
-    expressApp.post('/api/logs', limit, body, async (req, res) => {
+    expressApp.post(SHARE_PATHS, limit, body, async (req, res) => {
       res.set({ 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
       const text = typeof req.body === 'string' ? req.body : '';
       if (!text.trim()) return res.status(400).json({ error: 'The log is empty.' });
@@ -175,7 +192,7 @@ class SharedLogs {
       }
     });
     // Codes are all capitals, so /log/abc123 works too.
-    expressApp.get('/log/:code', async (req, res) => {
+    expressApp.get('/log/:code', this.app.blacklist.requireAdminLogin(), async (req, res) => {
       const code = String(req.params.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
       res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       try {

@@ -18,6 +18,7 @@
  *                                                                    the viewer chose ('' or none: the original sound,
  *                                                                    and the captions pickCaption chooses)
  *   { type: 'captions-for', n, id, caps }                            just the captions, in another language
+ *   { type: 'test-block', id }                                       which ways of asking YouTube refuses (see testBlock)
  * Messages out (window.O.sendMessage), all with from: 'yt-resolve':
  *   { type: 'ready' }                                                once, when it can take requests
  *   { type: 'result', n, ok: true, m, title, height, durMs, cues, capsLate, audioTracks, audio, captionTracks, caption }
@@ -29,16 +30,32 @@
  *   { type: 'result', n, ok: false, reason, unplayable, live }
  *   { type: 'result', n, ok: true, cues, caption }                   for captions-for
  *   { type: 'captions', n, id, cues }    captions that came after a result with capsLate
+ *   { type: 'block-tested' }             test-block is done (what it found is in the log)
+ *   { type: 'log', text }                a line of this page's log, for the player's own log
  */
 (function () {
   if (window.__fvpYtResolve) return;
   window.__fvpYtResolve = true;
+  // Errors on this page (a script that broke, a promise nobody caught), for the player's log: the
+  // first 20 of a visit, so a script that keeps failing doesn't fill it.
+  var pageErrors = 0;
+  window.addEventListener('error', function (e) {
+    if (++pageErrors > 20) return;
+    log('Page error: ' + ((e && e.message) || 'unknown') + (e && e.filename ? ' (' + String(e.filename).replace(/\?.*/, '') + ':' + e.lineno + ')' : ''));
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    if (++pageErrors > 20) return;
+    var r = e && e.reason;
+    log('Unhandled: ' + ((r && r.message) || String(r)));
+  });
 
   // VISIONOS gives plain stream addresses: no signature cipher, no n-parameter puzzle. IOS and
   // WEB answered with SABR only (no addresses), and TVHTML5 hit the bot check.
   var CLIENT = { clientName: 'VISIONOS', clientVersion: '1.02', deviceMake: 'Apple', deviceModel: 'RealityDevice17,1', osName: 'visionOS', osVersion: '26.5.23O471', hl: 'en', gl: 'US' };
   var CLIENT_ID = '101';
   var VISITOR_KEY = 'fvpYtVisitor';
+  // When the kept visitor id was had (for the log: an old one may be what YouTube distrusts).
+  var VISITOR_AT_KEY = 'fvpYtVisitorAt';
   var QUALITIES = [1080, 720, 480, 360, 240];
   // The longest packed parameter the server takes (server/youtube/hls.js), as it goes in an address.
   var MAX_PARAM = 14000;
@@ -57,20 +74,32 @@
   // Each video's Reload Screen count: an answer asked for before the latest one isn't kept, so it
   // can't put back the addresses that reload threw away.
   var playerEpoch = {};
-  var visitor = '';
+  var visitor = '', visitorAt = 0;
   // This script's own address, for yt-potoken.js beside it (loaded only when it's needed).
   var SELF_SRC = (document.currentScript && document.currentScript.src) || '';
   // The WEB client version, for YouTube's BotGuard challenge (yt-potoken.js): from the watch page
   // when fetchVisitor reads one, kept on this device.
   var WEB_VERSION_KEY = 'fvpYtWebVersion';
   var webVersion = '2.20261209.09.00';
+  // The signature timestamp of YouTube's current player, from the watch page too: its web clients
+  // send it with each ask (testBlock). 0: not had yet.
+  var webSts = 0;
   // The PO-token try after YouTube's bot check (see potRetry): its time, at most POT_BUDGET_MS, and
   // never into the last POT_RESERVE_MS of INDEX_BUDGET_MS, which the stream indexes need; it isn't
   // started with under POT_MIN_MS. Once it fails or doesn't help, it's off for the visit.
   var POT_BUDGET_MS = 4000, POT_RESERVE_MS = 5000, POT_MIN_MS = 1500;
   var potOff = false, potTokens = null;
+  // What the PO-token try did for each video that met the bot check, sent with its failure so the
+  // player's own log shows it (this page's console isn't in it).
+  var potWhy = {};
 
-  function log(msg) { try { console.log('[yt-resolve] ' + msg); } catch (e) {} }
+  // Each line goes to the world too (as a 'log' message), so the player's own log, which is what
+  // Share Log sends, has what happened on this page: its console isn't in it.
+  function log(msg) {
+    try { console.log('[yt-resolve] ' + msg); } catch (e) {}
+    send({ type: 'log', text: String(msg).slice(0, 500) });
+  }
+  function potNote(id, text) { potWhy[id] = text; log('PO token: ' + text); }
 
   // window.O appears a little after the page loads: keep trying for a while.
   function send(msg) {
@@ -79,7 +108,7 @@
     var tries = 0;
     (function attempt() {
       if (window.O && typeof window.O.sendMessage === 'function') {
-        try { window.O.sendMessage('app', json); } catch (e) { log('Could not send: ' + e); }
+        try { window.O.sendMessage('app', json); } catch (e) { try { console.log('[yt-resolve] Could not send: ' + e); } catch (err) {} }
         return;
       }
       if (++tries < 400) setTimeout(attempt, 50);
@@ -87,16 +116,21 @@
   }
 
   // Without a visitor id YouTube asks to sign in. One from a watch page, kept on this device.
-  function fetchVisitor() {
-    return fetch('/watch?v=jNQXAC9IVRw&bpctr=9999999999&has_verified=1', { credentials: 'omit' })
+  // signal (testBlock only): to stop it.
+  function fetchVisitor(signal) {
+    return fetch('/watch?v=jNQXAC9IVRw&bpctr=9999999999&has_verified=1', { credentials: 'omit', signal: signal })
       .then(function (r) { return r.text(); })
       .then(function (html) {
         var m = /"VISITOR_DATA"\s*:\s*"([^"]+)"/.exec(html) || /"visitorData"\s*:\s*"([^"]+)"/.exec(html);
         if (!m) throw new Error('No visitor id on the watch page.');
         visitor = m[1];
-        try { localStorage.setItem(VISITOR_KEY, visitor); } catch (e) {}
+        visitorAt = Date.now();
+        try { localStorage.setItem(VISITOR_KEY, visitor); localStorage.setItem(VISITOR_AT_KEY, String(visitorAt)); } catch (e) {}
         var v = /"INNERTUBE_CLIENT_VERSION"\s*:\s*"(2\.\d{8}\.\d{2}\.\d{2})"/.exec(html);
         if (v) { webVersion = v[1]; try { localStorage.setItem(WEB_VERSION_KEY, webVersion); } catch (e) {} }
+        var sts = /"STS"\s*:\s*(\d{5})\b/.exec(html);
+        if (sts) webSts = Number(sts[1]);
+        log('A new visitor id from the watch page' + (v ? ' (web client ' + webVersion + ')' : '') + '.');
         return visitor;
       });
   }
@@ -125,6 +159,91 @@
   function isBotCheck(json) {
     var ps = (json && json.playabilityStatus) || {};
     return ps.status !== 'OK' && /not a bot/i.test(String(ps.reason || ''));
+  }
+
+  // What YouTube said about a video it won't give, for the log: its status, reason and the
+  // smaller print under it (errorScreen's subreason), when there is one.
+  function playabilityText(json) {
+    var ps = (json && json.playabilityStatus) || {};
+    var r = ps.errorScreen && ps.errorScreen.playerErrorMessageRenderer;
+    var sub = r && r.subreason;
+    var subText = sub ? (sub.simpleText || (sub.runs || []).map(function (x) { return (x && x.text) || ''; }).join('')) : '';
+    return (ps.status || 'no status') + (ps.reason ? ': ' + ps.reason : '') + (subText ? ' (' + subText + ')' : '');
+  }
+
+  // How old the visitor id in use is, as "5 h old" or "3 days old".
+  function visitorAge() {
+    if (!visitor) return 'none';
+    if (!visitorAt) return 'kept from before its age was noted';
+    var h = (Date.now() - visitorAt) / 3600000;
+    return h < 1 ? Math.round(h * 60) + ' min old' : h < 48 ? Math.round(h) + ' h old' : Math.round(h / 24) + ' days old';
+  }
+
+  // After YouTube's bot check: the same video asked for in three ways, each answer a line in the
+  // log, to tell what YouTube is refusing. The usual lookup alone, with the others answered: that
+  // kind of lookup, not the viewer's address. All of them: the address, or this browser. The world
+  // asks for this on this page and on one with a user agent that fits the lookup (youtube-native.js
+  // testBlock), so the two sets of lines show whether the user agent matters. Signed out, like the
+  // lookups. It only logs: nothing here is played.
+  var BLOCK_TESTS = [
+    { name: 'the usual lookup', id: CLIENT_ID, client: CLIENT },
+    { name: "YouTube's embedded player", id: '56', web: 'WEB_EMBEDDED_PLAYER', embed: true },
+    { name: "YouTube's website", id: '1', web: 'WEB' }
+  ];
+  var BLOCK_TEST_MS = 5000;
+
+  // Whether this browser is signed in to YouTube, by the name of a cookie its pages can read.
+  function signedIn() {
+    try { return /(?:^|;\s*)(?:__Secure-[13]P)?S?APISID=/.test(document.cookie); } catch (e) { return false; }
+  }
+
+  function blockTest(t, id, who) {
+    var client = Object.assign({}, t.client || { clientName: t.web, clientVersion: webVersion, hl: 'en', gl: 'US' }, { visitorData: who });
+    var body = { videoId: id, context: { client: client }, contentCheckOk: true, racyCheckOk: true };
+    if (t.embed) body.context.thirdParty = { embedUrl: 'https://www.youtube.com/' };
+    if (t.web && webSts) body.playbackContext = { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS', signatureTimestamp: webSts } };
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, BLOCK_TEST_MS);
+    return fetch('/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST',
+      credentials: 'omit',
+      signal: controller.signal,
+      headers: { 'content-type': 'application/json', 'x-youtube-client-name': t.id, 'x-youtube-client-version': client.clientVersion, 'x-goog-visitor-id': who },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      if (!r.ok) throw new Error('YouTube answered ' + r.status);
+      return r.json();
+    }).then(function (json) {
+      // What it gave to play: streams with a plain address, ones whose address is scrambled, HLS.
+      var sd = (json && json.streamingData) || {};
+      var all = (sd.adaptiveFormats || []).concat(sd.formats || []);
+      var plain = all.filter(function (f) { return f && f.url; }).length;
+      var scrambled = all.filter(function (f) { return f && !f.url && (f.signatureCipher || f.cipher); }).length;
+      return playabilityText(json) + (all.length || sd.hlsManifestUrl ? ', ' + all.length + ' streams (' + plain + ' with an address, ' + scrambled + ' scrambled), HLS ' + (sd.hlsManifestUrl ? 'yes' : 'no') : ', no streams');
+    }).catch(function (e) {
+      return 'failed (' + (controller.signal.aborted ? 'no answer in ' + BLOCK_TEST_MS / 1000 + ' s' : (e && e.message) || e) + ')';
+    }).finally(function () { clearTimeout(timer); });
+  }
+
+  function testBlock(req) {
+    var id = String(req.id || '');
+    var done = function () { send({ type: 'block-tested' }); };
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) { done(); return; }
+    // The watch page has the signature timestamp, and a visitor id made with this user agent.
+    // Without an answer in time, the asks go with the visitor id already kept.
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, BLOCK_TEST_MS);
+    fetchVisitor(controller.signal).catch(function (e) {
+      log('Block test: no watch page (' + (controller.signal.aborted ? 'no answer in ' + BLOCK_TEST_MS / 1000 + ' s' : (e && e.message) || e) + ').');
+    }).then(function () {
+      clearTimeout(timer);
+      var who = visitor;
+      log('Block test: ' + id + ', signed in to YouTube here: ' + (signedIn() ? 'yes' : 'no') + ' (asked signed out), signature timestamp ' + (webSts || 'none')
+        + ', client hints ' + (navigator.userAgentData ? 'yes' : 'no') + ', user agent ' + navigator.userAgent);
+      return BLOCK_TESTS.reduce(function (before, t) {
+        return before.then(function () { return blockTest(t, id, who); }).then(function (said) { log('Block test: ' + t.name + ': ' + said + '.'); });
+      }, Promise.resolve());
+    }).then(done, function (e) { log('Block test: stopped (' + ((e && e.message) || e) + ').'); done(); });
   }
 
   function loadScript(src) {
@@ -156,8 +275,9 @@
   // Any error, a timeout or no help turns it off for the visit.
   function potRetry(id, json, began) {
     var deadline = Math.min(Date.now() + POT_BUDGET_MS, began + INDEX_BUDGET_MS - POT_RESERVE_MS);
-    if (deadline - Date.now() < POT_MIN_MS) { log('PO token: no time left to try one.'); return Promise.resolve(json); }
+    if (deadline - Date.now() < POT_MIN_MS) { potNote(id, 'no time left to try one'); return Promise.resolve(json); }
     var t0 = Date.now();
+    log('PO token: trying, with ' + (deadline - t0) + ' ms for it.');
     var controller = new AbortController();
     var timer;
     // The token is bound to this visitor id, so the request goes with the same one.
@@ -171,12 +291,12 @@
     return Promise.race([tried, late]).then(function (again) {
       var ps = (again && again.playabilityStatus) || {};
       var ok = ps.status === 'OK';
-      log('PO token: ' + (ok ? 'got past the bot check' : "didn't help (" + (ps.reason || ps.status || 'no answer') + ')') + ' in ' + (Date.now() - t0) + ' ms.');
+      potNote(id, (ok ? 'got past the bot check' : "tried, didn't help (" + (ps.reason || ps.status || 'no answer') + ')') + ' in ' + (Date.now() - t0) + ' ms');
       if (!ok) potOff = true;
       return ok ? again : json;
     }, function (e) {
       potOff = true;
-      log('PO token: failed (' + ((e && e.message) || e) + ') in ' + (Date.now() - t0) + ' ms, so not tried again this visit.');
+      potNote(id, 'tried, failed (' + ((e && e.message) || e) + ') in ' + (Date.now() - t0) + ' ms, so not tried again this visit');
       return json;
     }).finally(function () { clearTimeout(timer); });
   }
@@ -191,9 +311,14 @@
     return playerRequest(id).then(function (json) {
       var status = json && json.playabilityStatus && json.playabilityStatus.status;
       if (status !== 'LOGIN_REQUIRED') return json;
+      log(id + ': YouTube asked to sign in (' + playabilityText(json) + '), so a new visitor id is had and it is asked again.');
       return fetchVisitor().then(function () { return playerRequest(id); }, function () { return json; });
     }).then(function (json) {
-      return pot && !potOff && isBotCheck(json) ? potRetry(id, json, began) : json;
+      if (!isBotCheck(json)) return json;
+      log(id + ': bot check (' + playabilityText(json) + '), visitor id ' + visitorAge() + ', web client ' + webVersion + '.');
+      if (pot && !potOff) return potRetry(id, json, began);
+      potNote(id, pot ? "not tried, as it didn't help earlier this visit" : 'off (the youtube-po-token setting)');
+      return json;
     }).then(function (json) {
       var status = json && json.playabilityStatus && json.playabilityStatus.status;
       if (status === 'OK' && (playerEpoch[id] || 0) === epoch) keepPlayer(id, json);
@@ -630,7 +755,10 @@
     player(id, req.pot !== false, began).then(function (json) {
       var ps = (json && json.playabilityStatus) || {};
       if (ps.status !== 'OK') {
-        fail(n, ps.reason || ps.status || "YouTube didn't say why.", { unplayable: true });
+        if (!isBotCheck(json)) log(id + ': YouTube won\'t give it: ' + playabilityText(json) + '.');
+        var extra = { unplayable: true };
+        if (isBotCheck(json)) { extra.botCheck = true; extra.pot = potWhy[id] || ''; }
+        fail(n, ps.reason || ps.status || "YouTube didn't say why.", extra);
         return;
       }
       var details = json.videoDetails || {};
@@ -670,6 +798,7 @@
         });
       });
     }).catch(function (e) {
+      log(id + ': the lookup failed: ' + ((e && e.message) || e) + ' (after ' + (Date.now() - began) + ' ms).');
       fail(n, (e && e.message) || String(e));
     });
   }
@@ -706,10 +835,13 @@
     try { msg = JSON.parse(e.detail.message); } catch (err) { return; }
     if (msg && msg.type === 'resolve') resolve(msg);
     else if (msg && msg.type === 'captions-for') captionsOnly(msg);
+    else if (msg && msg.type === 'test-block') testBlock(msg);
   });
 
   try { visitor = localStorage.getItem(VISITOR_KEY) || ''; } catch (e) {}
   try { webVersion = localStorage.getItem(WEB_VERSION_KEY) || webVersion; } catch (e) {}
+  try { visitorAt = Number(localStorage.getItem(VISITOR_AT_KEY)) || 0; } catch (e) {}
+  log('Started: ' + (visitor ? 'a visitor id kept on this device, ' + visitorAge() : 'no visitor id kept, so one is had') + ', web client ' + webVersion + '.');
   (visitor ? Promise.resolve(visitor) : fetchVisitor())
     .catch(function (e) { log('No visitor id: ' + ((e && e.message) || e)); })
     .then(function () {

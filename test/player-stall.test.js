@@ -22,13 +22,13 @@ function page({ played, stage = 0, stalledS = 16 }) {
   return { p, did };
 }
 
-test('a video that never started gets a new player at once, offered to the world\'s player first', () => {
+test('a video that never started gets a new player at once, and stays in the browser', () => {
   const { p, did } = page({ played: false });
   p.checkStall();
-  assert.deepEqual(did, ['stuck', 'new player']);
+  assert.deepEqual(did, ['new player']);
   assert.equal(p.stall.stage, 2);
   p.checkStall(); // not again straight after
-  assert.equal(did.length, 2);
+  assert.equal(did.length, 1);
 });
 
 test('a video that had played is loaded again first, then gets a new player', () => {
@@ -37,11 +37,19 @@ test('a video that had played is loaded again first, then gets a new player', ()
   assert.deepEqual(did, ['reload']);
   p.stall.lastProgress = Date.now() - 16000;
   p.checkStall();
-  assert.deepEqual(did, ['reload', 'stuck', 'new player']);
+  assert.deepEqual(did, ['reload', 'new player']);
 });
 
 test('a video still loading is left alone', () => {
   const { p, did } = page({ played: false, stalledS: 10 });
   p.checkStall();
   assert.equal(did.length, 0);
+});
+
+test('a new load of the same link is a fresh try: it never started on this load', () => {
+  const { Player } = loadPlayer();
+  const p = Object.create(Player.prototype);
+  p.stall = { link: 'x', playedLink: 'x', stage: 0 };
+  p.restartLoading();
+  assert.equal(p.stall.playedLink, null);
 });

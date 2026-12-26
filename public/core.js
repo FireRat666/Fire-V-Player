@@ -1,3 +1,6 @@
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['core'] = '__FVP_BUILD__';
+
 // Protected space state key holding a space admin's mode choice (see switchMode).
 var MODE_STATE_KEY = 'fire-v-player-mode';
 var MODE_WRITE_TIMEOUT_MS = 6000;
@@ -15,12 +18,20 @@ var BLOCKED_VOLUME_MS = 5000;
 var CAPTIONS_PREF_KEY = 'fire-v-player-captions';
 // Why a link went to the browser that the world's video player may try again (see nativeAnotherGo):
 // it was slow or failed in passing, not a link it can't play.
-var NATIVE_PASSING_FAILURES = ['not loaded in time', 'setup failed', 'kept stalling', 'ip mismatch', 'cut off', 'never started'];
+var NATIVE_PASSING_FAILURES = ['not loaded in time', 'setup failed', 'kept stalling', 'ip mismatch', 'cut off', 'never started', 'player failed'];
 // Failures of the world's player that a smooth play in between doesn't excuse: they came after it
-// had played, or after it had loaded fine (see playFileInBrowser).
-var NATIVE_HARD_FAILURES = ['cut off', 'never started'];
+// had played, or after it had loaded fine, or the SDK's player stopped for good (see playFileInBrowser).
+var NATIVE_HARD_FAILURES = ['cut off', 'never started', 'player failed'];
 // How long a notice shows (see notice).
 var NOTICE_MS = 12000;
+// YouTube's "Sign in to confirm you're not a bot", the reason a lookup (youtube-native.js) gives when
+// YouTube has flagged this viewer's connection. It's about them, not the video: it plays for others.
+function isYouTubeBotCheck(why) { return /not a bot/i.test(String(why || '')); }
+var YOUTUBE_BOT_NOTICE = 'YouTube is blocking this video for you because it thinks your connection is a bot.';
+// With the notice, within the 300 characters the screen shows (player.js SCREEN_NOTICE). USAGE.md has more.
+var YOUTUBE_BOT_HELP = 'It still plays for everyone else. Try turning off IPv6, switching to a hotspot or another network, changing your IP or location, or using a VPN (or turning yours off).';
+// How long the warning about out-of-date files stays on the panel and the screen (see warnStaleFiles).
+var STALE_NOTICE_MS = 60000;
 // A live YouTube video goes back only 12 hours (the server keeps seeks inside it, see hostHandler's
 // LIVE_WINDOW_S), and within LIVE_NEAR_S of its live point it counts as at it.
 var LIVE_WINDOW_S = 12 * 3600;
@@ -117,9 +128,6 @@ var TUBI_RESTART_MS = 60000, TUBI_RESTARTS = 2;
 // people's details stay out of a shared log. Made once, however many players the page has.
 var FireLog = typeof FireLog !== 'undefined' ? FireLog : (() => {
   const MAX_LINES = 400, MAX_LINE = 600;
-  // The most server/logs.js takes (MAX_BYTES), in UTF-8 bytes: 400 lines of other scripts' text
-  // can be more than that, so a share sends the newest lines that fit.
-  const MAX_SHARE_BYTES = 300 * 1024;
   const OURS = /^(\[(Core|CORE|PlaylistPanel|NativeScreen|YouTubeNative|TubiNative|SiteBrowser|Screen|Screen share|Twitch|Media|MediaSwitch|Player|PLAYER|i18n|Notice)\]|Websocket |VIDYA: )/;
   const lines = [];
   const listeners = new Set();
@@ -160,39 +168,57 @@ var FireLog = typeof FireLog !== 'undefined' ? FireLog : (() => {
     lines(n) { return n ? lines.slice(-n) : lines.slice(); },
     /** Calls f(line) for each line from now on; returns a function that stops it. */
     listen(f) { listeners.add(f); return () => listeners.delete(f); },
-    /**
-     * Uploads the log to this player's server (server/logs.js), which keeps it a week at a short
-     * address to share. `about` lines go first (the player's version, the client, the screen).
-     * @returns {Promise<{ok: true, code: string, url: string}|{ok: false, reason: string}>}
-     */
-    async share(serverUrl, about) {
-      const head = [...(about || []), `Log started ${Math.round((Date.now() - started) / 1000)}s before it was shared.`, ''].join('\n');
-      const bytes = str => new TextEncoder().encode(str).length;
-      let left = MAX_SHARE_BYTES - bytes(head);
-      let from = lines.length;
-      while (from > 0) {
-        const size = bytes(lines[from - 1]) + 1; // and its newline
-        if (size > left) break;
-        left -= size;
-        from--;
-      }
-      const body = [head, ...lines.slice(from)].join('\n');
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 15000);
-      try {
-        // Plain text, so the browser sends it straight away, without asking the server first.
-        const r = await fetch(`${serverUrl}/api/logs`, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' }, credentials: 'omit', signal: controller.signal });
-        const answer = await r.json().catch(() => ({}));
-        if (!r.ok || !answer.code) return { ok: false, reason: answer.error || `The server answered ${r.status}.` };
-        return { ok: true, code: String(answer.code), url: `${serverUrl}/log/${answer.code}` };
-      } catch (e) {
-        return { ok: false, reason: e && e.name === 'AbortError' ? "The server didn't answer in time." : "Couldn't reach the server." };
-      } finally {
-        clearTimeout(timer);
-      }
-    }
+    /** When it began, for share. */
+    started
   };
 })();
+// Put on again by each core.js the page loads: the log itself may be from an older one loaded first
+// (see base-player.js loadOwnScript), whose share would send to an address anyone can read from.
+Object.assign(FireLog, {
+  /**
+   * Uploads the log to this player's server (server/logs.js), which keeps it a week at a short
+   * address to share. `about` lines go first (the player's version, the client, the screen).
+   * @returns {Promise<{ok: true, code: string, url: string}|{ok: false, reason: string}>}
+   */
+  async share(serverUrl, about) {
+    // The most server/logs.js takes (MAX_BYTES), in UTF-8 bytes: 400 lines of other scripts' text
+    // can be more than that, so the newest lines that fit are sent.
+    const MAX_SHARE_BYTES = 300 * 1024;
+    const lines = FireLog.lines();
+    // Names, ids and full links aren't sent unencrypted, except to this computer (as for reading
+    // one: server/blacklist.js requireAdminLogin).
+    const to = new URL(serverUrl);
+    if (to.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(to.hostname)) {
+      return { ok: false, reason: "The server isn't on https, so the log would be sent unencrypted." };
+    }
+    const head = [...(about || []), ...(FireLog.started ? [`Log started ${Math.round((Date.now() - FireLog.started) / 1000)}s before it was shared.`] : []), ''].join('\n');
+    const bytes = str => new TextEncoder().encode(str).length;
+    let left = MAX_SHARE_BYTES - bytes(head);
+    let from = lines.length;
+    while (from > 0) {
+      const size = bytes(lines[from - 1]) + 1; // and its newline
+      if (size > left) break;
+      left -= size;
+      from--;
+    }
+    const body = [head, ...lines.slice(from)].join('\n');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      // Plain text, so the browser sends it straight away, without asking the server first. To
+      // the address only servers that need the password for reading have: an older one (the
+      // server rolled back while this page is open) refuses it, rather than keep it for anyone.
+      const r = await fetch(`${serverUrl}/api/locked-logs`, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' }, credentials: 'omit', signal: controller.signal });
+      const answer = await r.json().catch(() => ({}));
+      if (!r.ok || !answer.code) return { ok: false, reason: answer.error || `The server answered ${r.status}.` };
+      return { ok: true, code: String(answer.code), url: `${serverUrl}/log/${answer.code}` };
+    } catch (e) {
+      return { ok: false, reason: e && e.name === 'AbortError' ? "The server didn't answer in time." : "Couldn't reach the server." };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+});
 
 var Core = class {
     constructor() {
@@ -218,7 +244,38 @@ var Core = class {
         return this.getProtocol() === 'http' ? 'ws' : 'wss';
     }
 
+  /**
+   * The player's files on this page that came from another build than the page's, which
+   * FireVPlayer.loadOwnScript couldn't load fresh, or that were loaded before core.js (such as
+   * player.js or config.js) and say another build. Notes them and tells the viewer.
+   */
+  checkBuildMarks() {
+    const FVP = window.FireVPlayer || {};
+    if (typeof FVP.addStaleFile !== 'function' || !FVP.realBuild(FVP.build)) return;
+    const builds = FVP.builds || {};
+    Object.keys(builds).forEach(name => {
+      if (FVP.realBuild(builds[name]) && builds[name] !== FVP.build) FVP.addStaleFile(name, builds[name]);
+    });
+    this.warnStaleFiles();
+  }
+  /** The words for the warning about files from another build, or '' when there are none. */
+  staleFilesText() {
+    const list = ((window.FireVPlayer || {}).staleFiles || []).map(x => `${x.name}.js`);
+    if (!list.length) return '';
+    return `Parts of the player on this device are out of date (${list.join(', ')}), so some things may not work. Rejoining, or restarting Banter, should fix it.`;
+  }
+  /** Tells the viewer about files from another build (on the panel, the screen and a toast), once for each new list. */
+  warnStaleFiles() {
+    const text = this.staleFilesText();
+    if (!text || text === this.staleWarned) return;
+    this.staleWarned = text;
+    this.notice(text, STALE_NOTICE_MS);
+  }
   async init() {
+    // For setVolumeScale. Here, not when it's made: core.js loaded twice (an old copy, then a fresh
+    // one, see base-player.js) makes two, and only the one used is started.
+    Core.volumeShare().cores.add(this);
+    this.checkBuildMarks();
     await this.setupToastify();
     // Check the URL for the 'mode' parameter to determine behavior (e.g., skip times).
     this.isKaraoke = this.urlParams.get('mode') === 'karaoke';
@@ -521,7 +578,8 @@ var Core = class {
   // The world's video player couldn't start this file (native-video.js gives up on it), so it plays
   // in the browser for this viewer from now on, as the browser plays more formats (VP9, AV1...).
   // A YouTube video it couldn't play goes back to YouTube's own player in the browser the same way.
-  playFileInBrowser(link, why) {
+  // `reason`: the SDK's own words for why its player stopped, when it gave any (native-video.js sdkFailure).
+  playFileInBrowser(link, why, reason) {
     if (!link) return;
     // Why, too: Reload Screen tries the world's player again after a passing failure (see reloadScreen).
     (this.browserFiles = this.browserFiles || new Map()).set(link, why || '');
@@ -533,6 +591,8 @@ var Core = class {
     // Screen, which give the world's player another go.
     // Cut off, or never started after loading: twice in a visit is enough even with smooth play in
     // between, as a video can play smoothly for its first minute and then be cut off.
+    // Until then only the failed video stays in the browser, until the room's next video or Reload
+    // Screen (see forgetNativeFailures).
     const failed = NATIVE_PASSING_FAILURES.includes(why);
     if (youtube && failed) {
       this.youtubeRefusals = (this.youtubeRefusals || 0) + 1;
@@ -546,26 +606,23 @@ var Core = class {
       }
     }
     const bilibili = !!(window.MediaSources && MediaSources.detect(link) && MediaSources.detect(link).type === 'bilibili');
-    console.log(`[Core] The world's video player couldn't start ${link}${why ? ` (${why})` : ''}, so it plays in the browser.`);
+    console.log(`[Core] The world's video player couldn't start ${link}${why ? ` (${why}${reason ? `: ${reason}` : ''})` : ''}, so it plays in the browser.`);
     if (bilibili) {
       this.notice("Bilibili's player didn't load as the screen, so it plays inside the player page instead, where its volume can't be turned down.");
     } else if (youtube) {
       // Live streams and Shorts always go this way, so they get no notice.
       const off = this.youtubeNativeOff && failed ? ' YouTube plays in the browser for the rest of your visit.' : '';
-      if (why === 'ip mismatch') this.notice(`YouTube refused the world's video player: your connection mixes IPv4 and IPv6 (often a VPN). It plays in the browser.${off}`);
+      if (isYouTubeBotCheck(why)) this.notice(`${YOUTUBE_BOT_NOTICE} It plays in the browser instead.`);
+      else if (why === 'ip mismatch') this.notice(`YouTube refused the world's video player: your connection mixes IPv4 and IPv6 (often a VPN). It plays in the browser.${off}`);
+      else if (why === 'player failed') this.notice(`The world's video player stopped${reason ? ` (${reason})` : ''}, so it plays in the browser.${off}`);
       else if (why === 'cut off') this.notice(`YouTube stopped sending the video to the world's video player, so it plays in the browser.${off}`);
       else if (why === 'not loaded in time') this.notice(`The world's video player didn't start this video in time, so it plays in the browser.${off}`);
       else if (why === 'kept stalling') this.notice(`The video kept stalling on the world's video player, so it plays in the browser.${off}`);
       else if (why === 'never started') this.notice(`The video didn't start on the world's video player, so it plays in the browser.${off}`);
       else if (why !== 'live' && why !== 'shorts') this.notice(`This video can't play on the world's video player, so it plays in the browser.${off}`);
     } else {
-      this.notice("The world's video player can't play this file, so it plays in the browser instead.");
+      this.notice(`The world's video player can't play this file${reason ? ` (${reason})` : ''}, so it plays in the browser instead.`);
     }
-    // The space-page screen had asked for a clickable one before the world's player took this
-    // back (see browserYouTubeStuck).
-    const wantsClick = this.clickIfNativeFails === link;
-    if (wantsClick) this.clickIfNativeFails = null;
-    if (wantsClick && youtube && !this.youtubeNeedsClick && this.screenLink() === link) return this.youtubeGetsClickableScreen();
     if (this.screenLink() === link) this.updateScreen();
   }
 
@@ -675,7 +732,8 @@ var Core = class {
     return true;
   }
   // A YouTube video played smoothly on the world's player: its failures before don't count
-  // towards turning it off (see playFileInBrowser), except being cut off or never starting.
+  // towards turning it off (see playFileInBrowser), except being cut off, never starting or the
+  // SDK's player stopping for good.
   youtubeNativePlayed() {
     if (this.youtubeRefusals) console.log('[Core] YouTube is playing smoothly on the world\'s video player again.');
     this.youtubeRefusals = 0;
@@ -773,6 +831,7 @@ var Core = class {
     const hadBrowser = this.browser;
     const sameNative = this.nativeScreen && this.nativeScreen.link === video.link;
     this.previewVideo = video;
+    this.previewResume = null; // a new preview starts from its own start, not where an earlier one was
     this.updateScreen();
     if (!this.nativeScreen && this.browser && this.browser === hadBrowser) {
       Promise.resolve(this.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data: video })).catch(() => {});
@@ -794,6 +853,7 @@ var Core = class {
     const link = this.previewVideo.link;
     if (link && this.browserFiles && NATIVE_PASSING_FAILURES.includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
     this.previewVideo = null;
+    this.previewResume = null;
     this.updateScreen();
     if (!this.nativeScreen && this.browser && this.browser === hadBrowser) {
       Promise.resolve(this.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data: null })).catch(() => {});
@@ -803,7 +863,7 @@ var Core = class {
   }
   // The browser page's address, with the mode, captions, mute and volume as they are now.
   browserUrl() {
-    const volume = this.fadesVolume() && Number.isFinite(Number(this.tempVolume)) ? this.tempVolume : this.params.volume;
+    const volume = this.blocked ? this.params.volume : this.heardVolume();
     this.defaultResumeUrl = null; // set again below if this address carries it
     const url = String(this.initialUrl || '')
       .replace(/([?&]mode=)[^&]*/, `$1${this.getMode()}`)
@@ -835,9 +895,16 @@ var Core = class {
     const isDefault = !room && !!this.defaultLink();
     const link = room || this.defaultLink();
     const path = json && json.path;
+    // The next video tries the world's player first again. Not a preview, nor the same video after one.
+    if (!this.previewVideo && link !== this.lastRoomLink) {
+      this.lastRoomLink = link;
+      this.forgetNativeFailures();
+    }
     // Captions carried for another video's screen aren't for this one: dropped, so coming back to
     // that video later doesn't ask for them again.
     if (this.ytCapsCarry && (!window.MediaSources || this.ytCapsCarry.id !== MediaSources.youtubeId(link || ''))) this.ytCapsCarry = null;
+    // So are those handed to the browser for another video and not yet shown there.
+    if (this.embedCapsIntent && (!window.MediaSources || this.embedCapsIntent.id !== MediaSources.youtubeId(link || ''))) this.embedCapsIntent = null;
     if (this.wantsNativeScreen(link)) {
       const same = this.nativeScreen && this.nativeScreen.link === link && !!this.nativeScreen.isDefault === isDefault;
       // Back on the room's track from a preview of it, or counting down to a start again after it
@@ -1179,11 +1246,21 @@ var Core = class {
       if (this.playlistPanel) this.playlistPanel.renderSoon();
     });
   }
-  // The world's video player gets another go at `link` (Reload Screen, or YouTube's own player
-  // stuck on it in the browser): a link that went to the browser only because the world's player
-  // was slow or failed in passing is let back, YouTube on the world's player is on again for the
-  // visit (failing once more turns it off again), and YouTube is asked afresh, as a kept lookup's
-  // addresses may be what stopped it. One the world's player can't play (a Short, a live stream,
+  // The room moved on to another video: links the world's player failed only in passing may try it
+  // again when they next come up, with YouTube asked afresh. Until then they stay in the browser.
+  forgetNativeFailures() {
+    for (const [link, why] of [...(this.browserFiles || [])]) {
+      if (!NATIVE_PASSING_FAILURES.includes(why)) continue;
+      this.browserFiles.delete(link);
+      const ytId = window.MediaSources ? MediaSources.youtubeId(link) : null;
+      if (ytId && this.ytResolver && typeof this.ytResolver.forget === 'function') this.ytResolver.forget(ytId);
+    }
+  }
+  // The world's video player gets another go at `link` (Reload Screen, or YouTube refusing it to
+  // embedded players): a link that went to the browser only because the world's player was slow or
+  // failed in passing is let back, and YouTube is asked afresh, as a kept lookup's addresses may
+  // be what stopped it. YouTube on the world's player is on again for the visit (failing once more
+  // turns it off again). One the world's player can't play (a Short, a live stream,
   // a format) stays in the browser.
   nativeAnotherGo(link) {
     if (this.browserFiles && NATIVE_PASSING_FAILURES.includes(this.browserFiles.get(link))) this.browserFiles.delete(link);
@@ -1196,11 +1273,10 @@ var Core = class {
       this.ytResolver = null;
     }
   }
-  // The browser page says YouTube's own player is stuck on `link` even after reloading it (error 5
-  // partway, often YouTube cutting off its embedded player): the world's video player gets it back
-  // if it gave it up only in passing or after turning itself off for the visit, once per link, so a
-  // video that fails in both doesn't go back and forth. The same when YouTube refuses it to
-  // embedded players (`embed`, error 101, 150 or 153), which the world's player isn't. One that's
+  // The browser page says YouTube refuses `link` to embedded players (`embed`, error 101, 150 or
+  // 153), which the world's video player isn't: that gets it back, once per link, as the browser
+  // can't play it at all. A video that only got stuck in the browser stays there until the next
+  // video or Reload Screen. One that's
   // `unavailable` (101 or 150) and that the world's player doesn't take back is reported to the
   // room (VIDEO_UNAVAILABLE, which offers the host another version), as the page would without a world.
   // YouTube didn't start on the space-page screen, which can't be clicked (Commands.NEEDS_CLICK):
@@ -1216,8 +1292,11 @@ var Core = class {
     const report = () => {
       if (!unavailable) return;
       // On the screen too: the screen's page leaves it to this, as the world's player may take it back.
-      const text = `Video unavailable in your region: ${title || link}`;
-      this.showToast(text);
+      // The world's player met YouTube's bot check for it: that's the reason to give, not the region.
+      const bot = isYouTubeBotCheck(this.browserFiles && this.browserFiles.get(link));
+      const text = bot ? `${YOUTUBE_BOT_NOTICE} ${YOUTUBE_BOT_HELP}` : `Video unavailable in your region: ${title || link}`;
+      if (bot) this.notice(text, NOTICE_MS * 2);
+      else this.showToast(text);
       if (this.browser) Promise.resolve(this.sendBrowserMessage({ path: Commands.SCREEN_NOTICE, data: { text } }, true)).catch(() => {});
       (this.unsentUnavailable = this.unsentUnavailable || new Set()).add(link);
       this.sendUnavailable();
@@ -1233,28 +1312,22 @@ var Core = class {
     // so that gets one more go whatever stopped it there (YouTube's bot check, say), except a
     // live stream or a Short, which it never takes.
     const anotherGo = embed && why !== 'live' && why !== 'shorts';
-    if (!(anotherGo || this.youtubeNativeOff || NATIVE_PASSING_FAILURES.includes(why))) return report();
-    const before = { off: this.youtubeNativeOff, refusals: this.youtubeRefusals, hard: this.youtubeHardFailures, why };
+    if (!anotherGo) return report();
+    const before = { off: this.youtubeNativeOff, refusals: this.youtubeRefusals, hard: this.youtubeHardFailures };
     this.nativeAnotherGo(link);
-    if (anotherGo && this.browserFiles) this.browserFiles.delete(link);
+    if (this.browserFiles) this.browserFiles.delete(link);
     // Counted only when the world's player can take it: one that still can't (YouTube on it is off
     // in this snippet, say) doesn't use up the video's one go, and the visit's fallback stays as it was.
     if (!this.wantsNativeScreen(link)) {
       this.youtubeNativeOff = before.off;
       this.youtubeRefusals = before.refusals;
       this.youtubeHardFailures = before.hard;
-      if (before.why !== undefined) (this.browserFiles = this.browserFiles || new Map()).set(link, before.why);
+      if (why !== undefined) (this.browserFiles = this.browserFiles || new Map()).set(link, why);
       return report();
     }
     this.nativeRetried.add(link);
-    console.log(`[Core] YouTube's own player ${embed ? "isn't allowed to play" : 'is stuck on'} ${link} in the browser${embed ? '' : ' too'}, so the world's video player tries it again.`);
-    this.notice(embed ? "YouTube doesn't allow this video in the browser, so the world's video player tries it again."
-      : "YouTube stopped in the browser, so the world's video player tries this video again.");
-    // Stuck on the space-page screen, the page also asks for a clickable one (player.js
-    // checkStall), but after this, which replaces the page, so the world never hears it. Kept
-    // here instead: if the world's player fails this video again, it comes back on a screen that
-    // can be clicked (see playFileInBrowser) rather than after another stall.
-    this.clickIfNativeFails = !embed && this.browser && this.browser.surface ? link : null;
+    console.log(`[Core] YouTube's own player isn't allowed to play ${link} in the browser, so the world's video player tries it again.`);
+    this.notice("YouTube doesn't allow this video in the browser, so the world's video player tries it again.");
     this.updateScreen();
   }
   // Tells the room about videos YouTube won't play here (VIDEO_UNAVAILABLE, the host's offer of
@@ -1416,13 +1489,18 @@ var Core = class {
     }
     // The page built with the default video's start (browserUrl) is up: it has it now.
     const b = this.browser;
-    // Up, so it can be given the preview: one sent while the page was loading would be lost.
-    if (b && (!b.up || (msg && msg.path === Commands.SCREEN_PAGE_READY))) {
-      b.up = true;
-      this.sendPreviewToPage();
-    }
     if (b && b.resume && this.defaultResume === b.resume) this.defaultResume = null;
-    if (b && b.previewResume && this.previewResume === b.previewResume) this.previewResume = null;
+    // Ready for messages (once per page load), so it's given the preview now, from where the
+    // world's player left it: one sent while it was loading would be lost. Its other messages
+    // (a log line, say) can come before then, so they don't use up the resume point.
+    if (b && msg && msg.path === Commands.SCREEN_PAGE_READY) {
+      // A volume scale set while the page was loading was lost too (its address has the older volume).
+      if (Core.volumeShare().used && !this.blocked && !this.nativeScreen) {
+        Promise.resolve(this.sendVolume('world')).catch(() => {});
+      }
+      this.sendPreviewToPage();
+      if (b.previewResume && this.previewResume === b.previewResume) this.previewResume = null;
+    }
     if (msg && typeof msg === 'object') this.recieveBrowserMessage(msg);
   }
   // `fx`/`fy` place the click as a fraction of the page (0.5 = the middle), as the page doesn't know
@@ -2064,18 +2142,50 @@ var Core = class {
       }
     }
   }
-  // The volume this viewer hears: the setting, faded by their distance while `spatial` is on.
+  // The volume this viewer hears: the setting, faded by their distance while `spatial` is on, and
+  // scaled by the world's script (setVolumeScale).
   heardVolume() {
     const fade = this.fadesVolume() && Number.isFinite(this.spatialFade) ? this.spatialFade : 1;
-    return Math.round(this.params.volume * fade);
+    return Math.round(this.params.volume * fade * Core.volumeShare().scale);
+  }
+  // The world's own volume scale, 0 to 1 (see setVolumeScale), shared by every player on the page.
+  // It's kept on the window so a player made later (or by a reloaded core.js) starts with it.
+  static volumeShare() {
+    return window.__fvpVolume || (window.__fvpVolume = { scale: 1, used: false, cores: new Set() });
+  }
+  /**
+   * For world scripts: scales the volume heard here, such as fading the music out as the viewer
+   * leaves a room. It multiplies the viewer's volume and any distance fade, and leaves their volume
+   * setting as it is. It applies to every player on the page, and to ones made later, until the page
+   * reloads. It can be called every frame: the screen is only told when the volume changes.
+   * @param {number} scale - 0 (silent) to 1 (unchanged). Anything outside is clamped.
+   */
+  setVolumeScale(scale) {
+    if (typeof scale !== 'number' || !Number.isFinite(scale)) {
+      console.warn('[Core] setVolumeScale needs a number from 0 to 1, so it was ignored.');
+      return;
+    }
+    const share = Core.volumeShare();
+    share.used = true;
+    share.scale = Math.max(0, Math.min(1, scale));
+    share.cores.forEach(core => core.applyVolumeScale());
+  }
+  // Sends the screen the volume with the world's scale, when that changes it. A blocked viewer's
+  // stays full (see forceFullVolume); the scale is back with their next fade or volume change.
+  applyVolumeScale() {
+    if (this.blocked || this.destroyed || !this.params) return;
+    const volume = this.heardVolume();
+    if (volume === this.tempVolume) return;
+    // Rejected while there's no screen: the next one starts at this volume (see browserUrl).
+    Promise.resolve(this.sendVolume('world')).catch(() => {});
   }
   // Sends the screen the volume this viewer hears. The buttons go through here, so with `spatial`
   // on a press changes the faded volume; sending the setting itself was louder until the next
   // head movement faded it again, which sounded like the volume dropping by itself.
-  sendVolume() {
+  sendVolume(type) {
     this.updateHandVolume();
     this.tempVolume = this.heardVolume();
-    return this.sendBrowserMessage({path: Commands.SET_VOLUME, data: this.tempVolume});
+    return this.sendBrowserMessage({path: Commands.SET_VOLUME, data: this.tempVolume, type});
   }
   setAbsoluteVolume(amount) {
     if (this.blocked) return;
@@ -3669,6 +3779,9 @@ var Core = class {
     this.setOrDefault("youtube-native", this.currentScript && this.currentScript.snippet ? 'true' : 'false');
     // "false": no PO-token try after YouTube's bot check in YouTube lookups (yt-resolve.js potRetry).
     this.setOrDefault("youtube-po-token", 'true');
+    // "true": after YouTube's bot check, the log says which ways of asking YouTube it refuses
+    // (youtube-native.js testBlock). Off: it's more asks from a connection YouTube already distrusts.
+    this.setOrDefault("youtube-block-test", 'false');
     this.setOrDefault("one-for-each-instance", "false");
     // The longest a new playlist track waits for every screen to load it, in seconds (0: no wait).
     this.setOrDefault("ready-delay", '8');
@@ -3731,6 +3844,8 @@ var Core = class {
     this.setOrDefault("geometry", "false");
     this.setOrDefault("spatial-min-distance", '5');
     this.setOrDefault("spatial-max-distance", '40');
+    // "false" hides the "(spatial) vol" notices as the volume fades with distance (see player.js setVolume).
+    this.setOrDefault("spatial-toasts", 'true');
     // true = 3D sound from the screen, false = 2D in both ears, and where the sound comes from ("x y z", empty: the screen).
     this.setOrDefault("audio-3d", 'true');
     this.setOrDefault("audio-position", '');
@@ -3767,7 +3882,7 @@ var Core = class {
     
     this.params.volume = Number(this.params.volume);
     this.params['mip-maps'] = Number(this.params['mip-maps']);
-    this.tempVolume = this.params.volume;
+    this.tempVolume = Math.round(this.params.volume * Core.volumeShare().scale);
     this.params.mute = this.params.mute === 'true' ? 'true' : 'false';
     // Closed captions, for this viewer only. The setting is the default; loadCaptionsPref() and
     // setCaptions() change it.
@@ -4210,7 +4325,16 @@ var Core = class {
           this.countdownUntil = countdown > 0 && video.paused !== true ? performance.now() + countdown * 1000 : 0;
         }
         // The server's build (see server/version.js), shown in the panel. Older servers don't send it.
-        if (typeof json.data.version === 'string') this.serverVersion = json.data.version;
+        if (typeof json.data.version === 'string') {
+          const was = this.serverVersion;
+          this.serverVersion = json.data.version;
+          // A server updated since this page loaded its files: they still work together, but
+          // the log says so, as it explains new things not being there.
+          const FVP = window.FireVPlayer || {};
+          if (was !== this.serverVersion && typeof FVP.realBuild === 'function' && FVP.realBuild(FVP.build) && FVP.build !== this.serverVersion) {
+            console.log(`[Core] The server runs build ${this.serverVersion}; this page's files are from build ${FVP.build}.`);
+          }
+        }
         break;
       // Playlist mode: videos added while locked, waiting for the host. The host hears of new ones.
       case Commands.WAITING_VIDEOS:
@@ -4586,7 +4710,25 @@ var Core = class {
   setupCommandsScript(callback) {
     return this.setupScript(callback, "commands");
   }
+  /**
+   * Loads one of the player's own scripts, public/<name>.js. Through base-player.js's
+   * FireVPlayer.loadOwnScript where there is one: by an address with this page's build in it, and
+   * again by a new address if it came from another build (see there). The viewer is told if it
+   * still did (warnStaleFiles). Language files aren't checked, nor say-names.js and
+   * media-players.js, which can't run twice.
+   * @returns {Promise<*>} Resolves once it has run, or failed to load.
+   */
   setupScript(callback, name, attrs) {
+    const FVP = window.FireVPlayer || {};
+    if (typeof FVP.loadOwnScript === 'function') {
+      // Nor media-players.js, which has no build mark (so it would always look out of date) and
+      // can't run twice either.
+      const check = !name.includes('/') && name !== 'say-names' && name !== 'media-players';
+      return FVP.loadOwnScript(`${this.getProtocol()}://${this.hostUrl}/${name}.js`, name, { attrs, check, track: s => this.createdElements.push(s) }).then(ok => {
+        if (!ok) console.error(`[Core] Failed to load ${name}.js`);
+        this.warnStaleFiles();
+      });
+    }
     return new Promise(resolve => {
       let myScript = document.createElement("script");
       myScript.setAttribute("src", `${this.getProtocol()}://${this.hostUrl}/${name}.js`);
@@ -4636,6 +4778,7 @@ var Core = class {
     console.log("Cleaning up Fire-V-Player instance...");
     // Builds still running (buttons, screen, hand controls) stop when they see this.
     this.destroyed = true;
+    Core.volumeShare().cores.delete(this);
     clearInterval(this.audioTimer);
     clearTimeout(this.handRejoinTimer);
     clearTimeout(this.headRejoinTimer);

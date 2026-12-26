@@ -1,3 +1,6 @@
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['i18n'] = '__FVP_BUILD__';
+
 // Translations for the in-world playlist panel.
 //
 // The panel is written in English, and its English text is the key: public/i18n/<code>.js sets

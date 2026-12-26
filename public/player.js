@@ -7,6 +7,9 @@
  * @module public/player
  */
 
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['player'] = '__FVP_BUILD__';
+
 /** @constant {number} Jump seek time in seconds when skipping in playlist mode */
 const SkipJumpTimePlaylist = 5;
 /** @constant {number} Jump seek time in seconds when skipping in karaoke mode */
@@ -16,6 +19,9 @@ const SkipJumpTimeKaraoke = 0.25; // 250ms for karaoke, to allow for more precis
 /** @constant {number} Fast sync interval in ms used when drift is high or after track changes */
 const SYNC_INTERVAL_FAST = 800;    // Sync every 0.8s when drift is high or after a change.
 const DEFAULT_VIDEO_WAIT_MS = 8000; // The longest the world's track waits for the default video to play.
+// A track loaded while the host has it paused plays muted until its first frame shows (see
+// showPausedFrame), for at most this long; then it's paused where the room is anyway.
+const PAUSED_FRAME_MAX_MS = 20000;
 /** @constant {number} Normal sync interval in ms for moderate drift */
 const SYNC_INTERVAL_NORMAL = 2000;   // Sync every 2s for moderate drift.
 /** @constant {number} Slow sync interval in ms when player is well-synchronized */
@@ -102,7 +108,9 @@ const YT_ERROR_MEANINGS = {
 
   const baseScript = document.createElement("script");
   const currentScriptUrl = new URL(playerScript.src);
-  baseScript.setAttribute("src", `${currentScriptUrl.origin}/base-player.js`);
+  // By an address no browser has kept, so it's this build's: it loads the rest by addresses with
+  // this build in them (see FireVPlayer.loadOwnScript there).
+  baseScript.setAttribute("src", `${currentScriptUrl.origin}/base-player.js?r=${Date.now()}`);
 
   baseScript.addEventListener("load", () => {
   /**
@@ -510,6 +518,8 @@ const YT_ERROR_MEANINGS = {
         // Held for the room's start (holdStart): it has loaded, so it waits here at 0:00, paused at
         // once rather than at the hold's next check. A live video isn't held (holdStart ends it).
         if (this.holdTimer && this.holdLoaded && !this.isLiveTrack(video) && this.hasTrackLoaded(video)) this.holdLoaded();
+        // Loaded while the host has it paused: its frame is up now, so it pauses where the room is.
+        if (this.pausedFrame && video && this.pausedFrame.link === video.link && this.hasTrackLoaded(video)) this.endPausedFrame(true);
       } // The aggressive `playVideo()` call on non-playing states has been removed.
         // The auto-sync logic is the robust way to handle unexpected pauses or buffering
         // by correcting the resulting time drift.
@@ -532,7 +542,7 @@ const YT_ERROR_MEANINGS = {
         // A video that can't play here isn't reloaded by the stall watch.
         if (YT_PERMANENT_ERRORS.includes(event.data) && currentVideo) this.unplayableLink = currentVideo.link;
         // Refused only to embedded players: the world's video player, which isn't one, may take it
-        // back (core.js browserYouTubeStuck), if it gave it up only in passing. The world says it's
+        // back (core.js browserYouTubeStuck). The world says it's
         // unavailable only if it doesn't; with no world to ask, this page says so.
         const world = !!(spaceFrame || (window.O && typeof window.O.sendMessage === 'function') || window.bantermessage);
         if ([101, 150, 153].includes(event.data) && currentVideo && youtube && world) {
@@ -625,11 +635,6 @@ const YT_ERROR_MEANINGS = {
       const neverStarted = s.stage === 0 && stalled > STALL_RELOAD_MS && s.playedLink !== video.link;
       const rebuild = neverStarted || (s.stage === 1 && stalled > STALL_REBUILD_MS);
       const askClick = spaceFrame && s.askedClick !== video.link && rebuild;
-      // Reloading didn't help, or it never started: the world's video
-      // player may take it back first (core.js browserYouTubeStuck). Asking for a clickable screen
-      // replaces this page, and the world takes no more messages from a page it has replaced, so
-      // this has to go before that.
-      if (rebuild || askClick) this.sendBrowserMessage({ path: Commands.BROWSER_YOUTUBE_STUCK, data: { link: video.link } });
       if (askClick) {
         s.askedClick = video.link;
         this.worldLog(`[PLAYER] YouTube ${s.playedLink === video.link ? 'still isn\'t playing' : 'never started'} (state ${state}) on the space-page screen, which can't be clicked: asking for a screen that can.`, true);
@@ -997,10 +1002,20 @@ const YT_ERROR_MEANINGS = {
         }
         const amount = this.core.isKaraoke ? SkipJumpTimeKaraoke : SkipJumpTimePlaylist;
         const forward = json.path === Commands.SKIP_FORWARD;
-        this.player.seekTo(this.player.getCurrentTime() + (forward ? amount : -amount));
         const hostPaused = !!(this.playerData && this.playerData.paused);
-        if (hostPaused) this.player.pauseVideo();
-        else this.player.playVideo(); // seeking can stop playback
+        const by = forward ? amount : -amount;
+        const frame = this.pausedFrame;
+        // A live video still loading at its live point: where that is isn't known until its frame
+        // is up, so the skip is kept until then (see endPausedFrame).
+        if (hostPaused && frame && frame.start === null) frame.skip += by;
+        else {
+          const to = (frame && frame.start !== null ? frame.start : this.player.getCurrentTime()) + by;
+          if (hostPaused) this.holdPausedAt(to);
+          else {
+            this.player.seekTo(to);
+            this.player.playVideo(); // seeking can stop playback
+          }
+        }
         this.core.showToast(`${forward ? '+' : '-'}${amount}s${hostPaused ? ' (the host has paused it)' : ''}`);
         break;
       }
@@ -1043,6 +1058,12 @@ const YT_ERROR_MEANINGS = {
         if (this.playerData) {
           this.playerData.playlist = json.data.playlist;
           this.playerData.currentTrack = json.data.currentTrack;
+        }
+        // A track change not applied yet (the player wasn't ready) takes the new order too, or it
+        // would put the old one back. Its track and times stay.
+        if (this.pendingTrackChange) {
+          this.pendingTrackChange.playlist = json.data.playlist;
+          this.pendingTrackChange.newTrackIndex = json.data.currentTrack;
         }
         break;
       // --- Add granular playlist management to keep the player's state in sync ---
@@ -1170,10 +1191,12 @@ const YT_ERROR_MEANINGS = {
           const newTime = json.data.newCurrentTime;
           const diff = newTime - oldTime;
 
-          this.player.seekTo(newTime);
           // A seek while paused stays paused, as the buttons and panel show.
-          if (this.playerData.paused) this.player.pauseVideo();
-          else this.player.playVideo();
+          if (this.playerData.paused) this.holdPausedAt(newTime);
+          else {
+            this.player.seekTo(newTime);
+            this.player.playVideo();
+          }
 
           // How far it really moved, from the server (older servers: from this screen's time).
           const moved = Number.isFinite(Number(json.data.skipped)) ? Number(json.data.skipped) : diff;
@@ -1194,9 +1217,11 @@ const YT_ERROR_MEANINGS = {
         if (this.previewVideo) break;
         if (this.player && this.readyToPlay) {
           const { paused, currentTime, lastStartTime } = json.data;
+          // Resumed before a paused track's frame was up: it plays from here, with its sound.
+          if (!paused) this.endPausedFrame(false);
           if (paused) {
             console.log("[PLAYER] Pausing YouTube");
-            this.player.pauseVideo();
+            this.holdPausedAt(Number(currentTime), false);
             this.core.showToast("Host paused playback.");
             // We no longer call this.disableAutoSync() here to preserve the user's manual toggle state
             // and UI visibility. The SYNC_TIME handler already ignores syncs while paused.
@@ -1305,8 +1330,7 @@ const YT_ERROR_MEANINGS = {
             this.player.setPlaybackRate(1.0); // Ensure rate is normal
             if (this.playerData && this.playerData.paused) {
               // The host has it paused: go to the held point and stay paused.
-              this.player.seekTo(json.data.currentTime);
-              this.player.pauseVideo();
+              this.holdPausedAt(json.data.currentTime);
               break;
             }
             // A track that has just loaded (see syncAfterLoad) only moves if it's really out, and
@@ -1484,6 +1508,7 @@ const YT_ERROR_MEANINGS = {
           p.loadModule('captions');
           this.pickCaptionTrack(0);
         } else {
+          clearTimeout(this.captionCheckTimer); // a choice's check would report it as shown
           p.setOption('captions', 'track', {});
           p.unloadModule('captions');
           this.discoverCaptionTracks(0);
@@ -1597,7 +1622,7 @@ const YT_ERROR_MEANINGS = {
       };
       clearTimeout(this.captionCheckTimer);
       try { p.setOption('captions', 'track', track); } catch (e) { reportShown(false); return; }
-      this.captionCheckTimer = setTimeout(() => { if (this.player === p) reportShown(true); }, 500);
+      this.captionCheckTimer = setTimeout(() => { if (this.player === p && this.core.captions !== false) reportShown(true); }, 500);
     }
 
     /**
@@ -1966,6 +1991,8 @@ const YT_ERROR_MEANINGS = {
 
     /** A new load (of a track or a preview, the same link again too): the "Loading..." counts from now (see updateLoading). */
     restartLoading() {
+      // A fresh try for the stall watch too: never started on this load, even if this link played before.
+      if (this.stall) this.stall.playedLink = null;
       this.loadedLink = null;
       this.loadingFor = null;
       this.loadingSince = 0;
@@ -1982,6 +2009,7 @@ const YT_ERROR_MEANINGS = {
       this.resumeSyncPending = false;
       this.isResumingFromPassthrough = false;
       if (video && video.link) {
+        this.endPausedFrame(false); // the preview is loaded in its place
         this.previewVideo = video;
         // A track change that came before the player was ready only updates playerData now
         // (applyTrackChange stops there while previewing), so stopping goes back to the right track.
@@ -2052,10 +2080,13 @@ const YT_ERROR_MEANINGS = {
           const start = this.startAt(video, currentTime);
           this.liveJumped = null; // see onYouTubeState
           this.failure = null; // a new load: its own failure, if any, says so
+          this.endPausedFrame(false); // an earlier paused load's frame isn't this one's
           if (this.player.loadMedia) this.player.loadMedia(video.link, start, video);
           else this.player.loadVideoById(this.core.getId(video.link), start);
           this.restartLoading();
-          if (this.playerData.paused) {
+          if (this.playerData.paused && (!this.player.isYouTube || this.player.isYouTube())) {
+            this.showPausedFrame(video, start);
+          } else if (this.playerData.paused) {
             this.player.pauseVideo();
           } else {
             this.player.playVideo();
@@ -2117,10 +2148,65 @@ const YT_ERROR_MEANINGS = {
     }
 
     /**
+     * A YouTube track loaded while the host has it paused (joining a paused room, say). Paused
+     * straight after loading, YouTube never loads it, and the screen stays black until the host
+     * resumes (see holdStart). So it plays muted until its first frame is up (onYouTubeState),
+     * then pauses at the room's point (endPausedFrame).
+     * @param {Object} video - The track.
+     * @param {number} [start] - Where the room has it paused, in seconds. Nothing for a live video
+     *   that opens at its live point (startAt): it pauses there, moved by any skip made meanwhile.
+     */
+    showPausedFrame(video, start) {
+      this.pausedFrame = { link: video.link, start: Number.isFinite(start) ? start : null, skip: 0 };
+      try { this.player.mute(); } catch (e) {}
+      this.player.playVideo();
+      clearTimeout(this.pausedFrameTimer);
+      this.pausedFrameTimer = setTimeout(() => this.endPausedFrame(true), PAUSED_FRAME_MAX_MS);
+    }
+
+    /**
+     * Keeps the track paused at `time` (the host paused, seeked or skipped while paused). While
+     * a paused track is still playing muted for its first frame (showPausedFrame), it isn't
+     * paused yet, which would leave the screen black: it pauses at `time` once the frame is up.
+     * @param {number} time - Seconds.
+     * @param {boolean} [seek=true] - Whether to go to `time` (a pause stays where it is).
+     */
+    holdPausedAt(time, seek = true) {
+      if (this.pausedFrame) {
+        if (Number.isFinite(Number(time))) this.pausedFrame.start = Number(time);
+        return;
+      }
+      if (seek) this.player.seekTo(time);
+      this.player.pauseVideo();
+    }
+
+    /**
+     * Ends showPausedFrame's muted play: with `pause`, the track goes back to where the room has
+     * it paused, while it's still paused and the same track. The sound is as the viewer had it.
+     * @param {boolean} pause
+     */
+    endPausedFrame(pause) {
+      const f = this.pausedFrame;
+      if (!f) return;
+      this.pausedFrame = null;
+      clearTimeout(this.pausedFrameTimer);
+      const video = this.currentVideo;
+      if (pause && this.playerData && this.playerData.paused && !this.previewVideo && video && video.link === f.link) {
+        try {
+          this.player.pauseVideo();
+          if (f.start !== null) this.player.seekTo(f.start);
+          else if (f.skip && this.hasTrackLoaded(video)) this.player.seekTo(Math.max(0, this.player.getCurrentTime() + f.skip));
+        } catch (e) {}
+      }
+      try { this.setMute(); } catch (e) {}
+    }
+
+    /**
      * Updates mute status on the active player based on `core.params`.
      */
     setMute() {
-      if(this.core.params.mute === 'true' || this.core.params.volume === 0) {
+      // Kept quiet while a paused track plays only to show its frame (see showPausedFrame).
+      if(this.pausedFrame || this.core.params.mute === 'true' || this.core.params.volume === 0) {
         this.player.mute();
       }else{
         this.player.unMute();
@@ -2129,13 +2215,18 @@ const YT_ERROR_MEANINGS = {
 
     /**
      * Sets playback volume on the active player.
-     * @param {string} [type] - Volume update origin (e.g. "spatial" for positional falloff).
+     * @param {string} [type] - Volume update origin ("spatial": distance fade, "world": a world script's scale).
      */
     setVolume(type) {
       this.core.params.volume = Number(this.core.params.volume);
       if(this.player.getVolume() != this.core.params.volume) {
         this.player.setVolume(this.core.params.volume);
+        // A world script's scale (core.js setVolumeScale) can change every frame: never a toast.
+        // One still to come from the distance fade goes too, as it would show this volume.
+        if (type === "world") { clearTimeout(this.spatialUpdateTimeout); return; }
         const isSpatial = type === "spatial";
+        // The world can hide the distance fade's (the `spatial-toasts` setting).
+        if (isSpatial && this.core.params["spatial-toasts"] === "false") return;
         const showToast = () => this.core.showToast((isSpatial ? "(spatial) " : "") + "vol: " + (this.core.params.volume) + "%");
         if(isSpatial) {
           clearTimeout(this.spatialUpdateTimeout);

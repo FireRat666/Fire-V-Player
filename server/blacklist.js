@@ -209,40 +209,76 @@ class Blacklist {
     return crypto.timingSafeEqual(a, b);
   }
 
+  /**
+   * Checks the admin password sent with a request, with a limit on wrong guesses.
+   * @param {Object} req - The request (its address is what the limit counts by).
+   * @param {string} given - The password it came with.
+   * @returns {Promise<null|{status: number, error: string, busy?: boolean}>} null when it's right.
+   */
+  async refusal(req, given) {
+    if (!this.adminConfigured()) return { status: 404, error: 'The admin page is turned off. Set ADMIN_PASSWORD_HASH (from npm run hash-password) to turn it on.' };
+    const ip = req.ip || (req.socket && req.socket.remoteAddress) || 'unknown';
+    const now = Date.now();
+    const failed = this.failedLogins.get(ip);
+    if (failed && now - failed.since > FAILED_LOGIN_WINDOW_MS) this.failedLogins.delete(ip);
+    // count: wrong passwords. pending: checks still running.
+    const tries = this.failedLogins.get(ip) || { count: 0, pending: 0, since: now };
+    if (tries.count >= MAX_FAILED_LOGINS) return { status: 429, error: 'Too many wrong passwords. Try again in 10 minutes.' };
+    // Checks still running take up the guesses left, so a burst can't get past the limit (or
+    // queue lots of slow scrypt work). That's "busy", not a wrong password: the page retries.
+    if (tries.count + tries.pending >= MAX_FAILED_LOGINS) return { status: 503, error: 'Busy checking another sign-in. Try again in a moment.', busy: true };
+    tries.pending++;
+    this.failedLogins.set(ip, tries);
+    let ok = false;
+    try { ok = await this.passwordMatches(given); } catch (err) { console.error('[BLACKLIST] Could not check the admin password:', err.message); }
+    tries.pending--;
+    if (ok) tries.count = 0;
+    else tries.count++;
+    if (!tries.count && !tries.pending && this.failedLogins.get(ip) === tries) this.failedLogins.delete(ip);
+    if (ok) return null;
+    console.warn(`[BLACKLIST] Wrong admin password from ${ip} (${tries.count}).`);
+    return { status: 401, error: 'Wrong password.' };
+  }
+
   /** Middleware: needs "Authorization: Bearer <ADMIN_PASSWORD>", with a limit on wrong guesses. */
   requireAdmin() {
     return async (req, res, next) => {
-      if (!this.adminConfigured()) return res.status(404).json({ error: 'The admin page is turned off. Set ADMIN_PASSWORD_HASH (from npm run hash-password) to turn it on.' });
-      const ip = req.ip || (req.socket && req.socket.remoteAddress) || 'unknown';
-      const now = Date.now();
-      const failed = this.failedLogins.get(ip);
-      if (failed && now - failed.since > FAILED_LOGIN_WINDOW_MS) this.failedLogins.delete(ip);
-      // count: wrong passwords. pending: checks still running.
-      const tries = this.failedLogins.get(ip) || { count: 0, pending: 0, since: now };
-      if (tries.count >= MAX_FAILED_LOGINS) {
-        return res.status(429).json({ error: 'Too many wrong passwords. Try again in 10 minutes.' });
-      }
-      // Checks still running take up the guesses left, so a burst can't get past the limit (or
-      // queue lots of slow scrypt work). That's "busy", not a wrong password: the page retries.
-      if (tries.count + tries.pending >= MAX_FAILED_LOGINS) {
-        res.set('Retry-After', '1');
-        return res.status(503).json({ error: 'Busy checking another sign-in. Try again in a moment.', busy: true });
-      }
-      tries.pending++;
-      this.failedLogins.set(ip, tries);
       const header = req.get('authorization') || '';
-      const given = header.startsWith('Bearer ') ? header.slice(7) : '';
-      let ok = false;
-      try { ok = await this.passwordMatches(given); } catch (err) { console.error('[BLACKLIST] Could not check the admin password:', err.message); }
-      tries.pending--;
-      if (ok) tries.count = 0;
-      else tries.count++;
-      if (!tries.count && !tries.pending && this.failedLogins.get(ip) === tries) this.failedLogins.delete(ip);
-      if (!ok) {
-        console.warn(`[BLACKLIST] Wrong admin password from ${ip} (${tries.count}).`);
-        return res.status(401).json({ error: 'Wrong password.' });
+      const no = await this.refusal(req, header.startsWith('Bearer ') ? header.slice(7) : '');
+      if (!no) return next();
+      if (no.busy) res.set('Retry-After', '1');
+      res.status(no.status).json(no.busy ? { error: no.error, busy: true } : { error: no.error });
+    };
+  }
+
+  /**
+   * Middleware for a page opened by its address (a shared log): the browser asks for the admin
+   * password itself (HTTP Basic, any user name). The admin page's Bearer header works too. Only for
+   * reading: the browser sends a Basic password by itself afterwards, so the admin API, which
+   * changes things, doesn't take one. Not asked for or taken over plain http, where anyone on the
+   * way could read it, except on this computer (req.secure goes by the proxy's X-Forwarded-Proto).
+   */
+  requireAdminLogin() {
+    return async (req, res, next) => {
+      res.set('Cache-Control', 'no-store');
+      const [, kind, value] = /^(Basic|Bearer) +(.*)$/i.exec(req.get('authorization') || '') || [];
+      const ask = () => res.set('WWW-Authenticate', 'Basic realm="Fire-V-Player admin", charset="UTF-8"');
+      const local = /^(localhost|127\.0\.0\.1|\[?::1\]?)$/i.test(req.hostname || '');
+      if (this.adminConfigured() && !/^bearer$/i.test(kind || '') && !req.secure && !local) {
+        return res.status(403).type('text/plain').send('This needs the admin password, which is only asked for over https. Open this address with https:// instead.');
       }
-      next();
+      // Nothing sent yet: the browser is asked for it, which isn't a wrong guess.
+      if (!kind && this.adminConfigured()) return ask().status(401).type('text/plain').send('This needs the admin password.');
+      let given = value || '';
+      if (/^basic$/i.test(kind || '')) {
+        const pair = Buffer.from(given, 'base64').toString('utf8');
+        given = pair.slice(pair.indexOf(':') + 1);
+      }
+      const no = await this.refusal(req, given);
+      if (!no) return next();
+      if (no.busy) res.set('Retry-After', '1');
+      if (no.status === 401) ask();
+      res.status(no.status).type('text/plain').send(no.error);
     };
   }
 

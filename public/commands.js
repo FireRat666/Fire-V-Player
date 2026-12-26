@@ -5,6 +5,9 @@
  * @module public/commands
  */
 
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['commands'] = '__FVP_BUILD__';
+
 /**
  * Enumeration of all WebSocket command action constants.
  * @readonly
@@ -41,6 +44,7 @@ var Commands = {
   RADIO_CHECK_RESULT: 'radio-check-result', // server -> that UI: { link, ok } or { link, ok: false, error }
   NOW_PLAYING: 'now-playing', // server -> everyone in the room: { link, text, start } (start: the play's lastStartTime), the song a radio station playing there says it's playing ('' when none)
   CLEAR_PLAYLIST: 'clear-playlist',
+  SHUFFLE_PLAYLIST: 'shuffle-playlist', // the host's UI -> server: the playing video goes to the top and the rest into a random order after it
   USER_VIDEO_PLAYER: 'user-video-player',
   ADD_TO_PLAYERS: 'add-to-players',
   REMOVE_FROM_PLAYERS: 'remove-from-players',
@@ -69,7 +73,7 @@ var Commands = {
   ERROR:'error',
   NEEDS_CLICK: 'needs-click', // player page -> its in-world script: { link }, YouTube may be asking something only a click answers
   SCREEN_LOG: 'screen-log', // player page -> its in-world script: { text, warn }, a line for the space page's console, where it's seen
-  BROWSER_YOUTUBE_STUCK: 'browser-youtube-stuck', // player page -> its in-world script: { link }, YouTube's own player is stuck on it even after a reload
+  BROWSER_YOUTUBE_STUCK: 'browser-youtube-stuck', // player page -> its in-world script: { link, embed, unavailable, title }, YouTube refuses it to embedded players
   SCREEN_NOTICE: 'screen-notice', // in-world script -> its player page: { text }, words for the viewer on the screen
   LINK_ME: 'link-me',
   PLAYERS: 'players',

@@ -246,7 +246,8 @@
     }
     const source = adapter(els[0]);
     if (!(window.FireVPlayer && window.FireVPlayer.startPlayer)) {
-      const ok = await loadScript(`${new URL(source.src).origin}/playlist-player.js`);
+      // By an address no browser has kept (see base-player.js).
+      const ok = await loadScript(`${new URL(source.src).origin}/playlist-player.js?r=${Date.now()}`);
       if (!ok) return;
     }
     console.log(`Vidya (snippet): starting in ${source.mode} mode.`);

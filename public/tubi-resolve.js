@@ -16,11 +16,24 @@
  * Messages out (window.O.sendMessage), all with from: 'tubi-resolve':
  *   { type: 'ready' }
  *   { type: 'result', n, ok: true, ... } or { type: 'result', n, ok: false, reason }
+ *   { type: 'log', text }   a line of this page's log, for the player's own log
  *   (a series' result has partial: true when some episodes are listed without their details)
  */
 (function () {
   if (window.__fvpTubiResolve) return;
   window.__fvpTubiResolve = true;
+  // Errors on this page (a script that broke, a promise nobody caught), for the player's log: the
+  // first 20 of a visit, so a script that keeps failing doesn't fill it.
+  var pageErrors = 0;
+  window.addEventListener('error', function (e) {
+    if (++pageErrors > 20) return;
+    log('Page error: ' + ((e && e.message) || 'unknown') + (e && e.filename ? ' (' + String(e.filename).replace(/\?.*/, '') + ':' + e.lineno + ')' : ''));
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    if (++pageErrors > 20) return;
+    var r = e && e.reason;
+    log('Unhandled: ' + ((r && r.message) || String(r)));
+  });
 
   var MAX_RESULTS = 40;
   var MAX_EPISODES = 300;
@@ -36,7 +49,12 @@
   var PAGE_TIMEOUT_MS = 15000;
   var SEARCH_TIMEOUT_MS = 20000;
 
-  function log(msg) { try { console.log('[tubi-resolve] ' + msg); } catch (e) {} }
+  // Each line goes to the world too (as a 'log' message), so the player's own log, which is what
+  // Share Log sends, has what happened on this page: its console isn't in it.
+  function log(msg) {
+    try { console.log('[tubi-resolve] ' + msg); } catch (e) {}
+    send({ type: 'log', text: String(msg).slice(0, 500) });
+  }
 
   function send(msg) {
     msg.from = 'tubi-resolve';
@@ -44,7 +62,7 @@
     var tries = 0;
     (function attempt() {
       if (window.O && typeof window.O.sendMessage === 'function') {
-        try { window.O.sendMessage('app', json); } catch (e) { log('Could not send: ' + e); }
+        try { window.O.sendMessage('app', json); } catch (e) { try { console.log('[tubi-resolve] Could not send: ' + e); } catch (err) {} }
         return;
       }
       if (++tries < 400) setTimeout(attempt, 50);

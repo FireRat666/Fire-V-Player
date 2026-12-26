@@ -8,6 +8,9 @@
  * @module public/native-video
  */
 
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['native-video'] = '__FVP_BUILD__';
+
 var FireNativeScreen = (() => {
   /** Default screen dimensions in meters [width, height] prior to snippet scale. */
   const DEFAULT_SIZE = [1, 0.5625];
@@ -29,6 +32,12 @@ var FireNativeScreen = (() => {
   const PREPARE_TIMEOUT_MS = 20000;
   /** The same for WebM, which most often fails for its codec (VP9), and loads as fast as MP4 when it plays. */
   const WEBM_PREPARE_TIMEOUT_MS = 10000;
+  /**
+   * The biggest picture the world's player takes where it decodes on the CPU (Proton, say). It drops
+   * a bigger one but keeps its sound and says it's playing, so a file over this goes to the browser
+   * (see checkSize).
+   */
+  const MAX_PICTURE_W = 1920, MAX_PICTURE_H = 1088;
   /**
    * The same for YouTube, counted from the start of its lookup (youtube-native.js), which takes
    * a few seconds, and the video starts in about 2 s after that when it plays.
@@ -92,10 +101,11 @@ var FireNativeScreen = (() => {
    * plays its sound over a black picture. WARM_REWIND_MS before the countdown ends it jumps back to
    * its start (still muted): such a jump took about 1.3 s to play again on PC, so it's playing from
    * the start as the countdown ends and its sound comes on. The server starts a track 2 s after
-   * every screen has loaded it (READY_LEAD_S), which leaves room for that. With less than
-   * WARM_MIN_MS of the countdown left once it has loaded, it waits paused as before.
+   * every screen has loaded it (READY_LEAD_S), which leaves room for that. One that loads later than
+   * that still does it: it plays muted for WARM_RUN_MS first (so the jump isn't made from the first
+   * frame), and its sound comes on WARM_REWIND_MS after the jump, a moment after the countdown ends.
    */
-  const WARM_REWIND_MS = 1500, WARM_MIN_MS = 2000;
+  const WARM_REWIND_MS = 1500, WARM_RUN_MS = 400;
   /**
    * Where it goes back to: just after the start, not 0:00 itself. Every start that went back to
    * exactly 0:00 played its sound over a black (or frozen) picture; jumps to anywhere later didn't.
@@ -402,7 +412,8 @@ var FireNativeScreen = (() => {
       const u = typeof MediaSources !== 'undefined' ? MediaSources.parseUrl(String(this.link)) : null;
       // A sound being tried for this video, which this screen's lookup asks for: taken now, so a
       // setup that runs out of time (toBrowser) gives it back too.
-      if (this.youtubeId) this.soundTrial = core.youtubeSoundTrial(this.youtubeId);
+      // (Not there beside a core.js kept from an older build: then no sound is tried.)
+      if (this.youtubeId && typeof core.youtubeSoundTrial === 'function') this.soundTrial = core.youtubeSoundTrial(this.youtubeId);
       const limit = this.youtubeId ? YOUTUBE_PREPARE_TIMEOUT_MS : (!!u && /\.webm$/i.test(u.pathname)) ? WEBM_PREPARE_TIMEOUT_MS : PREPARE_TIMEOUT_MS;
       this.setupTimer = setTimeout(() => {
         if (this.destroyed || this.vp || this.warned) return;
@@ -411,9 +422,11 @@ var FireNativeScreen = (() => {
         if (this.retryEarlierSound()) return; // a sound being tried: the one before gets a go first
         this.toBrowser(this.youtubeId ? 'not loaded in time' : 'setup failed');
       }, Math.max(0, limit - (performance.now() - this.startedAt)));
+      this.checkSize();
       const t = core.screenTransform();
       const home = this.findHome();
-      const go = this.go = await core.makeObject('FireVPlayer_VideoScreen', { parent: home || undefined, position: t.position, rotation: t.rotation, scale: t.scale });
+      // "Music" in its name puts its sound on the app's Music volume slider: keep it there.
+      const go = this.go = await core.makeObject('FireVPlayer_Music_VideoScreen', { parent: home || undefined, position: t.position, rotation: t.rotation, scale: t.scale });
       if (this.destroyed || this.warned) { core.destroyObject(go); if (this.go === go) this.go = null; return; }
       this.overlayTimer = setInterval(() => { this.updateOverlay(); this.updateCaptions(); this.updateSecondScreens(); }, OVERLAY_TICK_MS);
       this.updateOverlay();
@@ -467,7 +480,7 @@ var FireNativeScreen = (() => {
         // (tracks.audio says so). Their choice isn't replaced by it: one being tried goes back to
         // the one before (soundFailed), and one already kept stays, for the next lookup to try.
         // A sound being tried that isn't the one playing (even one the video no longer lists) goes back.
-        const askedAudio = core.youtubeTrackChoice(this.youtubeId).audio;
+        const askedAudio = this.trackChoice().audio;
         if (askedAudio && askedAudio !== this.tracks.audio) {
           // One being tried: one more go with the sound that played before, unless that's what this has.
           // '' and '-' are the same unnamed stream.
@@ -508,6 +521,7 @@ var FireNativeScreen = (() => {
       clearTimeout(this.setupTimer);
       if (this.destroyed || this.warned) return;
       this.vp = vp;
+      this.applyVolume(); // a volume or mute change while it was being made had no player to go to
       this.madeAt = performance.now();
       this.trace(`made the player: playOnAwake ${settings.playOnAwake}, volume ${settings.volume}, held ${this.held()}, wantPaused ${this.wantPaused}`);
       // time only reaches the page when watched. The other read-only values (isPrepared,
@@ -521,10 +535,16 @@ var FireNativeScreen = (() => {
     }
 
     /** The world's player can't play it (or didn't set up in time): the browser plays it, and these words go. */
+    // The viewer's choice of sound and captions for this video (core.youtubeTrackChoice), or none
+    // beside a core.js kept from an older build that doesn't have it (see base-player.js).
+    trackChoice() {
+      return typeof this.core.youtubeTrackChoice === 'function' ? this.core.youtubeTrackChoice(this.youtubeId) : {};
+    }
+
     // The sound and captions this screen's lookup asks for: the viewer's choice, but the sound of a
     // one more go (retryEarlierSound) once.
     lookupChoice() {
-      const choice = this.core.youtubeTrackChoice(this.youtubeId);
+      const choice = this.trackChoice();
       if (this.audioOnce != null) choice.audio = this.audioOnce;
       return choice;
     }
@@ -547,10 +567,35 @@ var FireNativeScreen = (() => {
 
     // A sound this viewer just chose didn't play here: the one that did is theirs again.
     soundFailed() {
-      if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, false, this.soundTrial); }
+      if (this.youtubeId && !this.soundSettled) { this.soundSettled = true; if (typeof this.core.youtubeSoundSettled === 'function') this.core.youtubeSoundSettled(this.youtubeId, false, this.soundTrial); }
     }
 
-    toBrowser(why) {
+    /**
+     * Why the SDK's player stopped for good, in its own words (a host that answered 403, say), or ''.
+     * The SDK sends it to the page as it changes; readState asks too, while it isn't playing. SDKs
+     * from before 4.0.45 never say.
+     * @returns {string}
+     */
+    sdkFailure() {
+      const said = (this.state && this.state.failure) || (this.vp && this.vp.failure);
+      return String(said || '').trim(); // unset, the SDK's is a String object
+    }
+
+    /**
+     * The SDK's player has stopped for good: no play or jump starts it again, so the browser takes
+     * over at once. The log says why, where it was, and which IP version the lookup and player used.
+     * @param {string} reason - sdkFailure().
+     */
+    playerFailed(reason) {
+      this.warned = true;
+      console.warn(`[NativeScreen] The SDK's video player stopped ${this.link}: ${reason} (${this.prepared ? `loaded, at ${this.localTimeAt(false).toFixed(1)}s` : 'before it loaded'}${this.youtubeId ? `, ${this.height}p` : ''}).`);
+      if (this.youtubeId && this.m) this.logSeen();
+      // A sound being tried: one more go with the one before it, as when it doesn't load.
+      if (this.retryEarlierSound()) return;
+      this.toBrowser('player failed', reason);
+    }
+
+    toBrowser(why, reason) {
       // Once per screen: a lookup answering after the setup's deadline doesn't send it (and count it) again.
       if (this.wentToBrowser) return;
       this.wentToBrowser = true;
@@ -558,7 +603,41 @@ var FireNativeScreen = (() => {
       this.overlayDone = true;
       clearInterval(this.overlayTimer);
       this.showOverlay(false);
-      this.core.playFileInBrowser(this.link, why);
+      if (this.vp && ['cut off', 'never started', 'kept stalling', 'not loaded in time'].includes(why)) console.log(`[NativeScreen] The SDK's video player gave no reason (${this.vp.failure === undefined ? "this SDK can't say" : 'it reports no failure'}).`);
+      this.core.playFileInBrowser(this.link, why, reason);
+    }
+
+    /**
+     * A direct file with a picture too big for the world's player (see MAX_PICTURE_W) goes to the
+     * browser. The player doesn't give the size, or say it dropped the picture, so a video element
+     * that's never shown reads it from the file, only as far as its size (no CORS needed for that).
+     * Alongside the setup, so nothing waits for it; a file it can't read stays on the world's player.
+     */
+    checkSize() {
+      if (this.youtubeId || this.bilibili || typeof document === 'undefined') return;
+      const el = document.createElement('video');
+      this.stopSizeCheck = () => {
+        this.stopSizeCheck = null;
+        clearTimeout(timer);
+        el.onloadedmetadata = el.onerror = null;
+        // Lets go of the file, so it doesn't go on downloading.
+        el.removeAttribute('src');
+        el.load();
+      };
+      const stop = () => { if (this.stopSizeCheck) this.stopSizeCheck(); };
+      const timer = setTimeout(stop, PREPARE_TIMEOUT_MS);
+      el.onerror = stop;
+      el.onloadedmetadata = () => {
+        const w = el.videoWidth, h = el.videoHeight;
+        stop();
+        if (this.destroyed || this.warned || this.wentToBrowser || !(w > MAX_PICTURE_W || h > MAX_PICTURE_H)) return;
+        this.warned = true; // a setup still going stops there (see create)
+        console.warn(`[NativeScreen] ${this.link} is ${w}x${h}, bigger than the world's video player takes (${MAX_PICTURE_W}x${MAX_PICTURE_H}), so the browser plays it.`);
+        this.toBrowser('too big');
+      };
+      el.preload = 'metadata';
+      el.muted = true;
+      el.src = this.link;
     }
 
     /** Starts reading the player's state, and Auto Sync's checks. */
@@ -667,6 +746,8 @@ var FireNativeScreen = (() => {
         names.push('duration');
         if (this.prepared) this.durationTries = (this.durationTries || 0) + 1;
       }
+      // Why it stopped, if it has: sent as it changes too (see sdkFailure).
+      if (P && P.failure != null && !this.state.isPlaying) names.push('failure');
       const values = await Promise.all(names.map(get));
       if (this.destroyed || vp !== this.vp) return;
       const said = names.map((n, i) => `${n} ${values[i]}`).join(', ');
@@ -675,6 +756,7 @@ var FireNativeScreen = (() => {
         const v = values[i];
         if (v === undefined || v === null) return;
         if (n === 'duration') { const d = Number(v); this.state.duration = Number.isFinite(d) && d > 0 ? d : 0; }
+        else if (n === 'failure') this.state.failure = typeof v === 'string' ? v : '';
         else this.state[n] = v === true || v === 'true' || v === 1;
       });
       // Stopped by itself while it should be playing: the file has ended. Without a length that's
@@ -722,6 +804,8 @@ var FireNativeScreen = (() => {
       try { await this.readState(); } finally { this.polling = false; }
       const vp = this.vp;
       if (!vp || this.destroyed) return;
+      const reason = this.warned || this.wentToBrowser ? '' : this.sdkFailure();
+      if (reason && typeof this.core.playFileInBrowser === 'function') { this.playerFailed(reason); return; }
       const now = performance.now();
       // Unity sends the time once a second, as each second starts, so it is exact when it arrives.
       if (vp.time !== this.lastRaw) {
@@ -748,7 +832,7 @@ var FireNativeScreen = (() => {
             played.set(this.youtubeId, this.tracks.audio || (this.tracks.audioTracks && this.tracks.audioTracks.length ? UNLABELLED_AUDIO : ''));
             while (played.size > 50) played.delete(played.keys().next().value);
           }
-          if (this.youtubeId && !this.soundSettled && !this.held()) { this.soundSettled = true; this.core.youtubeSoundSettled(this.youtubeId, true, this.soundTrial); }
+          if (this.youtubeId && !this.soundSettled && !this.held()) { this.soundSettled = true; if (typeof this.core.youtubeSoundSettled === 'function') this.core.youtubeSoundSettled(this.youtubeId, true, this.soundTrial); }
         }
         if (this.lastRaw != null && step > 0 && step <= since + 1.5 && !this.wantPaused && !this.held()) {
           this.playedMs = (this.playedMs || 0) + step * 1000;
@@ -927,7 +1011,7 @@ var FireNativeScreen = (() => {
     }
 
     /**
-     * For the log, once a YouTube video hasn't loaded: whether this lookup's playlists were
+     * For the log, once a YouTube video hasn't loaded, or has failed: whether this lookup's playlists were
      * fetched from this server, and over which IP, so a player that never asked (or couldn't
      * reach the server) is told apart from one YouTube refused the video to. The server keeps
      * this by lookup, which a kept lookup shares with earlier players of the same video in the
@@ -940,7 +1024,7 @@ var FireNativeScreen = (() => {
         // The server notes only playlists it sent: one it refused (a short name it no longer has,
         // after a restart) leaves no note either.
         : !r.seen ? "the server has no playlist for this lookup on record as sent: the world's player didn't ask, or the server refused it"
-        : `this lookup's playlists were fetched over ${ip(r.client)} (by this player, or an earlier one of the same video; the lookup is tied to ${ip(r.bound)}), but the video never loaded from YouTube`;
+        : `this lookup's playlists were fetched over ${ip(r.client)} (by this player, or an earlier one of the same video; the lookup is tied to ${ip(r.bound)})${this.prepared ? '' : ', but the video never loaded from YouTube'}`;
       console.warn(`[NativeScreen] ${this.youtubeId}: ${what}.`);
     }
 
@@ -1261,10 +1345,10 @@ var FireNativeScreen = (() => {
      * @param {number} seconds
      */
     setHold(seconds) {
-      if (!this.holding()) { this.warmSkipped = false; this.rewindCancelled = false; } // a new countdown: it may warm (and go back) this time
+      if (!this.holding()) this.rewindCancelled = false; // a new countdown: it may go back to its start this time
       this.holdUntil = performance.now() + seconds * 1000;
       clearTimeout(this.countdownTimer);
-      this.countdownTimer = setTimeout(() => {
+      const letGo = () => {
         const warmed = this.warming;
         this.clearHold(); // its sound comes on now, at the viewer's own level (see clearHold)
         this.lastToggleAt = -Infinity;
@@ -1280,6 +1364,13 @@ var FireNativeScreen = (() => {
         // Once it has had a moment to start. Not a forced jump, which would be heard on every
         // screen as the song starts.
         this.countdownTimer = setTimeout(() => this.requestSync(false), 1000);
+      };
+      this.countdownTimer = setTimeout(() => {
+        // Loaded late: it's still going back to its start, so it stays muted until that has landed.
+        const wait = this.rewindLeft();
+        if (!wait) { letGo(); return; }
+        console.log(`[NativeScreen] Countdown over, but it loaded late: its sound comes on in ${(wait / 1000).toFixed(2)}s, once it's back at its start.`);
+        this.countdownTimer = setTimeout(letGo, wait);
       }, seconds * 1000);
       if (this.warming) this.scheduleRewind(); // the countdown's end may have moved
       else if (this.prepared && this.localTime() > 0.2) this.seek(0);
@@ -1321,7 +1412,9 @@ var FireNativeScreen = (() => {
         if (this.destroyed || this.wantPaused || this.held() || this.endedAt != null) return;
         // Unity's own time, which it sends in whole seconds: counting its reports instead took a
         // start that was playing (at 3 s) for a stuck one, and the jump was heard as a stutter.
-        const moved = (Number(this.vp && this.vp.time) || 0) - this.startFrom >= 1;
+        // A clock correction can hide progress between these two samples. Count actual
+        // playback observed by the poller during this check, never an earlier warm-up.
+        const moved = this.lastAdvancedAt > since || (Number(this.vp && this.vp.time) || 0) - this.startFrom >= 1;
         console.log(`[NativeScreen] ${START_CHECK_MS / 1000}s after starting: time ${moved ? 'moving' : 'not moving'} (Unity: time ${Number(this.vp && this.vp.time).toFixed(2)}, ${this.state && this.state.isPlaying ? 'playing' : 'not playing'}).`);
         if (moved) return;
         // The earlier sound's one more go didn't start either: the browser plays it, with no
@@ -1360,15 +1453,11 @@ var FireNativeScreen = (() => {
      * (see WARM_REWIND_MS). It goes back to its start before the end (scheduleRewind).
      */
     warmUp() {
-      if (this.warming || this.warmSkipped || !this.vp || typeof this.vp.read === 'function' || !this.prepared) return;
+      if (this.warming || !this.vp || typeof this.vp.read === 'function' || !this.prepared) return;
       if (!this.held() || this.wantPaused || this.endedAt != null) return;
       const left = this.holdUntil - performance.now();
-      if (left < WARM_MIN_MS) {
-        this.warmSkipped = true;
-        console.log(`[NativeScreen] Loaded with ${(left / 1000).toFixed(2)}s of the countdown left, too little to play it muted first: it waits at its start.`);
-        return;
-      }
       this.warming = true;
+      this.warmedAt = performance.now();
       this.applyVolume();
       console.log(`[NativeScreen] Loaded with ${(left / 1000).toFixed(2)}s of the countdown left: playing it muted until then (Unity's time ${this.vp.time}).`);
       this.lastToggleAt = -Infinity;
@@ -1376,19 +1465,31 @@ var FireNativeScreen = (() => {
       this.scheduleRewind();
     }
 
-    /** While warming: back to the start WARM_REWIND_MS before the countdown ends, still muted. */
+    /** While warming: back to the start WARM_REWIND_MS before the countdown ends (or WARM_RUN_MS after it began playing, if later), still muted. */
     scheduleRewind() {
       // Already back at the start for this countdown: a sync that moves its end by a moment (as
       // each sync's own delay does) doesn't send it back again.
       if (this.rewindCancelled || (this.rewoundFor != null && Math.abs(this.holdUntil - this.rewoundFor) < 500)) return;
       clearTimeout(this.rewindTimer);
+      this.rewindAt = Math.max(performance.now(), this.holdUntil - WARM_REWIND_MS, this.warmedAt + WARM_RUN_MS);
       this.rewindTimer = setTimeout(() => {
         if (this.destroyed || !this.warming || !this.vp) return;
         this.rewoundAt = performance.now();
         this.rewoundFor = this.holdUntil;
-        console.log(`[NativeScreen] Back to ${WARM_START_S}s, muted, ${((this.holdUntil - this.rewoundAt) / 1000).toFixed(2)}s before the countdown ends (Unity's time ${this.vp.time}).`);
+        console.log(`[NativeScreen] Back to ${WARM_START_S}s, muted, ${(Math.abs(this.holdUntil - this.rewoundAt) / 1000).toFixed(2)}s ${this.holdUntil >= this.rewoundAt ? 'before the countdown ends' : 'after the countdown ended'} (Unity's time ${this.vp.time}).`);
         this.seek(WARM_START_S);
-      }, Math.max(0, this.holdUntil - WARM_REWIND_MS - performance.now()));
+      }, this.rewindAt - performance.now());
+    }
+
+    /**
+     * While warming: how much longer the jump back to the start needs before the sound can come on,
+     * or 0 when it has had its time (or a skip took its place).
+     * @returns {number} Milliseconds.
+     */
+    rewindLeft() {
+      if (!this.warming || this.rewindCancelled) return 0;
+      const left = this.rewindAt + WARM_REWIND_MS - performance.now();
+      return left > 100 ? left : 0; // timers are a little early or late: that isn't a late load
     }
 
     /** Ends a hold, so the next applyPaused may play. @returns {boolean} whether there was one. */
@@ -1542,7 +1643,9 @@ var FireNativeScreen = (() => {
         return;
       }
       // Held, but the world has started: play, and go to where it is.
-      if (this.clearHold()) { hard = true; this.applyPaused(); }
+      // One that loaded late is past its countdown but still muted, going back to its start: it finishes that.
+      const finishing = !this.holding() && this.rewindLeft() > 0;
+      if (!finishing && this.clearHold()) { hard = true; this.applyPaused(); }
       // Made again for a new quality after the viewer had skipped away from the room: it keeps to
       // where they were, relative to the room (see core.js rebuildNativeScreen), until a track
       // change, host seek or resume moves everyone.
@@ -1573,6 +1676,7 @@ var FireNativeScreen = (() => {
         this.lastJumpAt = now;
         const lead = this.wantPaused ? 0 : this.seekLead;
         if (!hard) console.log(`[NativeScreen] ${drift > 0 ? 'Behind' : 'Ahead'} by ${Math.abs(drift).toFixed(2)}s, jumping${lead ? ` (${lead.toFixed(2)}s ahead, for the time a jump takes here)` : ''}.`);
+        if (this.warming) clearTimeout(this.rewindTimer); // where the world is, not back to the start after it
         this.seek(serverTime + lead);
         // A forced jump is checked once it has had time to play again (twice at most), as the
         // jump itself takes time and nothing else corrects it while Auto Sync is off.
@@ -1642,7 +1746,12 @@ var FireNativeScreen = (() => {
             const roomNow = this.roomTime();
             if (Number.isFinite(roomNow)) {
               const amt = this.core.isKaraoke ? SKIP_KARAOKE_S : SKIP_S;
-              const target = Math.max(0, roomNow + (Number.isFinite(this.localOffset) ? this.localOffset : 0) + (msg.path === Commands.SKIP_FORWARD ? amt : -amt));
+              // Within the video, as a skip once it's loaded is: its length from the room's track
+              // (in milliseconds) until the screen has its own.
+              const track = this.currentTrack();
+              const d = this.duration() || (track && track.link === this.link ? Number(track.duration) / 1000 || 0 : 0);
+              const t = roomNow + (Number.isFinite(this.localOffset) ? this.localOffset : 0) + (msg.path === Commands.SKIP_FORWARD ? amt : -amt);
+              const target = Math.max(0, d > 0 ? Math.min(t, d - 0.25) : t);
               this.localOffset = target - roomNow;
               this.offsetSynced = false;
             }
@@ -1742,6 +1851,7 @@ var FireNativeScreen = (() => {
       clearTimeout(this.startTimer);
       clearTimeout(this.rewindTimer);
       clearTimeout(this.setupTimer);
+      if (this.stopSizeCheck) this.stopSizeCheck();
       if (this.vp && typeof this.vp.destroy === 'function') this.vp.destroy();
       // Destroying the object destroys the video player (or a page's browser) with it, and the
       // objects made under it, which come off the world's list too.

@@ -157,6 +157,7 @@ Changes apply straight away, also to people who are connected: they lose host (a
 -   People are matched by their Banter user ID, which each player reports for itself. That stops anyone using the normal client; a modified client could report someone else's ID.
 -   The list is saved in the `blocked_users` table (created by the migrations). Without a database it only lasts until the server restarts. The [one-time database migration](#automated-database-migration) copies it along with the player state.
 -   After 5 wrong passwords from one address, it has to wait 10 minutes.
+-   The same password opens the logs viewers share (`https://<your server>/log/ABC1234`): the browser asks for it, and any user name will do. It's only asked for over `https` (or on `localhost`), so it's never sent unencrypted; a proxy in front of the server has to send `X-Forwarded-Proto`, as Render does. The admin page lists them too. Sharing a log needs no password. Without an admin password set, shared logs can't be read.
 
 ### Advanced Configuration
 

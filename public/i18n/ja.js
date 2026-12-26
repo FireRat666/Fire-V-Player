@@ -208,6 +208,7 @@ FVP_STRINGS["ja"] = {
   "Sharing...": "共有中...",
   "Shoutcast is open beside the panel. Press Play on a station there to add it.": "Shoutcast がパネルの横に開いています。追加するには、そこでラジオ局の再生ボタンを押してください。",
   "Shows a code. Send a link from your phone into your search, no typing in VR.": "コードを表示します。スマホから検索にリンクを送れるので、VR で入力する必要はありません。",
+  "Shuffle Playlist": "プレイリストをシャッフル",
   "Sing": "歌う",
   "Sing It": "これを歌う",
   "Sing: join the queue, or start your song": "歌う：順番待ちに参加するか、自分の曲を始める",

@@ -23,7 +23,11 @@ const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_BYTES = 300 * 1024;
 /** Letters and digits that can't be mistaken for each other (no 0/O, 1/I/L), as paste codes. */
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const CODE_LENGTH = 6;
+/**
+ * One longer than servers from before reading needed the password make (6), so a code made by one,
+ * before or after this server ran, is never the code of a log here.
+ */
+const CODE_LENGTH = 7;
 /**
  * Goes before each code in the database. Servers from before reading needed the password look a log
  * up by its bare code (letters and digits only), so one rolled back to can't show these logs.
@@ -84,8 +88,6 @@ class SharedLogs {
     for (let tries = 0; tries < 5; tries++) {
       const code = this.makeCode();
       if (this.useDb()) {
-        // Still an older log's address (one shared before LOCKED): another code is tried.
-        if (await this.models.SharedLog.findByPk(code, { attributes: ['code'], raw: true })) continue;
         const key = LOCKED + code;
         const [, created] = await this.models.SharedLog.findOrCreate({ where: { code: key }, defaults: { code: key, text } });
         if (created) return code;

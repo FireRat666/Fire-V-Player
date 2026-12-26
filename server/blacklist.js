@@ -255,13 +255,18 @@ class Blacklist {
    * Middleware for a page opened by its address (a shared log): the browser asks for the admin
    * password itself (HTTP Basic, any user name). The admin page's Bearer header works too. Only for
    * reading: the browser sends a Basic password by itself afterwards, so the admin API, which
-   * changes things, doesn't take one.
+   * changes things, doesn't take one. Not asked for or taken over plain http, where anyone on the
+   * way could read it, except on this computer (req.secure goes by the proxy's X-Forwarded-Proto).
    */
   requireAdminLogin() {
     return async (req, res, next) => {
       res.set('Cache-Control', 'no-store');
       const [, kind, value] = /^(Basic|Bearer) +(.*)$/i.exec(req.get('authorization') || '') || [];
       const ask = () => res.set('WWW-Authenticate', 'Basic realm="Fire-V-Player admin", charset="UTF-8"');
+      const local = /^(localhost|127\.0\.0\.1|\[?::1\]?)$/i.test(req.hostname || '');
+      if (this.adminConfigured() && !/^bearer$/i.test(kind || '') && !req.secure && !local) {
+        return res.status(403).type('text/plain').send('This needs the admin password, which is only asked for over https. Open this address with https:// instead.');
+      }
       // Nothing sent yet: the browser is asked for it, which isn't a wrong guess.
       if (!kind && this.adminConfigured()) return ask().status(401).type('text/plain').send('This needs the admin password.');
       let given = value || '';

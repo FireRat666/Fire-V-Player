@@ -2,6 +2,7 @@
 // Anyone can share a log, but reading one needs the admin page's password.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('node:http');
 const express = require('express');
 const { Blacklist } = require('../server/blacklist.js');
 const SharedLogs = require('../server/logs.js');
@@ -22,18 +23,19 @@ async function server(t, password = PASSWORD) {
   app.blacklist = new Blacklist(app, {});
   const logs = new SharedLogs(app, {});
   const web = express();
+  web.set('trust proxy', 1); // as app.js
   app.blacklist.setupRoutes(web);
   logs.setupRoutes(web);
   logs.setupAdminRoutes(app.blacklist.adminRouter);
-  const http = await new Promise(resolve => { const s = web.listen(0, '127.0.0.1', () => resolve(s)); });
+  const listening = await new Promise(resolve => { const s = web.listen(0, '127.0.0.1', () => resolve(s)); });
   t.after(() => {
     clearInterval(logs.sweeper);
-    http.closeAllConnections();
-    http.close();
+    listening.closeAllConnections();
+    listening.close();
     put('ADMIN_PASSWORD_HASH', was.hash);
     put('ADMIN_PASSWORD', was.plain);
   });
-  const url = `http://127.0.0.1:${http.address().port}`;
+  const url = `http://127.0.0.1:${listening.address().port}`;
   const shared = await fetch(`${url}/api/locked-logs`, { method: 'POST', body: TEXT, headers: { 'Content-Type': 'text/plain' } });
   assert.equal(shared.status, 200); // with no password
   const { code } = await shared.json();
@@ -97,15 +99,29 @@ test('a log kept in the database is not under its bare code, which servers witho
   const logs = new SharedLogs({ dbConnected: true }, { SharedLog });
   t.after(() => clearInterval(logs.sweeper));
   const code = await logs.save(TEXT);
-  assert.match(code, /^[A-Z0-9]{6}$/);
+  assert.match(code, /^[A-Z0-9]{7}$/);
   assert.equal(await SharedLog.findByPk(code), null);
   assert.equal(await logs.load(code), TEXT);
   assert.deepEqual((await logs.list()).map(l => l.code), [code]);
   rows.set('OLD234', { code: 'OLD234', text: 'older', createdAt: new Date() }); // shared before this
   assert.equal(await logs.load('OLD234'), 'older');
-  // A new log doesn't take the older one's address.
-  const codes = ['OLD234', 'NEW234'];
-  logs.makeCode = () => codes.shift();
-  assert.equal(await logs.save('newer'), 'NEW234');
-  assert.equal(await logs.load('OLD234'), 'older');
+  // Older servers' codes are 6 long, so neither a new log nor one of theirs takes the other's address.
+  assert.notEqual(code.length, 'OLD234'.length);
+});
+
+test('the password is only asked for and taken over https, or on this computer', async t => {
+  const { log } = await server(t);
+  const get = headers => new Promise((resolve, reject) => http.get(log, { headers }, res => {
+    let body = '';
+    res.on('data', d => { body += d; }).on('end', () => resolve({ status: res.statusCode, ask: res.headers['www-authenticate'], body }));
+  }).on('error', reject));
+  for (const headers of [{}, basic(PASSWORD)]) {
+    const r = await get({ Host: 'player.test', ...headers });
+    assert.equal(r.status, 403);
+    assert.equal(r.ask, undefined);
+    assert.doesNotMatch(r.body, /token=abc/);
+  }
+  const https = { Host: 'player.test', 'X-Forwarded-Proto': 'https' };
+  assert.match((await get(https)).ask, /^Basic /);
+  assert.equal((await get({ ...https, ...basic(PASSWORD) })).body, TEXT);
 });

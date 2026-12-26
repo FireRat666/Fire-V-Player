@@ -117,6 +117,13 @@ test('a script still from another build after loading it again is noted', async 
   const second = loader({ serve: (src, n) => n === 1 ? undefined : false });
   await second.FVP.loadOwnScript('https://h/core.js', 'core');
   assert.deepStrictEqual(plain(second.FVP.staleFiles), [{ name: 'core', build: '' }]);
+  // The second copy is from before marks: the first one's mark isn't put on it. One that didn't load leaves the first.
+  for (const [again, build] of [[undefined, ''], [false, OLD]]) {
+    const third = loader({ serve: (src, n) => n === 1 ? OLD : again });
+    await third.FVP.loadOwnScript('https://h/core.js', 'core');
+    assert.deepStrictEqual(plain(third.FVP.staleFiles), [{ name: 'core', build }]);
+    assert.strictEqual(third.FVP.builds.core, build || undefined);
+  }
 });
 
 test('a script noted as out of date is no longer noted once a load of it is up to date', async () => {

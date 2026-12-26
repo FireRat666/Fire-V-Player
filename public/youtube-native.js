@@ -96,8 +96,8 @@ var FireYouTubeResolver = (() => {
       // Out of sight (50 m below the screen) and too small to see or click.
       const position = new BS.Vector3(t.position.x, t.position.y - 50, t.position.z);
       const go = await core.makeObject(name, { position, scale: new BS.Vector3(0.0001, 0.0001, 0.0001) });
-      // Removed meanwhile: what was made goes.
-      if (this.destroyed) { core.destroyObject(go); return; }
+      // Removed, or its test over (testBlock), meanwhile: what was made goes.
+      if (this.destroyed || holder.over) { core.destroyObject(go); return; }
       holder.go = go;
       go.On('browser-message', onMessage);
       const component = await core.addComponent(go, core.bsComponent('Browser',

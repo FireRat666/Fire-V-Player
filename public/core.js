@@ -128,9 +128,6 @@ var TUBI_RESTART_MS = 60000, TUBI_RESTARTS = 2;
 // people's details stay out of a shared log. Made once, however many players the page has.
 var FireLog = typeof FireLog !== 'undefined' ? FireLog : (() => {
   const MAX_LINES = 400, MAX_LINE = 600;
-  // The most server/logs.js takes (MAX_BYTES), in UTF-8 bytes: 400 lines of other scripts' text
-  // can be more than that, so a share sends the newest lines that fit.
-  const MAX_SHARE_BYTES = 300 * 1024;
   const OURS = /^(\[(Core|CORE|PlaylistPanel|NativeScreen|YouTubeNative|TubiNative|SiteBrowser|Screen|Screen share|Twitch|Media|MediaSwitch|Player|PLAYER|i18n|Notice)\]|Websocket |VIDYA: )/;
   const lines = [];
   const listeners = new Set();
@@ -171,47 +168,57 @@ var FireLog = typeof FireLog !== 'undefined' ? FireLog : (() => {
     lines(n) { return n ? lines.slice(-n) : lines.slice(); },
     /** Calls f(line) for each line from now on; returns a function that stops it. */
     listen(f) { listeners.add(f); return () => listeners.delete(f); },
-    /**
-     * Uploads the log to this player's server (server/logs.js), which keeps it a week at a short
-     * address to share. `about` lines go first (the player's version, the client, the screen).
-     * @returns {Promise<{ok: true, code: string, url: string}|{ok: false, reason: string}>}
-     */
-    async share(serverUrl, about) {
-      // Names, ids and full links aren't sent unencrypted, except to this computer (as for reading
-      // one: server/blacklist.js requireAdminLogin).
-      const to = new URL(serverUrl);
-      if (to.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(to.hostname)) {
-        return { ok: false, reason: "The server isn't on https, so the log would be sent unencrypted." };
-      }
-      const head = [...(about || []), `Log started ${Math.round((Date.now() - started) / 1000)}s before it was shared.`, ''].join('\n');
-      const bytes = str => new TextEncoder().encode(str).length;
-      let left = MAX_SHARE_BYTES - bytes(head);
-      let from = lines.length;
-      while (from > 0) {
-        const size = bytes(lines[from - 1]) + 1; // and its newline
-        if (size > left) break;
-        left -= size;
-        from--;
-      }
-      const body = [head, ...lines.slice(from)].join('\n');
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 15000);
-      try {
-        // Plain text, so the browser sends it straight away, without asking the server first. To
-        // the address only servers that need the password for reading have: an older one (the
-        // server rolled back while this page is open) refuses it, rather than keep it for anyone.
-        const r = await fetch(`${serverUrl}/api/locked-logs`, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' }, credentials: 'omit', signal: controller.signal });
-        const answer = await r.json().catch(() => ({}));
-        if (!r.ok || !answer.code) return { ok: false, reason: answer.error || `The server answered ${r.status}.` };
-        return { ok: true, code: String(answer.code), url: `${serverUrl}/log/${answer.code}` };
-      } catch (e) {
-        return { ok: false, reason: e && e.name === 'AbortError' ? "The server didn't answer in time." : "Couldn't reach the server." };
-      } finally {
-        clearTimeout(timer);
-      }
-    }
+    /** When it began, for share. */
+    started
   };
 })();
+// Put on again by each core.js the page loads: the log itself may be from an older one loaded first
+// (see base-player.js loadOwnScript), whose share would send to an address anyone can read from.
+Object.assign(FireLog, {
+  /**
+   * Uploads the log to this player's server (server/logs.js), which keeps it a week at a short
+   * address to share. `about` lines go first (the player's version, the client, the screen).
+   * @returns {Promise<{ok: true, code: string, url: string}|{ok: false, reason: string}>}
+   */
+  async share(serverUrl, about) {
+    // The most server/logs.js takes (MAX_BYTES), in UTF-8 bytes: 400 lines of other scripts' text
+    // can be more than that, so the newest lines that fit are sent.
+    const MAX_SHARE_BYTES = 300 * 1024;
+    const lines = FireLog.lines();
+    // Names, ids and full links aren't sent unencrypted, except to this computer (as for reading
+    // one: server/blacklist.js requireAdminLogin).
+    const to = new URL(serverUrl);
+    if (to.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(to.hostname)) {
+      return { ok: false, reason: "The server isn't on https, so the log would be sent unencrypted." };
+    }
+    const head = [...(about || []), ...(FireLog.started ? [`Log started ${Math.round((Date.now() - FireLog.started) / 1000)}s before it was shared.`] : []), ''].join('\n');
+    const bytes = str => new TextEncoder().encode(str).length;
+    let left = MAX_SHARE_BYTES - bytes(head);
+    let from = lines.length;
+    while (from > 0) {
+      const size = bytes(lines[from - 1]) + 1; // and its newline
+      if (size > left) break;
+      left -= size;
+      from--;
+    }
+    const body = [head, ...lines.slice(from)].join('\n');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      // Plain text, so the browser sends it straight away, without asking the server first. To
+      // the address only servers that need the password for reading have: an older one (the
+      // server rolled back while this page is open) refuses it, rather than keep it for anyone.
+      const r = await fetch(`${serverUrl}/api/locked-logs`, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' }, credentials: 'omit', signal: controller.signal });
+      const answer = await r.json().catch(() => ({}));
+      if (!r.ok || !answer.code) return { ok: false, reason: answer.error || `The server answered ${r.status}.` };
+      return { ok: true, code: String(answer.code), url: `${serverUrl}/log/${answer.code}` };
+    } catch (e) {
+      return { ok: false, reason: e && e.name === 'AbortError' ? "The server didn't answer in time." : "Couldn't reach the server." };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+});
 
 var Core = class {
     constructor() {

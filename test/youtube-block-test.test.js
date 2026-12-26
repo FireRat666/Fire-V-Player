@@ -146,3 +146,12 @@ test('the player removed during the test leaves no browser behind', async () => 
   await new Promise(res => setTimeout(res, 20));
   assert.deepEqual([...destroyed].sort(), ['FireVPlayer_YouTubeBlockTest', 'FireVPlayer_YouTubeLookup']);
 });
+
+test('a second browser whose object comes after the test is over is removed, with no browser put on it', async () => {
+  const { r, made, destroyed } = world();
+  const holder = { go: null, component: null, over: true };
+  await r.ready;
+  await r.makeBrowser(holder, 'Late', {}, () => {});
+  assert.deepEqual([destroyed.includes('Late'), holder.go, made.some(m => m.name === 'Late')], [true, null, false]);
+  r.destroy();
+});

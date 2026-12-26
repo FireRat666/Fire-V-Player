@@ -253,12 +253,16 @@
     $('log-title').textContent = code;
     $('log-open').href = '/log/' + encodeURIComponent(code);
     $('log-text').textContent = 'Loading...';
-    let text;
+    let text, refused = null;
     try {
       const res = await fetch('/log/' + encodeURIComponent(code), { cache: 'no-store', headers: { 'Authorization': 'Bearer ' + password } });
       text = await res.text();
+      // The password isn't taken any more. (A 404 is only this log having run out.)
+      if (res.status === 401 || res.status === 429) refused = Object.assign(new Error(text), { status: res.status });
     } catch (e) { text = "Couldn't load the log."; }
-    if (gen === logGen && openLog === code) $('log-text').textContent = text;
+    if (gen !== logGen || openLog !== code) return;
+    if (refused) handleError(refused);
+    else $('log-text').textContent = text;
   };
   const closeLog = () => {
     openLog = '';

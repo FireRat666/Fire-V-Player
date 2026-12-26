@@ -114,3 +114,16 @@ test('a log is only sent to the address that servers with password-protected log
   await FireLog.share('http://localhost:3000', []);
   assert.equal(asked[1], 'http://localhost:3000/api/locked-logs');
 });
+
+test('a core.js loaded after an older one shares the log so far, to the protected address', async () => {
+  const asked = [];
+  const sandbox = { window: { location: { search: '' } }, console: quiet(), setTimeout, clearTimeout, URL, TextEncoder, AbortController, Date,
+    fetch: async (url, init) => { asked.push([url, init.body]); return { ok: true, json: async () => ({ code: 'ABC2345' }) }; } };
+  vm.createContext(sandbox);
+  vm.runInContext("var FireLog = { lines: () => ['an earlier line'], listen() {}, share() { throw new Error('the old one'); } };", sandbox);
+  vm.runInContext(read('core.js').replace(/\nwindow\.videoPlayerCore = new Core\(\);[\s\S]*$/, '\n'), sandbox);
+  const r = await vm.runInContext("FireLog.share('https://h', ['Top'])", sandbox);
+  assert.equal(r.url, 'https://h/log/ABC2345');
+  assert.equal(asked[0][0], 'https://h/api/locked-logs');
+  assert.equal(asked[0][1], 'Top\n\nan earlier line');
+});

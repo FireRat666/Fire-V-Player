@@ -68,12 +68,13 @@ if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || 
     const first = builds[name];
     console.warn(`Vidya: ${name}.js came from ${first ? `build ${first}` : 'an older build'}, not ${build}, so it's loaded again.`);
     delete builds[name];
-    await load(true);
+    const again = await load(true);
     if (builds[name] === build) {
       console.log(`Vidya: ${name}.js is from build ${build} now.`);
       return fresh();
     }
-    if (builds[name] === undefined && first !== undefined) builds[name] = first;
+    // Not loaded again: the first copy is still the one here. One that loaded without a mark is older than marks.
+    if (!again && first !== undefined) builds[name] = first;
     FVP.addStaleFile(name, builds[name]);
     return true;
   };

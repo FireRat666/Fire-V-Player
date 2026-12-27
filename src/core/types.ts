@@ -175,7 +175,7 @@ export interface YouTubeStuckOptions {
 }
 
 export interface SpeakerPlace {
-  transform: { SetPosition(pos: BSVector3): Promise<void> | void };
+  transform: BSUnityTransform & { SetPosition(pos: BSVector3): Promise<void> | void };
   name: string;
 }
 
@@ -362,6 +362,8 @@ export interface CoreState {
   init(): Promise<void>;
   setupBrowserElement(url: string): Promise<void>;
   inWorld(): boolean;
+  vec3(str: unknown, def: Vec3Tuple): Vec3Tuple;
+  vec3(str: unknown, def: null): Vec3Tuple | null;
   vec3<T extends Vec3Tuple | null>(str: unknown, def: T): Vec3Tuple | T;
   toUnityPos(v: Vec3Tuple): BSVector3;
   toUnityEuler(v: Vec3Tuple): BSVector3;

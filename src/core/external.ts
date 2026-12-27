@@ -13,7 +13,7 @@ import type {
 
 export interface NativeScreenOptions {
   isDefault?: boolean;
-  start?: string | number;
+  start?: string | number | null;
   localStart?: number;
   audioOnce?: string;
 }

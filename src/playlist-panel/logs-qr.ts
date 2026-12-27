@@ -172,7 +172,7 @@ export async function shareLog(panel: PanelState): Promise<void> {
       panel.display(panel.logOpenBtn, true);
       console.log(`[PlaylistPanel] The log was shared as ${r.code}.`);
     } else {
-      panel.setText(panel.logLinkLabel, panel.tr("Couldn't share the log: {reason}", { reason: r.reason || '' }));
+      panel.setText(panel.logLinkLabel, panel.tr("Couldn't share the log: {reason}", { reason: r.reason }));
     }
   } finally {
     panel.sharingLog = false;

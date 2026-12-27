@@ -12,6 +12,7 @@ import {
   dismissReplace,
   doSeek,
   goLive,
+  hidePasteCode,
   isHost,
   liveRange,
   openSearch,
@@ -650,11 +651,7 @@ export async function buildInternal(panel: PanelState): Promise<void> {
   });
   const phoneFoot = await row(phoneText, { marginTop: '10px' });
   panel.phoneExpiryLabel = await label(panel, phoneFoot, '', { fontSize: '22px', color: '#bbbbbb', marginRight: '16px' });
-  await button(panel, phoneFoot, '✓ Done', () => {
-    if (panel.pasteCodeTimer) clearTimeout(panel.pasteCodeTimer);
-    panel.pasteCode = null;
-    panel.render();
-  }, { backgroundColor: '#455a64' });
+  await button(panel, phoneFoot, '✓ Done', () => hidePasteCode(panel), { backgroundColor: '#455a64' });
 
   // Search helpers: karaoke's words to add to the search, then recent searches, as the kit's
   // chips (as its filter rows have). They wrap onto a second line rather than squeeze together.

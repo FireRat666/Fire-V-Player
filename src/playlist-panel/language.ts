@@ -5,7 +5,7 @@ import { withTimeout } from './math';
 import type { PanelState } from './types';
 
 // The translation of an English string, {words} filled in (see i18n.js).
-export function translate(panel: PanelState, text: string, vars?: Record<string, string | number>): string {
+export function translate(panel: PanelState, text: string, vars?: Record<string, string | number | undefined>): string {
   if (panel.i18n) return panel.i18n.tr(text, vars);
   return vars ? String(text).replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? String(vars[k]) : m)) : text;
 }

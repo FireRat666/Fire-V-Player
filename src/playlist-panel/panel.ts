@@ -475,7 +475,7 @@ export class FirePlaylistPanel implements PanelState {
   searchSources(): SearchSourceKey[] { return storage.searchSources(this); }
 
   // ---- language
-  tr(text: string, vars?: Record<string, string | number>): string { return language.translate(this, text, vars); }
+  tr(text: string, vars?: Record<string, string | number | undefined>): string { return language.translate(this, text, vars); }
   trText(text: string): string { return language.trText(this, text); }
   setLanguage(code: string): Promise<void> { return language.setLanguage(this, code); }
 

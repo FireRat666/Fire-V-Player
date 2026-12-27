@@ -4,6 +4,7 @@ import type {
   BSGameObject,
   BSQuaternion,
   BSRigidbody,
+  BSStyleValue,
   BSUIKitCountPill,
   BSUIKitDropdown,
   BSUIKitIcon,
@@ -511,10 +512,10 @@ export interface PanelState {
   statusLabel?: PanelElement;
 
   // Cross-module hooks (live on FirePlaylistPanel.prototype and may be stubbed in unit tests)
-  tr(text: string, vars?: Record<string, string | number>): string;
+  tr(text: string, vars?: Record<string, string | number | undefined>): string;
   setStatus(text: string, ms?: number): void;
   setText(el: SetTextTarget | null | undefined, text: string | number | null | undefined, literal?: boolean): void;
-  setStyle(el: SetStyleTarget | null | undefined, key: string, value: string | number): void;
+  setStyle(el: SetStyleTarget | null | undefined, key: string, value: BSStyleValue): void;
   display(el: SetStyleTarget | null | undefined, on: boolean): void;
   render(): void;
   renderSoon(): void;

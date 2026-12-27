@@ -115,9 +115,9 @@ export function kitText(panel: PanelState, el: PanelElement, rawText: string | n
   }
   if (el.fvpImg) {
     const url = own ? kitIconUrl(panel, icon.slice(4)) : '';
-    if (changed(panel, el.fvpImg, 'image', url) && (url || el.fvpImg.fvpImgHad)) {
+    if (changed(panel, el.fvpImg, 'image', url) && (url || el.fvpImgHad)) {
       el.fvpImg.image = url;
-      el.fvpImg.fvpImgHad = !!url;
+      el.fvpImgHad = !!url;
     }
     const glyph = mine && !own ? icon : '';
     if (changed(panel, el.fvpImg, 'icon', glyph)) el.fvpImg.icon = glyph;

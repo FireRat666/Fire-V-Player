@@ -76,7 +76,6 @@ export interface BSUIKitIcon extends BSUIElementBase {
   size: string;
   tone?: string;
   image: string;
-  fvpImgHad?: boolean;
 }
 
 export interface BSUIKitProgressBar extends BSUIElementBase {
@@ -163,6 +162,7 @@ export interface PanelElementMetadata {
   fvpOwnBg?: string;
   fvpIconSize?: string | null;
   fvpImg?: BSUIKitIcon;
+  fvpImgHad?: boolean;
   fvpKitRow?: boolean;
   fvpTextProp?: 'text' | 'title' | 'label' | 'description' | 'message';
   fvpProxy?: PanelElement;
@@ -604,7 +604,7 @@ export interface FvpI18nInstance {
   request: number;
   use(code: string): Promise<string | null>;
   cancel(): void;
-  tr(text: string, vars?: Record<string, string | number>): string;
+  tr(text: string, vars?: Record<string, string | number | undefined>): string;
   lookup(text: string): string | null;
 }
 

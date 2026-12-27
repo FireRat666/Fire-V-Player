@@ -703,9 +703,9 @@ var __fvpPlaylistPanel = (() => {
     }
     if (el.fvpImg) {
       const url = own ? kitIconUrl(panel, icon.slice(4)) : "";
-      if (changed(panel, el.fvpImg, "image", url) && (url || el.fvpImg.fvpImgHad)) {
+      if (changed(panel, el.fvpImg, "image", url) && (url || el.fvpImgHad)) {
         el.fvpImg.image = url;
-        el.fvpImg.fvpImgHad = !!url;
+        el.fvpImgHad = !!url;
       }
       const glyph = mine && !own ? icon : "";
       if (changed(panel, el.fvpImg, "icon", glyph)) el.fvpImg.icon = glyph;
@@ -1995,7 +1995,7 @@ var __fvpPlaylistPanel = (() => {
         panel.display(panel.logOpenBtn, true);
         console.log(`[PlaylistPanel] The log was shared as ${r.code}.`);
       } else {
-        panel.setText(panel.logLinkLabel, panel.tr("Couldn't share the log: {reason}", { reason: r.reason || "" }));
+        panel.setText(panel.logLinkLabel, panel.tr("Couldn't share the log: {reason}", { reason: r.reason }));
       }
     } finally {
       panel.sharingLog = false;
@@ -4279,11 +4279,7 @@ var __fvpPlaylistPanel = (() => {
     });
     const phoneFoot = await row(phoneText, { marginTop: "10px" });
     panel.phoneExpiryLabel = await label(panel, phoneFoot, "", { fontSize: "22px", color: "#bbbbbb", marginRight: "16px" });
-    await button(panel, phoneFoot, "✓ Done", () => {
-      if (panel.pasteCodeTimer) clearTimeout(panel.pasteCodeTimer);
-      panel.pasteCode = null;
-      panel.render();
-    }, { backgroundColor: "#455a64" });
+    await button(panel, phoneFoot, "✓ Done", () => hidePasteCode(panel), { backgroundColor: "#455a64" });
     panel.searchToolsRow = await row(panel.mainView, { flexWrap: "wrap", overflow: "hidden" });
     if (panel.karaoke) {
       const options = Array.isArray(panel.core.karaokeSearchOptions) ? panel.core.karaokeSearchOptions : ["karaoke", "lyrics", "zoom karaoke", "silence"];

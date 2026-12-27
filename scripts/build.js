@@ -20,6 +20,26 @@ const TARGETS = [
       'var FirePlaylistPanel = __fvpPlaylistPanel.FirePlaylistPanel;',
       "if (typeof window !== 'undefined') window.FirePlaylistPanel = FirePlaylistPanel;"
     ].join('\n')
+  },
+  {
+    name: 'core',
+    sourceDir: 'src/core/',
+    entry: 'src/core/index.ts',
+    outFile: 'public/core.js',
+    globalName: '__fvpCore',
+    footer: [
+      'var LAYER_UI = __fvpCore.LAYER_UI;',
+      'var SCREEN_PIXELS_PER_M = __fvpCore.SCREEN_PIXELS_PER_M;',
+      'var SCREEN_WIDTH_M = __fvpCore.SCREEN_WIDTH_M;',
+      'var FireLog = __fvpCore.fireLog;',
+      'var Core = __fvpCore.Core;',
+      'window.videoPlayerCore = new Core();',
+      'window.cleanupVideoPlayer = () => {',
+      '  if (window.videoPlayerCore) {',
+      '    window.videoPlayerCore.destroy();',
+      '  }',
+      '};'
+    ].join('\n')
   }
 ];
 

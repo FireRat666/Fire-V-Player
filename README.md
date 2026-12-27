@@ -25,28 +25,30 @@ It features a persistent state using a PostgreSQL database, making it suitable f
 ## Project Structure
 
 -   `/src`: TypeScript source modules for frontend scripts built into `/public`.
+    -   `/shared`: Shared TypeScript types for the Creator SDK, player state, commands and Core.
+    -   `/core`: Modular TypeScript sources for `public/core.js`.
     -   `/playlist-panel`: Modular TypeScript sources for the in-world playlist panel.
 -   `/server`: Contains all backend Node.js code.
     -   `app.js`: The main application entry point, handling WebSocket connections, server logic, and the main tick loop.
     -   `/youtube`: Scraper for searching YouTube.
 -   `/public`: Contains all frontend assets served to the client.
-    -   `core.js`: A shared library of core functions for creating the player and communicating with the server.
+    -   `core.js`: Built classic script generated from `src/core/`, providing the core in-world player runtime and server communication.
     -   `playlist.js` & `karaoke.js`: The main entry-point scripts for embedding the player into a 3D scene.
     -   `playlist-panel.js`: Built classic script generated from `src/playlist-panel/` (committed so production deploys only need `npm install` and `npm start`).
     -   `player.js`: Manages the YouTube IFrame Player API, handling playback, sync, and events.
     -   `/playlist` & `/karaoke`: The HTML, CSS, and JS for the separate management UIs.
 
-## Building the Playlist Panel
+## Building the TypeScript Scripts
 
-The in-world playlist panel is written in TypeScript under `src/playlist-panel/` and bundled into the plain script `public/playlist-panel.js`:
+The core player runtime (`src/core/`) and the in-world playlist panel (`src/playlist-panel/`) are written in TypeScript (with shared types under `src/shared/`) and bundled into the plain scripts `public/core.js` and `public/playlist-panel.js`:
 
 ```bash
 npm run typecheck   # run TypeScript strict type checking
-npm run build       # rebuild public/playlist-panel.js from src/playlist-panel/
-npm test            # run the test suite (checks that public/playlist-panel.js is up to date)
+npm run build       # rebuild public/core.js and public/playlist-panel.js from src/
+npm test            # run the test suite (checks that built scripts match src/)
 ```
 
-Commit the rebuilt `public/playlist-panel.js` alongside changes under `src/playlist-panel/`.
+Commit the rebuilt `public/core.js` and `public/playlist-panel.js` alongside changes under `src/`.
 
 ## License
 

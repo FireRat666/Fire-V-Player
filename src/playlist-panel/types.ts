@@ -350,7 +350,7 @@ export interface PanelState {
   vr?: boolean;
   panelDrag?: DragState | null;
   dragEndedAt?: number;
-  dragWrites?: Promise<unknown>;
+  dragWrites?: Promise<void>;
   catchPlane?: BSGameObject | null;
   catchMaking?: boolean;
   handGen?: number;

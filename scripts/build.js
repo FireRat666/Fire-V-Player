@@ -45,7 +45,12 @@ async function buildTarget(target, opts) {
     absWorkingDir: ROOT,
     write: false
   });
-  const body = result.outputFiles[0].text.replace(/\r\n/g, '\n').trimEnd();
+  const body = result.outputFiles[0].text
+    .replace(/\r\n/g, '\n')
+    // esbuild prepends a top-level "use strict"; which is inert after the build-mark statement
+    // and would otherwise be picked up as a two-word string literal by scripts/translate-i18n.js.
+    .replace(/^"use strict";\n/, '')
+    .trimEnd();
   const output = `${bannerFor(target)}\n\n${body}\n${target.footer}\n`;
   if (write) {
     fs.writeFileSync(path.join(ROOT, target.outFile), output, 'utf8');

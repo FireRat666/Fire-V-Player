@@ -9,11 +9,14 @@
  * @module public/tubi-native
  */
 
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['tubi-native'] = '__FVP_BUILD__';
+
 var FireTubiResolver = (() => {
   /** The page the hidden browser sits on: on Tubi's own site, and tiny. */
   const PAGE_URL = 'https://tubitv.com/robots.txt';
   /** Bump when tubi-resolve.js changes, so browsers don't keep an old copy. */
-  const SCRIPT_VERSION = 10;
+  const SCRIPT_VERSION = 11;
   const INJECT_EVERY_MS = 500;
   const READY_TIMEOUT_MS = 20000;
   /** The longest a search, and any other lookup, may take. */
@@ -109,6 +112,8 @@ var FireTubiResolver = (() => {
         try { msg = JSON.parse(msg); } catch (err) { return; }
       }
       if (!msg || typeof msg !== 'object' || msg.from !== 'tubi-resolve') return;
+      // The lookup page's own lines (its console isn't in the player's log, which Share Log sends).
+      if (msg.type === 'log') { console.log(`[TubiNative] Lookup page: ${String(msg.text || '').slice(0, 500)}`); return; }
       if (msg.type === 'ready') {
         if (this.isReady) return;
         this.isReady = true;

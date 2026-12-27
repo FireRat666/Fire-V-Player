@@ -1,6 +1,7 @@
 {
   "_about": "Hand corrections to the machine translations. scripts/translate-i18n.js puts these over its output every time it runs, --force included. Add one here when a translation is wrong.",
   "de": {
+    "Shuffle Playlist": "Playlist mischen",
     "Add": "Hinzufügen",
     "Leave": "Verlassen",
     "You": "Du",
@@ -38,6 +39,7 @@
     "Back": "Zurück"
   },
   "fr": {
+    "Shuffle Playlist": "Mélanger la liste de lecture",
     "Save for Me": "Enregistrer pour moi",
     "No saved lists. Paste a YouTube playlist or a list of links into + Search & Add (or More > + Add by link) and choose ★ Save for Everyone or ☆ Save for Me.": "Aucune liste enregistrée. Collez une playlist YouTube ou une liste de liens dans + Rechercher et ajouter (ou Plus > + Ajouter par lien) et choisir ★ Enregistrer pour tout le monde ou ☆ Enregistrer pour moi.",
     "Leave": "Quitter",
@@ -60,6 +62,7 @@
     "Back": "Retour"
   },
   "ja": {
+    "Shuffle Playlist": "プレイリストをシャッフル",
     "\"{title}\" can't play here.": "「{title}」はここでは再生できません。",
     "(toward the hand)": "（手の側）",
     "A live video: everyone to where it is live now (host)": "ライブ動画：全員を現在のライブ位置へ（ホスト）",
@@ -371,6 +374,7 @@
     "Back": "戻る"
   },
   "es": {
+    "Shuffle Playlist": "Mezclar la lista",
     "Season {n}": "Temporada {n}",
     "Accent": "Color de acento",
     "Admin Take Over": "Tomar el control (admin)",
@@ -489,6 +493,7 @@
     "Back": "Volver"
   },
   "pt": {
+    "Shuffle Playlist": "Embaralhar lista de reprodução",
     "The episodes are in Lists: add the ones you want, or + All.": "Os episódios estão em Listas: adicione os que você deseja, ou + Tudo.",
     "Accent": "Cor de destaque",
     "Amber": "Âmbar",
@@ -585,6 +590,7 @@
     "Back": "Voltar"
   },
   "zh": {
+    "Shuffle Playlist": "随机排列播放列表",
     "\"{title}\" can't play here.": "“{title}”无法在这里播放。",
     "(toward the hand)": "（朝向手的一侧）",
     "A live video: everyone to where it is live now (host)": "直播视频：让所有人回到当前直播进度（主持人）",

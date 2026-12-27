@@ -4,6 +4,82 @@
  * @module public/base-player
  */
 
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['base-player'] = '__FVP_BUILD__';
+
+// Loading the player's own scripts so that a browser can't mix builds. Banter's browsers can keep a
+// script and hand it out again even though the server asks them to check back each time, so a
+// page could get core.js from one build and playlist-panel.js from another, which breaks in odd
+// ways ("this.core.youtubeTracks is not a function"). Each script says which build it's from (the
+// line at its top). This file is always loaded by an address with the time in it (see
+// playlist-player.js, player.js), so nothing has kept it and its build is this page's build.
+(() => {
+  const FVP = window.FireVPlayer = window.FireVPlayer || {};
+  /** Whether a build mark is a real build: not empty, and not the mark itself (a file the server didn't stamp, as in tests). */
+  FVP.realBuild = b => typeof b === 'string' && b !== '' && b.indexOf('__FVP') === -1;
+  const own = FVP.builds && FVP.builds['base-player'];
+  if (FVP.realBuild(own)) FVP.build = own;
+
+  /**
+   * Notes a script that is still from another build after loading it again, for the warning the
+   * viewer gets (Core.warnStaleFiles, and the panel's own check).
+   * @param {string} name - The script's name in FVP.builds.
+   * @param {string} [build] - The build it came from, if it says.
+   */
+  FVP.addStaleFile = (name, build) => {
+    const list = FVP.staleFiles = FVP.staleFiles || [];
+    if (list.some(x => x.name === name)) return;
+    list.push({ name, build: build || '' });
+    console.error(`Vidya: ${name}.js is still from ${build ? `build ${build}` : 'an older build'}, not ${FVP.build}: this device keeps handing out an old copy, so parts of the player may not work.`);
+  };
+
+  /**
+   * Loads one of the player's own scripts by an address with this page's build in it (?v=), which
+   * no browser has kept from another build. A script that still says it's from another build is
+   * loaded once more by an address with the time in it (&r=), and if it's still from another
+   * build it goes in FVP.staleFiles.
+   * @param {string} url - The script's address, with no query.
+   * @param {string} name - Its name in FVP.builds (its file name without .js).
+   * @param {{attrs: Object, check: boolean, track: function(HTMLScriptElement)}} [options] -
+   *   Attributes to put on the script element; check: false for a script that can't run twice,
+   *   which is only loaded by the address with the build; track is given each element made.
+   * @returns {Promise<boolean>} Whether it loaded.
+   */
+  FVP.loadOwnScript = async (url, name, { attrs, check = true, track } = {}) => {
+    const build = FVP.realBuild(FVP.build) ? FVP.build : '';
+    const builds = FVP.builds = FVP.builds || {};
+    const load = fresh => new Promise(resolve => {
+      const query = [build && `v=${encodeURIComponent(build)}`, fresh && `r=${Date.now()}`].filter(Boolean).join('&');
+      const s = document.createElement('script');
+      s.setAttribute('src', query ? `${url}?${query}` : url);
+      if (attrs) Object.keys(attrs).forEach(k => s.setAttribute(k, attrs[k]));
+      s.addEventListener('load', () => resolve(true), false);
+      s.addEventListener('error', () => resolve(false), false);
+      if (track) track(s);
+      document.body.appendChild(s);
+    });
+    // Its mark goes first, so a copy from before builds were marked (which sets none) shows.
+    if (check) delete builds[name];
+    if (!(await load(false))) return false;
+    // Up to date now: an earlier note that it wasn't (an earlier load of it) goes.
+    const fresh = () => { if (FVP.staleFiles) FVP.staleFiles = FVP.staleFiles.filter(x => x.name !== name); return true; };
+    if (!check || !build) return true;
+    if (builds[name] === build) return fresh();
+    const first = builds[name];
+    console.warn(`Vidya: ${name}.js came from ${first ? `build ${first}` : 'an older build'}, not ${build}, so it's loaded again.`);
+    delete builds[name];
+    const again = await load(true);
+    if (builds[name] === build) {
+      console.log(`Vidya: ${name}.js is from build ${build} now.`);
+      return fresh();
+    }
+    // Not loaded again: the first copy is still the one here. One that loaded without a mark is older than marks.
+    if (!again && first !== undefined) builds[name] = first;
+    FVP.addStaleFile(name, builds[name]);
+    return true;
+  };
+})();
+
 /**
  * Abstract foundation class for specialized players (e.g. PlaylistPlayer, KaraokePlayer).
  * Handles host URL resolution, protocol determination, script injection, and core initialization.
@@ -82,6 +158,7 @@ var BasePlayer = class {
       window.APP_CONFIG.HOST_URL = hostUrl;
     }
     await this.setupCoreScript();
+    if (!window.videoPlayerCore) throw new Error('core.js did not load.');
     this.core = window.videoPlayerCore;
     this.core.hostUrl = hostUrl;
     this.core.hostProtocol = this.getProtocol(hostUrl);
@@ -92,31 +169,20 @@ var BasePlayer = class {
 
   /**
    * Injects the `core.js` engine script element into the document.
-   * @returns {Promise<Event>} Resolves when core script finishes loading.
+   * @returns {Promise<boolean>} Resolves when core script has loaded (true) or failed to (false).
    */
   setupCoreScript() {
     const host = this.getHostUrl();
     const proto = this.getProtocol(host);
-    return new Promise(resolve => {
-      let myScript = document.createElement("script");
-      myScript.setAttribute("src", `${proto}://${host}/core.js`);
-      myScript.addEventListener ("load", resolve, false);
-      document.body.appendChild(myScript);
-    });
+    return window.FireVPlayer.loadOwnScript(`${proto}://${host}/core.js`, 'core');
   }
 
   /**
    * Injects the `config.js` script element into the document.
-   * @returns {Promise<Event>} Resolves when configuration script finishes loading.
+   * @returns {Promise<boolean>} Resolves when the configuration script has loaded (true) or failed to (false).
    */
   setupConfigScript() {
     const currentScriptUrl = new URL(this.currentScript.src);
-    const configUrl = `${currentScriptUrl.origin}/config.js`;
-    return new Promise(resolve => {
-      let myScript = document.createElement("script");
-      myScript.setAttribute("src", configUrl);
-      myScript.addEventListener ("load", resolve, false);
-      document.body.appendChild(myScript);
-    });
+    return window.FireVPlayer.loadOwnScript(`${currentScriptUrl.origin}/config.js`, 'config');
   }
 };

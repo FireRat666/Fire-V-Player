@@ -208,6 +208,7 @@ FVP_STRINGS["zh"] = {
   "Sharing...": "正在分享...",
   "Shoutcast is open beside the panel. Press Play on a station there to add it.": "Shoutcast 已在面板旁打开。在那里点电台的“播放”即可添加。",
   "Shows a code. Send a link from your phone into your search, no typing in VR.": "显示一个代码。从手机把链接发送到你的搜索中，无需在 VR 中打字。",
+  "Shuffle Playlist": "随机排列播放列表",
   "Sing": "唱歌",
   "Sing It": "我要唱",
   "Sing: join the queue, or start your song": "唱歌：加入排队，或开始你的歌曲",

@@ -5,6 +5,9 @@
  * @module public/playlist-player
  */
 
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['playlist-player'] = '__FVP_BUILD__';
+
 (() => {
   const FVP = window.FireVPlayer = window.FireVPlayer || {};
   if (FVP.startPlaylistPlayer) return;
@@ -105,7 +108,9 @@
     await FVP.waitForBanter(defaultMode);
 
     if (typeof BasePlayer === 'undefined') {
-      const loaded = await FVP.loadScript(`${origin}/base-player.js`);
+      // By an address no browser has kept, so it's this build's: base-player.js then loads the
+      // rest by addresses with this build in them (see FireVPlayer.loadOwnScript there).
+      const loaded = await FVP.loadScript(`${origin}/base-player.js?r=${Date.now()}`);
       if (!loaded || typeof BasePlayer === 'undefined') {
         console.error(`Vidya: could not load ${origin}/base-player.js, so the ${defaultMode} player can't start.`);
         return;
@@ -146,7 +151,7 @@
         });
         // Pass the mode to the player iframe so it knows which skip time to use.
         const proto = this.core.hostProtocol || (this.core.hostUrl.startsWith('localhost') || this.core.hostUrl.startsWith('127.0.0.1') ? 'http' : 'https');
-        const url = `${proto}://${this.core.hostUrl}/?youtube=${encodeURIComponent(this.core.params.youtube)}&start=${this.core.params.start}&playlist=${encodeURIComponent(this.core.params.playlist)}&mute=${this.core.params.mute}&volume=${this.core.tempVolume}&instance=${encodeURIComponent(this.core.params.instance)}&legacy-instance=${encodeURIComponent(this.core.params['legacy-instance'] || '')}${this.core.worldRoomQuery()}&user=${window.user.id}-_-${encodeURIComponent(window.user.name)}&mode=${mode}&captions=${core.loadCaptionsPref()}&untrusted-links=${core.allowUntrusted === true}&mature-links=${core.allowMature === true}&screen-debug=${core.params['screen-debug'] === 'true'}`;
+        const url = `${proto}://${this.core.hostUrl}/?youtube=${encodeURIComponent(this.core.params.youtube)}&start=${this.core.params.start}&playlist=${encodeURIComponent(this.core.params.playlist)}&mute=${this.core.params.mute}&volume=${this.core.tempVolume}&instance=${encodeURIComponent(this.core.params.instance)}&legacy-instance=${encodeURIComponent(this.core.params['legacy-instance'] || '')}${this.core.worldRoomQuery()}&user=${window.user.id}-_-${encodeURIComponent(window.user.name)}&mode=${mode}&captions=${core.loadCaptionsPref()}&untrusted-links=${core.allowUntrusted === true}&mature-links=${core.allowMature === true}&screen-debug=${core.params['screen-debug'] === 'true'}&spatial-toasts=${core.params['spatial-toasts'] !== 'false'}`;
         // This viewer's own screen resolution, if they picked one in the panel.
         core.loadResolutionPref();
         // Files play on the world's own video player instead of the browser (native-video.js).

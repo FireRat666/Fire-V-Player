@@ -5,6 +5,9 @@
  * @module public/media-sources
  */
 
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['media-sources'] = '__FVP_BUILD__';
+
 /**
  * @typedef {Object} DetectedMedia
  * @property {'youtube'|'file'|'hls'|'dash'|'mpegts'|'twitch'|'twitchclip'|'vimeo'|'vdoninja'|'sdq'|'archive'|'loc'|'tubi'|'nasa'|'eso'|'radio'|'bilibili'|'image'} type - The detected media stream/source type.

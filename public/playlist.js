@@ -18,7 +18,9 @@
     return;
   }
   const s = document.createElement("script");
-  s.setAttribute("src", `${currentScriptUrl.origin}/playlist-player.js`);
+  // By an address no browser has kept, so a copy kept from an older build can't start the player
+  // (it loads the rest by this build's addresses: see base-player.js).
+  s.setAttribute("src", `${currentScriptUrl.origin}/playlist-player.js?r=${Date.now()}`);
   s.addEventListener("load", start, false);
   s.addEventListener("error", () => console.error("Vidya: failed to load playlist-player.js"), false);
   document.body.appendChild(s);

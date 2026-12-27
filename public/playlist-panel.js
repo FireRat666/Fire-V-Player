@@ -1,3 +1,6 @@
+// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
+if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['playlist-panel'] = '__FVP_BUILD__';
+
 // In-world playlist panel, built with the SDK's UI system (Unity UI Toolkit underneath).
 //
 // The new SideQuest/Altspace client may not open 2D "menu browser" pages, so this panel gives
@@ -1823,6 +1826,41 @@ var FirePlaylistPanel = class {
     this.render();
     console.log('[PlaylistPanel] Ready.');
     this.growRows();
+    this.warnMixedFiles();
+  }
+
+  /** The playing YouTube video's tracks (core.youtubeTracks), or null; null too beside a core.js from before it had them (see mixedFiles). */
+  youtubeTracks() {
+    return typeof this.core.youtubeTracks === 'function' ? this.core.youtubeTracks() : null;
+  }
+
+  /**
+   * The player's files on this page from another build than the page's (base-player.js's), such
+   * as a core.js a browser kept from an older build, by name. Worked out here too, not only in
+   * core.js, so it's found beside a core.js from before files said their build.
+   * @returns {string[]}
+   */
+  mixedFiles() {
+    const f = window.FireVPlayer || {};
+    const builds = f.builds || {};
+    const real = b => typeof b === 'string' && b !== '' && b.indexOf('__FVP') === -1;
+    const mine = builds['playlist-panel'];
+    const want = real(f.build) ? f.build : real(mine) ? mine : '';
+    if (!want) return [];
+    const names = new Set((f.staleFiles || []).map(x => x.name));
+    Object.keys(builds).forEach(n => { if (real(builds[n]) && builds[n] !== want) names.add(n); });
+    if (builds.core !== want) names.add('core');
+    if (mine !== want) names.add('playlist-panel');
+    return [...names];
+  }
+
+  /** Puts the warning about files from another build on the panel's status line, where it stays. */
+  warnMixedFiles() {
+    const names = this.mixedFiles();
+    if (!names.length) return;
+    const text = `Parts of the player on this device are out of date (${names.map(n => `${n}.js`).join(', ')}), so some things may not work. Rejoining, or restarting Banter, should fix it.`;
+    console.error(`[PlaylistPanel] ${text}`);
+    this.setStatus(text, 0);
   }
 
   // Page buttons beside the tabs: first, back, forward, last. They move the window of rows (see
@@ -1893,6 +1931,9 @@ var FirePlaylistPanel = class {
     if (!this.karaoke) {
       const hostRow = await buttons(this.hostSection);
       this.clearBtn = await this.button(hostRow, '✕ Clear Playlist', () => this.send(Commands.CLEAR_PLAYLIST), { backgroundColor: '#c62828' });
+      this.shuffleBtn = await this.button(hostRow, '⇄ Shuffle Playlist', () => {
+        if (!this.send(Commands.SHUFFLE_PLAYLIST)) this.setStatus('Not connected to the server. Reconnecting...', 4000);
+      }, { backgroundColor: '#1565c0' });
       this.loadDefaultBtn = await this.button(hostRow, '↻ Load Default Playlist', () => {
         this.send(Commands.FROM_PLAYLIST, { id: this.core.params.playlist, shouldClear: true, fromPlaylist: true });
         this.setStatus('Loading playlist...');
@@ -1920,14 +1961,18 @@ var FirePlaylistPanel = class {
     // A YouTube video on the world's video player: which of its sounds (a dubbed video has one for
     // each language) and which captions this viewer gets. Shown only when there's a choice.
     this.ytAudioOption = this.kitOption(mine, 'Audio track', 'The language you hear this video in');
+    // A pick for the video the dropdown was filled for, not one that has come since.
+    const sameVideo = () => this.ytChoicesFor === this.ytVideoNow();
     this.ytAudioDropdown = this.kitDropdown(this.ytAudioOption, [], k => {
-      this.core.setYouTubeAudio(k);
+      if (sameVideo()) this.core.setYouTubeAudio(k);
       this.render();
     }, { width: '300px' });
     this.ytCaptionOption = this.kitOption(mine, 'Subtitles', 'The language of the captions on your screen');
     this.ytCaptionDropdown = this.kitDropdown(this.ytCaptionOption, [], k => {
-      if (k === 'retry') { const yt = this.core.youtubeTracks(); if (yt) this.core.setYouTubeCaptions(yt.caption, true); }
-      else this.core.setYouTubeCaptions(k);
+      if (sameVideo()) {
+        if (k === 'retry') { const yt = this.youtubeTracks(); if (yt) this.core.setYouTubeCaptions(yt.caption, true); }
+        else this.core.setYouTubeCaptions(k);
+      }
       this.render();
     }, { width: '300px' });
     const res = this.kitOption(mine, 'Resolution', 'Your screen\'s sharpness (resolution)');
@@ -2358,13 +2403,19 @@ var FirePlaylistPanel = class {
     return new BS.Vector3(Math.asin(sx) * R, Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)) * R, Math.atan2(2 * (w * z + x * y), 1 - 2 * (x * x + z * z)) * R);
   }
 
+  // The YouTube video on this viewer's screen ('' for none), whose sounds and captions the
+  // dropdowns offer (see render).
+  ytVideoNow() {
+    const link = typeof this.core.screenLink === 'function' ? this.core.screenLink() : '';
+    return link && window.MediaSources ? MediaSources.youtubeId(link) || '' : '';
+  }
   // The hand that pressed the bar: the one whose trigger just went down, else the one pointing
   // most nearly at it. Null without both hands' poses (then the drag follows the head).
-  pickHand(grab) {
+  // `t`, `at`: the trigger and time of the press, for a drag that starts later (see startPanelDrag).
+  pickHand(grab, t = this.lastTrigger, at = Date.now()) {
     const poses = this.handPoses || {};
-    const t = this.lastTrigger;
     // The hand whose trigger it was, even with no pose for it yet (then the head), never the other.
-    if (t && Date.now() - t.at < 800 && (t.side === 'left' || t.side === 'right')) return poses[t.side] ? t.side : null;
+    if (t && at - t.at < 800 && (t.side === 'left' || t.side === 'right')) return poses[t.side] ? t.side : null;
     let best = null, bestDot = -2;
     for (const side of ['left', 'right']) {
       const h = poses[side];
@@ -2382,7 +2433,8 @@ var FirePlaylistPanel = class {
   // writes still on their way (see dragWrites), from the pose they left.
   startPanelDrag(e) {
     if (this.core.blocked || !this.visible || this.held || this.placing || !this.mover || this.moverHidden || !this.root) return;
-    const d = { busy: true, moved: false, yaw: null, at: Date.now(), grabs: this.grabs || 0 };
+    // The trigger that pressed the bar, kept for after earlier writes land (a later press may be the other hand's).
+    const d = { busy: true, moved: false, yaw: null, at: Date.now(), grabs: this.grabs || 0, trigger: this.lastTrigger };
     this.panelDrag = d;
     this.showGrip();
     d.pending = this.dragWrites = Promise.resolve(this.dragWrites).then(() => this.beginPanelDrag(d, e))
@@ -2405,7 +2457,7 @@ var FirePlaylistPanel = class {
     const grabOff = [Math.max(-0.5, Math.min(0.5, (bx - DRAG_BAR_W / 2) * metresPerPx)), this.barY, 0];
     const grab = this.qRotate(moverQ, grabOff).map((v, i) => v + moverPos[i]);
     d.grabOff = grabOff;
-    const hand = this.vr ? this.pickHand(grab) : null;
+    const hand = this.vr ? this.pickHand(grab, d.trigger, d.at) : null;
     if (hand) {
       const h = this.handPoses[hand];
       d.mode = 'hand';
@@ -2899,8 +2951,10 @@ var FirePlaylistPanel = class {
     // The ball grabbed since placing began: the panel is the hand's, so placing stops (writes
     // already sent stand, nothing is undone) and isn't recorded.
     // Or the panel destroyed meanwhile.
+    // Or placed again since (a later press): the newer placing wins, so this one stops too.
     const grabs = this.grabs || 0;
-    const grabbed = () => this.destroyed || (this.grabs || 0) !== grabs;
+    const gen = this.placeGen = (this.placeGen || 0) + 1;
+    const grabbed = () => this.destroyed || (this.grabs || 0) !== grabs || this.placeGen !== gen;
     // A drag's ticks write the mover in world values, with the root at the origin: placing moves
     // the root, so the drag ends first, and its writes on their way land before placing's.
     this.endPanelDrag();
@@ -2950,13 +3004,13 @@ var FirePlaylistPanel = class {
    * @param {Object} [pos] - Local position.
    * @param {Object} [euler] - Local Euler angles.
    * @param {Function} [onPos] - Called once the position is taken, before the rotation is sent.
-   * @returns {Promise<boolean>} false when grabbed on the way, so its rotation wasn't written.
+   * @returns {Promise<boolean>} false when grabbed or turned again on the way, so its rotation wasn't written.
    */
   async setLocal(o, pos, euler, onPos) {
     // The mover's and the root's poses are kept, for dragging by the bar (see moverLocalPose).
     // Kept as written straight away (a drag reads them before Unity answers); a write that fails
     // puts back what it changed, so the pose kept is the last one Unity took.
-    let key = null, before = null, carried = false, kept = null, was = null, grabs = 0;
+    let key = null, before = null, carried = false, kept = null, was = null, grabs = 0, turn = 0;
     if (o && (o === this.mover || o === this.root)) {
       key = o === this.mover ? 'moverLocal' : 'rootLocal';
       before = this[key];
@@ -2966,7 +3020,14 @@ var FirePlaylistPanel = class {
       was = (key === 'moverLocal' && this.moverCarried && this.moverLocalPose()) || this[key] || this.poseOf([0, 0, 0], [0, 0, 0]);
       kept = this[key] = { pos: pos ? [pos.x, pos.y, pos.z] : was.pos, q: euler ? this.qEuler(euler) : was.q };
       if (o === this.mover && pos) this.moverCarried = false;
+      if (euler) turn = this[key + 'Turn'] = (this[key + 'Turn'] || 0) + 1;
     }
+    // This rotation never reached Unity: it goes from this pose (in place, as a newer write that
+    // fails puts it back) and from the one kept now, if a newer write took it over from this one.
+    const unturn = () => {
+      if (this[key] && this[key].q === kept.q) this[key].q = was.q;
+      kept.q = was.q;
+    };
     let step = 'pos';
     try {
       if (pos) {
@@ -2976,9 +3037,11 @@ var FirePlaylistPanel = class {
       }
       step = 'euler';
       // The ball grabbed since this began: the panel is the hand's now, so no rotation is sent after
-      // it (the position, already on its way, stands); the rotation kept is the one it had.
-      if (euler && key && (this.grabs || 0) !== grabs) {
-        if (this[key] === kept) this[key] = { pos: kept.pos, q: was.q };
+      // it (the position, already on its way, stands); the rotation kept is the one it had. The
+      // same when a newer write turns it (placed again meanwhile): this older rotation, sent now,
+      // could land after the newer one.
+      if (euler && key && ((this.grabs || 0) !== grabs || this[key + 'Turn'] !== turn)) {
+        unturn();
         return false; // cut short: placing stops (see placeNow)
       }
       if (euler) {
@@ -2997,6 +3060,10 @@ var FirePlaylistPanel = class {
           // one Unity reported).
           this[key] = { pos: kept.pos, q: was.q };
         } else this[key] = before;
+      } else if (key) {
+        // That later write puts this pose back if it fails too, so it says what Unity has.
+        if (step === 'pos' && pos) kept.pos = was.pos;
+        if (euler) unturn();
       }
       try { if (e && typeof e === 'object') e.fvpStep = step; } catch (x) {} // which write failed, for the caller
       throw e;
@@ -3126,6 +3193,61 @@ var FirePlaylistPanel = class {
     this.logTimer = setTimeout(() => this.showLog(), 1000);
   }
 
+  /**
+   * More for a shared log (see shareLog), so whoever reads it can tell who sent it and what the
+   * player was doing: the viewer and the host, the clock (the log's times are this device's), the
+   * room, what's playing and where, the lookup pages, and the settings the world set. Logs go
+   * only to whoever the viewer sends the address to. Each line is its own try: one that breaks
+   * leaves the rest.
+   */
+  logDetails() {
+    const core = this.core || {};
+    let p = {};
+    try { p = core.player || {}; } catch (e) {}
+    const who = u => u ? `${u.name || '?'} (id ${u.id || '?'})` : '?';
+    const out = [];
+    const add = f => { try { const line = f(); if (line) out.push(line); } catch (e) {} };
+    const me = window.user;
+    const host = !!(p.host && me && p.host.id === me.id);
+    add(() => `Viewer: ${who(me)}${host ? ', the host' : ''}`);
+    add(() => (p.host && !host ? `Host: ${who(p.host)}` : ''));
+    add(() => {
+      const d = new Date(), off = -d.getTimezoneOffset();
+      const zone = `UTC${off < 0 ? '-' : '+'}${String(Math.floor(Math.abs(off) / 60)).padStart(2, '0')}:${String(Math.abs(off) % 60).padStart(2, '0')}`;
+      let name = '';
+      try { name = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+      return `Shared: ${d.toISOString()} (the log's times are ${zone}${name ? `, ${name}` : ''})`;
+    });
+    add(() => `Language: ${navigator.language || '?'}`);
+    add(() => `Room: ${core.params.instance || '?'}${core.params['legacy-instance'] ? ` (legacy ${core.params['legacy-instance']})` : ''}${p.locked ? ', locked' : ''}`);
+    add(() => {
+      const list = p.playlist || [];
+      const track = list[p.currentTrack];
+      if (!track) return `Playing: nothing (${list.length} in the playlist)`;
+      return `Playing: ${typeof p.currentTrack === 'number' ? p.currentTrack + 1 : '?'} of ${list.length}, ${track.link || '?'}${track.title ? ` "${track.title}"` : ''}, ${p.paused ? 'paused' : 'playing'} at ${this.timeCode(this.currentPlaybackTime())}${track.user ? `, added by ${who(track.user)}` : ''}`;
+    });
+    add(() => `Screen: ${core.nativeScreen ? "the world's video player" : 'the browser'}${core.youtubeNativeOff ? "; YouTube on the world's player is off for this visit" : ''}`);
+    add(() => {
+      const r = core.ytResolver;
+      const state = !r ? 'not made yet' : r.isReady ? 'ready' : r.failed ? `failed (${r.failed})` : 'starting';
+      return `YouTube lookup page: ${state}; youtube-native ${core.params['youtube-native'] || '?'}, youtube-po-token ${core.params['youtube-po-token'] == null ? 'unset (on)' : core.params['youtube-po-token']}`;
+    });
+    add(() => {
+      const r = core.tubiLookup;
+      return r ? `Tubi lookup page: ${r.isReady ? 'ready' : r.failed ? `failed (${r.failed})` : 'starting'}` : '';
+    });
+    add(() => {
+      // The settings the world put on the player's script (its own address left out), not the defaults.
+      const el = core.currentScript;
+      if (!el || !el.attributes) return '';
+      const set = Array.from(el.attributes)
+        .filter(a => a.name !== 'src' && !/token|secret|password|key$/i.test(a.name))
+        .map(a => `${a.name}="${String(a.value).slice(0, 120)}"`);
+      return set.length ? `Settings: ${set.join(' ')}` : '';
+    });
+    return out;
+  }
+
   /** Shares the log (FireLog.share), and shows its address, to read out or open. */
   async shareLog() {
     if (this.sharingLog || typeof FireLog === 'undefined') return;
@@ -3140,9 +3262,12 @@ var FirePlaylistPanel = class {
     const about = [
       'Fire-V-Player log',
       `Version: ${core.serverVersion || '?'}`,
+      // Files from another build (see mixedFiles), with the build each says it's from.
+      ...this.mixedFiles().map(n => `Out-of-date file: ${n}.js (${((window.FireVPlayer || {}).builds || {})[n] || 'from before files said their build'}; this page is ${(window.FireVPlayer || {}).build || '?'})`),
       `Mode: ${core.isKaraoke ? 'karaoke' : 'playlist'}, in VR: ${vr}, screen ${typeof core.screenResolution === 'function' ? core.screenResolution() : '?'} wide`,
       `Space: ${String(location.origin || '')}`,
-      `Browser: ${navigator.userAgent}`
+      `Browser: ${navigator.userAgent}`,
+      ...(() => { try { return this.logDetails(); } catch (e) { return [`(The details couldn't be read: ${e && e.message || e})`]; } })()
     ];
     try {
       const r = await FireLog.share(`${core.getProtocol()}://${core.hostUrl}`, about);
@@ -4611,7 +4736,8 @@ var FirePlaylistPanel = class {
     // The video's own names for its tracks (YouTube's), not translated; a dropdown picks by its
     // text, so a name two tracks share gets the track's id too.
     const named = list => list.map(t => [t.id, list.filter(x => x.name === t.name).length > 1 ? `${t.name} (${t.id})` : t.name, true]);
-    const yt = this.core.youtubeTracks();
+    const yt = this.youtubeTracks();
+    this.ytChoicesFor = this.ytVideoNow();
     const sounds = (yt && yt.audioTracks) || [];
     const subs = (yt && yt.captionTracks) || [];
     this.display(this.ytAudioOption, sounds.length > 1);
@@ -4692,6 +4818,7 @@ var FirePlaylistPanel = class {
     } else {
       this.setOnOff(this.votingBtn, !!player.canVote);
       this.display(this.clearBtn, host && hasPlaylist);
+      this.display(this.shuffleBtn, host && hasPlaylist);
       this.display(this.loadDefaultBtn, host && !hasPlaylist && !!this.core.params.playlist);
     }
 

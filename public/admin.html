@@ -110,10 +110,10 @@
 
     <section>
       <h2>Shared logs (<span id="logs-count">0</span>)</h2>
-      <p class="note" style="margin-bottom:10px">Logs viewers shared with the panel's Share Log button, newest first. Each is kept a week<span id="logs-memory" hidden>, but this server has no database, so they're lost when it restarts</span>. Click one to read it.</p>
+      <p class="note" style="margin-bottom:10px">Logs viewers shared with the panel's Share Log button, newest first. Each is kept a week<span id="logs-memory" hidden>, but this server has no database, so they're lost when it restarts</span>. Click one to read it. The viewer is what the log itself says, which anyone could have made up.</p>
       <p id="logs-msg" hidden></p>
       <div class="table-wrap"><table>
-        <thead><tr><th>Code</th><th>Shared</th><th>Size</th><th>Version</th><th>Mode</th><th>Space</th></tr></thead>
+        <thead><tr><th>Code</th><th>Shared</th><th>Size</th><th>Viewer (unverified)</th><th>Version</th><th>Mode</th><th>Space</th></tr></thead>
         <tbody id="logs"></tbody>
       </table></div>
       <div id="log-view" hidden>
@@ -253,12 +253,16 @@
     $('log-title').textContent = code;
     $('log-open').href = '/log/' + encodeURIComponent(code);
     $('log-text').textContent = 'Loading...';
-    let text;
+    let text, refused = null;
     try {
-      const res = await fetch('/log/' + encodeURIComponent(code), { cache: 'no-store' });
+      const res = await fetch('/log/' + encodeURIComponent(code), { cache: 'no-store', headers: { 'Authorization': 'Bearer ' + password } });
       text = await res.text();
+      // The password isn't taken any more. (A 404 is only this log having run out.)
+      if (res.status === 401 || res.status === 429) refused = Object.assign(new Error(text), { status: res.status });
     } catch (e) { text = "Couldn't load the log."; }
-    if (gen === logGen && openLog === code) $('log-text').textContent = text;
+    if (gen !== logGen || openLog !== code) return;
+    if (refused) handleError(refused);
+    else $('log-text').textContent = text;
   };
   const closeLog = () => {
     openLog = '';
@@ -272,7 +276,7 @@
     const tbody = $('logs');
     tbody.textContent = '';
     $('logs-count').textContent = list.length;
-    if (!list.length) { const tr = tbody.insertRow(); const td = cell(tr, 'No logs have been shared this week.', 'empty'); td.colSpan = 6; }
+    if (!list.length) { const tr = tbody.insertRow(); const td = cell(tr, 'No logs have been shared this week.', 'empty'); td.colSpan = 7; }
     list.forEach(l => {
       const tr = document.createElement('tr');
       tr.className = 'log' + (l.code === openLog ? ' open' : '');
@@ -287,6 +291,7 @@
       cell(tr, '', 'code').appendChild(open);
       cell(tr, when(l.at), 'nowrap');
       cell(tr, size(l.bytes), 'nowrap');
+      cell(tr, l.viewer || '?');
       cell(tr, l.version);
       cell(tr, l.mode);
       cell(tr, l.space, 'where');

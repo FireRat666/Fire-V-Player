@@ -245,3 +245,52 @@ test('onSync goes to a carried offset near the end; without one it leaves the en
   m.onSync({ currentTime: 199.8, currentTrack: 0, clientTimestamp: Date.now() });
   assert.equal(m.seeks.length, 0);
 });
+
+test('a page\'s messages before it is ready neither send the preview nor use up its resume point', () => {
+  const { s, core } = setup();
+  const sent = [];
+  Object.assign(core, {
+    previewVideo: { link: LINK }, sendBrowserMessage(m) { sent.push(m); return Promise.resolve(); },
+    buildSpaceScreen: () => Promise.resolve(), buildBrowser: () => Promise.resolve(), recieveBrowserMessage() {}
+  });
+  core.previewResume = { link: LINK, start: 42 };
+  core.createBrowser('page', null);
+  core.onBrowserMessage({ detail: JSON.stringify({ path: s.Commands.SCREEN_LOG, data: { text: 'loading' } }) });
+  assert.equal(sent.length, 0);
+  assert.equal(core.previewResume.start, 42);
+  core.onBrowserMessage({ detail: JSON.stringify({ path: s.Commands.SCREEN_PAGE_READY }) });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].data.start, 42);
+});
+
+test('a preview started or stopped drops an earlier preview\'s resume point', () => {
+  const { core } = setup();
+  Object.assign(core, { updateScreen() {}, sendBrowserMessage: () => Promise.resolve() });
+  core.previewResume = { link: LINK, start: 42 };
+  core.startPreview({ link: LINK });
+  assert.equal(core.previewResume, null);
+  core.previewResume = { link: LINK, start: 42 };
+  core.stopPreview();
+  assert.equal(core.previewResume, null);
+});
+
+test('captions handed to the browser for another video are dropped when the screen changes', () => {
+  const { core } = setup();
+  Object.assign(core, {
+    currentLink: () => OTHER, defaultLink: () => '', wantsNativeScreen: () => false, needsClickableScreen: () => false,
+    wantsRealAudio: () => false, browser: { surface: null }
+  });
+  core.embedCapsIntent = { id: VIDEO, trackId: '.de' };
+  core.updateScreen();
+  assert.equal(core.embedCapsIntent, null);
+});
+
+test('a skip before the screen loads stays within the room track\'s length', () => {
+  const { s } = setup();
+  const n = nativeScreen(s, { prepared: false, state: null });
+  n.core.player = { paused: true, currentTime: 197, currentTrack: 0, playlist: [{ link: LINK, duration: 200000 }] }; // milliseconds, as the server sends it
+  n.handle({ path: s.Commands.SKIP_FORWARD });
+  assert.equal(n.localOffset, 199.75 - 197);
+  n.handle({ path: s.Commands.SKIP_BACK });
+  assert.equal(n.localOffset, 194.75 - 197);
+});

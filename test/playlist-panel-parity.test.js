@@ -1576,3 +1576,84 @@ test('parity: Browse/Donate failures, internet-radio stations, bad radio checks,
     await env.tick(200);
   });
 });
+
+test('parity: search timeout boundary (120s), search cache expiry (6h), and donate safe-host boundary', async () => {
+  // 1) Search timeout: still searching at 119s, timed out at 120s
+  const { snap: at119 } = await runParity({}, async env => {
+    await env.panel.build();
+    await env.panel.open();
+    env.panel.setSearchText('slow query');
+    env.panel.doSearch();
+    await env.tick(119000);
+    assert.notStrictEqual(env.panel.searchTimer, null, 'search should still be active at 119s');
+    assert.strictEqual(env.panel.statusLabel.text, 'Searching... 119s');
+  });
+  assert.ok(!at119.logs.some(l => l[0] === 'warn' && l[1].includes('120s')), 'no timeout warning at 119s');
+
+  const { snap: at120 } = await runParity({}, async env => {
+    await env.panel.build();
+    await env.panel.open();
+    env.panel.setSearchText('slow query');
+    env.panel.doSearch();
+    await env.tick(120000);
+    assert.strictEqual(env.panel.searchTimer, null, 'search timer should stop at 120s');
+    assert.strictEqual(env.panel.statusLabel.text, 'No reply from the server for that search. Try again.');
+  });
+  assert.ok(at120.logs.some(l => l[0] === 'warn' && l[1].includes('120s')), 'timeout warning logged at 120s');
+
+  // 2) Search cache age: fresh at exact 6h (hit), expired at 6h + 1ms (miss)
+  const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+  const startTime = 1700000000000;
+  const cachedResult = { link: 'https://www.youtube.com/watch?v=lofi0000001', title: 'Lofi Stream', duration: 3600000 };
+
+  const { snap: freshSnap } = await runParity({
+    startTime,
+    storage: {
+      fvpSearchCache2: JSON.stringify({
+        'youtube:safe:lofi beats': { query: 'lofi beats', at: startTime - SIX_HOURS_MS, results: [cachedResult], hidden: 0 }
+      })
+    }
+  }, async env => {
+    await env.panel.build();
+    await env.panel.open();
+    assert.strictEqual(env.panel.searchResults.length, 1, 'exact 6h cache entry should restore on startup');
+    env.panel.setSearchText('lofi beats');
+    env.panel.doSearch();
+  });
+  assert.ok(!freshSnap.coreCalls.some(c => c[0] === 'sendMessage' && c[1].path === 'search'), 'exact 6h cache should hit without searching server');
+
+  const { snap: expiredSnap } = await runParity({
+    startTime,
+    storage: {
+      fvpSearchCache2: JSON.stringify({
+        'youtube:safe:lofi beats': { query: 'lofi beats', at: startTime - SIX_HOURS_MS - 1, results: [cachedResult], hidden: 0 }
+      })
+    }
+  }, async env => {
+    await env.panel.build();
+    await env.panel.open();
+    assert.strictEqual(env.panel.searchResults.length, 0, 'expired (>6h) cache entry should not restore on startup');
+    env.panel.setSearchText('lofi beats');
+    env.panel.doSearch();
+  });
+  assert.ok(expiredSnap.coreCalls.some(c => c[0] === 'sendMessage' && c[1].path === 'search'), 'expired (>6h) cache should send search to server');
+
+  // 3) Donate link host check: reject suffix/prefix lookalikes and non-https, allow apex & subdomains
+  const { snap: donateSnap } = await runParity({}, async env => {
+    await env.panel.build();
+    await env.panel.open();
+    env.panel.setView('info');
+    await env.panel.toggleDonate();
+    const donateGo = env.findGo('FireVPlayer_DonateWindow');
+    assert.ok(donateGo, 'donate window created');
+    donateGo.emit('browser-message', JSON.stringify({ from: 'donate-panel', action: 'open', url: 'https://ko-fi.com.example.org/firerat' }));
+    donateGo.emit('browser-message', JSON.stringify({ from: 'donate-panel', action: 'open', url: 'https://firer.at.evil.test/donate' }));
+    donateGo.emit('browser-message', JSON.stringify({ from: 'donate-panel', action: 'open', url: 'https://notko-fi.com/firerat' }));
+    donateGo.emit('browser-message', JSON.stringify({ from: 'donate-panel', action: 'open', url: 'http://ko-fi.com/firerat' }));
+    donateGo.emit('browser-message', JSON.stringify({ from: 'donate-panel', action: 'open', url: 'https://www.ko-fi.com/firerat' }));
+    donateGo.emit('browser-message', JSON.stringify({ from: 'donate-panel', action: 'open', url: 'https://ko-fi.com/firerat' }));
+    donateGo.emit('browser-message', JSON.stringify({ from: 'donate-panel', action: 'close' }));
+  });
+  const openedUrls = donateSnap.coreCalls.filter(c => c[0] === 'openPage').map(c => c[1]);
+  assert.deepStrictEqual(openedUrls, ['https://www.ko-fi.com/firerat', 'https://ko-fi.com/firerat']);
+});

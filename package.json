@@ -8,6 +8,8 @@
   "scripts": {
     "start": "node server/app.js",
     "hash-password": "node server/hash-password.js",
+    "build": "node scripts/build.js",
+    "typecheck": "tsc --noEmit",
     "test": "node --test"
   },
   "engines": {
@@ -30,5 +32,9 @@
     "uuid": "^11.1.1",
     "glob": "^14.0.2",
     "minimatch": "^11.0.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
   }
 }

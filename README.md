@@ -25,31 +25,46 @@ It features a persistent state using a PostgreSQL database, making it suitable f
 ## Project Structure
 
 -   `/src`: TypeScript source modules for frontend scripts built into `/public`.
-    -   `/shared`: Shared TypeScript types for the Creator SDK, player state, commands and Core.
+    -   `/shared`: Shared TypeScript types for the Creator SDK, player state, commands, Core, and helper scripts.
+    -   `/bootstrap`: Modular TypeScript sources for `public/playlist-player.js`, `public/snippet.js`, `public/base-player.js`, `public/playlist.js`, and `public/karaoke.js`.
+    -   `/commands`: TypeScript source for `public/commands.js`.
     -   `/core`: Modular TypeScript sources for `public/core.js`.
-    -   `/playlist-panel`: Modular TypeScript sources for the in-world playlist panel.
-    -   `/player`: Modular TypeScript sources for `public/player.js`.
-    -   `/native-video`: Modular TypeScript sources for `public/native-video.js`.
+    -   `/helpers`: TypeScript sources for `public/fit-screen.js` and `public/say-names.js`.
+    -   `/i18n`: Modular TypeScript sources for `public/i18n.js`.
     -   `/media-players`: Modular TypeScript sources for `public/media-players.js`.
-    -   `/youtube`: Modular TypeScript sources for `public/yt-resolve.js`, `public/yt-potoken.js`, and `public/youtube-native.js`.
+    -   `/media-sources`: Modular TypeScript sources for `public/media-sources.js`.
+    -   `/native-video`: Modular TypeScript sources for `public/native-video.js`.
+    -   `/player`: Modular TypeScript sources for `public/player.js`.
+    -   `/playlist-panel`: Modular TypeScript sources for the in-world playlist panel.
+    -   `/qr`: Modular TypeScript sources for `public/qr.js`.
+    -   `/site-browser`: Modular TypeScript sources for `public/site-browser.js`.
     -   `/tubi`: Modular TypeScript sources for `public/tubi-resolve.js` and `public/tubi-native.js`.
+    -   `/youtube`: Modular TypeScript sources for `public/yt-resolve.js`, `public/yt-potoken.js`, and `public/youtube-native.js`.
 -   `/server`: Contains all backend Node.js code.
     -   `app.js`: The main application entry point, handling WebSocket connections, server logic, and the main tick loop.
     -   `/youtube`: Scraper for searching YouTube.
--   `/public`: Contains all frontend assets served to the client.
+-   `/public`: Contains all frontend assets served to the client (built scripts are committed so production deploys only need `npm install` and `npm start`).
+    -   `base-player.js`, `playlist-player.js`, `snippet.js`, `playlist.js` & `karaoke.js`: Built classic scripts generated from `src/bootstrap/`, handling script-tag and Creator SDK `<bs-snippet>` entry points, build-mark checking, and player startup.
+    -   `commands.js`: Built classic script (also loaded by the server via `require`) generated from `src/commands/`.
     -   `core.js`: Built classic script generated from `src/core/`, providing the core in-world player runtime and server communication.
+    -   `fit-screen.js` & `say-names.js`: Built classic scripts generated from `src/helpers/`, handling screen viewport scaling and in-world TTS announcer loading.
+    -   `i18n.js`: Built classic script generated from `src/i18n/`, managing the panel's language selection and translations in `/public/i18n/`.
     -   `media-players.js`: Built classic script generated from `src/media-players/`, providing `MediaSwitch` and non-YouTube browser playback adapters (video files, HLS, MPEG-TS, DASH, radio, Twitch and clips, VDO.Ninja, SDQ screen share, Bilibili, Vimeo, images, and notices).
+    -   `media-sources.js`: Built classic script (also loaded by the server via `require`) generated from `src/media-sources/`, classifying media links and trust/maturity rules.
     -   `native-video.js`: Built classic script generated from `src/native-video/`, managing the in-world Unity video player and Bilibili embed page screens, sync, warming, stalls, overlays, captions, and picture sharing.
-    -   `playlist.js` & `karaoke.js`: The main entry-point scripts for embedding the player into a 3D scene.
-    -   `playlist-panel.js`: Built classic script generated from `src/playlist-panel/` (committed so production deploys only need `npm install` and `npm start`).
+    -   `playlist-panel.js`: Built classic script generated from `src/playlist-panel/`.
     -   `player.js`: Built classic script generated from `src/player/`, managing the YouTube IFrame Player API, other media playback, sync, stall recovery, overlays, and world messaging.
+    -   `qr.js`: Built classic script (also usable via `require`) generated from `src/qr/`, generating alphanumeric QR codes for short links.
+    -   `site-browser.js`: Built classic script generated from `src/site-browser/`, managing the in-world Browse window and injected page helper script.
     -   `yt-resolve.js`, `yt-potoken.js` & `youtube-native.js`: Built classic scripts generated from `src/youtube/`, resolving YouTube streams, captions, and BotGuard PO tokens in a hidden `youtube.com` browser for the in-world video player.
     -   `tubi-resolve.js` & `tubi-native.js`: Built classic scripts generated from `src/tubi/`, looking up Tubi search results, streams, ratings, and series episodes in a hidden `tubitv.com` browser.
+    -   `config.js`: Hand-edited deployment configuration.
+    -   `/i18n`: Per-language translation dictionaries loaded by `i18n.js`.
     -   `/playlist` & `/karaoke`: The HTML, CSS, and JS for the separate management UIs.
 
 ## Building the TypeScript Scripts
 
-The core player runtime (`src/core/`), the in-world playlist panel (`src/playlist-panel/`), the browser screen player page (`src/player/`), the in-world native video screen (`src/native-video/`), the browser non-YouTube media players (`src/media-players/`), and the YouTube and Tubi lookup scripts (`src/youtube/` and `src/tubi/`) are written in TypeScript (with shared types under `src/shared/`) and bundled into plain classic scripts under `public/` (`core.js`, `playlist-panel.js`, `player.js`, `native-video.js`, `media-players.js`, `yt-resolve.js`, `yt-potoken.js`, `youtube-native.js`, `tubi-resolve.js`, and `tubi-native.js`; the three page-injected scripts `yt-resolve.js`, `yt-potoken.js`, and `tubi-resolve.js` target ES5 syntax):
+All classic runtime scripts under `public/` (except the hand-edited `config.js`, the translation files under `public/i18n/`, and the separate management UIs under `public/playlist/` and `public/karaoke/`) are written in TypeScript under `src/` (with shared types under `src/shared/`) and bundled into plain classic scripts under `public/` (`playlist-panel.js`, `core.js`, `player.js`, `native-video.js`, `media-players.js`, `yt-resolve.js`, `yt-potoken.js`, `youtube-native.js`, `tubi-resolve.js`, `tubi-native.js`, `media-sources.js`, `commands.js`, `site-browser.js`, `playlist-player.js`, `snippet.js`, `base-player.js`, `qr.js`, `i18n.js`, `fit-screen.js`, `say-names.js`, `playlist.js`, and `karaoke.js`; `commands.js`, `yt-resolve.js`, `yt-potoken.js`, and `tubi-resolve.js` target ES5 syntax):
 
 ```bash
 npm run typecheck   # run TypeScript strict type checking

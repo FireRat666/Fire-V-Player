@@ -4,66 +4,14 @@
 // Toastify (toastify-js), and browser/Banter window extensions.
 
 import type {
-  BSGameObject,
   BSNamespaceBase,
-  OutgoingMessage,
+  NativeScreenInstance,
+  NativeScreenOptions,
   TubiResolver,
-  YouTubeTracksInfo
+  YouTubeCaptionCue
 } from '../shared';
 
-export interface NativeScreenOptions {
-  isDefault?: boolean;
-  start?: string | number | null;
-  localStart?: number;
-  audioOnce?: string;
-}
-
-export interface NativeScreenInstance {
-  link: string;
-  go?: BSGameObject | null;
-  vp?: { time?: number } | null;
-  destroyed?: boolean;
-  isDefault?: boolean;
-  defaultStart?: number;
-  localStart?: number;
-  startPending?: boolean;
-  prepared?: boolean;
-  previewed?: boolean;
-  playedOnce?: boolean;
-  autoSync?: boolean;
-  localOffset?: number | null;
-  offsetSynced?: boolean;
-  countdownFor?: number | null;
-  wantPaused?: boolean;
-  youtubeId?: string | null;
-  bilibili?: unknown;
-  maxHeight?: number;
-  tracks?: YouTubeTracksInfo | null;
-  capsReady?: boolean;
-  capsPending?: boolean;
-  capsPendingTrack?: string | null;
-  capsShown?: string | null;
-  lookupN?: number | null;
-  capsHeldN?: number | null;
-  capsHeldCues?: unknown[] | null;
-  capsReq?: number;
-  cues?: unknown[];
-  audioOnce?: string | null;
-
-  destroy(): void;
-  hasPlayed(): boolean;
-  isPreview(): boolean;
-  localTime(): number;
-  localTimeAt(extrapolate?: boolean): number;
-  clearHold(): void;
-  seek(seconds: number): void;
-  applyPaused(): void;
-  resync(forceTrack?: boolean): void;
-  handle(msg: OutgoingMessage | Record<string, unknown>): void;
-  secondScreenPicture(): string | null;
-  textureId(): string | null;
-  applyResolution(): void;
-}
+export type { NativeScreenInstance, NativeScreenOptions };
 
 export interface NativeScreenConstructor {
   new (core: unknown, link: string, opts?: NativeScreenOptions): NativeScreenInstance;
@@ -71,7 +19,7 @@ export interface NativeScreenConstructor {
 
 export interface YouTubeCaptionsResult {
   ok: boolean;
-  cues: unknown[];
+  cues: YouTubeCaptionCue[];
   caption?: string;
 }
 

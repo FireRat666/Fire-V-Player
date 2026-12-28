@@ -79,6 +79,78 @@ export interface LiveRange {
 export interface YouTubeTrackEntry {
   id: string;
   name: string;
+  original?: boolean;
+}
+
+export type YouTubeCaptionCue = [number, number, string];
+
+export interface YouTubeTrackChoice {
+  audio?: string;
+  caps?: string;
+}
+
+export interface YouTubeSoundTrial {
+  was: string;
+  playing: string;
+}
+
+export interface YouTubeCapsCarry {
+  id: string;
+  trackId: string;
+}
+
+export interface NativeScreenOptions {
+  isDefault?: boolean;
+  start?: string | number | null;
+  localStart?: number;
+  audioOnce?: string;
+}
+
+export interface NativeScreenInstance {
+  link: string;
+  go?: BSGameObject | null;
+  vp?: { time?: number } | null;
+  destroyed?: boolean;
+  isDefault?: boolean;
+  defaultStart?: number;
+  localStart?: number;
+  startPending?: boolean;
+  prepared?: boolean;
+  previewed?: boolean;
+  playedOnce?: boolean;
+  autoSync?: boolean;
+  localOffset?: number | null;
+  offsetSynced?: boolean;
+  countdownFor?: number | null;
+  wantPaused?: boolean;
+  youtubeId?: string | null;
+  bilibili?: DetectedMedia | null;
+  maxHeight?: number;
+  tracks?: YouTubeTracksInfo | null;
+  capsReady?: boolean;
+  capsPending?: boolean;
+  capsPendingTrack?: string | null;
+  capsShown?: string | null;
+  lookupN?: number | null;
+  capsHeldN?: number | null;
+  capsHeldCues?: YouTubeCaptionCue[] | null;
+  capsReq?: number;
+  cues?: YouTubeCaptionCue[];
+  audioOnce?: string | null;
+
+  destroy(): void;
+  hasPlayed(): boolean;
+  isPreview(): boolean;
+  localTime(): number;
+  localTimeAt(extrapolate?: boolean): number;
+  clearHold(): boolean | void;
+  seek(seconds: number): void;
+  applyPaused(): void;
+  resync(forceTrack?: boolean): void;
+  handle(msg: OutgoingMessage | Record<string, unknown>): void;
+  secondScreenPicture(): string | null;
+  textureId(): string | null;
+  applyResolution(): void;
 }
 
 export interface YouTubeTracksInfo {
@@ -238,6 +310,7 @@ export interface DetectedMedia {
   channel?: string;
   room?: string;
   live?: boolean;
+  part?: number;
   bilibili?: string;
 }
 

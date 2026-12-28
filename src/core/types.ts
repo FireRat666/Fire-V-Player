@@ -25,9 +25,14 @@ import type {
   TubiResolver,
   Vec3Tuple,
   VideoItem,
+  YouTubeCapsCarry,
+  YouTubeSoundTrial,
+  YouTubeTrackChoice,
   YouTubeTrackEntry,
   YouTubeTracksInfo
 } from '../shared';
+
+export type { YouTubeSoundTrial, YouTubeTrackChoice };
 import type {
   NativeScreenInstance,
   PlaylistPanelHandle,
@@ -124,25 +129,12 @@ export interface EmbedCaptionsState {
   browser: BrowserState | null;
 }
 
-export interface EmbedCapsIntent {
-  id: string;
-  trackId: string;
-}
+export type EmbedCapsIntent = YouTubeCapsCarry;
 
 export interface EmbedCapsAsked {
   videoId: string;
   id: string;
   n: number;
-}
-
-export interface YouTubeTrackChoice {
-  audio?: string;
-  caps?: string;
-}
-
-export interface YouTubeSoundTrial {
-  was: string;
-  playing: string;
 }
 
 export interface MakeObjectOpts {

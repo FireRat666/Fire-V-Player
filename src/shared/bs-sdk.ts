@@ -317,6 +317,17 @@ export interface BSSceneClass {
   GetInstance(): BSScene | null;
 }
 
+export interface BSPropertyNameMap {
+  position: unknown;
+  rotation: unknown;
+  texture?: unknown;
+  time?: unknown;
+  isPlaying?: unknown;
+  isPrepared?: unknown;
+  duration?: unknown;
+  failure?: unknown;
+}
+
 export interface BSNamespaceBase {
   Vector2: new (x: number, y: number) => BSVector2;
   Vector3: new (x: number, y: number, z: number) => BSVector3;
@@ -353,8 +364,8 @@ export interface BSNamespaceBase {
   AttachedObject?: new (opts: { uid: string; avatarAttachmentPoint: number }) => BSAttachedObjectComponent;
   ComponentQuery?: new () => BSComponentQuery;
   CT?: { Material?: number };
-  PN?: { position: unknown; rotation: unknown; texture?: unknown };
-  PropertyName?: { position: unknown; rotation: unknown; texture?: unknown };
+  PN?: BSPropertyNameMap;
+  PropertyName?: BSPropertyNameMap;
   L?: { Grabbable?: number };
   BSGrabType?: { Soft?: number };
   AvatarBoneName?: { HEAD?: number };

@@ -162,6 +162,14 @@ const TARGETS = [
     entry: 'src/bootstrap/snippet.ts',
     outFile: 'public/snippet.js',
     noBuildMark: true
+  },
+  {
+    name: 'base-player',
+    sourceDir: 'src/bootstrap/',
+    entry: 'src/bootstrap/base-player.ts',
+    outFile: 'public/base-player.js',
+    globalName: '__fvpBasePlayer',
+    unwrapGlobal: 'BasePlayer'
   }
 ];
 

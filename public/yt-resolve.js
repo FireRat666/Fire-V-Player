@@ -416,7 +416,7 @@
     return t.refs.length * (new TextEncoder().encode(String(t.u)).length + LINES_PER_REF) <= MAX_PLAYLIST;
   }
   function labelOf(f) {
-    var q = parseInt(String(f.qualityLabel || ""), 10);
+    var q = parseInt(f.qualityLabel == null ? "" : String(f.qualityLabel), 10);
     return Number.isFinite(q) ? q : Number(f.height) || 0;
   }
   function hasRanges(f) {

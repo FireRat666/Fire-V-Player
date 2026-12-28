@@ -26,7 +26,7 @@ export function playlistFits(t: PackedTrack): boolean {
 }
 
 export function labelOf(f: YtAdaptiveFormat): number {
-  var q = parseInt(String(f.qualityLabel || ''), 10);
+  var q = parseInt(f.qualityLabel == null ? '' : String(f.qualityLabel), 10);
   return Number.isFinite(q) ? q : Number(f.height) || 0;
 }
 

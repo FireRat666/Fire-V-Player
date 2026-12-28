@@ -67,6 +67,15 @@ const TARGETS = [
     entry: 'src/media-players/index.ts',
     outFile: 'public/media-players.js',
     noBuildMark: true
+  },
+  {
+    name: 'yt-resolve',
+    sourceDir: 'src/youtube/',
+    entry: 'src/youtube/yt-resolve.ts',
+    outFile: 'public/yt-resolve.js',
+    noBuildMark: true,
+    esTarget: ['es5'],
+    iifeGuard: 'if (window.__fvpYtResolve) return;'
   }
 ];
 
@@ -87,7 +96,7 @@ async function buildTarget(target, opts) {
     entryPoints: [path.join(ROOT, target.entry)],
     bundle: true,
     format: 'iife',
-    target: ['es2017'],
+    target: target.esTarget || ['es2017'],
     charset: 'utf8',
     minify: false,
     keepNames: false,
@@ -96,12 +105,19 @@ async function buildTarget(target, opts) {
   };
   if (target.globalName) buildOpts.globalName = target.globalName;
   const result = await esbuild.build(buildOpts);
-  const body = result.outputFiles[0].text
+  let body = result.outputFiles[0].text
     .replace(/\r\n/g, '\n')
     // esbuild prepends a top-level "use strict"; which is inert after the build-mark statement
     // and would otherwise be picked up as a two-word string literal by scripts/translate-i18n.js.
     .replace(/^"use strict";\n/, '')
     .trimEnd();
+  if (target.iifeGuard) {
+    const prefix = '(function() {\n';
+    if (!body.startsWith(prefix)) {
+      throw new Error(`Unexpected ES5 IIFE wrapper while building ${target.name}`);
+    }
+    body = `${prefix}  ${target.iifeGuard}\n${body.slice(prefix.length)}`;
+  }
   let output;
   if (target.unwrapGlobal) {
     const prefix = `var ${target.globalName} = `;
@@ -109,7 +125,9 @@ async function buildTarget(target, opts) {
       throw new Error(`Unexpected IIFE wrapper while building ${target.name}`);
     }
     const unwrapped = `var ${target.unwrapGlobal} = ${body.slice(prefix.length, -4)})().${target.unwrapGlobal};`;
-    output = `${bannerFor(target)}\n\n${unwrapped}\n`;
+    output = target.footer
+      ? `${bannerFor(target)}\n\n${unwrapped}\n${target.footer}\n`
+      : `${bannerFor(target)}\n\n${unwrapped}\n`;
   } else if (target.footer) {
     output = `${bannerFor(target)}\n\n${body}\n${target.footer}\n`;
   } else {

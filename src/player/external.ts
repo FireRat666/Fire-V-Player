@@ -2,7 +2,28 @@
 // BasePlayer (base-player.js), YT (YouTube IFrame API), MediaSwitch (media-players.js),
 // and the host Banter/Altspace browser messaging bridges on window.
 
-import type { VideoItem } from '../shared';
+import type {
+  ActivePlayer,
+  MediaSwitchConstructor,
+  MediaSwitchOptions,
+  TubiDeviceStream,
+  VideoItem,
+  YTCaptionTrack,
+  YTPlayerInstance,
+  YTTranslationLanguage,
+  YTVideoData
+} from '../shared';
+
+export type {
+  ActivePlayer,
+  MediaSwitchConstructor,
+  MediaSwitchOptions,
+  TubiDeviceStream,
+  YTCaptionTrack,
+  YTPlayerInstance,
+  YTTranslationLanguage,
+  YTVideoData
+};
 
 export interface BasePlayerInstance {
   currentScript: HTMLScriptElement | null;
@@ -17,28 +38,6 @@ export interface BasePlayerInstance {
 export interface BasePlayerConstructor {
   new (currentScript: HTMLScriptElement | null): BasePlayerInstance;
   prototype: BasePlayerInstance;
-}
-
-export interface YTVideoData {
-  video_id?: string;
-  isLive?: boolean;
-  title?: string;
-}
-
-export interface YTTranslationLanguage {
-  languageCode?: string;
-  languageName?: string;
-}
-
-export interface YTCaptionTrack {
-  languageCode?: string;
-  kind?: string;
-  vss_id?: string;
-  vssId?: string;
-  displayName?: string;
-  languageName?: string;
-  is_translateable?: boolean;
-  translationLanguage?: YTTranslationLanguage;
 }
 
 export interface YTEvent<T = unknown> {
@@ -76,37 +75,6 @@ export interface YTPlayerOptions {
   events: YTPlayerEvents;
 }
 
-export interface YTPlayerInstance {
-  loadVideoById(videoId: string | false | null, startSeconds?: number): void;
-  cueVideoById(videoId: string | false | null, startSeconds?: number): void;
-  playVideo(): void;
-  pauseVideo(): void;
-  stopVideo?(): void;
-  seekTo(seconds: number, allowSeekAhead?: boolean): void;
-  getCurrentTime(): number;
-  getDuration(): number;
-  getPlayerState(): number;
-  setPlaybackRate(rate: number): void;
-  getPlaybackRate(): number;
-  getVolume(): number;
-  setVolume(volume: number): void;
-  mute(): void;
-  unMute(): void;
-  getVideoData(): YTVideoData | null | undefined;
-  getVideoLoadedFraction?(): number;
-  getPlaybackQuality?(): string;
-  getIframe?(): HTMLIFrameElement | null;
-  getApiInterface?(): string[] | null | undefined;
-  loadModule(name: string): void;
-  unloadModule(name: string): void;
-  setOption(module: string, option: string, value: unknown): void;
-  getOption(module: string, option: 'tracklist'): YTCaptionTrack[] | null | undefined;
-  getOption(module: string, option: 'track'): YTCaptionTrack | null | undefined;
-  getOption(module: string, option: 'translationLanguages'): YTTranslationLanguage[] | null | undefined;
-  getOption(module: string, option: string): unknown;
-  destroy(): void;
-}
-
 export interface YTPlayerConstructor {
   new (elementOrId: string | HTMLElement, options: YTPlayerOptions): YTPlayerInstance;
 }
@@ -121,65 +89,6 @@ export interface YTNamespace {
     BUFFERING: number;
     CUED: number;
   };
-}
-
-export interface TubiDeviceStream {
-  url: string;
-  mature: boolean;
-}
-
-export interface MediaSwitchOptions {
-  getId: (link: string) => string | false | null;
-  onDuration: (link: string, seconds: number) => void;
-  onError: (message: string, notice?: boolean, link?: string) => void;
-  allowUntrusted?: () => boolean;
-  allowMature?: () => boolean;
-  requestClick?: () => void;
-  deviceStream?: (link: string) => Promise<TubiDeviceStream | null>;
-}
-
-/**
- * Common playback surface shared by YT.Player and MediaSwitch (media-players.js).
- * Methods that exist only on MediaSwitch or only on YT.Player are optional.
- */
-export interface ActivePlayer {
-  yt?: YTPlayerInstance;
-  loadMedia?(link: string, start?: number, item?: VideoItem): void;
-  setNowPlaying?(link: string, text: string): void;
-  setCaptions?(on: boolean): void;
-  isLive?(): boolean;
-  isYouTube?(): boolean;
-  loadVideoById(videoId: string | false | null, startSeconds?: number): void;
-  cueVideoById?(videoId: string | false | null, startSeconds?: number): void;
-  playVideo(): void;
-  pauseVideo(): void;
-  seekTo(seconds: number, allowSeekAhead?: boolean): void;
-  getCurrentTime(): number;
-  getDuration?(): number;
-  getPlayerState(): number;
-  setPlaybackRate(rate: number): void;
-  getPlaybackRate(): number;
-  getVolume(): number;
-  setVolume(volume: number): void;
-  mute(): void;
-  unMute(): void;
-  getVideoData(): YTVideoData | null | undefined;
-  getVideoLoadedFraction?(): number;
-  getPlaybackQuality?(): string;
-  getIframe?(): HTMLIFrameElement | null;
-  getApiInterface?(): string[] | null | undefined;
-  loadModule(name: string): void;
-  unloadModule(name: string): void;
-  setOption(module: string, option: string, value: unknown): void;
-  getOption(module: string, option: 'tracklist'): YTCaptionTrack[] | null | undefined;
-  getOption(module: string, option: 'track'): YTCaptionTrack | null | undefined;
-  getOption(module: string, option: 'translationLanguages'): YTTranslationLanguage[] | null | undefined;
-  getOption(module: string, option: string): unknown;
-  destroy?(): void;
-}
-
-export interface MediaSwitchConstructor {
-  new (yt: YTPlayerInstance, opts: MediaSwitchOptions): ActivePlayer;
 }
 
 export interface BanterAppBridge {

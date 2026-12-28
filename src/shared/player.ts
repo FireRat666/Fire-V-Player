@@ -304,20 +304,149 @@ export interface DetectedMedia {
   season?: number;
   site?: string;
   drive?: boolean;
-  archive?: boolean;
-  file?: boolean;
+  archive?: boolean | string;
+  file?: boolean | string;
+  loc?: boolean;
+  eso?: boolean;
   url?: string;
   channel?: string;
+  video?: string;
+  clip?: string;
+  hash?: string;
+  name?: string;
   room?: string;
+  origin?: string;
   live?: boolean;
   part?: number;
   bilibili?: string;
+  slug?: string;
+  stream?: boolean;
+  listed?: boolean;
 }
 
 export interface MediaSourcesApi {
   detect(link: string): DetectedMedia | null;
   youtubeId(link: string): string | false;
   parseUrl?(link: string): URL | null;
+  nameFromLink(link: string): string;
+  isTrusted(media: DetectedMedia | null): boolean;
+  tubiMature?(ratings: unknown): boolean;
+  needsRating?(media: DetectedMedia | null): boolean;
+  matureMessage(media: DetectedMedia | string | null): string;
+  UNTRUSTED_MESSAGE: string;
+  MATURE_MESSAGE: string;
+}
+
+export interface YTVideoData {
+  video_id?: string;
+  isLive?: boolean;
+  title?: string;
+}
+
+export interface YTTranslationLanguage {
+  languageCode?: string;
+  languageName?: string;
+}
+
+export interface YTCaptionTrack {
+  languageCode?: string;
+  kind?: string;
+  vss_id?: string;
+  vssId?: string;
+  displayName?: string;
+  languageName?: string;
+  is_translateable?: boolean;
+  translationLanguage?: YTTranslationLanguage;
+}
+
+export interface YTPlayerInstance {
+  loadVideoById(videoId: string | false | null, startSeconds?: number): void;
+  cueVideoById(videoId: string | false | null, startSeconds?: number): void;
+  playVideo(): void;
+  pauseVideo(): void;
+  stopVideo?(): void;
+  seekTo(seconds: number, allowSeekAhead?: boolean): void;
+  getCurrentTime(): number;
+  getDuration(): number;
+  getPlayerState(): number;
+  setPlaybackRate(rate: number): void;
+  getPlaybackRate(): number;
+  getVolume(): number;
+  setVolume(volume: number): void;
+  mute(): void;
+  unMute(): void;
+  getVideoData(): YTVideoData | null | undefined;
+  getVideoLoadedFraction?(): number;
+  getPlaybackQuality?(): string;
+  getIframe?(): HTMLIFrameElement | null;
+  getApiInterface?(): string[] | null | undefined;
+  loadModule(name: string): void;
+  unloadModule(name: string): void;
+  setOption(module: string, option: string, value: unknown): void;
+  getOption(module: string, option: 'tracklist'): YTCaptionTrack[] | null | undefined;
+  getOption(module: string, option: 'track'): YTCaptionTrack | null | undefined;
+  getOption(module: string, option: 'translationLanguages'): YTTranslationLanguage[] | null | undefined;
+  getOption(module: string, option: string): unknown;
+  destroy(): void;
+}
+
+export interface TubiDeviceStream {
+  url: string;
+  mature: boolean;
+}
+
+export interface MediaSwitchOptions {
+  getId: (link: string) => string | false | null;
+  onDuration: (link: string, seconds: number) => void;
+  onError: (message: string, notice?: boolean, link?: string) => void;
+  allowUntrusted?: () => boolean;
+  allowMature?: () => boolean;
+  requestClick?: () => void;
+  deviceStream?: (link: string) => Promise<TubiDeviceStream | null>;
+}
+
+/**
+ * Common playback surface shared by YT.Player and MediaSwitch (media-players.js).
+ * Methods that exist only on MediaSwitch or only on YT.Player are optional.
+ */
+export interface ActivePlayer {
+  yt?: YTPlayerInstance;
+  loadMedia?(link: string, start?: number, item?: VideoItem): void;
+  setNowPlaying?(link: string, text: string): void;
+  setCaptions?(on: boolean): void;
+  isLive?(): boolean;
+  isYouTube?(): boolean;
+  loadVideoById(videoId: string | false | null, startSeconds?: number): void;
+  cueVideoById?(videoId: string | false | null, startSeconds?: number): void;
+  playVideo(): void;
+  pauseVideo(): void;
+  seekTo(seconds: number, allowSeekAhead?: boolean): void;
+  getCurrentTime(): number;
+  getDuration?(): number;
+  getPlayerState(): number;
+  setPlaybackRate(rate: number): void;
+  getPlaybackRate(): number;
+  getVolume(): number;
+  setVolume(volume: number): void;
+  mute(): void;
+  unMute(): void;
+  getVideoData(): YTVideoData | null | undefined;
+  getVideoLoadedFraction?(): number;
+  getPlaybackQuality?(): string;
+  getIframe?(): HTMLIFrameElement | null;
+  getApiInterface?(): string[] | null | undefined;
+  loadModule(name: string): void;
+  unloadModule(name: string): void;
+  setOption(module: string, option: string, value: unknown): void;
+  getOption(module: string, option: 'tracklist'): YTCaptionTrack[] | null | undefined;
+  getOption(module: string, option: 'track'): YTCaptionTrack | null | undefined;
+  getOption(module: string, option: 'translationLanguages'): YTTranslationLanguage[] | null | undefined;
+  getOption(module: string, option: string): unknown;
+  destroy?(): void;
+}
+
+export interface MediaSwitchConstructor {
+  new (yt: YTPlayerInstance, opts: MediaSwitchOptions): ActivePlayer;
 }
 
 export interface CommandsMap {

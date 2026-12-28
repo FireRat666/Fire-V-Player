@@ -605,10 +605,12 @@ var __fvpCore = (() => {
   }
   async function speakerTransform(sourceRaw) {
     const source = sourceRaw;
-    let t = source && typeof source.GetTransform === "function" ? await source.GetTransform() : null;
+    const callGetTransform = async (o) => o && typeof o.GetTransform === "function" ? await o.GetTransform() : null;
+    const callGetGameObject = async (o) => o && typeof o.GetGameObject === "function" ? await o.GetGameObject() : null;
+    let t = await callGetTransform(source);
     if (!t) {
-      const go = source && typeof source.GetGameObject === "function" ? await source.GetGameObject() : null;
-      t = (go && typeof go.GetTransform === "function" ? await go.GetTransform() : null) || (go && typeof go.GetComponentAsync === "function" && BS.Unity && BS.Unity.Transform ? await go.GetComponentAsync(BS.Unity.Transform) : null);
+      const go = await callGetGameObject(source);
+      t = await callGetTransform(go) || (go && typeof go.GetComponentAsync === "function" && BS.Unity && BS.Unity.Transform ? await go.GetComponentAsync(BS.Unity.Transform) : null);
     }
     return t && typeof t.SetPosition === "function" ? t : null;
   }
@@ -898,9 +900,8 @@ var __fvpCore = (() => {
     });
   }
   function setupSayNamesScript(core, callback) {
-    var _a;
     return core.setupScript(callback, "say-names", {
-      "four-twenty": String((_a = core.params["announce-four-twenty"]) != null ? _a : "")
+      "four-twenty": core.params["announce-four-twenty"]
     });
   }
   function setupCommandsScript(core, callback) {
@@ -2659,7 +2660,7 @@ var __fvpCore = (() => {
     return !!(s && !s.destroyed && s.tracks && s.capsReady === false && !s.capsPending);
   }
   function embedCaptionTracks(core, data) {
-    var _a, _b;
+    var _a;
     const videoId = String(data && data.videoId || "");
     if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return;
     const rawTracks = data && Array.isArray(data.tracks) ? data.tracks : [];
@@ -2697,7 +2698,7 @@ var __fvpCore = (() => {
     if (shows || !asked || asked.videoId !== videoId || asked.id !== want) core.embedCapsAsked = null;
     const has = want === "" ? core.embedCaptions.canTranslate : tracks.some((t) => t.id === want);
     if (chose && !shows && core.captions !== false && has && !(core.embedCapsAsked && core.embedCapsAsked.n >= 2)) {
-      const prev = (_b = core.embedCapsAsked) != null ? _b : null;
+      const prev = core.embedCapsAsked;
       const next = core.embedCapsAsked = { videoId, id: want, n: (prev ? prev.n : 0) + 1 };
       Promise.resolve(core.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: want } }, true)).catch(() => {
         if (core.embedCapsAsked === next) core.embedCapsAsked = prev;
@@ -2748,7 +2749,6 @@ var __fvpCore = (() => {
     core.showToast("That sound didn't play here, so yours is back as it was");
   }
   function setYouTubeCaptions(core, trackId, retry, carried) {
-    var _a;
     if (core.blocked) return;
     if (!retry && core.ytCapsCarry) core.ytCapsCarry = null;
     const tracks = core.youtubeTracks();
@@ -2759,7 +2759,7 @@ var __fvpCore = (() => {
       core.embedCapsIntent = null;
       core.chooseYouTubeTrack(videoId, "caps", trackId);
       if (core.captions === false) core.setCaptions(true);
-      const prev = (_a = core.embedCapsAsked) != null ? _a : null;
+      const prev = core.embedCapsAsked;
       const next = core.embedCapsAsked = { videoId, id: trackId, n: 1 };
       Promise.resolve(core.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: trackId } }, true)).catch(() => {
         if (core.embedCapsAsked === next) core.embedCapsAsked = prev;

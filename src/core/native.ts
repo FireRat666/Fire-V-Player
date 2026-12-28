@@ -720,7 +720,7 @@ export function embedCaptionTracks(core: CoreState, data: Record<string, unknown
   const has = want === '' ? core.embedCaptions.canTranslate : tracks.some(t => t.id === want);
   if (chose && !shows && core.captions !== false && has && !(core.embedCapsAsked && core.embedCapsAsked.n >= 2)) {
     // Counted as asked once sent: one that couldn't be sent isn't an attempt.
-    const prev = core.embedCapsAsked ?? null;
+    const prev = core.embedCapsAsked;
     const next = (core.embedCapsAsked = { videoId, id: want, n: (prev ? prev.n : 0) + 1 });
     Promise.resolve(core.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: want } }, true)).catch(() => {
       if (core.embedCapsAsked === next) core.embedCapsAsked = prev;
@@ -813,7 +813,7 @@ export function setYouTubeCaptions(core: CoreState, trackId: string, retry?: boo
     core.embedCapsIntent = null; // a newer choice
     core.chooseYouTubeTrack(videoId, 'caps', trackId);
     if (core.captions === false) core.setCaptions(true);
-    const prev = core.embedCapsAsked ?? null;
+    const prev = core.embedCapsAsked;
     const next = (core.embedCapsAsked = { videoId, id: trackId, n: 1 }); // the page's answer shows what it took
     Promise.resolve(core.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: trackId } }, true)).catch(() => {
       if (core.embedCapsAsked === next) core.embedCapsAsked = prev;

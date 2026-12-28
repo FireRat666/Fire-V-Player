@@ -1136,7 +1136,7 @@ export class Core implements CoreState {
   setupCommandsScript(callback?: null): Promise<unknown> {
     return world.setupCommandsScript(this, callback);
   }
-  setupScript(callback: null | undefined, name: string, attrs?: Record<string, string>): Promise<unknown> {
+  setupScript(callback: null | undefined, name: string, attrs?: Record<string, string | undefined>): Promise<unknown> {
     return world.setupScript(this, callback, name, attrs);
   }
   back(): void {

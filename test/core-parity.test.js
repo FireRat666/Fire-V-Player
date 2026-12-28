@@ -1749,3 +1749,183 @@ test('parity: captions, mode switches, admin take over, blacklist, notices, stal
     assert.strictEqual(env.win.onYouTubeIframeAPIReady, null);
   });
 });
+
+test('parity: timeout, cap, and boundary conditions (clamps, streak, countdown, audio poll, FireLog, retries, embed caps)', async () => {
+  // 1) Resolution min/max clamps (640 / 3840) and volume streak exact 699ms vs 700ms boundary
+  await runParity({}, async env => {
+    env.core.parseParams(env.makeScript({ 'space-screen': 'false', volume: '40' }));
+    await env.core.setupBrowserElement('https://vidya.test/?mode=playlist&captions=true&mute=false&volume=40&start=0');
+    assert.strictEqual(env.core.clampResolution(200), 640);
+    assert.strictEqual(env.core.clampResolution(8000), 3840);
+    env.core.volume(true); // +1 -> 41
+    env.advanceClock(699);
+    env.core.volume(true); // < 700ms -> streak continues (+3 -> 44)
+    assert.strictEqual(env.core.params.volume, 44);
+    env.advanceClock(700);
+    env.core.volume(true); // >= 700ms -> streak resets (+1 -> 45)
+    assert.strictEqual(env.core.params.volume, 45);
+  });
+
+  // 2) AUDIO_CHECK_MS (1500ms) polling discovers new speakers while audioBusyUntil is active
+  await runParity({}, async env => {
+    env.core.parseParams(env.makeScript({ 'space-screen': 'false' }));
+    await env.core.init();
+    await env.core.setupBrowserElement('https://vidya.test/?mode=playlist&captions=true&mute=false&volume=40&start=0');
+    await env.core.browser.ready;
+    const screenGo = env.core.browser.go;
+    let blended = 0;
+    screenGo._audioSources = [{
+      handle: 99,
+      async SetSpatialBlend() { blended++; },
+      async SetRolloffMode() {},
+      async SetMinDistance() {},
+      async SetMaxDistance() {},
+      async GetName() { return 'OraSpeaker'; }
+    }];
+    env.core.audioBusyUntil = env.sandbox.Date.now() + 20000;
+    await env.tick(1400);
+    assert.strictEqual(blended, 0, 'audio poll has not fired before 1500ms');
+    await env.tick(100);
+    assert.strictEqual(blended, 1, 'audio poll fires at 1500ms');
+  });
+
+  // 3) COUNTDOWN_SAME_MS (1500ms) keeps native screen within 1500ms, rebuilds at >= 1500ms
+  await runParity({}, async env => {
+    const YT = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    env.core.parseParams(env.makeScript({ 'youtube-native': 'true', 'space-screen': 'false' }));
+    env.core.player = { playlist: [{ link: YT, title: 'Song' }], currentTrack: 0 };
+    await env.core.setupBrowserElement('https://vidya.test/?mode=playlist&captions=true&mute=false&volume=40&start=0');
+    const first = env.core.nativeScreen;
+    first._hasPlayed = true;
+    const base = env.sandbox.performance.now() + 5000;
+    first.countdownFor = base;
+    env.core.countdownUntil = base + 1000; // within 1500ms -> same countdown
+    env.core.updateScreen();
+    assert.strictEqual(env.core.nativeScreen, first, 'kept within COUNTDOWN_SAME_MS');
+    env.core.countdownUntil = base + 1600; // past 1500ms -> fresh countdown
+    env.core.updateScreen();
+    assert.notStrictEqual(env.core.nativeScreen, first, 'rebuilt past COUNTDOWN_SAME_MS');
+  });
+
+  // 4) embedCaptionTracks 2-attempt cap (n >= 2)
+  await runParity({}, async env => {
+    env.core.parseParams(env.makeScript({ 'space-screen': 'false' }));
+    await env.core.setupBrowserElement('https://vidya.test/?mode=playlist&captions=true&mute=false&volume=40&start=0');
+    env.core.chooseYouTubeTrack('dQw4w9WgXcQ', 'caps', '.fr');
+    const tracks = [{ id: '.en', name: 'English' }, { id: '.fr', name: 'French' }];
+    env.core.embedCaptionTracks({ videoId: 'dQw4w9WgXcQ', tracks, current: '.en' });
+    env.core.embedCaptionTracks({ videoId: 'dQw4w9WgXcQ', tracks, current: '.en' });
+    env.core.embedCaptionTracks({ videoId: 'dQw4w9WgXcQ', tracks, current: '.en' });
+    assert.strictEqual(env.core.embedCapsAsked.n, 2);
+  });
+
+  // 5) FireLog 400-line ring cap, 300KB share budget, localhost trailing-$ host check, and 15s share abort timeout
+  await runParity({
+    onFetch(url, init) {
+      if (url.includes('hang.test')) {
+        return new Promise((_, reject) => {
+          init.signal.addEventListener('abort', () => {
+            const e = new Error('aborted');
+            e.name = 'AbortError';
+            reject(e);
+          });
+        });
+      }
+      return { ok: true, status: 200, json: async () => ({ code: 'BIG1234' }) };
+    }
+  }, async env => {
+    // 450 lines of ~550 chars each -> capped to 400 lines, and total bytes (~220KB) + large about (>100KB) trims oldest on share!
+    const pad = 'x'.repeat(540);
+    for (let i = 0; i < 450; i++) env.sandbox.console.log(`[Core] line-${String(i).padStart(3, '0')} ${pad}`);
+    assert.strictEqual(env.FireLog.lines().length, 400);
+    assert.ok(env.FireLog.lines()[0].includes('line-050'));
+    const spoofed = await env.FireLog.share('http://localhost.evil.test:3000', []);
+    assert.strictEqual(spoofed.ok, false);
+    const bigHeader = ['h'.repeat(120 * 1024)];
+    const trimmed = await env.FireLog.share('https://vidya.test', bigHeader);
+    assert.strictEqual(trimmed.ok, true);
+    // 15s abort timeout boundary
+    let shareRes = null;
+    const shareP = env.FireLog.share('https://hang.test', []).then(r => { shareRes = r; });
+    await env.tick(14900);
+    assert.strictEqual(shareRes, null, 'share still waiting before 15s');
+    await env.tick(100);
+    await shareP;
+    assert.strictEqual(shareRes.ok, false);
+    assert.match(shareRes.reason, /didn't answer in time/);
+  });
+
+  // 6) loadModeOverride 4s timeout, isVR 3s timeout, and retryModeOverride (6 tries * 5s)
+  await runParity(() => {
+    let calls = 0;
+    return {
+      isVR: () => new Promise(() => {}),
+      spaceStateGetAll: () => {
+        calls++;
+        if (calls === 1) return new Promise(() => {}); // hangs past 4s
+        if (calls < 7) return Promise.resolve({}); // 5 retries without protected key
+        return Promise.resolve({ protected: { 'fire-v-player-mode': 'karaoke' } }); // 6th retry succeeds!
+      }
+    };
+  }, async env => {
+    env.core.parseParams(env.makeScript({ 'space-screen': 'false' }));
+    env.core.defaultMode = 'playlist';
+    // isVR 3s timeout
+    let vrRes = null;
+    const vrP = env.core.isVR().then(v => (vrRes = v));
+    await env.tick(2900);
+    assert.strictEqual(vrRes, null, 'isVR still waiting before 3s');
+    await env.tick(100);
+    assert.strictEqual(await vrP, true);
+    // loadModeOverride 4s timeout
+    let modeDone = false;
+    const modeP = env.core.loadModeOverride().then(v => { modeDone = true; return v; });
+    await env.tick(3900);
+    assert.strictEqual(modeDone, false, 'loadModeOverride still waiting before 4s');
+    await env.tick(100);
+    assert.strictEqual(await modeP, null);
+    assert.strictEqual(env.core.modeStateRead, false);
+    // retryModeOverride succeeds on 6th try (after 30s)
+    const retryP = env.core.retryModeOverride();
+    await env.tick(29900);
+    assert.strictEqual(env.core.isKaraoke, false, 'not switched before 6th try');
+    await env.tick(200);
+    await retryP;
+    assert.strictEqual(env.core.isKaraoke, true, 'switched on 6th try');
+  });
+
+  // 7) Legacy SDK (Banter* components, no SetActive, LegacyAttachObject head marker) & speakerTransform fallback
+  await runParity({
+    legacySdk: true,
+    noSetActive: true,
+    noAttachedObject: true,
+    openPageMode: 'banter'
+  }, async env => {
+    env.core.parseParams(env.makeScript({ 'audio-position': '2 1 3', 'space-screen': 'false' }));
+    await env.core.init();
+    await env.core.setupBrowserElement('https://vidya.test/?mode=playlist&captions=true&mute=false&volume=40&start=0');
+    await env.core.browser.ready;
+    env.core.openPage('https://vidya.test/playlist/');
+    // speakerTransform fallback (no matching named transforms -> GetGameObject -> GetComponentAsync(Transform))
+    const moved = [];
+    const screenGo = env.core.browser.go;
+    screenGo._transforms = [];
+    screenGo._audioSources = [{
+      handle: 7,
+      async SetSpatialBlend() {},
+      async SetRolloffMode() {},
+      async SetMinDistance() {},
+      async SetMaxDistance() {},
+      async GetName() { return 'MonoSpeaker'; },
+      async GetGameObject() {
+        return {
+          async GetComponentAsync() {
+            return { async SetPosition(p) { moved.push(cleanVal(p)); } };
+          }
+        };
+      }
+    }];
+    await env.core.applyAudio(true);
+    assert.deepStrictEqual(moved, [{ x: 2, y: 1, z: -3 }]);
+  });
+});

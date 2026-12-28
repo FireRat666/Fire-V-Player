@@ -656,7 +656,7 @@ export interface CoreState {
   _loadExternalScript(url: string): Promise<void>;
   setupSayNamesScript(callback?: null): Promise<unknown>;
   setupCommandsScript(callback?: null): Promise<unknown>;
-  setupScript(callback: null | undefined, name: string, attrs?: Record<string, string>): Promise<unknown>;
+  setupScript(callback: null | undefined, name: string, attrs?: Record<string, string | undefined>): Promise<unknown>;
   back(): void;
   forward(): void;
   vol(num: number): void;

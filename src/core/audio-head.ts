@@ -486,13 +486,17 @@ export async function speakerTransform(
   sourceRaw: unknown
 ): Promise<{ SetPosition(pos: BSVector3): Promise<void> | void } | null> {
   const source = sourceRaw as BSUnityAudioSource | null;
-  let t: BSUnityTransform | null =
-    source && typeof source.GetTransform === 'function' ? await source.GetTransform() : null;
+  const callGetTransform = async (
+    o: { GetTransform?: () => Promise<BSUnityTransform | null> | BSUnityTransform | null } | null | undefined
+  ): Promise<BSUnityTransform | null> => (o && typeof o.GetTransform === 'function' ? await o.GetTransform() : null);
+  const callGetGameObject = async (
+    o: { GetGameObject?: () => Promise<BSUnityGameObject | null> | BSUnityGameObject | null } | null | undefined
+  ): Promise<BSUnityGameObject | null> => (o && typeof o.GetGameObject === 'function' ? await o.GetGameObject() : null);
+  let t = await callGetTransform(source);
   if (!t) {
-    const go: BSUnityGameObject | null =
-      source && typeof source.GetGameObject === 'function' ? await source.GetGameObject() : null;
+    const go = await callGetGameObject(source);
     t =
-      (go && typeof go.GetTransform === 'function' ? await go.GetTransform() : null) ||
+      (await callGetTransform(go)) ||
       (go && typeof go.GetComponentAsync === 'function' && BS.Unity && BS.Unity.Transform
         ? await go.GetComponentAsync<BSUnityTransform>(BS.Unity.Transform)
         : null);

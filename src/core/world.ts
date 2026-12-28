@@ -403,7 +403,7 @@ export function _loadExternalScript(core: CoreState, url: string): Promise<void>
 
 export function setupSayNamesScript(core: CoreState, callback?: null): Promise<unknown> {
   return core.setupScript(callback, 'say-names', {
-    'four-twenty': String(core.params['announce-four-twenty'] ?? '')
+    'four-twenty': core.params['announce-four-twenty'] as string | undefined
   });
 }
 
@@ -422,7 +422,7 @@ export function setupScript(
   core: CoreState,
   _callback: null | undefined,
   name: string,
-  attrs?: Record<string, string>
+  attrs?: Record<string, string | undefined>
 ): Promise<unknown> {
   const FVP = window.FireVPlayer || {};
   if (typeof FVP.loadOwnScript === 'function') {
@@ -443,7 +443,7 @@ export function setupScript(
     myScript.setAttribute('src', `${core.getProtocol()}://${core.hostUrl}/${name}.js`);
     if (attrs) {
       Object.keys(attrs).forEach(k => {
-        myScript.setAttribute(k, attrs[k]);
+        myScript.setAttribute(k, attrs[k] as string);
       });
     }
     myScript.addEventListener('load', resolve, false);

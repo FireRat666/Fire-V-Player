@@ -368,7 +368,7 @@ export interface FireVPlayerBuildInfo {
   loadOwnScript?: (
     url: string,
     name: string,
-    opts?: { attrs?: Record<string, string>; check?: boolean; track?: (el: HTMLScriptElement) => void }
+    opts?: { attrs?: Record<string, string | undefined>; check?: boolean; track?: (el: HTMLScriptElement) => void }
   ) => Promise<boolean>;
 }
 

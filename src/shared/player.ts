@@ -626,6 +626,31 @@ export interface CommandsMap {
   ADMIN_TAKE_OVER: string;
 }
 
+export type PlayerMode = 'playlist' | 'karaoke';
+
+export interface PlayerScriptSource {
+  src: string;
+  mode?: PlayerMode;
+  snippet?: Element;
+  getAttribute(name: string): string | null;
+  attributes?: ArrayLike<{ name: string; value: string }>;
+}
+
+export interface BasePlayerInstance {
+  currentScript: PlayerScriptSource | null;
+  core: unknown;
+  getHostUrl(): string;
+  getProtocol(host?: string): 'http' | 'https';
+  init(): Promise<void>;
+  setupCoreScript(): Promise<boolean>;
+  setupConfigScript(): Promise<boolean>;
+}
+
+export interface BasePlayerConstructor {
+  new (currentScript: PlayerScriptSource | null): BasePlayerInstance;
+  prototype: BasePlayerInstance;
+}
+
 export interface FireVPlayerBuildInfo {
   build?: string;
   builds?: Record<string, string>;
@@ -637,6 +662,12 @@ export interface FireVPlayerBuildInfo {
     name: string,
     opts?: { attrs?: Record<string, string | undefined>; check?: boolean; track?: (el: HTMLScriptElement) => void }
   ) => Promise<boolean>;
+  waitForBanter?: (label: string) => Promise<void>;
+  loadScript?: (src: string) => Promise<boolean>;
+  playerStarting?: boolean;
+  startPlayer?: (source: PlayerScriptSource, mode?: PlayerMode | string) => Promise<BasePlayerInstance | undefined>;
+  startPlaylistPlayer?: (source: PlayerScriptSource) => Promise<BasePlayerInstance | undefined>;
+  startKaraokePlayer?: (source: PlayerScriptSource) => Promise<BasePlayerInstance | undefined>;
 }
 
 export interface SiteBrowserOffer {

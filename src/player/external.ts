@@ -4,6 +4,8 @@
 
 import type {
   ActivePlayer,
+  BasePlayerConstructor,
+  BasePlayerInstance,
   MediaSwitchConstructor,
   MediaSwitchOptions,
   TubiDeviceStream,
@@ -16,6 +18,8 @@ import type {
 
 export type {
   ActivePlayer,
+  BasePlayerConstructor,
+  BasePlayerInstance,
   MediaSwitchConstructor,
   MediaSwitchOptions,
   TubiDeviceStream,
@@ -24,21 +28,6 @@ export type {
   YTTranslationLanguage,
   YTVideoData
 };
-
-export interface BasePlayerInstance {
-  currentScript: HTMLScriptElement | null;
-  core: unknown;
-  getHostUrl(): string;
-  getProtocol(host?: string): 'http' | 'https';
-  init(): Promise<void>;
-  setupCoreScript(): Promise<boolean>;
-  setupConfigScript(): Promise<boolean>;
-}
-
-export interface BasePlayerConstructor {
-  new (currentScript: HTMLScriptElement | null): BasePlayerInstance;
-  prototype: BasePlayerInstance;
-}
 
 export interface YTEvent<T = unknown> {
   target?: YTPlayerInstance;

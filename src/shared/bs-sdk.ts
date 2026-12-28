@@ -292,6 +292,7 @@ export interface BSSpaceStateErrorDetail {
 }
 
 export interface BSScene {
+  unityLoaded?: boolean;
   localUser?: { uid?: string; name?: string; isSpaceAdmin?: boolean };
   objects?: Record<string, BSGameObject>;
   spaceState?: { protected?: Record<string, unknown>; public?: Record<string, unknown> };

@@ -170,6 +170,15 @@ const TARGETS = [
     outFile: 'public/base-player.js',
     globalName: '__fvpBasePlayer',
     unwrapGlobal: 'BasePlayer'
+  },
+  {
+    name: 'qr',
+    sourceDir: 'src/qr/',
+    entry: 'src/qr/index.ts',
+    outFile: 'public/qr.js',
+    globalName: '__fvpQR',
+    unwrapGlobal: 'FireQR',
+    footer: "if (typeof module !== 'undefined' && module.exports) module.exports = FireQR;"
   }
 ];
 

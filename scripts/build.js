@@ -103,6 +103,15 @@ const TARGETS = [
     noBuildMark: true,
     esTarget: ['es5'],
     iifeGuard: 'if (window.__fvpTubiResolve) return;'
+  },
+  {
+    name: 'tubi-native',
+    sourceDir: 'src/tubi/',
+    entry: 'src/tubi/tubi-native.ts',
+    outFile: 'public/tubi-native.js',
+    globalName: '__fvpTubiNative',
+    unwrapGlobal: 'FireTubiResolver',
+    footer: "if (typeof window !== 'undefined') window.FireTubiResolver = FireTubiResolver;"
   }
 ];
 

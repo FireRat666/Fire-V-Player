@@ -252,8 +252,14 @@ function createWorld(src, opts = {}) {
 async function runBoth(makeOpts, scenario) {
   const orig = createWorld(ORIG_SRC, makeOpts('orig'));
   const built = createWorld(BUILT_SRC, makeOpts('built'));
-  const origOut = plain(await scenario(orig));
-  const builtOut = plain(await scenario(built));
+  let origOut, builtOut;
+  try {
+    origOut = plain(await scenario(orig));
+    builtOut = plain(await scenario(built));
+  } finally {
+    if (!orig.resolver.destroyed) orig.resolver.destroy();
+    if (!built.resolver.destroyed) built.resolver.destroy();
+  }
   assert.deepStrictEqual(plain(built.snapshot()), plain(orig.snapshot()));
   assert.deepStrictEqual(builtOut, origOut);
   assert.strictEqual(built.timers.size, 0, 'no timers leaked after scenario');
@@ -270,6 +276,7 @@ test('parity: startup injection, READY_TIMEOUT_MS giveUp, late ready recovery, h
       await w.advance(19999);
       assert.strictEqual(w.resolver.failed, null);
       await w.advance(1); // 20000ms -> giveUp
+      assert.ok(w.resolver.failed, 'must give up at exact 20000ms READY_TIMEOUT_MS');
       assert.strictEqual(await waitP, false);
       const failRes = await w.resolver.resolve(VID, 1080);
       // Late ready arrives -> recovers!
@@ -279,14 +286,42 @@ test('parity: startup injection, READY_TIMEOUT_MS giveUp, late ready recovery, h
       w.emit(0, 'not-json');
       w.emitObj(0, { from: 'other', type: 'ready' });
       assert.strictEqual(await w.resolver.whenReady(), true);
-      // Lookup hangs 15s -> triggers handshake(), then 20s -> gives up "stopped answering"
+      // Lookup hangs: still pending at 14999ms, times out at 15000ms -> triggers handshake()
       const timeoutP = w.resolver.resolve(VID, 720);
-      await w.advance(15000);
-      const tRes = await timeoutP;
+      await w.advance(14999);
+      assert.strictEqual(w.resolver.pending.size, 1, 'still pending at 14999ms');
+      assert.strictEqual(w.resolver.isReady, true, 'not yet handshaking at 14999ms');
+      await w.advance(1);
+      assert.strictEqual(w.resolver.pending.size, 0, 'timed out at 15000ms');
       assert.strictEqual(w.resolver.isReady, false);
-      await w.advance(20000);
+      const tRes = await timeoutP;
+      await w.advance(19999);
+      assert.strictEqual(w.resolver.failed, null);
+      await w.advance(1);
+      assert.ok(w.resolver.failed, 'handshake gives up at 20000ms');
       w.resolver.destroy();
       return { failRes, tRes };
+    }
+  );
+
+  // 1b) destroy() and giveUp() while injectTimer is active (mid-interval) clear all timers immediately
+  await runBoth(
+    () => ({}),
+    async w => {
+      await w.flush();
+      assert.ok(w.timers.size >= 2, 'readyTimer + injectTimer both active');
+      w.resolver.destroy();
+      assert.strictEqual(w.timers.size, 0, 'destroy must clear injectTimer and readyTimer');
+    }
+  );
+  await runBoth(
+    () => ({}),
+    async w => {
+      await w.flush();
+      await w.advance(100);
+      w.resolver.giveUp('early fail');
+      assert.strictEqual(w.timers.size, 0, 'giveUp must clear injectTimer and readyTimer immediately');
+      w.resolver.destroy();
     }
   );
 
@@ -441,8 +476,12 @@ test('parity: shortName (>4000 URL, 4xx stop, 5xx retry, deadline reserve, <=409
       const r1 = await w.resolver.resolve('LONG4050001', 1080);
       // 2) Cached ?k= lookup with tight deadline (left < 1000ms) -> direct URL <= 4096 returned!
       const r2 = await w.resolver.resolve('LONG4050001', 1080, w.getPerf() + 4500);
-      // 3) Long4200 with tight deadline (no time to shorten) -> noTimeToShorten()!
-      const r3 = await w.resolver.resolve('LONG4200001', 1080, w.getPerf() + 4500);
+      // 3) Long4200 with tight deadline (no time to shorten) -> noTimeToShorten() without fetching /yt-hls/keep!
+      const keepBefore = w.fetches.filter(f => f.url.includes('/yt-hls/keep')).length;
+      const p3 = w.resolver.resolve('LONG4200001', 1080, w.getPerf() + 4500);
+      await w.flush();
+      assert.strictEqual(w.fetches.filter(f => f.url.includes('/yt-hls/keep')).length, keepBefore, 'must not call /yt-hls/keep when under SHORT_NAME_LOAD_RESERVE_MS + SHORT_NAME_MIN_WAIT_MS');
+      const r3 = await p3;
       // 4) Long4200 with full deadline -> retries 4s + 6s, warns, returns long URL uncached
       const p4 = w.resolver.resolve('LONG4200001', 1080);
       await w.advance(10500);

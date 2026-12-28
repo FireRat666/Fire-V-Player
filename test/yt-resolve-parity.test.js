@@ -391,12 +391,12 @@ test('parity: startup visitor fetching, storage, age buckets, __fvpYtHello, brid
       await env.flushMicrotasks();
       env.win.__fvpYtHello();
       await env.flushMicrotasks();
-      // Emit 22 errors across error & unhandledrejection: only first 20 logged
-      for (let i = 1; i <= 11; i++) {
-        env.emitError({ message: i === 1 ? '' : 'err' + i, filename: i % 2 ? 'https://h/a.js?q=1' : '', lineno: i });
-      }
+      // Emit 22 errors across unhandledrejection then error: 21st hits error listener (tests >20 on both listeners)
       for (let i = 1; i <= 11; i++) {
         env.emitRejection({ reason: i === 1 ? new Error('rej1') : i === 2 ? 'plain-rej' : { message: '' } });
+      }
+      for (let i = 1; i <= 11; i++) {
+        env.emitError({ message: i === 1 ? '' : 'err' + i, filename: i % 2 ? 'https://h/a.js?q=1' : '', lineno: i });
       }
       // Malformed bsmessage JSON ignored
       env.post('{not-json');
@@ -1437,4 +1437,40 @@ test('parity: late captions delivery, epoch race, 400ms plain retry, budget cuto
   const bigRes = cueCapEnv.sent.find(m => m.type === 'result' && m.n === 1);
   // 1001 cues of 300 chars = 300300 (> 300000), because chars > 300000 stops BEFORE cue 1002!
   assert.strictEqual(bigRes.cues.length, 1001);
+
+  // 5) USUAL_RESERVE_MS (1500ms) exact skip-to-usual boundary: with 2400ms left of 12000ms budget,
+  //    until(0) - now = 2400 - 1500 = 900 < 1000 (INDEX_MIN_MS), so chosen track is skipped straight to usual!
+  const { builtEnv: reserveEnv } = await runBoth(
+    () => ({
+      storage: { fvpYtVisitor: 'V1' },
+      fetch: (url, init, ctx) => {
+        if (url.startsWith('/youtubei/v1/player')) {
+          ctx.advanceTime(9600); // 2400ms left before 12000ms deadline
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({
+              playabilityStatus: { status: 'OK' },
+              videoDetails: { title: 'Tight Reserve' },
+              streamingData: {
+                adaptiveFormats: [
+                  makeVideoFormat(),
+                  makeAudioFormat({ url: 'https://rr1---sn-a.googlevideo.com/videoplayback?xtags=acont=original&id=a_usual', audioTrack: { id: 'en.4', displayName: 'English' } }),
+                  makeAudioFormat({ url: 'https://rr1---sn-a.googlevideo.com/videoplayback?xtags=acont=dubbed&id=a_chosen', audioTrack: { id: 'es.4', displayName: 'Spanish' } })
+                ]
+              }
+            })
+          });
+        }
+        return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(sidx.slice(0)) });
+      }
+    }),
+    async env => {
+      await env.flushMicrotasks();
+      env.post({ type: 'resolve', n: 1, id: VID, maxHeight: 1080, audio: 'es.4' });
+      await env.waitFor(() => env.sent.some(m => m.type === 'result' && m.n === 1), 'reserve skip result');
+      await env.advance(10);
+    }
+  );
+  assert.ok(!reserveEnv.fetches.some(f => f.url.includes('id=a_chosen')), 'chosen track skipped when under USUAL_RESERVE_MS + INDEX_MIN_MS');
+  assert.ok(reserveEnv.fetches.some(f => f.url.includes('id=a_usual')), 'jumped straight to usual sound');
 });

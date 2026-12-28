@@ -398,7 +398,10 @@ test('parity: stream selection (H.264 vs HEVC vs DRM vs needs_login), :undefined
       env.post({ type: 'stream', n: 7, kind: 'movie', id: '500' });
       env.post({ type: 'stream', n: 8, kind: 'movie', id: '999' });
       env.post({ type: 'stream', n: 9, kind: 'movie', id: '777' });
-      await env.advance(16000);
+      await env.advance(14999);
+      assert.ok(!env.sent.some(m => m.type === 'result' && m.n === 9), 'still pending at 14999ms');
+      await env.advance(1);
+      assert.ok(env.sent.some(m => m.type === 'result' && m.n === 9 && m.ok === false), 'timed out at exact 15000ms PAGE_TIMEOUT_MS');
     }
   );
 });

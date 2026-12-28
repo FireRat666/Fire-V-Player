@@ -208,8 +208,14 @@ function createWorld(src, opts = {}) {
 async function runBoth(makeOpts, scenario) {
   const orig = createWorld(ORIG_SRC, makeOpts('orig'));
   const built = createWorld(BUILT_SRC, makeOpts('built'));
-  const origOut = plain(await scenario(orig));
-  const builtOut = plain(await scenario(built));
+  let origOut, builtOut;
+  try {
+    origOut = plain(await scenario(orig));
+    builtOut = plain(await scenario(built));
+  } finally {
+    if (!orig.resolver.destroyed) orig.resolver.destroy();
+    if (!built.resolver.destroyed) built.resolver.destroy();
+  }
   assert.deepStrictEqual(built.snapshot(), orig.snapshot());
   assert.deepStrictEqual(builtOut, origOut);
   assert.strictEqual(built.timers.size, 0, 'no timers leaked');
@@ -226,11 +232,33 @@ test('parity: startup injection, READY_TIMEOUT_MS giveUp (destroys go & sets fai
       await w.advance(19999);
       assert.strictEqual(w.resolver.failed, null);
       await w.advance(1);
+      assert.ok(w.resolver.failed, 'must give up at exact 20000ms READY_TIMEOUT_MS');
       assert.strictEqual(await readyP, false);
       const sFail = await w.resolver.search('batman');
       const stFail = await w.resolver.stream('https://tubitv.com/movies/123');
       w.resolver.destroy();
       return { sFail, stFail };
+    }
+  );
+
+  // 1b) destroy() and giveUp() while injectTimer is active (mid-interval) clear both timers immediately
+  await runBoth(
+    () => ({}),
+    async w => {
+      await w.flush();
+      assert.ok(w.timers.size >= 2, 'readyTimer + injectTimer both active');
+      w.resolver.destroy();
+      assert.strictEqual(w.timers.size, 0, 'destroy clears injectTimer and readyTimer');
+    }
+  );
+  await runBoth(
+    () => ({}),
+    async w => {
+      await w.flush();
+      await w.advance(100);
+      w.resolver.giveUp('early fail');
+      assert.strictEqual(w.timers.size, 0, 'giveUp clears injectTimer and readyTimer immediately');
+      w.resolver.destroy();
     }
   );
 
@@ -330,11 +358,14 @@ test('parity: search, stream, series, maturity rules, caches (STREAM_CACHE_MS & 
       w.emit('{bad');
       w.emitObj({ from: 'other', type: 'log', text: 'ignore' });
 
-      // Search: good, fail, timeout (25s)
+      // Search: good, fail, timeout (exact 25000ms SEARCH_TIMEOUT_MS)
       const sGood = await w.resolver.search('action');
       const sFail = await w.resolver.search('fail');
       const sTimeP = w.resolver.search('timeout');
-      await w.advance(25000);
+      await w.advance(24999);
+      assert.strictEqual(w.resolver.pending.size, 1, 'search still pending at 24999ms');
+      await w.advance(1);
+      assert.strictEqual(w.resolver.pending.size, 0, 'search timed out at 25000ms');
       const sTime = await sTimeP;
 
       // Stream: invalid link, series link, good + cached + expired (60m), episode seriesRatings (null, TV-MA, TV-14), bad url, 15s timeout
@@ -347,7 +378,10 @@ test('parity: search, stream, series, maturity rules, caches (STREAM_CACHE_MS & 
       const stEpOk = await w.resolver.stream('https://tubitv.com/tv-shows/203');
       const stInsecure = await w.resolver.stream('https://tubitv.com/movies/400');
       const stTimeP = w.resolver.stream('https://tubitv.com/movies/999');
-      await w.advance(15000);
+      await w.advance(14999);
+      assert.strictEqual(w.resolver.pending.size, 1, 'stream still pending at 14999ms');
+      await w.advance(1);
+      assert.strictEqual(w.resolver.pending.size, 0, 'stream timed out at 15000ms');
       const stTime = await stTimeP;
       await w.advance(60 * 60 * 1000); // STREAM_CACHE_MS expires
       const st1Expired = await w.resolver.stream('https://tubitv.com/movies/101');
@@ -362,7 +396,10 @@ test('parity: search, stream, series, maturity rules, caches (STREAM_CACHE_MS & 
       await w.advance(30 * 60 * 1000); // SERIES_CACHE_MS expires
       const serAllExp = await w.resolver.series('https://tubitv.com/series/500');
       const serTimeP = w.resolver.series('https://tubitv.com/series/999');
-      await w.advance(90000);
+      await w.advance(89999);
+      assert.strictEqual(w.resolver.pending.size, 1, 'series still pending at 89999ms');
+      await w.advance(1);
+      assert.strictEqual(w.resolver.pending.size, 0, 'series timed out at 90000ms');
       const serTime = await serTimeP;
 
       // RunActions throw + destroy while pending

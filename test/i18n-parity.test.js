@@ -109,6 +109,16 @@ async function runBoth(opts, scenario) {
   return { orig, built, builtExtra };
 }
 
+test('parity: the language list, codes and names in order', () => {
+  const lists = [ORIG_SRC, BUILT_SRC].map(src => {
+    const sandbox = vm.createContext({ window: {} });
+    vm.runInContext(src, sandbox, { filename: 'i18n.js' });
+    return JSON.parse(vm.runInContext('JSON.stringify(FVP_LANGUAGES)', sandbox));
+  });
+  assert.equal(lists[0].length, 7);
+  assert.deepEqual(lists[1], lists[0]);
+});
+
 test('parity: savedLanguage across storage, navigator, invalid codes, missing navigator, and throwing storage', async () => {
   const cases = [
     { storage: { fvpLanguage: 'ja' }, navigator: { language: 'fr-FR' } },

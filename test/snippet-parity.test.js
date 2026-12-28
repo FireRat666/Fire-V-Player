@@ -259,8 +259,8 @@ test('parity: controls-follow-screen rotations, gimbal lock, 360 undo guard, wor
   assert.strictEqual(undoSnap.started[0].attrs['button-rotation'], '-360 0 0');
   assert.strictEqual(undoSnap.started[0].attrs['button-2-rotation'], '0 -90 0');
 
-  // 3) Gimbal lock pitches (+90, -90, and near-90 inside the 0.999999 threshold)
-  for (const rot of ['90 30 0', '-90 45 15', '90 0 60', '89.95 30 45']) {
+  // 3) Gimbal lock pitches (+90, -90, and near-90 on both sides of the 0.999999 threshold)
+  for (const rot of ['90 30 0', '-90 45 15', '90 0 60', '89.95 30 45', '89.5 30 45']) {
     await compareScenario({
       preloadedStartPlayer: true,
       snippets: [{

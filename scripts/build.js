@@ -149,6 +149,12 @@ const TARGETS = [
     globalName: '__fvpSiteBrowser',
     unwrapGlobal: 'FireSiteBrowser',
     footer: 'window.FireSiteBrowser = FireSiteBrowser;'
+  },
+  {
+    name: 'playlist-player',
+    sourceDir: 'src/bootstrap/',
+    entry: 'src/bootstrap/playlist-player.ts',
+    outFile: 'public/playlist-player.js'
   }
 ];
 

@@ -71,7 +71,7 @@ export interface YouTubeResolverApi {
     deadline?: number,
     choice?: YouTubeTrackChoice
   ): Promise<YouTubeLookupResult>;
-  seen(m: string): Promise<YouTubeSeenResult | null>;
+  seen(m: string | undefined): Promise<YouTubeSeenResult | null>;
 }
 
 export interface NativeCoreParams {

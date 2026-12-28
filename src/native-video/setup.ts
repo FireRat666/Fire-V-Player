@@ -289,7 +289,7 @@ export function destroy(s: NativeScreenState): void {
   clearTimeout(s.settleTimer);
   clearTimeout(s.readyTimer);
   clearInterval(s.overlayTimer);
-  if (s.startTimer != null) clearTimeout(s.startTimer);
+  clearTimeout(s.startTimer === null ? undefined : s.startTimer);
   clearTimeout(s.rewindTimer);
   clearTimeout(s.setupTimer);
   if (s.stopSizeCheck) s.stopSizeCheck();

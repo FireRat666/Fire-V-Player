@@ -248,7 +248,7 @@ export function handle(s: NativeScreenState, msg: NativeScreenMessage | null | u
       }
       // A viewer's own skip: stop pulling them back into step until the next track or host seek.
       clearTimeout(s.settleTimer); // a check still to come would undo the skip
-      if (s.startTimer != null) clearTimeout(s.startTimer); // so would the check that it started after its countdown (watchStart)
+      clearTimeout(s.startTimer === null ? undefined : s.startTimer); // so would the check that it started after its countdown (watchStart)
       s.startTimer = null; // which the skip's own seek would otherwise start again
       // and the answer to a forced sync that check already asked for, unless a host seek or
       // track change is waiting for its sync, which still moves everyone.

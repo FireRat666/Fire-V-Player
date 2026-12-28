@@ -176,7 +176,7 @@ export async function checkAddresses(s: NativeScreenState): Promise<boolean> {
  * last few minutes, so a fetch may be theirs rather than this player's.
  */
 export async function logSeen(s: NativeScreenState): Promise<void> {
-  const r = s.core.ytResolver && s.m ? await s.core.ytResolver.seen(s.m) : null;
+  const r = s.core.ytResolver ? await s.core.ytResolver.seen(s.m) : null;
   const ip = (n: number | undefined): string => (n === 4 || n === 6 ? `IPv${n}` : 'an unknown IP');
   const what = !r
     ? "the server couldn't be asked whether this lookup's playlists were fetched"

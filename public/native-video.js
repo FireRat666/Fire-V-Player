@@ -371,14 +371,6 @@ ${title}`
     }
   }
 
-  // src/native-video/types.ts
-  function isPageVideo(vp) {
-    return typeof vp.read === "function";
-  }
-  function isPagePlayControl(vp) {
-    return typeof vp.setPlaying === "function";
-  }
-
   // src/native-video/picture.ts
   function size(s) {
     if (s.bilibili) return [SCREEN_WIDTH_M, SCREEN_WIDTH_M * 9 / 16];
@@ -433,7 +425,7 @@ ${title}`
     el.src = s.link;
   }
   function textureId(s) {
-    if (s.vp && isPageVideo(s.vp)) return s.prepared ? s.vp.textureId() : null;
+    if (s.vp && "textureId" in s.vp && typeof s.vp.textureId === "function") return s.prepared ? s.vp.textureId() : null;
     const id = s.vp && "unityId" in s.vp ? s.vp.unityId : void 0;
     return s.prepared && id != null && id !== "" ? `asset_video_${id}` : null;
   }
@@ -450,6 +442,14 @@ ${title}`
     if (picture === s.secondScreenShown) return;
     s.secondScreenShown = picture;
     s.core.syncSecondScreens();
+  }
+
+  // src/native-video/types.ts
+  function isPageVideo(vp) {
+    return typeof vp.read === "function";
+  }
+  function isPagePlayControl(vp) {
+    return typeof vp.setPlaying === "function";
   }
 
   // src/native-video/polling.ts
@@ -1052,7 +1052,7 @@ ${title}`
     clearTimeout(s.settleTimer);
     clearTimeout(s.readyTimer);
     clearInterval(s.overlayTimer);
-    if (s.startTimer != null) clearTimeout(s.startTimer);
+    clearTimeout(s.startTimer === null ? void 0 : s.startTimer);
     clearTimeout(s.rewindTimer);
     clearTimeout(s.setupTimer);
     if (s.stopSizeCheck) s.stopSizeCheck();
@@ -1164,7 +1164,7 @@ ${title}`
     return false;
   }
   async function logSeen(s) {
-    const r = s.core.ytResolver && s.m ? await s.core.ytResolver.seen(s.m) : null;
+    const r = s.core.ytResolver ? await s.core.ytResolver.seen(s.m) : null;
     const ip = (n) => n === 4 || n === 6 ? `IPv${n}` : "an unknown IP";
     const what = !r ? "the server couldn't be asked whether this lookup's playlists were fetched" : (
       // The server notes only playlists it sent: one it refused (a short name it no longer has,
@@ -1343,7 +1343,7 @@ ${title}`
           break;
         }
         clearTimeout(s.settleTimer);
-        if (s.startTimer != null) clearTimeout(s.startTimer);
+        clearTimeout(s.startTimer === null ? void 0 : s.startTimer);
         s.startTimer = null;
         if (!s.hostSyncPending) s.pendingSync = null;
         s.settleLeft = 0;
@@ -1537,7 +1537,7 @@ ${title}`
     }
   }
   function watchStart(s, since, kicks) {
-    if (s.startTimer != null) clearTimeout(s.startTimer);
+    clearTimeout(s.startTimer === null ? void 0 : s.startTimer);
     s.startFrom = Number(s.vp && s.vp.time) || 0;
     s.startKicks = kicks;
     s.startTimer = setTimeout(() => {

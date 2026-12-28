@@ -94,7 +94,7 @@ export function watchRecovery(s: NativeScreenState): void {
  * frozen after that goes to the browser.
  */
 export function watchStart(s: NativeScreenState, since: number, kicks: number): void {
-  if (s.startTimer != null) clearTimeout(s.startTimer);
+  clearTimeout(s.startTimer === null ? undefined : s.startTimer);
   // Where it's measured from: where it was let go, or where a jump meanwhile landed (seek
   // starts the wait again from there, with the nudges already used).
   s.startFrom = Number(s.vp && s.vp.time) || 0;

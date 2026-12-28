@@ -3,7 +3,7 @@
 
 import type { BSVector3 } from '../shared';
 import { DEFAULT_SIZE, MAX_PICTURE_H, MAX_PICTURE_W, PREPARE_TIMEOUT_MS } from './constants';
-import { isPageVideo, type NativeScreenState } from './types';
+import type { NativeScreenState } from './types';
 
 /**
  * Parses the configured screen dimensions from snippet params or returns default.
@@ -83,7 +83,7 @@ export function checkSize(s: NativeScreenState): void {
  * on. Null before that, and on a client whose video player has no such texture.
  */
 export function textureId(s: NativeScreenState): string | null {
-  if (s.vp && isPageVideo(s.vp)) return s.prepared ? s.vp.textureId() : null;
+  if (s.vp && 'textureId' in s.vp && typeof s.vp.textureId === 'function') return s.prepared ? s.vp.textureId() : null;
   const id = s.vp && 'unityId' in s.vp ? s.vp.unityId : undefined;
   return s.prepared && id != null && id !== '' ? `asset_video_${id}` : null;
 }

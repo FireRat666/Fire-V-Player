@@ -655,8 +655,8 @@ function createEnv(nativeSrc, opts = {}) {
 }
 
 async function runParity(optsOrFn, maybeFn) {
-  const opts = typeof optsOrFn === 'function' ? {} : optsOrFn;
-  const fn = typeof optsOrFn === 'function' ? optsOrFn : maybeFn;
+  const opts = maybeFn === undefined ? {} : optsOrFn;
+  const fn = maybeFn === undefined ? optsOrFn : maybeFn;
   const runOne = async src => {
     const resolvedOpts = typeof opts === 'function' ? opts() : opts;
     const env = createEnv(src, resolvedOpts);
@@ -1672,6 +1672,11 @@ test('parity: picture size limits, overlay states, captions, texture/second-scre
     await env.tick(1000); // t+1s: prepared, 4s left -> Get ready
     assert.strictEqual(s.secondScreenPicture(), 'SecondScreenGetReady.png');
     assert.strictEqual(s.textureId(), 'asset_video_vp-1');
+    // Minimal vp stub with textureId() method (without read()) still delegates to vp.textureId()
+    const savedVp = s.vp;
+    s.vp = { textureId: () => 'custom_tex_9' };
+    assert.strictEqual(s.textureId(), 'custom_tex_9');
+    s.vp = savedVp;
     assert.strictEqual(s.currentCaption(), '', 'captions hidden while overlay active');
 
     await env.tick(1000); // 3s left -> Count3
@@ -1738,3 +1743,274 @@ test('parity: picture size limits, overlay states, captions, texture/second-scre
     assert.strictEqual(env.activeTimerCount(), 0);
   });
 });
+
+// =========================================================================
+// 8. Tight boundaries, 50-entry caps, late-poll stall reset, runs guard,
+//    and destroy() clearing every single timer while active
+// =========================================================================
+test('parity: tight boundaries, 50-entry caps, late-poll stall reset, afterStalls runs guard, and all destroy timer cleanups', async () => {
+  // 8a) MAX_DRIFT_S (1.0s), seek clamp (d - 0.25), onSync near-end (d - 0.5), ADVANCING_MS (2500ms),
+  //     movedSinceRead min (0.5s), rewindLeft threshold (100ms), setHold seek(0) threshold (0.2s), PageVideo seekAt (1500ms)
+  await runParity({
+    player: { playlist: [{ link: 'https://files.test/bound.mp4', title: 'Bound' }], currentTrack: 0, paused: false, lastStartTime: 1700000000 }
+  }, async env => {
+    const C = env.Commands;
+    const s = env.makeScreen('https://files.test/bound.mp4');
+    await awaitSettled(s.ready, 'bound setup');
+    const vp = env.videoPlayers[0];
+    vp._props['PN.isPrepared'] = true;
+    vp._props['PN.isPlaying'] = true;
+    vp._props['PN.duration'] = 100;
+    await env.tick(1000);
+
+    // seek clamp: d - 0.25 = 99.75
+    s.seek(105);
+    assert.strictEqual(vp.time, 99.75);
+
+    // onSync near-end: 97 (< 99.5) syncs, 99.6 (>= 99.5) ignored
+    s.autoSync = true;
+    s.seek(10);
+    s.handle({ path: C.SYNC_TIME, data: { currentTrack: 0, currentTime: 97, clientTimestamp: env.nowDate() } });
+    assert.strictEqual(vp.time, 97);
+    s.seek(10);
+    s.handle({ path: C.SYNC_TIME, data: { currentTrack: 0, currentTime: 99.6, clientTimestamp: env.nowDate() } });
+    assert.strictEqual(vp.time, 10);
+
+    // MAX_DRIFT_S = 1.0: drift 0.9s does NOT jump, drift 1.2s DOES jump!
+    s.handle({ path: C.SYNC_TIME, data: { currentTrack: 0, currentTime: 10.9, clientTimestamp: env.nowDate() } });
+    assert.strictEqual(vp.time, 10);
+    s.handle({ path: C.SYNC_TIME, data: { currentTrack: 0, currentTime: 11.2, clientTimestamp: env.nowDate() } });
+    assert.ok(Math.abs(vp.time - 12.4) < 1e-6, '1.2s drift > MAX_DRIFT_S jumps (plus learnt 1.2s seekLead)');
+
+    // movedSinceRead min 0.5s: 0.2s -> false, 0.5s -> true
+    s.lastRaw = 10;
+    s.lastTimeAt = env.nowPerf() - 1000;
+    vp._setTimeRaw(10.2);
+    assert.strictEqual(s.movedSinceRead(env.nowPerf()), false);
+    vp._setTimeRaw(10.5);
+    assert.strictEqual(s.movedSinceRead(env.nowPerf()), true);
+
+    // ADVANCING_MS = 2500ms: lastAdvancedAt > lastToggleAt & within 2500ms -> advancing (no toggle); at 2600ms -> toggles!
+    const t0 = env.nowPerf();
+    s.state.isPlaying = false;
+    s.wantPaused = false;
+    s.lastToggleAt = t0 - 3000;
+    s.lastAdvancedAt = t0 - 2400; // > lastToggleAt AND < 2500ms ago -> advancing=true -> no toggle
+    const togglesBefore = env.events.filter(([e]) => e === 'vp.PlayToggle').length;
+    s.applyPaused();
+    assert.strictEqual(env.events.filter(([e]) => e === 'vp.PlayToggle').length, togglesBefore);
+    env.advanceClock(200); // now - lastAdvancedAt = 2600ms >= 2500ms -> not advancing -> toggles!
+    s.applyPaused();
+    assert.strictEqual(env.events.filter(([e]) => e === 'vp.PlayToggle').length, togglesBefore + 1);
+
+    // rewindLeft 100ms exact threshold: 250ms returns 250, 80ms returns 0
+    s.warming = true;
+    s.rewindCancelled = false;
+    s.rewindAt = env.nowPerf() - 1250; // rewindAt + 1500 - now = 250ms (> 100)
+    assert.strictEqual(s.rewindLeft(), 250);
+    s.rewindAt = env.nowPerf() - 1420; // rewindAt + 1500 - now = 80ms (<= 100)
+    assert.strictEqual(s.rewindLeft(), 0);
+    s.warming = false;
+
+    // setHold seek(0) when localTime() > 0.2 (0.5s seeks to 0)
+    s.seek(0.5);
+    s.wantPaused = true; // prevent warmUp from seeking to 0.1
+    s.setHold(3);
+    assert.strictEqual(vp.time, 0);
+    s.clearHold();
+    s.destroy();
+
+    // PageVideo seekAt 1500ms guard: at +800ms stale report still suppressed; at +1600ms accepted!
+    const bili = env.makeScreen('https://www.bilibili.com/video/BV1xx411c7mD');
+    await awaitSettled(bili.ready, 'bili seekAt bound');
+    const pageGo = env.gameObjects.find(g => g.name === 'FireVPlayer_ScreenPage');
+    bili.vp.time = 30;
+    env.advanceClock(800); // < 1500ms -> far report (t=2) ignored!
+    pageGo.emit('browser-message', { detail: JSON.stringify({ from: 'fvp-bili', type: 'state', ready: true, t: 2, dur: 120, paused: false, ended: false, seekN: 1, blocked: '' }) });
+    assert.strictEqual(bili.vp.time, 30);
+    env.advanceClock(800); // 1600ms > 1500ms -> accepted!
+    pageGo.emit('browser-message', { detail: JSON.stringify({ from: 'fvp-bili', type: 'state', ready: true, t: 2, dur: 120, paused: false, ended: false, seekN: 1, blocked: '' }) });
+    assert.strictEqual(bili.vp.time, 2);
+    bili.destroy();
+    assert.strictEqual(env.activeTimerCount(), 0);
+  });
+
+  // 8b) STALL_WINDOW_MS (60s vs 30s), stuckFor near-end (d - 2 vs d - 10), YT end detection (d - 3 vs d - 10),
+  //     late-poll stall reset of smoothMs, afterStalls runs guard, and MAX_PICTURE_W (1921x1080)
+  await runParity({}, async env => {
+    // MAX_PICTURE_W = 1920 boundary (1921x1080 -> too big)
+    const sWide = env.makeScreen('https://files.test/wide.mp4');
+    await awaitSettled(sWide.ready, 'wide setup');
+    const elW = env.videoElements[0];
+    elW.videoWidth = 1921; elW.videoHeight = 1080;
+    elW.onloadedmetadata();
+    assert.deepStrictEqual(env.toBrowserCalls, [['https://files.test/wide.mp4', 'too big', null]]);
+    sWide.destroy();
+    env.toBrowserCalls.length = 0;
+
+    const s = env.makeScreen('https://www.youtube.com/watch?v=ytbnds00001');
+    await awaitSettled(s.ready, 'yt bounds setup');
+    const vp = env.videoPlayers[env.videoPlayers.length - 1];
+    vp._props['PN.isPrepared'] = true;
+    vp._props['PN.isPlaying'] = true;
+    vp._props['PN.duration'] = 100;
+    await env.tick(1000); // prepared
+
+    // Late-poll stall reset: play 5s smoothly (smoothMs = 5000), then late poll 5s later advancing only 2s -> smoothMs resets to 0!
+    for (let i = 1; i <= 5; i++) { vp._setTimeRaw(i); await env.tick(1000); }
+    assert.strictEqual(s.smoothMs, 5000);
+    // Simulate a late poll (advance clock 5000ms without ticking poll, then move vp.time +2 and poll)
+    env.advanceClock(5000);
+    vp._setTimeRaw(7);
+    await s.poll();
+    assert.strictEqual(s.smoothMs, 0, 'late poll with >= 2500ms gap resets smoothMs');
+    assert.strictEqual(s.playedMs, 7000, 'playedMs still keeps the 2s played');
+    // 5 more seconds of smooth play reaches only 5000ms -> still no youtubeNativePlayed!
+    for (let i = 8; i <= 12; i++) { vp._setTimeRaw(i); await env.tick(1000); }
+    assert.strictEqual(env.coreCalls.filter(([fn]) => fn === 'youtubeNativePlayed').length, 0);
+
+    // YT end detection: stopping at t=94 (< 100 - 3) must NOT set endedAt!
+    vp._setTimeRaw(94);
+    await env.tick(1000);
+    vp._props['PN.isPlaying'] = false;
+    await env.tick(1000);
+    assert.strictEqual(s.endedAt, undefined, 'YT stop at d-6 is not ended');
+
+    // stuckFor near-end boundary: at t=95 (< d - 2) stuckFor > 0; at t=98.5 (>= d - 2) stuckFor === 0
+    s.preparedAt = env.nowPerf() - 20000;
+    s.lastMovedAt = env.nowPerf() - 4000;
+    s.lastPlayPauseAt = undefined;
+    s.lastSeekAt = undefined;
+    s.baseTime = 95;
+    assert.ok(s.stuckFor(env.nowPerf()) > 0, 'stuckFor > 0 at d-5');
+    s.baseTime = 98.5;
+    assert.strictEqual(s.stuckFor(env.nowPerf()), 0, 'stuckFor === 0 within 2s of end');
+
+    // STALL_WINDOW_MS (60s): 3 stalls spaced at t, t+40s, t+50s (span 50s < 60s, > 30s) -> triggers afterStalls!
+    s.baseTime = 20;
+    s.stalls = [];
+    s.stallsDone = false;
+    s.inStall = false;
+    const baseT = env.nowPerf();
+    s.lastMovedAt = baseT - 3000;
+    s.watchStalls(baseT); // stall 1
+    assert.strictEqual(s.stalls.length, 1);
+    s.inStall = false;
+    s.lastMovedAt = baseT + 40000 - 3000;
+    s.watchStalls(baseT + 40000); // stall 2 (40s later: inside 60s window!)
+    assert.strictEqual(s.stalls.length, 2);
+    s.inStall = false;
+    // Also test afterStalls runs guard: hold checkAddresses, call resync(true) incrementing runs, then resolve -> ignored!
+    const g = deferred();
+    env.setYtSeen(() => g.promise);
+    s.lastMovedAt = baseT + 50000 - 3000;
+    s.watchStalls(baseT + 50000); // stall 3 -> calls afterStalls(false)!
+    assert.strictEqual(s.stallsDone, true);
+    s.resync(true); // increments runs!
+    const dropsBefore = env.coreCalls.filter(([fn]) => fn === 'dropYouTubeQuality').length;
+    g.resolve({ seen: true, mismatch: true });
+    await env.flushMicrotasks();
+    assert.strictEqual(env.coreCalls.filter(([fn]) => fn === 'dropYouTubeQuality').length, dropsBefore);
+    assert.strictEqual(env.toBrowserCalls.length, 0, 'stale afterStalls from earlier run ignored');
+    s.destroy();
+    assert.strictEqual(env.activeTimerCount(), 0);
+  });
+
+  // 8c) 50-entry eviction caps for ytSoundNoticed (setup + retryEarlierSound) and ytAudioPlayed,
+  //     plus capsReady===false carry guard and soundTrial same('-','') check
+  await runParity(() => {
+    const noticed = new Map();
+    const played = new Map();
+    for (let i = 0; i < 50; i++) {
+      noticed.set(`oldn_${String(i).padStart(6, '0')}`, 'de');
+      played.set(`oldp_${String(i).padStart(6, '0')}`, 'en');
+    }
+    return {
+      ytSoundNoticed: noticed,
+      ytAudioPlayed: played,
+      trackChoice: { audio: 'de' }
+    };
+  }, async env => {
+    env.setYtResolve(async () => ({
+      ok: true, n: 1, url: 'https://s/m.m3u8', m: 'm50', height: 720,
+      audioTracks: [{ id: 'en', name: 'English' }], audio: 'en',
+      captionTracks: [{ id: '.en', name: 'English' }], caption: '.en',
+      capsLate: true
+    }));
+    // Carry matches tracks.caption, but capsLate=true -> capsReady=false -> carry MUST stay and NOT commit yet!
+    env.core.ytCapsCarry = { id: 'ytcap500001', trackId: '.en' };
+    const s = env.makeScreen('https://www.youtube.com/watch?v=ytcap500001');
+    await awaitSettled(s.ready, 'cap 50 setup');
+    assert.deepStrictEqual(env.core.ytCapsCarry, { id: 'ytcap500001', trackId: '.en' }, 'carry stays while capsReady is false');
+    assert.strictEqual(env.coreCalls.filter(([fn]) => fn === 'chooseYouTubeTrack').length, 0);
+    assert.strictEqual(env.core.ytSoundNoticed.size, 50);
+    assert.strictEqual(env.core.ytSoundNoticed.has('oldn_000000'), false, 'ytSoundNoticed evicts oldest past 50');
+    const vp = env.videoPlayers[0];
+    vp._props['PN.isPrepared'] = true;
+    vp._props['PN.isPlaying'] = true;
+    vp._setTimeRaw(1);
+    await env.tick(1000);
+    vp._setTimeRaw(2);
+    await env.tick(1000);
+    assert.strictEqual(env.core.ytAudioPlayed.size, 50);
+    assert.strictEqual(env.core.ytAudioPlayed.has('oldp_000000'), false, 'ytAudioPlayed evicts oldest past 50');
+    s.destroy();
+
+    // retryEarlierSound also enforces 50-entry cap on ytSoundNoticed
+    env.setSoundTrial({ was: 'es', playing: 'fr' });
+    env.setTrackChoice({ audio: 'de' });
+    const sRetry = env.makeScreen('https://www.youtube.com/watch?v=ytcap500002');
+    await awaitSettled(sRetry.ready, 'retry cap 50');
+    assert.strictEqual(env.core.ytSoundNoticed.size, 50);
+    assert.strictEqual(env.core.ytSoundNoticed.has('oldn_000001'), false, 'retryEarlierSound evicts oldest past 50');
+    sRetry.destroy();
+
+    // soundTrial.playing === '-' treated as same as tracks.audio === '' -> soundFailed, NO rebuildNativeScreen!
+    env.setSoundTrial({ was: 'de', playing: '-' });
+    env.setTrackChoice({ audio: 'de' });
+    env.setYtResolve(async () => ({
+      ok: true, n: 3, url: 'https://s/m.m3u8', m: 'm51', height: 720,
+      audioTracks: [{ id: 'en', name: 'English' }], audio: '',
+      captionTracks: [], caption: ''
+    }));
+    const rebuildsBefore = env.coreCalls.filter(([fn]) => fn === 'rebuildNativeScreen').length;
+    const sSame = env.makeScreen('https://www.youtube.com/watch?v=ytcap500003');
+    await awaitSettled(sSame.ready, 'same unlabelled audio');
+    assert.strictEqual(env.coreCalls.filter(([fn]) => fn === 'rebuildNativeScreen').length, rebuildsBefore, '"-" and "" are same unnamed stream');
+    assert.ok(env.coreCalls.some(([fn, id, ok]) => fn === 'youtubeSoundSettled' && id === 'ytcap500003' && ok === false));
+    sSame.destroy();
+    assert.strictEqual(env.activeTimerCount(), 0);
+  });
+
+  // 8d) destroy() clears EVERY active timer (setupTimer, pollTimer, syncTimer, overlayTimer, countdownTimer,
+  //     rewindTimer, readyTimer, settleTimer, resumeSyncTimer, startTimer) leaving 0 timers open!
+  await runParity({}, async env => {
+    // 1) setupTimer active during makeObject
+    const sSetup = env.makeScreen('https://files.test/t-setup.mp4');
+    assert.ok(sSetup.setupTimer != null);
+    sSetup.destroy();
+    assert.strictEqual(env.activeTimerCount(), 0, 'destroy clears setupTimer');
+
+    // 2) All post-setup timers active simultaneously
+    const s = env.makeScreen('https://files.test/t-all.mp4');
+    await awaitSettled(s.ready, 'all timers setup');
+    const vp = env.videoPlayers[env.videoPlayers.length - 1];
+    vp._props['PN.isPrepared'] = true;
+    vp._props['PN.isPlaying'] = true;
+    vp._props['PN.duration'] = 200;
+    await env.tick(1000); // prepared: pollTimer, syncTimer, overlayTimer, readyTimer active
+    s.setHold(5); // countdownTimer + rewindTimer active
+    s.clearHold(); // release to start settle/resume/start timers
+    s.setHold(5); // re-arm countdownTimer + rewindTimer
+    s.watchStart(env.nowPerf(), 0); // startTimer active
+    s.handle({ path: env.Commands.PAUSE_STATE_CHANGED, data: { paused: false, currentTime: 10 } }); // resumeSyncTimer active
+    s.requestSync(true);
+    s.handle({ path: env.Commands.SYNC_TIME, data: { currentTrack: 0, currentTime: 10, clientTimestamp: env.nowDate() } }); // settleTimer active
+    s.setHold(5); // re-arm countdownTimer + rewindTimer alongside everything else
+    s.reportReadySoon(); // readyTimer active
+    assert.ok(env.activeTimerCount() >= 8);
+    s.destroy();
+    assert.strictEqual(env.activeTimerCount(), 0, 'destroy clears every active timer');
+  });
+});
+

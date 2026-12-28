@@ -31,6 +31,8 @@ It features a persistent state using a PostgreSQL database, making it suitable f
     -   `/player`: Modular TypeScript sources for `public/player.js`.
     -   `/native-video`: Modular TypeScript sources for `public/native-video.js`.
     -   `/media-players`: Modular TypeScript sources for `public/media-players.js`.
+    -   `/youtube`: Modular TypeScript sources for `public/yt-resolve.js`, `public/yt-potoken.js`, and `public/youtube-native.js`.
+    -   `/tubi`: Modular TypeScript sources for `public/tubi-resolve.js` and `public/tubi-native.js`.
 -   `/server`: Contains all backend Node.js code.
     -   `app.js`: The main application entry point, handling WebSocket connections, server logic, and the main tick loop.
     -   `/youtube`: Scraper for searching YouTube.
@@ -41,19 +43,21 @@ It features a persistent state using a PostgreSQL database, making it suitable f
     -   `playlist.js` & `karaoke.js`: The main entry-point scripts for embedding the player into a 3D scene.
     -   `playlist-panel.js`: Built classic script generated from `src/playlist-panel/` (committed so production deploys only need `npm install` and `npm start`).
     -   `player.js`: Built classic script generated from `src/player/`, managing the YouTube IFrame Player API, other media playback, sync, stall recovery, overlays, and world messaging.
+    -   `yt-resolve.js`, `yt-potoken.js` & `youtube-native.js`: Built classic scripts generated from `src/youtube/`, resolving YouTube streams, captions, and BotGuard PO tokens in a hidden `youtube.com` browser for the in-world video player.
+    -   `tubi-resolve.js` & `tubi-native.js`: Built classic scripts generated from `src/tubi/`, looking up Tubi search results, streams, ratings, and series episodes in a hidden `tubitv.com` browser.
     -   `/playlist` & `/karaoke`: The HTML, CSS, and JS for the separate management UIs.
 
 ## Building the TypeScript Scripts
 
-The core player runtime (`src/core/`), the in-world playlist panel (`src/playlist-panel/`), the browser screen player page (`src/player/`), the in-world native video screen (`src/native-video/`), and the browser non-YouTube media players (`src/media-players/`) are written in TypeScript (with shared types under `src/shared/`) and bundled into the plain scripts `public/core.js`, `public/playlist-panel.js`, `public/player.js`, `public/native-video.js`, and `public/media-players.js`:
+The core player runtime (`src/core/`), the in-world playlist panel (`src/playlist-panel/`), the browser screen player page (`src/player/`), the in-world native video screen (`src/native-video/`), the browser non-YouTube media players (`src/media-players/`), and the YouTube and Tubi lookup scripts (`src/youtube/` and `src/tubi/`) are written in TypeScript (with shared types under `src/shared/`) and bundled into plain classic scripts under `public/` (`core.js`, `playlist-panel.js`, `player.js`, `native-video.js`, `media-players.js`, `yt-resolve.js`, `yt-potoken.js`, `youtube-native.js`, `tubi-resolve.js`, and `tubi-native.js`; the three page-injected scripts `yt-resolve.js`, `yt-potoken.js`, and `tubi-resolve.js` target ES5 syntax):
 
 ```bash
 npm run typecheck   # run TypeScript strict type checking
-npm run build       # rebuild public/core.js, public/playlist-panel.js, public/player.js, public/native-video.js and public/media-players.js from src/
+npm run build       # rebuild the bundled public/*.js scripts from src/
 npm test            # run the test suite (checks that built scripts match src/)
 ```
 
-Commit the rebuilt `public/core.js`, `public/playlist-panel.js`, `public/player.js`, `public/native-video.js`, and `public/media-players.js` alongside changes under `src/`.
+Commit the rebuilt `public/*.js` scripts alongside changes under `src/`.
 
 ## License
 

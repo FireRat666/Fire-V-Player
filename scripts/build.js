@@ -40,6 +40,18 @@ const TARGETS = [
       '  }',
       '};'
     ].join('\n')
+  },
+  {
+    name: 'player',
+    sourceDir: 'src/player/',
+    entry: 'src/player/index.ts',
+    outFile: 'public/player.js',
+    globalName: '__fvpPlayer',
+    footer: [
+      '__fvpPlayer.bootstrapPlayer(function (Player) {',
+      '  window.playerInstance = new Player();',
+      '});'
+    ].join('\n')
   }
 ];
 

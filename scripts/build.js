@@ -188,6 +188,33 @@ const TARGETS = [
     globalName: '__fvpI18n',
     prelude: "var FVP_STRINGS = typeof FVP_STRINGS === 'undefined' ? {} : FVP_STRINGS;",
     unwrapGlobals: ['FVP_LANGUAGES', 'FvpI18n']
+  },
+  {
+    name: 'fit-screen',
+    sourceDir: 'src/helpers/',
+    entry: 'src/helpers/fit-screen.ts',
+    outFile: 'public/fit-screen.js',
+    noBuildMark: true
+  },
+  {
+    name: 'say-names',
+    sourceDir: 'src/helpers/',
+    entry: 'src/helpers/say-names.ts',
+    outFile: 'public/say-names.js'
+  },
+  {
+    name: 'playlist',
+    sourceDir: 'src/bootstrap/',
+    entry: 'src/bootstrap/playlist.ts',
+    outFile: 'public/playlist.js',
+    noBuildMark: true
+  },
+  {
+    name: 'karaoke',
+    sourceDir: 'src/bootstrap/',
+    entry: 'src/bootstrap/karaoke.ts',
+    outFile: 'public/karaoke.js',
+    noBuildMark: true
   }
 ];
 

@@ -125,6 +125,21 @@ const TARGETS = [
       '  module.exports = MediaSources;',
       '}'
     ].join('\n')
+  },
+  {
+    name: 'commands',
+    sourceDir: 'src/commands/',
+    entry: 'src/commands/index.ts',
+    outFile: 'public/commands.js',
+    esTarget: ['es5'],
+    globalName: '__fvpCommands',
+    unwrapGlobal: 'Commands',
+    footer: [
+      "if ((typeof process !== 'undefined') &&",
+      '(process.release.name.search(/node|io.js/) !== -1)) {',
+      '  module.exports = Commands;',
+      '}'
+    ].join('\n')
   }
 ];
 

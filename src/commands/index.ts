@@ -3,7 +3,7 @@
 
 import type { CommandsMap } from '../shared';
 
-export const Commands: CommandsMap = {
+export var Commands: CommandsMap = {
   INSTANCE: 'instance',
   SEARCH: 'search',
   SET_TIME: 'set-time',

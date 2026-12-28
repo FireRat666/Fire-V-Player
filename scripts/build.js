@@ -52,6 +52,14 @@ const TARGETS = [
       '  window.playerInstance = new Player();',
       '});'
     ].join('\n')
+  },
+  {
+    name: 'native-video',
+    sourceDir: 'src/native-video/',
+    entry: 'src/native-video/index.ts',
+    outFile: 'public/native-video.js',
+    globalName: '__fvpNativeVideo',
+    unwrapGlobal: 'FireNativeScreen'
   }
 ];
 
@@ -83,7 +91,17 @@ async function buildTarget(target, opts) {
     // and would otherwise be picked up as a two-word string literal by scripts/translate-i18n.js.
     .replace(/^"use strict";\n/, '')
     .trimEnd();
-  const output = `${bannerFor(target)}\n\n${body}\n${target.footer}\n`;
+  let output;
+  if (target.unwrapGlobal) {
+    const prefix = `var ${target.globalName} = `;
+    if (!body.startsWith(prefix) || !body.endsWith(')();')) {
+      throw new Error(`Unexpected IIFE wrapper while building ${target.name}`);
+    }
+    const unwrapped = `var ${target.unwrapGlobal} = ${body.slice(prefix.length, -4)})().${target.unwrapGlobal};`;
+    output = `${bannerFor(target)}\n\n${unwrapped}\n`;
+  } else {
+    output = `${bannerFor(target)}\n\n${body}\n${target.footer}\n`;
+  }
   if (write) {
     fs.writeFileSync(path.join(ROOT, target.outFile), output, 'utf8');
   }

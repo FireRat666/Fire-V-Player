@@ -2111,3 +2111,333 @@ test('parity: fullscreen exit listeners (standard, webkit, no-op, and error swal
     env.doc._dispatchDoc('webkitfullscreenchange', false);
   });
 });
+
+test('parity: exact timeout boundaries, limit thresholds, mid-flight destroys, and immediate cleanup', async () => {
+  // 1) DASH DRM exact code boundaries (99, 100, 119, 120) with neutral message
+  await runParity({}, async env => {
+    const { ms } = env;
+    env.installDash({ supported: true });
+    let first = true;
+    for (const code of [99, 100, 119, 120]) {
+      ms.loadMedia(`https://streams.example/drm-${code}.mpd`, 0);
+      if (first) {
+        env.scripts[0].onload();
+        first = false;
+      }
+      await env.flushMicrotasks();
+      const d = env.dashInstances[env.dashInstances.length - 1];
+      d._emit('error', { error: { code, message: 'generic error' } });
+    }
+    ms.stopSource();
+    assert.strictEqual(env.activeTimerCount(), 0);
+  });
+
+  // 2) Internet Archive checkRating: res.json() rejects with AbortError -> reports unrated (not swallowed into {})
+  await runParity({}, async env => {
+    env.setFetchHandler(() =>
+      Promise.resolve({
+        ok: true,
+        json: () => {
+          const e = new Error('body aborted');
+          e.name = 'AbortError';
+          return Promise.reject(e);
+        }
+      })
+    );
+    env.ms.loadMedia('https://archive.org/download/abort_json/film.mp4', 0);
+    await env.flushMicrotasks();
+    env.ms.stopSource();
+    assert.strictEqual(env.activeTimerCount(), 0);
+  });
+
+  // 3) VdoNinja 4000ms exact boundary (3999ms vs 4000ms) and immediate timer cleanup on destroy()
+  await runParity({}, async env => {
+    const { ms } = env;
+    ms.loadMedia('https://vdo.ninja/?view=b1', 0);
+    ms.source.frame._dispatch('load');
+    await env.tick(3999);
+    const timersAt3999 = env.activeTimerCount();
+    await env.tick(1);
+    const timersAt4000 = env.activeTimerCount();
+
+    ms.loadMedia('https://vdo.ninja/?view=b2', 0);
+    ms.source.frame._dispatch('load');
+    const timersWhilePending = env.activeTimerCount();
+    ms.stopSource();
+    const timersImmediatelyAfterDestroy = env.activeTimerCount();
+    assert.strictEqual(timersImmediatelyAfterDestroy, 0);
+    return { timersAt3999, timersAt4000, timersWhilePending, timersImmediatelyAfterDestroy };
+  });
+
+  // 4) Bilibili exact 1.5s seek threshold: 1.4s ignored, 1.6s reloads
+  await runParity({ allowMature: true }, async env => {
+    const { ms } = env;
+    ms.loadMedia('https://www.bilibili.com/video/BV1xx411c7mD/', 10);
+    const f0 = env.allIframes.length;
+    ms.seekTo(11.4); // diff 1.4 < 1.5 -> ignored
+    const f14 = env.allIframes.length;
+    ms.seekTo(11.6); // diff 1.6 >= 1.5 -> reloads
+    const f16 = env.allIframes.length;
+    ms.stopSource();
+    return { f0, f14, f16 };
+  });
+
+  // 5) Vimeo: destroyed before script loads (must not construct Vimeo.Player) + non-English caption fallback to tracks[0]
+  await runParity({}, async env => {
+    const { ms } = env;
+    ms.loadMedia('https://vimeo.com/111111', 0);
+    ms.stopSource(); // destroyed while vimeo script is pending
+    env.installVimeo({ textTracks: [{ language: 'ja', kind: 'subtitles' }] });
+    env.scripts[0].onload();
+    await env.flushMicrotasks();
+    const playersAfterDestroyedLoad = env.vimeoPlayers.length;
+
+    // Second Vimeo source with only non-English caption track -> enables tracks[0]
+    ms.loadMedia('https://vimeo.com/222222', 0);
+    await env.flushMicrotasks();
+    env.vimeoPlayers[0]._emit('loaded');
+    await env.flushMicrotasks();
+    ms.stopSource();
+    assert.strictEqual(env.activeTimerCount(), 0);
+    return { playersAfterDestroyedLoad };
+  });
+
+  // 6) Twitch exact boundaries:
+  //    - 6000ms reload, 10000ms click #1 (9999 vs 10000), 3000ms click #2 (2999 vs 3000)
+  //    - play() resets reloaded = false so pausing and playing triggers a fresh reload
+  //    - unmute recheck exact 2500ms boundary (2499 vs 2500)
+  //    - onPlaying while wantPaused === true pauses immediately
+  //    - VOD seek diff boundary (2.0 ignored vs 2.5 seeks) and real > 1 boundary (1.0 localTime vs 1.5 real)
+  //    - step > 8 defensive cap reached via repeated play() while kick is active
+  await runParity({ stageFlat: true }, async env => {
+    const { ms } = env;
+    ms.loadMedia('https://www.twitch.tv/boundarychan', 0);
+    env.installTwitch();
+    env.scripts[0].onload();
+    await env.flushMicrotasks();
+    const p = env.twitchPlayers[0];
+
+    await env.tick(6000); // reload #1 -> schedules 10000ms
+    await env.tick(9999);
+    const clicksAt9999 = ms.source.clicks || 0;
+    await env.tick(1);
+    const clicksAt10000 = ms.source.clicks || 0;
+    await env.tick(2999);
+    const clicksAt2999 = ms.source.clicks || 0;
+    await env.tick(1);
+    const clicksAt3000 = ms.source.clicks || 0;
+
+    // Pause, then play() -> resets reloaded = false -> 1500ms triggers a fresh reload!
+    ms.pauseVideo();
+    p._emit('pause');
+    ms.playVideo();
+    await env.tick(1499);
+    const reloadedAt1499 = ms.source.reloaded;
+    await env.tick(1);
+    const reloadedAt1500 = ms.source.reloaded;
+
+    // Now test step > 8 cap: keep calling play() while kick is pending (each resets reloaded=false without resetting step)
+    const stepsLogged = [];
+    for (let i = 0; i < 10; i++) {
+      ms.playVideo();
+      await env.tick(10000);
+      stepsLogged.push([i, ms.source.step, !!ms.source.kick]);
+    }
+
+    // Now test 2500ms unmute recheck exact boundary
+    ms.pauseVideo();
+    p._emit('pause');
+    ms.playVideo();
+    p._paused = false;
+    p._muted = true;
+    const origSetMuted = p.setMuted.bind(p);
+    p.setMuted = m => { origSetMuted(m); p._muted = true; }; // stays muted
+    p._emit('playing');
+    await env.tick(1500); // unmuted = 1, schedules 2500ms
+    await env.tick(2499);
+    const unmutedAt2499 = ms.source.unmuted;
+    await env.tick(1);
+    const unmutedAt2500 = ms.source.unmuted;
+
+    // onPlaying while wantPaused === true must call pause()
+    ms.pauseVideo();
+    p._emit('playing');
+
+    // VOD exact seek diff boundary (2.0 ignored vs 2.5 seeks) and real > 1 boundary (1.0 vs 1.5)
+    p.setMuted = origSetMuted;
+    p._emit('ready');
+    ms.loadMedia('https://www.twitch.tv/videos/555555', 100);
+    await env.flushMicrotasks();
+    p._currentTime = 98; // |98 - 100| === 2 (not > 2) -> NO seek
+    p._emit('playing');
+    ms.loadMedia('https://www.twitch.tv/videos/555555', 100);
+    await env.flushMicrotasks();
+    p._currentTime = 97.5; // |97.5 - 100| === 2.5 (> 2) -> SEEKS to 100
+    p._emit('playing');
+
+    p._currentTime = 1.0; // real <= 1 -> uses localTime()
+    env.advanceClock(3000);
+    const timeAtReal1 = ms.getCurrentTime(); // ~103
+    p._currentTime = 1.5; // real > 1 -> returns 1.5
+    const timeAtReal15 = ms.getCurrentTime(); // 1.5
+
+    // Verify destroy() clears twitchEmbed.owner so late embed events do not even invoke old source's mine()
+    const destroyedTwitch = ms.source;
+    let mineCallsAfterDestroy = 0;
+    const origMine = destroyedTwitch.mine.bind(destroyedTwitch);
+    destroyedTwitch.mine = () => { mineCallsAfterDestroy++; return origMine(); };
+    ms.stopSource();
+    mineCallsAfterDestroy = 0;
+    p._emit('playing');
+    assert.strictEqual(env.activeTimerCount(), 0);
+    return {
+      clicksAt9999,
+      clicksAt10000,
+      clicksAt2999,
+      clicksAt3000,
+      reloadedAt1499,
+      reloadedAt1500,
+      stepsLogged,
+      unmutedAt2499,
+      unmutedAt2500,
+      timeAtReal1,
+      timeAtReal15,
+      mineCallsAfterDestroy
+    };
+  });
+
+  // 7) SDQ exact boundaries:
+  //    - welcome 15000ms (14999 vs 15000)
+  //    - request 15000ms (14999 vs 15000)
+  //    - poll 10000ms (9999 vs 10000)
+  //    - consume() ROOM_GONE triggers retry()
+  //    - destroy() while retryTimer is waiting (with run === null) immediately clears retryTimer
+  //    - destroy() while consume('audio') is in flight does NOT start run.poll after resolve
+  await runParity({}, async env => {
+    const { ms } = env;
+    let mode = 'welcomeTimeout';
+    let audioConsumeDef = null;
+    let consumeCalls = 0;
+
+    env.installSdq({
+      emitHandler(sock, type, data, cb) {
+        if (type === 'connectRoom') {
+          if (mode === 'requestTimeout') return; // never calls cb -> 15000ms timeout
+          return cb(null, {});
+        }
+        if (type === 'getRouterRtpCapabilities') return cb(null, {});
+        if (type === 'createConsumerTransport') return cb(null, { id: 'tr' });
+        if (type === 'consume') {
+          consumeCalls++;
+          if (mode === 'consumeRoomGone' && data.kind === 'video') {
+            return cb(new Error('Room does not exist'));
+          }
+          if (mode === 'slowRejoinCancel' && data.kind === 'video') {
+            return cb(null, { id: 'vs1', producerId: 'ps1', kind: 'video', rtpParameters: {} });
+          }
+          if (mode === 'slowVideo' && data.kind === 'video') {
+            audioConsumeDef = { cb };
+            return;
+          }
+          if (mode === 'staleDuringAudio' && data.kind === 'audio') {
+            audioConsumeDef = { cb };
+            return;
+          }
+          return cb(null, {});
+        }
+        if (type === 'resume') return cb(null, {});
+      }
+    });
+
+    // a) welcome 15000ms exact boundary
+    ms.loadMedia('https://screen.sdq.st:8443/?room=bounds', 0);
+    env.scripts[0].onload();
+    env.scripts[1].onload();
+    await env.flushMicrotasks();
+    await env.tick(14999);
+    const sock0ClosedAt14999 = env.sdqSockets[0].closed;
+    await env.tick(1); // 15000ms fires retry -> closes sock0 & schedules 5000ms
+    const sock0ClosedAt15000 = env.sdqSockets[0].closed;
+
+    // b) request 15000ms exact boundary
+    mode = 'requestTimeout';
+    await env.tick(5000);
+    env.sdqSockets[1]._emit('message', { type: 'welcome' });
+    await env.flushMicrotasks();
+    await env.tick(14999);
+    const sock1ClosedAt14999 = env.sdqSockets[1].closed;
+    await env.tick(1); // 15000ms connectRoom timeout -> closes sock1 & schedules 5000ms
+    const sock1ClosedAt15000 = env.sdqSockets[1].closed;
+
+    // c) consume() ROOM_GONE triggers retry
+    mode = 'consumeRoomGone';
+    await env.tick(5000);
+    env.sdqSockets[2]._emit('message', { type: 'welcome' });
+    await env.flushMicrotasks();
+    const noteAfterConsumeRoomGone = ms.source.note.textContent;
+    const timersDuringRetryWait = env.activeTimerCount(); // retryTimer waiting while this.run === null
+
+    // Destroy right now while this.run === null and retryTimer is pending -> must immediately clear retryTimer!
+    ms.stopSource();
+    const timersAfterDestroyDuringRetry = env.activeTimerCount();
+    assert.strictEqual(timersAfterDestroyDuringRetry, 0);
+
+    // d) poll 10000ms exact boundary (9999 vs 10000) + newProducer cancels 3000ms rejoin even while consume is slow
+    mode = 'poll';
+    consumeCalls = 0;
+    ms.loadMedia('https://screen.sdq.st:8443/?room=pollroom', 0);
+    await env.flushMicrotasks();
+    env.sdqSockets[3]._emit('message', { type: 'welcome' });
+    await env.flushMicrotasks();
+    const consumesAfterInitial = consumeCalls; // 2 (video + audio)
+    await env.tick(9999);
+    const consumesAt9999 = consumeCalls; // still 2
+    await env.tick(1);
+    const consumesAt10000 = consumeCalls; // 4 (poll ran!)
+
+    // Start a video consumer, close it (arms 3000ms rejoin), then fire newProducer at 2000ms with a slow consume
+    // that stays pending past 3000ms -> rejoin MUST have been cancelled by newProducer at 2000ms!
+    mode = 'slowRejoinCancel';
+    const sock3 = env.sdqSockets[3];
+    sock3._emit('newProducer', { kind: 'video' });
+    await env.flushMicrotasks();
+    sock3._emit('producerClosed', { kind: 'video' });
+    await env.tick(2000);
+    mode = 'slowVideo';
+    sock3._emit('newProducer', { kind: 'video' });
+    await env.tick(1500); // 3500ms after producerClosed: sock3 must STILL be open!
+    const sock3ClosedAfterSlowNewProducer = sock3.closed;
+    if (audioConsumeDef && audioConsumeDef.cb) audioConsumeDef.cb(null, {});
+    await env.flushMicrotasks();
+    ms.stopSource();
+    assert.strictEqual(env.activeTimerCount(), 0);
+
+    // e) destroy() while await consume('audio') is pending -> must NOT start run.poll when it finishes!
+    mode = 'staleDuringAudio';
+    audioConsumeDef = null;
+    ms.loadMedia('https://screen.sdq.st:8443/?room=stalepoll', 0);
+    await env.flushMicrotasks();
+    env.sdqSockets[4]._emit('message', { type: 'welcome' });
+    await env.flushMicrotasks();
+    ms.stopSource();
+    audioConsumeDef.cb(null, {});
+    await env.flushMicrotasks();
+    const timersAfterStaleAudio = env.activeTimerCount();
+    assert.strictEqual(timersAfterStaleAudio, 0);
+
+    return {
+      sock0ClosedAt14999,
+      sock0ClosedAt15000,
+      sock1ClosedAt14999,
+      sock1ClosedAt15000,
+      noteAfterConsumeRoomGone,
+      timersDuringRetryWait,
+      timersAfterDestroyDuringRetry,
+      consumesAfterInitial,
+      consumesAt9999,
+      consumesAt10000,
+      sock3ClosedAfterSlowNewProducer,
+      timersAfterStaleAudio
+    };
+  });
+});

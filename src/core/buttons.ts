@@ -112,7 +112,7 @@ export async function fillButtonRow(core: CoreState, container: BSGameObject, n:
       container,
       `Reload${n}`,
       layout.Reload,
-      String(core.params['data-reload-icon-url'] || ''),
+      core.params['data-reload-icon-url'] as string | undefined,
       () => core.reloadScreen()
     );
   }
@@ -123,8 +123,8 @@ export async function fillButtonRow(core: CoreState, container: BSGameObject, n:
       `ButtonPlayPause${n}`,
       new BS.Vector3(layout.PlayPause, 0, 0),
       {
-        pause: String(core.params['data-pause-icon-url'] || ''),
-        play: String(core.params['data-play-icon-url'] || '')
+        pause: core.params['data-pause-icon-url'] as string | undefined,
+        play: core.params['data-play-icon-url'] as string | undefined
       },
       () => core.sendMessage({ path: Commands.TOGGLE_PAUSE })
     );
@@ -151,7 +151,7 @@ export async function setupSwapButton(
   parent: BSGameObject,
   name: string,
   position: BSVector3,
-  icons: Record<string, string>,
+  icons: Record<string, string | undefined>,
   callback: () => void,
   size: number = 0.2,
   alive?: () => boolean
@@ -225,7 +225,7 @@ export async function setupButton(
   playlistContainer: BSGameObject,
   name: string,
   xOffset: number,
-  iconUrl: string,
+  iconUrl: string | undefined,
   callback: () => void,
   text?: string
 ): Promise<{ holder: BSGameObject; label: BSGameObject | null }> {
@@ -245,7 +245,7 @@ export async function setupPlaylistButton(
   playlistContainer: BSGameObject,
   n: string | number = ''
 ): Promise<{ holder: BSGameObject; label: BSGameObject | null }> {
-  const playlistIconUrl = String(core.params['data-playlist-icon-url'] || '');
+  const playlistIconUrl = core.params['data-playlist-icon-url'] as string | undefined;
   // Use the isKaraoke flag to provide a context-specific text label
   const buttonText = core.isKaraoke ? 'Singers' : 'Playlist';
   // Its holder and label are kept (by setupBrowserUi) so the label can follow a mode change.
@@ -308,7 +308,7 @@ export function setupVolButton(
   playlistContainer: BSGameObject,
   n: string | number = ''
 ): Promise<{ holder: BSGameObject; label: BSGameObject | null }> {
-  const volIconUrl = String(isUp ? core.params['data-vol-up-icon-url'] : core.params['data-vol-down-icon-url'] || '');
+  const volIconUrl = (isUp ? core.params['data-vol-up-icon-url'] : core.params['data-vol-down-icon-url']) as string | undefined;
   const name = isUp ? 'VolumeUp' : 'VolumeDown';
   return core.setupButton(playlistContainer, `${name}${n}`, core.screenButtonLayout()[name], volIconUrl, () =>
     core.volume(isUp)
@@ -321,9 +321,9 @@ export function setupSkipButton(
   playlistContainer: BSGameObject,
   n: string | number = ''
 ): Promise<{ holder: BSGameObject; label: BSGameObject | null }> {
-  const skipIconUrl = String(
-    isBack ? core.params['data-skip-backward-icon-url'] : core.params['data-skip-forward-icon-url'] || ''
-  );
+  const skipIconUrl = (isBack ? core.params['data-skip-backward-icon-url'] : core.params['data-skip-forward-icon-url']) as
+    | string
+    | undefined;
   const name = isBack ? 'SkipBack' : 'SkipForward';
   return core.setupButton(playlistContainer, `${name}${n}`, core.screenButtonLayout()[name], skipIconUrl, () =>
     isBack ? core.back() : core.forward()
@@ -340,8 +340,8 @@ export function setupMuteButton(
     `ButtonMute${n}`,
     new BS.Vector3(core.screenButtonLayout().Mute, 0, 0),
     {
-      mute: String(core.params['data-mute-icon-url'] || ''),
-      unmute: String(core.params['data-unmute-icon-url'] || '')
+      mute: core.params['data-mute-icon-url'] as string | undefined,
+      unmute: core.params['data-unmute-icon-url'] as string | undefined
     },
     () => core.mute()
   );

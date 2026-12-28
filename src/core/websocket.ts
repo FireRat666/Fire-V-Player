@@ -71,7 +71,7 @@ export function setupWebsocket(
     ws.onopen = () => {
       console.log('Websocket connected!');
       resolve();
-      if (connectedCallback) connectedCallback();
+      connectedCallback!();
       core.sendMessage({ path: Commands.SET_WS_TYPE, data: type });
       // A connection can die without closing (the server restarted behind a proxy, a network
       // change): sending still works, but nothing comes back, so the page shows an old room and

@@ -250,8 +250,8 @@ export async function buildHandControls(core: CoreState, scene: BSScene): Promis
     'HandToggle',
     new BS.Vector3(-1.0, 0.175, -0.3),
     {
-      show: String(core.params['data-controls-show-icon-url'] || ''),
-      hide: String(core.params['data-controls-hide-icon-url'] || '')
+      show: core.params['data-controls-show-icon-url'] as string | undefined,
+      hide: core.params['data-controls-hide-icon-url'] as string | undefined
     },
     () => core.toggleHandControls(),
     0.36,
@@ -285,8 +285,8 @@ export async function buildHandControls(core: CoreState, scene: BSScene): Promis
         'HandMute',
         at,
         {
-          mute: String(core.params[icon] || ''),
-          unmute: String(core.params['data-unmute-icon-url'] || '')
+          mute: core.params[icon] as string | undefined,
+          unmute: core.params['data-unmute-icon-url'] as string | undefined
         },
         click,
         0.36,
@@ -301,7 +301,7 @@ export async function buildHandControls(core: CoreState, scene: BSScene): Promis
         group,
         at,
         0.36,
-        String(core.params[icon] || ''),
+        core.params[icon] as string | undefined,
         click,
         undefined,
         alive

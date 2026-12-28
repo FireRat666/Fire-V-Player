@@ -382,7 +382,7 @@ export class Core implements CoreState {
     parent: BSGameObject,
     position: BSVector3,
     size: number,
-    iconUrl: string,
+    iconUrl: string | undefined,
     callback: () => void,
     rotation?: BSVector3,
     alive?: () => boolean
@@ -401,7 +401,7 @@ export class Core implements CoreState {
     position: BSVector3,
     width: number,
     height: number,
-    url: string,
+    url: string | undefined,
     opts?: MakeImageOpts
   ): Promise<BSGameObject> {
     return world.makeImage(this, name, parent, position, width, height, url, opts);
@@ -662,7 +662,7 @@ export class Core implements CoreState {
     parent: BSGameObject,
     name: string,
     position: BSVector3,
-    icons: Record<string, string>,
+    icons: Record<string, string | undefined>,
     callback: () => void,
     size?: number,
     alive?: () => boolean
@@ -1013,7 +1013,7 @@ export class Core implements CoreState {
     playlistContainer: BSGameObject,
     name: string,
     xOffset: number,
-    iconUrl: string,
+    iconUrl: string | undefined,
     callback: () => void,
     text?: string
   ): Promise<{ holder: BSGameObject; label: BSGameObject | null }> {

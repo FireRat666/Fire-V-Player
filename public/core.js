@@ -1024,7 +1024,7 @@ var __fvpCore = (() => {
         container,
         `Reload${n}`,
         layout.Reload,
-        String(core.params["data-reload-icon-url"] || ""),
+        core.params["data-reload-icon-url"],
         () => core.reloadScreen()
       );
     }
@@ -1035,8 +1035,8 @@ var __fvpCore = (() => {
         `ButtonPlayPause${n}`,
         new BS.Vector3(layout.PlayPause, 0, 0),
         {
-          pause: String(core.params["data-pause-icon-url"] || ""),
-          play: String(core.params["data-play-icon-url"] || "")
+          pause: core.params["data-pause-icon-url"],
+          play: core.params["data-play-icon-url"]
         },
         () => core.sendMessage({ path: Commands.TOGGLE_PAUSE })
       );
@@ -1115,7 +1115,7 @@ var __fvpCore = (() => {
     return { holder, label };
   }
   async function setupPlaylistButton(core, playlistContainer, n = "") {
-    const playlistIconUrl = String(core.params["data-playlist-icon-url"] || "");
+    const playlistIconUrl = core.params["data-playlist-icon-url"];
     const buttonText = core.isKaraoke ? "Singers" : "Playlist";
     return core.setupButton(
       playlistContainer,
@@ -1165,7 +1165,7 @@ var __fvpCore = (() => {
     }
   }
   function setupVolButton(core, isUp, playlistContainer, n = "") {
-    const volIconUrl = String(isUp ? core.params["data-vol-up-icon-url"] : core.params["data-vol-down-icon-url"] || "");
+    const volIconUrl = isUp ? core.params["data-vol-up-icon-url"] : core.params["data-vol-down-icon-url"];
     const name = isUp ? "VolumeUp" : "VolumeDown";
     return core.setupButton(
       playlistContainer,
@@ -1176,9 +1176,7 @@ var __fvpCore = (() => {
     );
   }
   function setupSkipButton(core, isBack, playlistContainer, n = "") {
-    const skipIconUrl = String(
-      isBack ? core.params["data-skip-backward-icon-url"] : core.params["data-skip-forward-icon-url"] || ""
-    );
+    const skipIconUrl = isBack ? core.params["data-skip-backward-icon-url"] : core.params["data-skip-forward-icon-url"];
     const name = isBack ? "SkipBack" : "SkipForward";
     return core.setupButton(
       playlistContainer,
@@ -1194,8 +1192,8 @@ var __fvpCore = (() => {
       `ButtonMute${n}`,
       new BS.Vector3(core.screenButtonLayout().Mute, 0, 0),
       {
-        mute: String(core.params["data-mute-icon-url"] || ""),
-        unmute: String(core.params["data-unmute-icon-url"] || "")
+        mute: core.params["data-mute-icon-url"],
+        unmute: core.params["data-unmute-icon-url"]
       },
       () => core.mute()
     );
@@ -1817,8 +1815,8 @@ var __fvpCore = (() => {
       "HandToggle",
       new BS.Vector3(-1, 0.175, -0.3),
       {
-        show: String(core.params["data-controls-show-icon-url"] || ""),
-        hide: String(core.params["data-controls-hide-icon-url"] || "")
+        show: core.params["data-controls-show-icon-url"],
+        hide: core.params["data-controls-hide-icon-url"]
       },
       () => core.toggleHandControls(),
       0.36,
@@ -1851,8 +1849,8 @@ var __fvpCore = (() => {
           "HandMute",
           at,
           {
-            mute: String(core.params[icon] || ""),
-            unmute: String(core.params["data-unmute-icon-url"] || "")
+            mute: core.params[icon],
+            unmute: core.params["data-unmute-icon-url"]
           },
           click,
           0.36,
@@ -1867,7 +1865,7 @@ var __fvpCore = (() => {
           group,
           at,
           0.36,
-          String(core.params[icon] || ""),
+          core.params[icon],
           click,
           void 0,
           alive
@@ -4165,7 +4163,7 @@ var __fvpCore = (() => {
       ws.onopen = () => {
         console.log("Websocket connected!");
         resolve();
-        if (connectedCallback) connectedCallback();
+        connectedCallback();
         core.sendMessage({ path: Commands.SET_WS_TYPE, data: type });
         core.lastHeard = performance.now();
         clearInterval(core.heartbeatTimer);

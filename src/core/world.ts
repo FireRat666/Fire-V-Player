@@ -180,7 +180,7 @@ export async function makeIconButton(
   parent: BSGameObject,
   position: BSVector3,
   size: number,
-  iconUrl: string,
+  iconUrl: string | undefined,
   callback: () => void,
   rotation?: BSVector3,
   alive?: () => boolean
@@ -243,7 +243,7 @@ export async function makeImage(
   position: BSVector3,
   width: number,
   height: number,
-  url: string,
+  url: string | undefined,
   opts: MakeImageOpts = {}
 ): Promise<BSGameObject> {
   const go = await core.makeObject(name, { parent, position, rotation: opts.rotation, layer: opts.layer });

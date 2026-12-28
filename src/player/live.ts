@@ -35,9 +35,9 @@ export function liveUnsynced(p: PlayerState, video?: VideoItem | null): boolean 
  * a live video whose live point isn't known yet, or one just made current (t is near 0, the
  * stream's start; the server moves the room to its live point, see tickAllInstances).
  */
-export function startAt(p: PlayerState, video: VideoItem | null | undefined, t: number): number | undefined {
+export function startAt(p: PlayerState, video: VideoItem | null | undefined, t?: number): number | undefined {
   if (!p.isLiveTrack(video)) return t;
-  if (video && video.liveStart && t >= 10) return t;
+  if (video && video.liveStart && t !== undefined && t >= 10) return t;
   p.livePending = video ? video.link : null; // at the live point: reportLivePosition can say where that is
   return undefined;
 }

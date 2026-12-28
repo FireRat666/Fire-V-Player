@@ -271,7 +271,7 @@ var __fvpPlayer = (() => {
   }
   function startAt(p, video, t) {
     if (!p.isLiveTrack(video)) return t;
-    if (video && video.liveStart && t >= 10) return t;
+    if (video && video.liveStart && t !== void 0 && t >= 10) return t;
     p.livePending = video ? video.link : null;
     return void 0;
   }
@@ -1196,7 +1196,7 @@ var __fvpPlayer = (() => {
     if (!p.playerData || !p.playerData.playlist || !p.playerData.playlist.length || p.initialSyncComplete) return;
     const d = p.playerData;
     const live = Date.now() / 1e3 - (p.clockSkew || 0) - Number(d.lastStartTime);
-    const start = !d.paused && Number.isFinite(live) ? Math.max(0, live) : Number(d.currentTime);
+    const start = !d.paused && Number.isFinite(live) ? Math.max(0, live) : d.currentTime;
     p.playVidya(d.currentTrack, start, true);
     p.initialSyncComplete = true;
     if (!d.paused && live < 0 && live > -30) p.holdStart(-live);

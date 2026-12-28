@@ -51,7 +51,7 @@ export function playInitialSync(p: PlayerState): void {
   // starts where it is now; a paused one at its stored time.
   const d = p.playerData;
   const live = Date.now() / 1000 - (p.clockSkew || 0) - Number(d.lastStartTime);
-  const start = !d.paused && Number.isFinite(live) ? Math.max(0, live) : Number(d.currentTime);
+  const start = !d.paused && Number.isFinite(live) ? Math.max(0, live) : d.currentTime;
   p.playVidya(d.currentTrack!, start, true);
   p.initialSyncComplete = true;
   // Joining takes time to load too, so it catches up once it plays. During a karaoke
@@ -350,7 +350,7 @@ export function applyPreview(p: PlayerState, video: VideoItem | null): void {
 export function playVidya(
   p: PlayerState,
   currentTrack: number,
-  currentTime: number,
+  currentTime?: number,
   force?: boolean,
   _volume?: number,
   track?: VideoItem

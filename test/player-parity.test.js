@@ -1483,3 +1483,237 @@ test('parity: captions, English translation, captions-off discovery, 20-entry ca
     assert.strictEqual(p.loadingEl, null, 'Twitch never covered by loading overlay');
   });
 });
+
+test('parity: tight boundaries, caps, guards, and timer/DOM cleanups', async () => {
+  // 1) spaceFrame 100-message pre-load buffer cap (isolated from browserQueue's 100 cap via a duplicate ID!)
+  //    + 50-ID dedup exact boundary (51st evicts 1st, 2nd still deduped)
+  await runParity({
+    framed: true,
+    search: `?embed=space&po=${encodeURIComponent('https://world.example')}`,
+    ancestorOrigins: ['https://world.example']
+  }, async env => {
+    const C = env.Commands;
+    // Two messages with the same id + 99 distinct messages = 101 messages sent before loadBasePlayer().
+    // spaceFrame.buffer drops #101 (index 100), then onMessage deduplicates the first two -> 99 survive!
+    env.sendWorldMessage({ id: 'dup-first', path: C.SCREEN_NOTICE, data: { text: 'buf-0' } }, 'space');
+    env.sendWorldMessage({ id: 'dup-first', path: C.SCREEN_NOTICE, data: { text: 'buf-dup' } }, 'space');
+    for (let i = 2; i < 102; i++) {
+      env.sendWorldMessage({ path: C.SCREEN_NOTICE, data: { text: `buf-${i}` } }, 'space');
+    }
+    const p = await bootPlayer(env);
+    const bufToasts = env.toasts.filter(([t]) => t.startsWith('buf-'));
+    assert.strictEqual(bufToasts.length, 99, 'spaceFrame buffer capped at 100 before browserQueue dedup');
+    assert.strictEqual(bufToasts[98][0], 'buf-99');
+
+    // Exact 50-ID dedup ring boundary
+    for (let i = 0; i < 50; i++) {
+      env.sendWorldMessage({ id: `ring-${i}`, path: C.SCREEN_NOTICE, data: { text: `r-${i}` } });
+    }
+    const count50 = env.toasts.filter(([t]) => t.startsWith('r-')).length;
+    assert.strictEqual(count50, 50);
+    // ring-0 is STILL in the 50-entry window -> deduplicated
+    env.sendWorldMessage({ id: 'ring-0', path: C.SCREEN_NOTICE, data: { text: 'r-dup0' } });
+    assert.strictEqual(env.toasts.filter(([t]) => t === 'r-dup0').length, 0);
+    // Adding ring-50 evicts ring-0, keeping ring-1..ring-50
+    env.sendWorldMessage({ id: 'ring-50', path: C.SCREEN_NOTICE, data: { text: 'r-50' } });
+    env.sendWorldMessage({ id: 'ring-1', path: C.SCREEN_NOTICE, data: { text: 'r-dup1' } });
+    env.sendWorldMessage({ id: 'ring-0', path: C.SCREEN_NOTICE, data: { text: 'r-evicted0' } });
+    assert.strictEqual(env.toasts.filter(([t]) => t === 'r-dup1').length, 0, 'ring-1 still deduped');
+    assert.strictEqual(env.toasts.filter(([t]) => t === 'r-evicted0').length, 1, 'ring-0 evicted after 50 newer IDs');
+    assert.strictEqual(p.ytReady, true);
+  });
+
+  // 2) Drift thresholds (0.17s > SMALL 0.15s, 0.55s > LARGE 0.5s), START_SYNC_THRESHOLD (0.35s > 0.3s),
+  //    START_SYNC_PASSES (3 passes, no 4th), syncAfterLoad 30-try poll, isLive() guard in SYNC_TIME, spatial 600ms debounce
+  await runParity({}, async env => {
+    const C = env.Commands;
+    const p = await bootPlayer(env);
+    const yt = env.ytPlayers[0];
+    const YT1 = 'https://www.youtube.com/watch?v=boundvid001';
+    env.wsReceive({
+      path: C.PLAYBACK_UPDATE,
+      data: { type: 'initial-sync', video: { playlist: [{ link: YT1, title: 'Bound', duration: 300 }], currentTrack: 0, currentTime: 10, lastStartTime: 1699999990, paused: false } }
+    });
+    yt._state(env.YTState.PLAYING);
+
+    // syncAfterLoad polls while not PLAYING for 25 tries (12500ms) -> still asks on 26th try when PLAYING!
+    yt.state = env.YTState.BUFFERING;
+    const req0 = env.wsSent.filter(m => m.path === C.REQUEST_SYNC).length;
+    await env.tick(12500);
+    assert.strictEqual(env.wsSent.filter(m => m.path === C.REQUEST_SYNC).length, req0, 'still waiting while BUFFERING at try 25');
+    yt.state = env.YTState.PLAYING;
+    await env.tick(500);
+    assert.strictEqual(env.wsSent.filter(m => m.path === C.REQUEST_SYNC).length, req0 + 1, 'sends REQUEST_SYNC on try 26');
+
+    // START_SYNC_THRESHOLD (0.3s) & START_SYNC_PASSES (3): 0.35s triggers all 3 passes, no 4th!
+    for (let pass = 1; pass <= 3; pass++) {
+      yt.time = 10;
+      env.wsReceive({ path: C.SYNC_TIME, data: { currentTime: 10.35, clientTimestamp: env.sandbox.Date.now() } });
+      await env.tick(500);
+    }
+    const catchUps = env.toasts.filter(([t]) => t.startsWith('Catching up:')).length;
+    assert.strictEqual(catchUps, 3, 'exact 3 START_SYNC_PASSES catch-ups');
+    // No 4th REQUEST_SYNC scheduled after pass 3
+    const reqAfter3 = env.wsSent.filter(m => m.path === C.REQUEST_SYNC).length;
+    await env.tick(1000);
+    assert.strictEqual(env.wsSent.filter(m => m.path === C.REQUEST_SYNC).length, reqAfter3);
+
+    // SMALL_DRIFT_THRESHOLD (0.15s) -> 0.17s adjusts speed; LARGE_DRIFT_THRESHOLD (0.5s) -> 0.55s counts as large
+    env.sendWorldMessage({ path: C.AUTO_SYNC, data: true });
+    yt.rate = 1.0;
+    yt.time = 20;
+    env.wsReceive({ path: C.SYNC_TIME, data: { currentTime: 20.17, clientTimestamp: env.sandbox.Date.now() } });
+    assert.ok(yt.rate > 1.0, '0.17s > 0.15s SMALL_DRIFT_THRESHOLD triggers speed adjustment');
+    yt.rate = 1.0;
+    yt.time = 25;
+    env.wsReceive({ path: C.SYNC_TIME, data: { currentTime: 25.55, clientTimestamp: env.sandbox.Date.now() } });
+    assert.strictEqual(p.largeDriftReadings, 1, '0.55s > 0.5s LARGE_DRIFT_THRESHOLD counts as large reading');
+
+    // Spatial toast 600ms exact debounce boundary + world volume scale cancels pending spatial toast
+    p.core.params.volume = 55;
+    p.setVolume('spatial');
+    await env.tick(599);
+    assert.ok(!env.toasts.some(([t]) => t === '(spatial) vol: 55%'), 'no spatial toast before 600ms');
+    await env.tick(1);
+    assert.ok(env.toasts.some(([t]) => t === '(spatial) vol: 55%'), 'spatial toast fires at 600ms');
+    p.core.params.volume = 62;
+    p.setVolume('spatial');
+    p.core.params.volume = 33;
+    p.setVolume('world');
+    await env.tick(700);
+    assert.ok(!env.toasts.some(([t]) => t.includes('vol: 62%') || t.includes('vol: 33%')), 'world volume cancels pending spatial toast and shows none');
+
+    // isLive() guard in SYNC_TIME: Twitch live stream ignores SYNC_TIME and clears passthrough flags
+    env.wsReceive({
+      path: C.TRACK_CHANGED,
+      data: { playlist: [{ link: 'https://www.twitch.tv/livechan', title: 'Live Twitch' }], newTrackIndex: 0, newLastStartTime: 1700000100, newCurrentTime: 0, paused: false, track: { link: 'https://www.twitch.tv/livechan', title: 'Live Twitch' } }
+    });
+    assert.strictEqual(p.player.isLive(), true);
+    p.isResumingFromPassthrough = true;
+    p.resumeSyncPending = true;
+    p.startSyncPasses = 2;
+    const seekCallsBefore = env.mediaSwitchCalls.filter(([c]) => c === 'MediaSwitch.otherSeek').length;
+    env.wsReceive({ path: C.SYNC_TIME, data: { currentTime: 99, clientTimestamp: env.sandbox.Date.now() } });
+    assert.strictEqual(p.isResumingFromPassthrough, false);
+    assert.strictEqual(p.resumeSyncPending, false);
+    assert.strictEqual(p.startSyncPasses, 0);
+    assert.strictEqual(env.mediaSwitchCalls.filter(([c]) => c === 'MediaSwitch.otherSeek').length, seekCallsBefore);
+  });
+
+  // 3) COUNTDOWN_NUMBERS_S (3 vs 4), hideCountdown 300ms boundary & countdownHideTimer cancel,
+  //    LIVE_POSITION endHold cleanup, startAt 10s boundary, document.hidden stall guard,
+  //    worldTime fallback when live < 0, stray #player removal, paused & non-YT rebuildYouTube,
+  //    endPausedFrame timer cleanup, LOADING_TICK_MS 300ms interval, caption polling up to 20 tries & writeCaptionTrack videoId guard
+  await runParity({ isKaraoke: true }, async env => {
+    const C = env.Commands;
+    const p = await bootPlayer(env);
+    const yt = env.ytPlayers[0];
+    const YT1 = 'https://www.youtube.com/watch?v=cleanvid001';
+    const LIVE = 'https://www.youtube.com/watch?v=liveclean01';
+
+    env.wsReceive({
+      path: C.PLAYBACK_UPDATE,
+      data: { type: 'initial-sync', video: { playlist: [{ link: YT1, title: 'Clean Song', user: { name: 'Dan' } }], currentTrack: 0, currentTime: 0, lastStartTime: 1700000000, paused: false } }
+    });
+    yt._state(env.YTState.PLAYING);
+
+    // COUNTDOWN_NUMBERS_S = 3: 5s hold -> at +1.1s (left=4) num is still '', at +2.1s (left=3) num is '3'!
+    p.holdStart(5);
+    await env.tick(1100);
+    assert.strictEqual(p.countdownEl.querySelector('.num').textContent, '', 'no number shown when 4s left');
+    await env.tick(1000);
+    assert.strictEqual(p.countdownEl.querySelector('.num').textContent, '3', 'number 3 shown at <= 3s');
+
+    // hideCountdown 300ms boundary + showCountdown cancels pending hide timer!
+    const elRef = p.countdownEl;
+    p.hideCountdown();
+    await env.tick(299);
+    assert.ok(env.document.body.children.includes(elRef), 'countdown still in DOM at 299ms');
+    await env.tick(1);
+    assert.ok(!env.document.body.children.includes(elRef), 'countdown removed at 300ms');
+
+    // LIVE_POSITION cancels active holdTimer (endHold)
+    p.holdStart(5);
+    assert.ok(p.holdTimer);
+    env.wsReceive({ path: C.LIVE_POSITION, data: { link: LIVE, newLastStartTime: 1700000000, newCurrentTime: 100, liveStart: 1699999900 } });
+    assert.strictEqual(p.holdTimer, null, 'LIVE_POSITION ends active hold');
+
+    // startAt exact 10s boundary for live track with liveStart
+    const liveVid = { link: LIVE, live: true, liveStart: 1699999900 };
+    assert.strictEqual(p.startAt(liveVid, 9.9), undefined);
+    assert.strictEqual(p.startAt(liveVid, 10), 10);
+
+    // worldTime fallback when live < 0 (future lastStartTime)
+    p.playerData.lastStartTime = env.sandbox.Date.now() / 1000 + 100;
+    p.clockSkew = 0;
+    p.stall.lastTime = 42;
+    p.stall.lastProgress = env.sandbox.Date.now() - 3000;
+    assert.ok(Math.abs(p.worldTime() - 45) < 0.01, 'worldTime falls back to stall progress when live < 0');
+
+    // document.hidden guard in checkStall: frozen > 20s while hidden does NOT reload or rebuild
+    p.playerData.lastStartTime = env.sandbox.Date.now() / 1000 - 30;
+    yt.state = env.YTState.BUFFERING;
+    env.document.hidden = true;
+    const ytCountBefore = env.ytPlayers.length;
+    await env.tick(20000);
+    assert.strictEqual(env.ytPlayers.length, ytCountBefore, 'checkStall ignores hidden page');
+    assert.strictEqual(p.stall.stage, 0);
+    env.document.hidden = false;
+
+    // rebuildYouTube removes stray #player element AND cues when paused
+    const stray = env.document.createElement('div');
+    stray.id = 'player';
+    env.document.body.appendChild(stray);
+    p.playerData.paused = true;
+    p.playerData.currentTime = 33;
+    p.rebuildYouTube();
+    const yt2 = env.ytPlayers[env.ytPlayers.length - 1];
+    yt2._ready();
+    assert.ok(!env.document.body.children.includes(stray), 'stray #player removed on rebuild');
+    assert.strictEqual(yt2.getIframe().id, 'player');
+    assert.ok(env.ytCalls.some(([fn, id]) => fn === 'YT.cueVideoById' && id === yt2.__id), 'paused rebuild uses cueVideoById');
+
+    // endPausedFrame(false) clears pausedFrameTimer so a subsequent pausedFrame isn't ended early by the old timer
+    p.playerData.paused = true;
+    p.playVidya(0, 50, true);
+    assert.ok(p.pausedFrame);
+    p.endPausedFrame(false);
+    p.pausedFrame = { link: YT1, start: 77, skip: 0 };
+    await env.tick(25000);
+    assert.deepStrictEqual(cleanVal(p.pausedFrame), { link: YT1, start: 77, skip: 0 }, 'cleared pausedFrameTimer does not fire');
+    p.pausedFrame = null;
+
+    // playInitialSync with paused=true and undefined currentTime passes undefined (not NaN) to loadVideoById
+    p.initialSyncComplete = false;
+    p.playerData = { playlist: [{ link: YT1, title: 'No Time' }], currentTrack: 0, paused: true };
+    p.playInitialSync();
+    const lastLoad = env.ytCalls.filter(([fn]) => fn === 'YT.loadVideoById').pop();
+    assert.strictEqual(lastLoad[3], null, 'undefined paused currentTime stays undefined, not NaN');
+    p.endPausedFrame(false);
+
+    // Caption polling up to 20 tries (try 18 succeeds!) + writeCaptionTrack videoId change guard
+    p.playerData.paused = false;
+    yt2.videoData = { video_id: 'pollcap0001', isLive: false };
+    yt2.captionOptions = { tracklist: [], track: null, translationLanguages: [] };
+    p.core.captions = true;
+    p.pickCaptionTrack(0);
+    await env.tick(8500); // 17 retries -> tries=17, still empty
+    yt2.captionOptions.tracklist = [{ languageCode: 'en', displayName: 'English', vss_id: '.en' }];
+    await env.tick(500); // try 18 finds .en and writes it!
+    // Switch video BEFORE 500ms writeCaptionTrack check fires -> report must be suppressed!
+    const capMsgsBefore = env.worldMessages.filter(([, , d]) => d.includes(C.CAPTION_TRACKS)).length;
+    yt2.videoData = { video_id: 'othervid002', isLive: false };
+    await env.tick(500);
+    assert.strictEqual(env.worldMessages.filter(([, , d]) => d.includes(C.CAPTION_TRACKS)).length, capMsgsBefore, 'stale videoId caption report suppressed');
+
+    // discoverCaptionTracks polling up to try 18 with captions OFF
+    p.core.captions = false;
+    yt2.videoData = { video_id: 'disccap0001', isLive: false };
+    yt2.captionOptions = { tracklist: [], track: null, translationLanguages: [] };
+    p.discoverCaptionTracks(0);
+    await env.tick(8500); // 17 retries
+    yt2.captionOptions.tracklist = [{ languageCode: 'de', displayName: 'German', vss_id: '.de' }];
+    await env.tick(500); // try 18 discovers & reports .de
+    assert.ok(env.worldMessages.some(([, , d]) => d.includes(C.CAPTION_TRACKS) && d.includes('disccap0001')));
+  });
+});

@@ -289,7 +289,7 @@ export interface PlayerState extends BasePlayerInstance {
   checkStall(): void;
   isLiveTrack(video?: VideoItem | null): boolean;
   liveUnsynced(video?: VideoItem | null): boolean;
-  startAt(video: VideoItem | null | undefined, t: number): number | undefined;
+  startAt(video: VideoItem | null | undefined, t?: number): number | undefined;
   seekLiveEdge(): void;
   reportLivePosition(): void;
   worldTime(): number;
@@ -336,7 +336,7 @@ export interface PlayerState extends BasePlayerInstance {
   applyPreview(video: VideoItem | null): void;
   playVidya(
     currentTrack: number,
-    currentTime: number,
+    currentTime?: number,
     force?: boolean,
     volume?: number,
     track?: VideoItem

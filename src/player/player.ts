@@ -221,7 +221,7 @@ export function definePlayerClass(
     liveUnsynced(video?: VideoItem | null): boolean {
       return live.liveUnsynced(this, video);
     }
-    startAt(video: VideoItem | null | undefined, t: number): number | undefined {
+    startAt(video: VideoItem | null | undefined, t?: number): number | undefined {
       return live.startAt(this, video, t);
     }
     seekLiveEdge(): void {
@@ -336,7 +336,7 @@ export function definePlayerClass(
     }
     playVidya(
       currentTrack: number,
-      currentTime: number,
+      currentTime?: number,
       force?: boolean,
       volume?: number,
       track?: VideoItem

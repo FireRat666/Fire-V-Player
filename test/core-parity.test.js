@@ -13,9 +13,28 @@ const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
 const ORIG_SRC = fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'core.orig.txt'), 'utf8');
-const BUILT_SRC = fs.readFileSync(path.join(ROOT, 'public', 'core.js'), 'utf8');
+const BUILT_SRC = fs.readFileSync(process.env.FVP_TEST_CORE_PATH || path.join(ROOT, 'public', 'core.js'), 'utf8');
 const COMMANDS_SRC = fs.readFileSync(path.join(ROOT, 'public', 'commands.js'), 'utf8');
 const MEDIA_SRC = fs.readFileSync(path.join(ROOT, 'public', 'media-sources.js'), 'utf8');
+
+async function awaitSettled(promise, label = 'promise') {
+  let settled = false;
+  let value;
+  let error;
+  let rejected = false;
+  promise.then(
+    v => { settled = true; value = v; },
+    e => { settled = true; rejected = true; error = e; }
+  );
+  for (let i = 0; i < 20 && !settled; i++) {
+    await new Promise(r => setImmediate(r));
+  }
+  if (!settled) {
+    throw new assert.AssertionError({ message: `${label} did not settle` });
+  }
+  if (rejected) throw error;
+  return value;
+}
 
 function roundNum(n) {
   if (typeof n !== 'number' || !Number.isFinite(n)) return n;
@@ -77,6 +96,7 @@ function createEnv(coreSrc, opts = {}) {
   const tick = async ms => {
     const end = now + ms;
     await flushMicrotasks(2);
+    let steps = 0;
     while (true) {
       let earliest = null;
       for (const t of timers.values()) {
@@ -85,6 +105,7 @@ function createEnv(coreSrc, opts = {}) {
         }
       }
       if (!earliest) break;
+      if (++steps > 20000) throw new Error('fake timer tick exceeded 20000 steps');
       const delta = earliest.at - now;
       now = earliest.at;
       perf += delta;
@@ -324,6 +345,7 @@ function createEnv(coreSrc, opts = {}) {
   }
 
   const sceneListeners = {};
+  const sceneOffCalls = [];
   const sceneObjects = {};
   const scene = {
     localUser: opts.sceneUser !== undefined ? opts.sceneUser : { uid: 'u1', name: 'Alice', isSpaceAdmin: !!opts.isSpaceAdmin },
@@ -336,8 +358,12 @@ function createEnv(coreSrc, opts = {}) {
       return () => { scene.Off(ev, fn); };
     },
     Off(ev, fn) {
-      if (sceneListeners[ev]) sceneListeners[ev] = sceneListeners[ev].filter(f => f !== fn);
-      sdkCalls.push(['scene.Off', ev]);
+      const list = sceneListeners[ev];
+      const before = list ? list.length : 0;
+      if (list) sceneListeners[ev] = list.filter(f => f !== fn);
+      const removed = list ? sceneListeners[ev].length < before : false;
+      sceneOffCalls.push([ev, fn, removed]);
+      sdkCalls.push(['scene.Off', ev, removed]);
     },
     emit(ev, detail) { (sceneListeners[ev] || []).slice().forEach(fn => fn({ detail })); },
     async LegacyAttachObject(go, uid, attach) { sdkCalls.push(['LegacyAttachObject', go.name, uid, attach]); },
@@ -709,6 +735,9 @@ function createEnv(coreSrc, opts = {}) {
     MediaSources: win.MediaSources,
     BS,
     scene,
+    sceneListeners,
+    sceneOffCalls,
+    winListeners,
     sceneObjects,
     sockets,
     gameObjects,
@@ -720,6 +749,7 @@ function createEnv(coreSrc, opts = {}) {
     tick,
     advanceClock,
     flushMicrotasks,
+    cleanup() { timers.clear(); },
     findGo(name) { return gameObjects.find(g => g.name === name); },
     findAllGo(prefix) { return gameObjects.filter(g => g.name && g.name.startsWith(prefix)); },
     FakeTubiResolver,
@@ -773,7 +803,9 @@ function createEnv(coreSrc, opts = {}) {
           youtubeQualityCap: core.youtubeQualityCap,
           youtubeNeedsClick: core.youtubeNeedsClick,
           browserFiles: core.browserFiles,
+          ytTranslated: core.ytTranslated,
           ytTrackChoices: core.ytTrackChoices,
+          ytSoundTrials: core.ytSoundTrials,
           ytCapsCarry: core.ytCapsCarry,
           embedCapsIntent: core.embedCapsIntent,
           embedCapsAsked: core.embedCapsAsked,
@@ -792,15 +824,32 @@ function createEnv(coreSrc, opts = {}) {
   return envApi;
 }
 
+async function runWithGuard(fn, env, label) {
+  let timer;
+  try {
+    await Promise.race([
+      (async () => {
+        await fn(env);
+        await env.flushMicrotasks();
+      })(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out (likely waiting on an unsettled promise)`)), 5000);
+        if (timer.unref) timer.unref();
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+    env.cleanup();
+  }
+}
+
 async function runParity(opts, fn) {
   const orig = createEnv(ORIG_SRC, typeof opts === 'function' ? opts() : opts);
-  await fn(orig);
-  await orig.flushMicrotasks();
+  await runWithGuard(fn, orig, 'original core.js');
   const origSnap = orig.snapshot();
 
   const built = createEnv(BUILT_SRC, typeof opts === 'function' ? opts() : opts);
-  await fn(built);
-  await built.flushMicrotasks();
+  await runWithGuard(fn, built, 'built core.js');
   const builtSnap = built.snapshot();
 
   assert.deepStrictEqual(builtSnap.coreFields, origSnap.coreFields, 'coreFields differ');
@@ -917,7 +966,7 @@ test('parity: startup in playlist & karaoke modes, button rows, trigger box, 2D 
       const src = el._attrs.src || '';
       if (src.includes('playlist-panel.js')) {
         env.sandbox.FirePlaylistPanel = env.FakePlaylistPanel;
-        setTimeout(() => el.emit('load'), 5);
+        env.sandbox.setTimeout(() => el.emit('load'), 5);
       }
       // i18n.js intentionally stalls to exercise the 8s timeout!
     }
@@ -933,7 +982,7 @@ test('parity: startup in playlist & karaoke modes, button rows, trigger box, 2D 
     assert.strictEqual(env.core.shouldUsePlaylistPanel(), true);
     const panelP = env.core.setupPlaylistPanel();
     await env.tick(8100); // triggers 8s i18n timeout, then loads playlist-panel.js
-    await panelP;
+    await awaitSettled(panelP, 'setupPlaylistPanel');
     assert.ok(env.core.playlistPanel, 'panel created');
     // Click playlist button twice within 600ms -> second debounced; after 600ms toggles again
     const plBtn = env.findGo('FireVPlayer_ButtonPlaylistIcon');
@@ -1002,7 +1051,7 @@ test('parity: startup in playlist & karaoke modes, button rows, trigger box, 2D 
     env.core.parseParams(env.makeScript({}));
     const initP = env.core.init();
     await env.tick(10100); // Toastify script timeout at 10s
-    await initP;
+    await awaitSettled(initP, 'init after Toastify timeout');
     assert.deepStrictEqual(cleanVal(env.win.user), { id: 'u77', name: 'Bob Smith' });
     await env.core.setupBrowserElement('https://vidya.test/?mode=playlist');
   });
@@ -1024,7 +1073,7 @@ test('parity: startup in playlist & karaoke modes, button rows, trigger box, 2D 
     await env.flushMicrotasks();
     env.core.destroy();
     await env.tick(2000); // next GetRoomInfo poll sees destroyed and finishes
-    await p;
+    await awaitSettled(p, 'cancelled init');
     assert.ok(caught && caught.cancelled === true, 'init rejected with cancelled=true');
   });
 });
@@ -1125,7 +1174,7 @@ test('parity: joining an instance room (public, private, event, host-ext, errors
     await env.tick(14900);
     assert.strictEqual(done, false, 'should still wait before 15s');
     await env.tick(100);
-    await p;
+    await awaitSettled(p, 'joinInstanceRoom 15s timeout');
     assert.strictEqual(done, true);
     assert.strictEqual(env.core.instanceRoomUnknown, true);
   });
@@ -1373,7 +1422,7 @@ test('parity: native screen handoff, failures, quality ladder, reload debounce, 
     await env.tick(19900);
     assert.strictEqual(settled, false, 'tubiResolver still waiting before 20s');
     await env.tick(100);
-    assert.strictEqual(await p, null);
+    assert.strictEqual(await awaitSettled(p, 'tubiResolver 20s timeout'), null);
     assert.strictEqual(env.core.tubiScript, null, 'timed-out tubiScript cleared');
   });
 });
@@ -1428,7 +1477,7 @@ test('parity: space-page screen, second screens (8s wait & repoints), screen sha
     await env.tick(4900);
     assert.strictEqual(env.core.screenReady, undefined, 'space surface still waiting before 5s');
     await env.tick(200);
-    await p;
+    await awaitSettled(p, 'setupBrowserElement space surface fallback');
     assert.strictEqual(env.core.spaceSurface, null, 'space surface released after 5s timeout');
     assert.ok(env.core.browser && env.core.browser.component);
     // Second screen shows loading url until 8s BROWSER_TEXTURE_WAIT_MS
@@ -1850,7 +1899,7 @@ test('parity: timeout, cap, and boundary conditions (clamps, streak, countdown, 
     await env.tick(14900);
     assert.strictEqual(shareRes, null, 'share still waiting before 15s');
     await env.tick(100);
-    await shareP;
+    await awaitSettled(shareP, 'FireLog.share 15s abort');
     assert.strictEqual(shareRes.ok, false);
     assert.match(shareRes.reason, /didn't answer in time/);
   });
@@ -1876,21 +1925,21 @@ test('parity: timeout, cap, and boundary conditions (clamps, streak, countdown, 
     await env.tick(2900);
     assert.strictEqual(vrRes, null, 'isVR still waiting before 3s');
     await env.tick(100);
-    assert.strictEqual(await vrP, true);
+    assert.strictEqual(await awaitSettled(vrP, 'isVR 3s timeout'), true);
     // loadModeOverride 4s timeout
     let modeDone = false;
     const modeP = env.core.loadModeOverride().then(v => { modeDone = true; return v; });
     await env.tick(3900);
     assert.strictEqual(modeDone, false, 'loadModeOverride still waiting before 4s');
     await env.tick(100);
-    assert.strictEqual(await modeP, null);
+    assert.strictEqual(await awaitSettled(modeP, 'loadModeOverride 4s timeout'), null);
     assert.strictEqual(env.core.modeStateRead, false);
     // retryModeOverride succeeds on 6th try (after 30s)
     const retryP = env.core.retryModeOverride();
     await env.tick(29900);
     assert.strictEqual(env.core.isKaraoke, false, 'not switched before 6th try');
     await env.tick(200);
-    await retryP;
+    await awaitSettled(retryP, 'retryModeOverride 6th try');
     assert.strictEqual(env.core.isKaraoke, true, 'switched on 6th try');
   });
 
@@ -1927,5 +1976,177 @@ test('parity: timeout, cap, and boundary conditions (clamps, streak, countdown, 
     }];
     await env.core.applyAudio(true);
     assert.deepStrictEqual(moved, [{ x: 2, y: 1, z: -3 }]);
+  });
+});
+
+test('parity: youtubeHardFailures threshold (2 not 3), 50-entry YouTube caches, and destroy listener removal', async () => {
+  // 1) Two hard failures turn off native YouTube for the visit even when youtubeRefusals resets in between
+  await runParity({}, async env => {
+    const YT1 = 'https://www.youtube.com/watch?v=hardfail001';
+    const YT2 = 'https://www.youtube.com/watch?v=hardfail002';
+    const YT3 = 'https://www.youtube.com/watch?v=hardfail003';
+    const YT4 = 'https://www.youtube.com/watch?v=hardfail004';
+    env.core.parseParams(env.makeScript({ 'youtube-native': 'true', 'space-screen': 'false' }));
+    await env.core.init();
+
+    // First hard failure ('cut off'): 1 refusal, 1 hard failure -> still tries native YouTube
+    env.core.playFileInBrowser(YT1, 'cut off');
+    assert.strictEqual(env.core.youtubeRefusals, 1);
+    assert.strictEqual(env.core.youtubeHardFailures, 1);
+    assert.ok(!env.core.youtubeNativeOff, 'still on native YouTube after 1 hard failure');
+    assert.strictEqual(env.core.wantsNativeYouTube(YT4), true);
+
+    // Smooth play resets youtubeRefusals to 0, leaving youtubeHardFailures at 1
+    env.core.youtubeNativePlayed();
+    assert.strictEqual(env.core.youtubeRefusals, 0);
+    assert.strictEqual(env.core.youtubeHardFailures, 1);
+
+    // A passing (non-hard) failure raises refusals to 1, hard failures still 1 -> still tries native
+    env.core.playFileInBrowser(YT2, 'not loaded in time');
+    assert.strictEqual(env.core.youtubeRefusals, 1);
+    assert.strictEqual(env.core.youtubeHardFailures, 1);
+    assert.ok(!env.core.youtubeNativeOff, 'still on native YouTube after 1 hard + 1 soft failure');
+    assert.strictEqual(env.core.wantsNativeYouTube(YT4), true);
+
+    // Smooth play resets refusals to 0 again, then a second hard failure ('player failed') hits 2 hard failures
+    // while youtubeRefusals is only 1 -> must switch YouTube to browser for the visit!
+    env.core.youtubeNativePlayed();
+    assert.strictEqual(env.core.youtubeRefusals, 0);
+    env.core.playFileInBrowser(YT3, 'player failed', 'codec error');
+    assert.strictEqual(env.core.youtubeRefusals, 1);
+    assert.strictEqual(env.core.youtubeHardFailures, 2);
+    assert.strictEqual(env.core.youtubeNativeOff, true, 'native YouTube turns off after 2 hard failures, not 3');
+    assert.strictEqual(env.core.wantsNativeYouTube(YT4), false, 'wantsNativeYouTube returns false once youtubeNativeOff is set');
+  });
+
+  // 2) ytTranslated, ytTrackChoices, and ytSoundTrials are each capped at 50 entries, oldest evicted first
+  await runParity({}, async env => {
+    env.core.parseParams(env.makeScript({ 'youtube-native': 'true', 'space-screen': 'false' }));
+    await env.core.init();
+    await env.core.setupBrowserElement('https://vidya.test/?mode=playlist&captions=true&mute=false&volume=40&start=0');
+    const vid = i => `vid_${String(i).padStart(7, '0')}`; // 11 chars
+
+    // 2a) ytTranslated (Set, LRU-refreshed, capped at 50)
+    for (let i = 0; i < 50; i++) {
+      env.core.embedCaptionTracks({ videoId: vid(i), tracks: [{ id: '.en', name: 'English' }], current: '.en', translated: true });
+    }
+    assert.strictEqual(env.core.ytTranslated.size, 50);
+    assert.strictEqual(env.core.ytTranslated.has(vid(0)), true);
+    env.core.embedCaptionTracks({ videoId: vid(50), tracks: [{ id: '.en', name: 'English' }], current: '.en', translated: true });
+    assert.strictEqual(env.core.ytTranslated.size, 50);
+    assert.strictEqual(env.core.ytTranslated.has(vid(0)), false, 'ytTranslated evicts oldest entry past 50');
+    assert.strictEqual(env.core.ytTranslated.has(vid(1)), true);
+    assert.strictEqual(env.core.ytTranslated.has(vid(50)), true);
+    // Refreshing vid(1) makes vid(2) the oldest
+    env.core.embedCaptionTracks({ videoId: vid(1), tracks: [{ id: '.en', name: 'English' }], current: '.en', translated: true });
+    env.core.embedCaptionTracks({ videoId: vid(51), tracks: [{ id: '.en', name: 'English' }], current: '.en', translated: true });
+    assert.strictEqual(env.core.ytTranslated.size, 50);
+    assert.strictEqual(env.core.ytTranslated.has(vid(1)), true, 'ytTranslated keeps refreshed entry');
+    assert.strictEqual(env.core.ytTranslated.has(vid(2)), false, 'ytTranslated evicts next oldest after refresh');
+
+    // 2b) ytTrackChoices (Map, LRU-refreshed, capped at 50)
+    for (let i = 0; i < 50; i++) {
+      env.core.chooseYouTubeTrack(vid(i), 'caps', `.t${i}`);
+    }
+    assert.strictEqual(env.core.ytTrackChoices.size, 50);
+    assert.strictEqual(env.core.ytTrackChoices.has(vid(0)), true);
+    env.core.chooseYouTubeTrack(vid(50), 'caps', '.t50');
+    assert.strictEqual(env.core.ytTrackChoices.size, 50);
+    assert.strictEqual(env.core.ytTrackChoices.has(vid(0)), false, 'ytTrackChoices evicts oldest entry past 50');
+    assert.strictEqual(env.core.ytTrackChoices.has(vid(1)), true);
+    assert.strictEqual(env.core.ytTrackChoices.has(vid(50)), true);
+    // Refreshing vid(1) makes vid(2) the oldest
+    env.core.chooseYouTubeTrack(vid(1), 'audio', 'ja');
+    env.core.chooseYouTubeTrack(vid(51), 'caps', '.t51');
+    assert.strictEqual(env.core.ytTrackChoices.size, 50);
+    assert.strictEqual(env.core.ytTrackChoices.has(vid(1)), true, 'ytTrackChoices keeps refreshed entry');
+    assert.strictEqual(env.core.ytTrackChoices.has(vid(2)), false, 'ytTrackChoices evicts next oldest after refresh');
+
+    // 2c) ytSoundTrials (Map, capped at 50, oldest evicted first)
+    const firstLink = `https://www.youtube.com/watch?v=${vid(0)}`;
+    env.core.player = { playlist: [{ link: firstLink, title: 'S0' }], currentTrack: 0 };
+    env.core.updateScreen();
+    assert.ok(env.core.nativeScreen, 'native screen active for sound trials');
+    for (let i = 0; i < 50; i++) {
+      const id = vid(i);
+      env.core.nativeScreen.link = `https://www.youtube.com/watch?v=${id}`;
+      env.core.nativeScreen.youtubeId = id;
+      env.core.nativeScreen.tracks = {
+        audioTracks: [{ id: 'en', name: 'English' }, { id: 'ja', name: 'Japanese' }],
+        audio: 'en',
+        captionTracks: [],
+        caption: null
+      };
+      env.core.setYouTubeAudio('ja');
+    }
+    assert.strictEqual(env.core.ytSoundTrials.size, 50);
+    assert.ok(env.core.youtubeSoundTrial(vid(0)), '50th sound trial keeps oldest entry');
+    env.core.nativeScreen.link = `https://www.youtube.com/watch?v=${vid(50)}`;
+    env.core.nativeScreen.youtubeId = vid(50);
+    env.core.nativeScreen.tracks = {
+      audioTracks: [{ id: 'en', name: 'English' }, { id: 'ja', name: 'Japanese' }],
+      audio: 'en',
+      captionTracks: [],
+      caption: null
+    };
+    env.core.setYouTubeAudio('ja');
+    assert.strictEqual(env.core.ytSoundTrials.size, 50);
+    assert.strictEqual(env.core.youtubeSoundTrial(vid(0)), null, 'ytSoundTrials evicts oldest entry past 50');
+    assert.ok(env.core.youtubeSoundTrial(vid(1)), 'ytSoundTrials keeps second entry');
+    assert.ok(env.core.youtubeSoundTrial(vid(50)), 'ytSoundTrials keeps newest entry');
+  });
+
+  // 3) destroy() removes every scene and window listener it registered, passing the exact same function references
+  await runParity({
+    isVR: true,
+    worldBrowserMode: 'named'
+  }, async env => {
+    env.core.parseParams(env.makeScript({
+      spatial: 'true',
+      'hand-controls': 'true'
+    }));
+    await env.core.init();
+    const setupP = env.core.setupBrowserElement('https://vidya.test/?mode=playlist&captions=true&mute=false&volume=40&start=0');
+    await env.tick(1200);
+    await awaitSettled(setupP, 'setupBrowserElement for destroy listener test');
+    env.core.watchModeOverride();
+
+    const expectedSceneListeners = [
+      ['pose-update', env.core.onPoseUpdate, 'onPoseUpdate'],
+      ['pose-update', env.core.onHeadPose, 'onHeadPose'],
+      ['user-left', env.core.onHandUserLeft, 'onHandUserLeft'],
+      ['user-joined', env.core.onHandUserJoined, 'onHandUserJoined'],
+      ['user-left', env.core.onHeadUserLeft, 'onHeadUserLeft'],
+      ['user-joined', env.core.onHeadUserJoined, 'onHeadUserJoined'],
+      ['space-state-changed', env.core.onSpaceStateChanged, 'onSpaceStateChanged'],
+      ['space-state-error', env.core.onSpaceStateError, 'onSpaceStateError']
+    ];
+    for (const [ev, fn, name] of expectedSceneListeners) {
+      assert.strictEqual(typeof fn, 'function', `${name} must be registered before destroy`);
+      assert.ok(
+        (env.sceneListeners[ev] || []).includes(fn),
+        `${name} must be registered on scene event "${ev}"`
+      );
+    }
+    const surfaceOnMessage = env.core.spaceSurface && env.core.spaceSurface.onMessage;
+    assert.strictEqual(typeof surfaceOnMessage, 'function', 'spaceSurface.onMessage must be registered');
+    assert.ok((env.winListeners.message || []).includes(surfaceOnMessage), 'spaceSurface.onMessage must be registered on window');
+
+    env.core.destroy();
+
+    for (const [ev, fn, name] of expectedSceneListeners) {
+      assert.ok(
+        env.sceneOffCalls.some(([offEv, offFn, removed]) => offEv === ev && offFn === fn && removed === true),
+        `destroy() must call scene.Off("${ev}", ${name}) with the exact registered function`
+      );
+      assert.ok(
+        !(env.sceneListeners[ev] || []).includes(fn),
+        `${name} must no longer be attached to scene event "${ev}" after destroy()`
+      );
+    }
+    for (const ev of ['pose-update', 'user-left', 'user-joined', 'space-state-changed', 'space-state-error']) {
+      assert.strictEqual((env.sceneListeners[ev] || []).length, 0, `no listeners left on "${ev}" after destroy()`);
+    }
+    assert.strictEqual((env.winListeners.message || []).length, 0, 'no window message listeners left after destroy()');
   });
 });

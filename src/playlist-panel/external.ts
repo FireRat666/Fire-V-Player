@@ -26,6 +26,7 @@ import type {
   FireQRApi,
   FireSiteBrowserConstructor,
   FireVPlayerBuildInfo,
+  FvpI18nConstructor,
   MediaSourcesApi,
   PlayerUser,
   VideoItem
@@ -129,22 +130,6 @@ export interface BSUIPanelConstructor {
 export interface BSNamespace extends BSNamespaceBase {
   UI?: BSUIPanelConstructor;
   BanterUI?: BSUIPanelConstructor;
-}
-
-// ---- External script APIs
-
-export interface FvpI18nInstance {
-  lang: string;
-  request: number;
-  use(code: string): Promise<string | null>;
-  cancel(): void;
-  tr(text: string, vars?: Record<string, string | number | undefined>): string;
-  lookup(text: string): string | null;
-}
-
-export interface FvpI18nConstructor {
-  new (loadScript: (name: string) => Promise<unknown>): FvpI18nInstance;
-  savedLanguage(): string;
 }
 
 // Server message payload shapes

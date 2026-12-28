@@ -670,6 +670,20 @@ export interface FireVPlayerBuildInfo {
   startKaraokePlayer?: (source: PlayerScriptSource) => Promise<BasePlayerInstance | undefined>;
 }
 
+export interface FvpI18nInstance {
+  lang: string;
+  request: number;
+  use(code: string): Promise<string | null>;
+  cancel(): void;
+  tr(text: string, vars?: Record<string, string | number | undefined>): string;
+  lookup(text: string): string | null;
+}
+
+export interface FvpI18nConstructor {
+  new (loadScript: (name: string) => Promise<unknown>): FvpI18nInstance;
+  savedLanguage(): string;
+}
+
 export interface FireQRApi {
   make(text: string): string[] | null;
 }

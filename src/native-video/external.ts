@@ -12,11 +12,22 @@ import type {
   SingerLayoutParent,
   VideoItem,
   YouTubeCapsCarry,
-  YouTubeCaptionCue,
+  YouTubeLookupFailure,
+  YouTubeLookupResult,
+  YouTubeLookupSuccess,
+  YouTubeResolverApi,
+  YouTubeSeenResult,
   YouTubeSoundTrial,
-  YouTubeTrackChoice,
-  YouTubeTrackEntry
+  YouTubeTrackChoice
 } from '../shared';
+
+export type {
+  YouTubeLookupFailure,
+  YouTubeLookupResult,
+  YouTubeLookupSuccess,
+  YouTubeResolverApi,
+  YouTubeSeenResult
+};
 
 export interface UnityVideoPlayer {
   time: number;
@@ -29,49 +40,6 @@ export interface UnityVideoPlayer {
   PlayToggle(): void;
   WatchProperties(props: unknown[]): void;
   GetProperty?(prop: unknown): Promise<unknown> | unknown;
-}
-
-export interface YouTubeLookupSuccess {
-  ok: true;
-  n: number;
-  url: string;
-  m: string;
-  height: number;
-  title?: string;
-  cues?: YouTubeCaptionCue[];
-  capsLate?: boolean;
-  audioTracks?: YouTubeTrackEntry[];
-  audio?: string;
-  captionTracks?: YouTubeTrackEntry[];
-  caption?: string;
-}
-
-export interface YouTubeLookupFailure {
-  ok: false;
-  reason?: string;
-  unplayable?: boolean;
-  live?: boolean;
-  shorts?: boolean;
-  botCheck?: boolean;
-}
-
-export type YouTubeLookupResult = YouTubeLookupSuccess | YouTubeLookupFailure;
-
-export interface YouTubeSeenResult {
-  seen?: boolean;
-  mismatch?: boolean;
-  client?: number;
-  bound?: number;
-}
-
-export interface YouTubeResolverApi {
-  resolve(
-    id: string,
-    maxHeight: number,
-    deadline?: number,
-    choice?: YouTubeTrackChoice
-  ): Promise<YouTubeLookupResult>;
-  seen(m: string | undefined): Promise<YouTubeSeenResult | null>;
 }
 
 export interface NativeCoreParams {

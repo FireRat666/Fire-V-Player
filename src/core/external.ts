@@ -8,28 +8,20 @@ import type {
   NativeScreenInstance,
   NativeScreenOptions,
   TubiResolver,
-  YouTubeCaptionCue
+  YouTubeCaptionsResult,
+  YouTubeResolverApi
 } from '../shared';
 
-export type { NativeScreenInstance, NativeScreenOptions };
+export type { NativeScreenInstance, NativeScreenOptions, YouTubeCaptionsResult };
 
 export interface NativeScreenConstructor {
   new (core: unknown, link: string, opts?: NativeScreenOptions): NativeScreenInstance;
 }
 
-export interface YouTubeCaptionsResult {
-  ok: boolean;
-  cues: YouTubeCaptionCue[];
-  caption?: string;
-}
-
-export interface YouTubeResolverInstance {
-  isReady?: boolean;
-  failed?: string | boolean | null;
-  captions(videoId: string, trackId: string): Promise<YouTubeCaptionsResult>;
-  forget?(videoId: string): void;
-  destroy(): void;
-}
+export type YouTubeResolverInstance = Pick<
+  YouTubeResolverApi,
+  'isReady' | 'failed' | 'captions' | 'forget' | 'destroy'
+>;
 
 export interface YouTubeResolverConstructor {
   new (core: unknown): YouTubeResolverInstance;

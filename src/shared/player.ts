@@ -99,6 +99,67 @@ export interface YouTubeCapsCarry {
   trackId: string;
 }
 
+export interface YouTubeCaptionsSuccess {
+  ok: true;
+  cues: YouTubeCaptionCue[];
+  caption: string;
+}
+
+export interface YouTubeCaptionsFailure {
+  ok: false;
+  reason: string;
+}
+
+export type YouTubeCaptionsResult = YouTubeCaptionsSuccess | YouTubeCaptionsFailure;
+
+export interface YouTubeLookupSuccess {
+  ok: true;
+  n: number;
+  url: string;
+  m: string;
+  height: number;
+  title: string;
+  cues: YouTubeCaptionCue[];
+  capsLate: boolean;
+  audioTracks: YouTubeTrackEntry[];
+  audio: string;
+  captionTracks: YouTubeTrackEntry[];
+  caption: string;
+}
+
+export interface YouTubeLookupFailure {
+  ok: false;
+  reason: string;
+  unplayable?: boolean;
+  live?: boolean;
+  shorts?: boolean;
+  botCheck?: boolean;
+}
+
+export type YouTubeLookupResult = YouTubeLookupSuccess | YouTubeLookupFailure;
+
+export interface YouTubeSeenResult {
+  seen?: boolean;
+  mismatch?: boolean;
+  client?: number;
+  bound?: number;
+}
+
+export interface YouTubeResolverApi {
+  isReady?: boolean;
+  failed?: string | boolean | null;
+  resolve(
+    id: string,
+    maxHeight: number,
+    deadline?: number,
+    choice?: YouTubeTrackChoice
+  ): Promise<YouTubeLookupResult>;
+  captions(videoId: string, trackId: string): Promise<YouTubeCaptionsResult>;
+  forget?(videoId: string): void;
+  seen(m: string | undefined): Promise<YouTubeSeenResult | null>;
+  destroy(): void;
+}
+
 export interface NativeScreenOptions {
   isDefault?: boolean;
   start?: string | number | null;

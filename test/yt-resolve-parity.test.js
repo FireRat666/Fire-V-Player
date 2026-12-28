@@ -1474,3 +1474,157 @@ test('parity: late captions delivery, epoch race, 400ms plain retry, budget cuto
   assert.ok(!reserveEnv.fetches.some(f => f.url.includes('id=a_chosen')), 'chosen track skipped when under USUAL_RESERVE_MS + INDEX_MIN_MS');
   assert.ok(reserveEnv.fetches.some(f => f.url.includes('id=a_usual')), 'jumped straight to usual sound');
 });
+
+test('parity: MAX_PARAM (14000), POT_MIN_MS (1500), and send retry cap (400) boundaries', async () => {
+  // 1) MAX_PARAM (14000 vs 14500): distinct pseudo-random refs with refs <= 6000 and unpacked <= 200000
+  //    whose deflated base64url length at k=1 is > 14000 and < 14500 (so 14000 joins by 2, while 14500 would not),
+  //    plus a just-under-14000 case that must stay unjoined.
+  function makeEntropyRefs(count) {
+    let s = 1234567;
+    const next = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s; };
+    const refs = [];
+    for (let i = 0; i < count; i++) refs.push([10000 + (next() % 90000), 1000 + (next() % 9000)]);
+    return refs;
+  }
+  const overParamSidx = makeSidxBuf({ refs: makeEntropyRefs(1780) });
+  const underParamSidx = makeSidxBuf({ refs: makeEntropyRefs(1730) });
+
+  const { builtEnv: overParamEnv } = await runBoth(
+    () => ({
+      storage: { fvpYtVisitor: 'V1' },
+      fetch: url => {
+        if (url.startsWith('/youtubei/v1/player')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({
+              playabilityStatus: { status: 'OK' },
+              videoDetails: { title: 'Over MAX_PARAM' },
+              streamingData: { adaptiveFormats: [makeVideoFormat(), makeAudioFormat()] }
+            })
+          });
+        }
+        return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(overParamSidx.slice(0)) });
+      }
+    }),
+    async env => {
+      await env.flushMicrotasks();
+      env.post({ type: 'resolve', n: 1, id: VID, maxHeight: 1080 });
+      await env.waitFor(() => env.sent.some(m => m.type === 'result' && m.n === 1), 'over MAX_PARAM result');
+      await env.advance(10);
+      const res = env.sent.find(m => m.type === 'result' && m.n === 1);
+      return { ok: res.ok, mLen: res.m.length, refCount: unpackM(res.m).v.refs.length };
+    }
+  );
+  assert.ok(overParamEnv.consoleLogs.some(l => l.includes('Joined each 2 fragments to fit.')));
+  const overRes = overParamEnv.sent.find(m => m.type === 'result' && m.n === 1);
+  assert.strictEqual(unpackM(overRes.m).v.refs.length, 890);
+
+  const { builtEnv: underParamEnv } = await runBoth(
+    () => ({
+      storage: { fvpYtVisitor: 'V1' },
+      fetch: url => {
+        if (url.startsWith('/youtubei/v1/player')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({
+              playabilityStatus: { status: 'OK' },
+              videoDetails: { title: 'Under MAX_PARAM' },
+              streamingData: { adaptiveFormats: [makeVideoFormat(), makeAudioFormat()] }
+            })
+          });
+        }
+        return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(underParamSidx.slice(0)) });
+      }
+    }),
+    async env => {
+      await env.flushMicrotasks();
+      env.post({ type: 'resolve', n: 1, id: VID, maxHeight: 1080 });
+      await env.waitFor(() => env.sent.some(m => m.type === 'result' && m.n === 1), 'under MAX_PARAM result');
+      await env.advance(10);
+      const res = env.sent.find(m => m.type === 'result' && m.n === 1);
+      return { ok: res.ok, mLen: res.m.length, refCount: unpackM(res.m).v.refs.length };
+    }
+  );
+  assert.ok(!underParamEnv.consoleLogs.some(l => l.includes('Joined each')));
+  const underRes = underParamEnv.sent.find(m => m.type === 'result' && m.n === 1);
+  assert.strictEqual(unpackM(underRes.m).v.refs.length, 1730);
+
+  // 2) POT_MIN_MS (1500 vs 1700): deadline = min(now + 4000, began + 12000 - 5000 = began + 7000).
+  //    - Advancing 5500ms leaves exactly 1500ms (>= POT_MIN_MS -> tries PO token).
+  //    - Advancing 5501ms leaves 1499ms (< POT_MIN_MS -> 'no time left to try one').
+  const BOT = { playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Sign in to confirm you\u2019re not a bot' } };
+  const OK = {
+    playabilityStatus: { status: 'OK' },
+    videoDetails: { title: 'PO Boundary' },
+    streamingData: { adaptiveFormats: [makeVideoFormat(), makeAudioFormat()] }
+  };
+  const sidx = makeSidxBuf();
+
+  for (const [elapsed, expectTried] of [[5500, true], [5501, false]]) {
+    const { builtEnv } = await runBoth(
+      () => ({
+        storage: { fvpYtVisitor: 'V1', fvpYtVisitorAt: '1699990000000' },
+        preloadedPoTokens: { create: () => ({ token: () => Promise.resolve('POT_BOUND') }) },
+        fetch: (url, init, ctx) => {
+          if (url.startsWith('/watch')) {
+            ctx.advanceTime(elapsed);
+            return Promise.resolve({ ok: true, text: () => Promise.resolve('"VISITOR_DATA":"V2"') });
+          }
+          if (url.startsWith('/youtubei/v1/player')) {
+            const body = JSON.parse(init.body);
+            if (body.serviceIntegrityDimensions && body.serviceIntegrityDimensions.poToken === 'POT_BOUND') {
+              return Promise.resolve({ ok: true, json: () => Promise.resolve(OK) });
+            }
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(BOT) });
+          }
+          return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(sidx.slice(0)) });
+        }
+      }),
+      async env => {
+        await env.flushMicrotasks();
+        env.post({ type: 'resolve', n: 1, id: VID, maxHeight: 1080, pot: true });
+        await env.waitFor(() => env.sent.some(m => m.type === 'result' && m.n === 1), 'pot boundary ' + elapsed);
+        await env.advance(10);
+      }
+    );
+    const res = builtEnv.sent.find(m => m.type === 'result' && m.n === 1);
+    assert.strictEqual(res.ok, expectTried, `elapsed=${elapsed}ms should ${expectTried ? 'try' : 'skip'} PO token`);
+  }
+
+  // 3) send() 400-attempt cap (400 vs 420):
+  //    Attempt #1 runs at t=0, retries every 50ms up to attempt #400 at t=19950ms.
+  //    - Bridge attached at t=19949ms: attempt #400 at t=19950ms delivers queued messages.
+  //    - Bridge attached at t=19950ms (after attempt #400 already ran without bridge): no timers left and nothing sent.
+  const { builtEnv: deliveredAt400 } = await runBoth(
+    () => ({
+      noBridgeAtStart: true,
+      storage: { fvpYtVisitor: 'V_KEEP' },
+      fetch: () => Promise.reject(new Error('unexpected'))
+    }),
+    async env => {
+      await env.advance(19949);
+      const timersBefore400 = env.timers.size;
+      env.attachBridge();
+      await env.advance(50);
+      return { timersBefore400, sentCount: env.sent.length };
+    }
+  );
+  assert.strictEqual(deliveredAt400.sent.length, 2, 'attempt #400 at 19950ms must still deliver when bridge attaches at 19949ms');
+
+  const { builtEnv: stoppedAt400 } = await runBoth(
+    () => ({
+      noBridgeAtStart: true,
+      storage: { fvpYtVisitor: 'V_KEEP' },
+      fetch: () => Promise.reject(new Error('unexpected'))
+    }),
+    async env => {
+      await env.advance(19950);
+      const timersAt19950 = env.timers.size;
+      env.attachBridge();
+      await env.advance(2000);
+      return { timersAt19950, sentCount: env.sent.length };
+    }
+  );
+  assert.strictEqual(stoppedAt400.timers.size, 0);
+  assert.strictEqual(stoppedAt400.sent.length, 0, 'send retry must stop after 400 attempts at 19950ms');
+});

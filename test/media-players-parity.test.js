@@ -2441,3 +2441,66 @@ test('parity: exact timeout boundaries, limit thresholds, mid-flight destroys, a
     };
   });
 });
+
+test('parity: NoReferrerLoader default 20s timeout exact boundary (19999ms vs 20000ms)', async () => {
+  await runParity({}, async env => {
+    const fetchQueue = [];
+    env.setFetchHandler((url, init) => {
+      if (url.startsWith('/api/stream?')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ url: 'https://nasa.example/stream.m3u8', noReferrer: true, live: false })
+        });
+      }
+      const next = fetchQueue.shift();
+      return next(url, init);
+    });
+    env.ms.loadMedia('https://plus.nasa.gov/video/timeout-boundary/', 0);
+    await env.flushMicrotasks();
+    env.installHls({ supported: true });
+    env.scripts[0].onload();
+    await env.flushMicrotasks();
+
+    const Loader = env.hlsInstances[0].loaderClass;
+    const snapshots = [];
+
+    for (const [label, cfg] of [['empty-config', {}], ['null-config', null]]) {
+      const timeouts = [];
+      const errors = [];
+      const pending = deferred();
+      fetchQueue.push(() => pending.promise);
+      const loader = new Loader();
+      const url = `https://nasa.example/${label}.m3u8`;
+      loader.load({ url }, cfg, {
+        onSuccess() { throw new Error('unexpected success'); },
+        onError(err) { errors.push(err); },
+        onTimeout(stats, ctx) { timeouts.push({ aborted: stats.aborted, url: ctx.url }); }
+      });
+
+      await env.tick(19999);
+      const at19999 = {
+        timeouts: timeouts.length,
+        aborted: loader.controller.signal.aborted,
+        timers: env.activeTimerCount()
+      };
+      await env.tick(1);
+      const at20000 = {
+        timeouts: timeouts.length,
+        aborted: loader.controller.signal.aborted,
+        timers: env.activeTimerCount(),
+        errors: errors.length
+      };
+      assert.strictEqual(at19999.timeouts, 0, `${label}: must not time out at 19999ms`);
+      assert.strictEqual(at19999.aborted, false, `${label}: must not abort at 19999ms`);
+      assert.strictEqual(at20000.timeouts, 1, `${label}: must time out at exactly 20000ms`);
+      assert.strictEqual(at20000.aborted, true, `${label}: must abort at exactly 20000ms`);
+      assert.strictEqual(at20000.timers, 0, `${label}: timer must be cleared at 20000ms`);
+      snapshots.push({ label, at19999, at20000, timeouts });
+    }
+
+    env.ms.stopSource();
+    assert.strictEqual(env.activeTimerCount(), 0);
+    return snapshots;
+  });
+});

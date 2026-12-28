@@ -1,0 +1,55 @@
+// Constants, extension patterns, non-channel page lists, trusted sources,
+// suitable US ratings, and user-facing policy messages for MediaSources.
+
+/** Regular expression matching supported direct media file extensions. */
+export const FILE_EXT = /\.(mp4|webm|ogv|ogg|mov|m4v|mp3|m4a|wav|flac|aac|opus)$/i;
+
+/** A picture, shown on the screen as it is (see ImageSource in media-players.js). */
+export const IMAGE_EXT = /\.(jpe?g|png|gif|webp|avif|bmp|svg)$/i;
+
+/** somafm.com's pages that aren't channels. */
+export const SOMAFM_PAGES = new Set([
+  'about', 'support', 'contact', 'faq', 'news', 'listen', 'player', 'player24', 'merch', 'store',
+  'donate', 'privacy', 'legal', 'playlists', 'recent', 'songhistory', 'shop', 'app', 'apps',
+  'login', 'search', 'popular', 'archive'
+]);
+
+/** Non-channel page segments for twitch.tv. */
+export const TWITCH_PAGES = new Set([
+  'videos', 'directory', 'p', 'downloads', 'jobs', 'settings', 'subscriptions',
+  'inventory', 'wallet', 'search', 'friends', 'messages', 'drops', 'turbo', 'prime',
+  'store', 'login', 'signup'
+]);
+
+/**
+ * Set of media source types considered trusted by default. The Internet Archive is trusted too
+ * (its links and its files): it is a well-known library hosting public-domain and Creative
+ * Commons films, not an arbitrary server, much like Vimeo. So are Tubi (a free, licensed
+ * streaming service) and NASA+ (NASA's own videos), whose streams the server looks up, and the
+ * Library of Congress's films (its pages and its tile.loc.gov files), and ESO's and ESA/Hubble's
+ * videos (their pages and their own servers' files). Shoutcast's and Radio Browser's stations
+ * are too, as they come from their directories (by id) rather than from an address anyone typed,
+ * and SomaFM's channels, internet-radio.com's, rcast.net's and OndaCast's stations and Radio Monte Carlo's; other radio links aren't. Bilibili's
+ * videos play in its own embed player, but have no ratings, so they only play where the world
+ * allows titles for adults (see needsRating).
+ */
+export const TRUSTED = new Set([
+  'youtube', 'twitch', 'twitchclip', 'vimeo', 'archive', 'loc', 'tubi', 'nasa', 'eso', 'bilibili'
+]);
+
+/** Rejection message displayed when untrusted direct media links are queued in restricted rooms. */
+export const UNTRUSTED_MESSAGE = 'This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.';
+
+/**
+ * The US film and TV ratings that play without the mature-links setting: up to PG-13 and TV-14.
+ * Anything else (R, NC-17, TV-MA, NR, unrated) is for adults, and so is a title with no rating.
+ */
+export const SUITABLE_RATINGS = new Set([
+  'G', 'PG', 'PG-13', 'TV-Y', 'TV-Y7', 'TV-Y7-FV', 'TV-G', 'TV-PG', 'TV-14'
+]);
+
+/** Shown when a title for adults is refused because the world doesn't allow them. */
+export const MATURE_MESSAGE = "This video is for adults, and this world doesn't allow those. Its owner can allow them with the mature-links snippet setting.";
+
+/** Shown instead for a Bilibili video, which has no rating to check. */
+export const UNRATED_SITE_MESSAGE = "Bilibili videos have no ratings, so they only play where the world allows titles for adults. Its owner can allow them with the mature-links snippet setting.";

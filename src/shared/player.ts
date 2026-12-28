@@ -383,16 +383,19 @@ export interface DetectedMedia {
   slug?: string;
   stream?: boolean;
   listed?: boolean;
+  collection?: string;
+  number?: string;
+  page?: string;
 }
 
 export interface MediaSourcesApi {
   detect(link: string): DetectedMedia | null;
   youtubeId(link: string): string | false;
-  parseUrl?(link: string): URL | null;
+  parseUrl(link: string): URL | null;
   nameFromLink(link: string): string;
   isTrusted(media: DetectedMedia | null): boolean;
-  tubiMature?(ratings: unknown): boolean;
-  needsRating?(media: DetectedMedia | null): boolean;
+  tubiMature(ratings: unknown): boolean;
+  needsRating(media: DetectedMedia | null): boolean;
   matureMessage(media: DetectedMedia | string | null): string;
   UNTRUSTED_MESSAGE: string;
   MATURE_MESSAGE: string;

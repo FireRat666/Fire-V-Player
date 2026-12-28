@@ -155,6 +155,13 @@ const TARGETS = [
     sourceDir: 'src/bootstrap/',
     entry: 'src/bootstrap/playlist-player.ts',
     outFile: 'public/playlist-player.js'
+  },
+  {
+    name: 'snippet',
+    sourceDir: 'src/bootstrap/',
+    entry: 'src/bootstrap/snippet.ts',
+    outFile: 'public/snippet.js',
+    noBuildMark: true
   }
 ];
 

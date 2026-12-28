@@ -86,6 +86,14 @@ const TARGETS = [
     esTarget: ['es5'],
     globalName: '__fvpPoTokens',
     umdGlobal: 'FvpPoTokens'
+  },
+  {
+    name: 'youtube-native',
+    sourceDir: 'src/youtube/',
+    entry: 'src/youtube/youtube-native.ts',
+    outFile: 'public/youtube-native.js',
+    globalName: '__fvpYouTubeNative',
+    unwrapGlobal: 'FireYouTubeResolver'
   }
 ];
 

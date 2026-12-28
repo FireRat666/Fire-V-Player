@@ -179,6 +179,15 @@ const TARGETS = [
     globalName: '__fvpQR',
     unwrapGlobal: 'FireQR',
     footer: "if (typeof module !== 'undefined' && module.exports) module.exports = FireQR;"
+  },
+  {
+    name: 'i18n',
+    sourceDir: 'src/i18n/',
+    entry: 'src/i18n/index.ts',
+    outFile: 'public/i18n.js',
+    globalName: '__fvpI18n',
+    prelude: "var FVP_STRINGS = typeof FVP_STRINGS === 'undefined' ? {} : FVP_STRINGS;",
+    unwrapGlobals: ['FVP_LANGUAGES', 'FvpI18n']
   }
 ];
 
@@ -237,6 +246,17 @@ async function buildTarget(target, opts) {
       '});'
     ].join('\n');
     output = `${bannerFor(target)}\n\n${umd}\n`;
+  } else if (target.unwrapGlobals) {
+    const prefix = `var ${target.globalName} = `;
+    if (!body.startsWith(prefix) || !body.endsWith(')();')) {
+      throw new Error(`Unexpected IIFE wrapper while building ${target.name}`);
+    }
+    const unwrapped = `var { ${target.unwrapGlobals.join(', ')} } = ${body.slice(prefix.length, -4)})();`;
+    const parts = [bannerFor(target), ''];
+    if (target.prelude) parts.push(target.prelude);
+    parts.push(unwrapped);
+    if (target.footer) parts.push(target.footer);
+    output = `${parts.join('\n')}\n`;
   } else if (target.unwrapGlobal) {
     const prefix = `var ${target.globalName} = `;
     if (!body.startsWith(prefix) || !body.endsWith(')();')) {

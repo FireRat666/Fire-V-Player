@@ -639,6 +639,54 @@ export interface FireVPlayerBuildInfo {
   ) => Promise<boolean>;
 }
 
+export interface SiteBrowserOffer {
+  text?: string;
+  now?: string;
+  add?: string;
+  extra?: string;
+  note?: string;
+  what?: string;
+  link?: string;
+  token?: string;
+}
+
+export interface SiteBrowserMessage {
+  from?: string;
+  type?: string;
+  site?: string;
+  id?: string | number;
+  name?: string;
+  genre?: string;
+  stream?: string;
+  url?: string;
+  title?: string;
+  what?: string;
+  link?: string;
+  token?: string;
+  text?: string;
+}
+
+export interface FireSiteBrowserInstance {
+  open(site: string): Promise<void>;
+  moveTo(position: BSVector3): Promise<void>;
+  offer(offer: SiteBrowserOffer | null): void;
+  destroy(): void;
+}
+
+export interface FireSiteBrowserConstructor {
+  new (
+    core: CoreInstance,
+    opts: {
+      parent: BSGameObject | null | undefined;
+      position: BSVector3;
+      onMessage: (msg: SiteBrowserMessage) => void;
+      getVolume: () => number;
+    }
+  ): FireSiteBrowserInstance;
+  width(): number;
+  height(): number;
+}
+
 export interface CoreInstance {
   params: CoreParams;
   urlParams?: URLSearchParams;

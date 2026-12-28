@@ -1717,3 +1717,71 @@ test('parity: tight boundaries, caps, guards, and timer/DOM cleanups', async () 
     assert.ok(env.worldMessages.some(([, , d]) => d.includes(C.CAPTION_TRACKS) && d.includes('disccap0001')));
   });
 });
+
+test('parity: caption track polling stops at exactly 20 retries', async () => {
+  await runParity({}, async env => {
+    const C = env.Commands;
+    const p = await bootPlayer(env);
+    const yt = env.ytPlayers[0];
+
+    // 1) pickCaptionTrack: tries 0..20 (10000ms) still catches a track arriving on try 20
+    p.core.captions = true;
+    yt.videoData = { video_id: 'cap20hit001', isLive: false };
+    yt.captionOptions = { tracklist: [], track: null, translationLanguages: [] };
+    p.pickCaptionTrack(0);
+    await env.tick(9500); // tries 0..19 ran; try 20 scheduled for +500ms
+    const setOptsBefore20 = env.ytCalls.filter(([fn]) => fn === 'YT.setOption').length;
+    yt.captionOptions.tracklist = [{ languageCode: 'en', displayName: 'English', vss_id: '.en' }];
+    await env.tick(500); // try 20 runs and finds the track
+    assert.strictEqual(
+      env.ytCalls.filter(([fn]) => fn === 'YT.setOption').length,
+      setOptsBefore20 + 1,
+      'pickCaptionTrack still checks on retry 20'
+    );
+    await env.tick(500); // writeCaptionTrack check reports it
+    assert.ok(env.worldMessages.some(([, , d]) => d.includes(C.CAPTION_TRACKS) && d.includes('cap20hit001')));
+
+    // 2) pickCaptionTrack: stops after retry 20 (no retry 21 or 22)
+    yt.videoData = { video_id: 'cap20end002', isLive: false };
+    yt.captionOptions = { tracklist: [], track: null, translationLanguages: [] };
+    p.pickCaptionTrack(0);
+    await env.tick(10000); // tries 0..20 all ran with empty tracklist; polling must stop here
+    const setOptsAfter20 = env.ytCalls.filter(([fn]) => fn === 'YT.setOption').length;
+    yt.captionOptions.tracklist = [{ languageCode: 'en', displayName: 'English', vss_id: '.en' }];
+    await env.tick(2000); // would have fired retries 21..24 if cap were higher
+    assert.strictEqual(
+      env.ytCalls.filter(([fn]) => fn === 'YT.setOption').length,
+      setOptsAfter20,
+      'pickCaptionTrack must not poll past 20 retries'
+    );
+    assert.ok(!env.worldMessages.some(([, , d]) => d.includes('cap20end002')));
+
+    // 3) discoverCaptionTracks: stops and unloads captions module at exactly retry 20
+    p.core.captions = false;
+    yt.videoData = { video_id: 'disc20end03', isLive: false };
+    yt.captionOptions = { tracklist: [], track: null, translationLanguages: [] };
+    const unloadsBefore = env.ytCalls.filter(([fn]) => fn === 'YT.unloadModule').length;
+    p.discoverCaptionTracks(0);
+    await env.tick(9500); // tries 0..19: still polling, not unloaded yet
+    assert.strictEqual(
+      env.ytCalls.filter(([fn]) => fn === 'YT.unloadModule').length,
+      unloadsBefore,
+      'discoverCaptionTracks has not unloaded before retry 20'
+    );
+    await env.tick(500); // try 20: reaches cap and unloads
+    assert.strictEqual(
+      env.ytCalls.filter(([fn]) => fn === 'YT.unloadModule').length,
+      unloadsBefore + 1,
+      'discoverCaptionTracks unloads on retry 20'
+    );
+    const loadsAfter20 = env.ytCalls.filter(([fn]) => fn === 'YT.loadModule').length;
+    yt.captionOptions.tracklist = [{ languageCode: 'fr', displayName: 'French', vss_id: '.fr' }];
+    await env.tick(2000);
+    assert.strictEqual(
+      env.ytCalls.filter(([fn]) => fn === 'YT.loadModule').length,
+      loadsAfter20,
+      'discoverCaptionTracks must not poll past 20 retries'
+    );
+    assert.ok(!env.worldMessages.some(([, , d]) => d.includes('disc20end03')));
+  });
+});

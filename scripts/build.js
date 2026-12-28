@@ -94,6 +94,15 @@ const TARGETS = [
     outFile: 'public/youtube-native.js',
     globalName: '__fvpYouTubeNative',
     unwrapGlobal: 'FireYouTubeResolver'
+  },
+  {
+    name: 'tubi-resolve',
+    sourceDir: 'src/tubi/',
+    entry: 'src/tubi/tubi-resolve.ts',
+    outFile: 'public/tubi-resolve.js',
+    noBuildMark: true,
+    esTarget: ['es5'],
+    iifeGuard: 'if (window.__fvpTubiResolve) return;'
   }
 ];
 

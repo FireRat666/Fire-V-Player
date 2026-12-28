@@ -112,6 +112,19 @@ const TARGETS = [
     globalName: '__fvpTubiNative',
     unwrapGlobal: 'FireTubiResolver',
     footer: "if (typeof window !== 'undefined') window.FireTubiResolver = FireTubiResolver;"
+  },
+  {
+    name: 'media-sources',
+    sourceDir: 'src/media-sources/',
+    entry: 'src/media-sources/index.ts',
+    outFile: 'public/media-sources.js',
+    globalName: '__fvpMediaSources',
+    unwrapGlobal: 'MediaSources',
+    footer: [
+      "if ((typeof process !== 'undefined') && process.release && process.release.name.search(/node|io.js/) !== -1) {",
+      '  module.exports = MediaSources;',
+      '}'
+    ].join('\n')
   }
 ];
 

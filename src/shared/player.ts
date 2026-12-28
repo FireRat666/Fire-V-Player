@@ -670,6 +670,10 @@ export interface FireVPlayerBuildInfo {
   startKaraokePlayer?: (source: PlayerScriptSource) => Promise<BasePlayerInstance | undefined>;
 }
 
+export interface FireQRApi {
+  make(text: string): string[] | null;
+}
+
 export interface SiteBrowserOffer {
   text?: string;
   now?: string;

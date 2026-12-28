@@ -23,6 +23,7 @@ import type {
   CommandsMap,
   CoreInstance,
   FireLogApi,
+  FireQRApi,
   FireSiteBrowserConstructor,
   FireVPlayerBuildInfo,
   MediaSourcesApi,
@@ -144,10 +145,6 @@ export interface FvpI18nInstance {
 export interface FvpI18nConstructor {
   new (loadScript: (name: string) => Promise<unknown>): FvpI18nInstance;
   savedLanguage(): string;
-}
-
-export interface FireQRApi {
-  make(text: string): string[] | null;
 }
 
 // Server message payload shapes

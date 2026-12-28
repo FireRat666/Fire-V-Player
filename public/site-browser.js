@@ -1,52 +1,48 @@
-/**
- * @fileoverview Browse: a site (Shoutcast's or internet-radio.com's directory, or Tubi) in a BS Browser window beside the
- * playlist panel, for picking something to add by looking around the site itself.
- *
- * A small script is put on each page the window loads (a "runscript" action, again every second,
- * as the page changes under it). It tells the panel which page is open (Tubi's movie, episode and
- * series pages are what can be added), and on Shoutcast which station was played: the site plays
- * a station through its startPlayStation(station), which the script wraps. On internet-radio.com, a
- * station's Play button (data-stream-url) says which station, by its page or (one the site only
- * lists, with no page) its stream. The page shows a bar
- * offering to add what was found, and the panel shows the same offer (see playlist-panel.js).
- *
- * Messages out (window.O.sendMessage), all with from: 'fvp-browse':
- *   { type: 'page', url, title }                 each time the page's address changes
- *   { type: 'station', id, name, genre }         a Shoutcast station was played
- *   { type: 'station', site: 'internetradio', id | stream, name }  an internet-radio.com one was
- *   { type: 'add', what, link, token }           the page's Add button ('page' or 'station'), for
- *                                                the offer it was shown for (its link and token)
- *   { type: 'now', what, link, token }           the page's Play Now button (the host)
- *   { type: 'alert', text }                      the site's alert(), shown on the page as a note
- * Messages in (BS Browser "postmessage" actions, as bsmessage events):
- *   { type: 'offer', text, now, add, extra, note, link, token }  shows the bar (now, add, extra: button labels; no text
- *                                                hides it); note: what Shoutcast's failing player says
- * @module public/site-browser
- */
-
+// Generated from src/site-browser/ by `npm run build`. Do not edit directly.
 // Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
 if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['site-browser'] = '__FVP_BUILD__';
 
 var FireSiteBrowser = (() => {
-  const SITES = {
-    shoutcast: { url: 'https://directory.shoutcast.com/', name: 'Shoutcast' },
-    tubi: { url: 'https://tubitv.com/', name: 'Tubi' },
-    internetradio: { url: 'https://www.internet-radio.com/', name: 'internet-radio.com' }
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
   };
-  /** The page's size in pixels, and how wide the window is in the world. */
-  const PAGE_W = 1280;
-  const PAGE_H = 800;
-  const WIDTH_M = 1.6;
-  /** As the screen's browser: a page this many pixels wide is 1 m at scale 1 (see core.js). */
-  const PIXELS_PER_M = 1300;
-  const INJECT_EVERY_MS = 1000;
-  /** Once the page has the script, only a tiny check (and the volume) goes, this often. */
-  const CHECK_EVERY_MS = 2000;
-  /** The whole script is sent again every this many checks anyway, in case a page can't say it's gone. */
-  const RESEND_EVERY = 5;
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // Put on each page. It runs once per page (window.__fvpBrowse), so the injection can repeat.
-  const PAGE_SCRIPT = `(function () {
+  // src/site-browser/index.ts
+  var index_exports = {};
+  __export(index_exports, {
+    FireSiteBrowser: () => FireSiteBrowser
+  });
+
+  // src/site-browser/constants.ts
+  var SITES = {
+    shoutcast: { url: "https://directory.shoutcast.com/", name: "Shoutcast" },
+    tubi: { url: "https://tubitv.com/", name: "Tubi" },
+    internetradio: { url: "https://www.internet-radio.com/", name: "internet-radio.com" }
+  };
+  var PAGE_W = 1280;
+  var PAGE_H = 800;
+  var WIDTH_M = 1.6;
+  var PIXELS_PER_M = 1300;
+  var INJECT_EVERY_MS = 1e3;
+  var CHECK_EVERY_MS = 2e3;
+  var RESEND_EVERY = 5;
+
+  // src/site-browser/page-script.ts
+  var PAGE_SCRIPT = `(function () {
   if (window.__fvpBrowse) return;
   window.__fvpBrowse = true;
   function send(msg) {
@@ -226,81 +222,100 @@ var FireSiteBrowser = (() => {
     }
   });
 })();`;
+  function volumeCheckScript(volume) {
+    return `window.__fvpBrowse?(window.__fvpSetVolume&&window.__fvpSetVolume(${volume})):(window.O&&O.sendMessage&&O.sendMessage('app','{"from":"fvp-browse","type":"gone"}'))`;
+  }
 
-  return class {
-    /**
-     * @param {Object} core - The Core.
-     * @param {Object} opts
-     * @param {Object} opts.parent - The object the window is placed in (the panel's mover).
-     * @param {Object} opts.position - Its place there (BS.Vector3), the window's middle.
-     * @param {function(Object)} opts.onMessage - Gets each message from the page.
-     * @param {function(): number} opts.getVolume - The Fire Player's volume (0-100), for the page's sound.
-     */
+  // src/site-browser/browser.ts
+  var FireSiteBrowser = class {
     constructor(core, opts) {
       this.core = core;
       this.opts = opts;
-      this.site = '';
-      this.ready = this.create().catch(e => {
-        console.warn('[SiteBrowser] Could not make the browser window:', e);
+      this.site = "";
+      this.ready = this.create().catch((e) => {
+        console.warn("[SiteBrowser] Could not make the browser window:", e);
         this.failed = true;
         throw e;
       });
     }
-
-    static sites() { return SITES; }
+    static sites() {
+      return SITES;
+    }
     /** The window's size in the world, in metres. */
-    static width() { return WIDTH_M; }
-    static height() { return WIDTH_M * PAGE_H / PAGE_W; }
-
+    static width() {
+      return WIDTH_M;
+    }
+    static height() {
+      return WIDTH_M * PAGE_H / PAGE_W;
+    }
     /** Moves the window to `position` in its parent (BS.Vector3, its middle), now or once it's made. */
     async moveTo(position) {
       this.opts.position = position;
-      try { await this.ready; } catch (e) { return; }
+      try {
+        await this.ready;
+      } catch (e) {
+        return;
+      }
       const go = this.go;
       if (!go || this.destroyed) return;
       try {
-        if (typeof go.SetLocalPosition === 'function') await go.SetLocalPosition(position);
+        if (typeof go.SetLocalPosition === "function") await go.SetLocalPosition(position);
         else if (go.transform) go.transform.localPosition = position;
       } catch (e) {
-        console.warn('[SiteBrowser] Could not move the window:', e);
+        console.warn("[SiteBrowser] Could not move the window:", e);
       }
     }
-
     async create() {
       const core = this.core;
       const k = WIDTH_M * PIXELS_PER_M / PAGE_W;
-      const go = this.go = await core.makeObject('FireVPlayer_BrowseWindow', {
-        parent: this.opts.parent, position: this.opts.position, rotation: new BS.Vector3(0, 0, 0),
-        scale: new BS.Vector3(k, k, 1), layer: 5
+      const go = this.go = await core.makeObject("FireVPlayer_BrowseWindow", {
+        parent: this.opts.parent,
+        position: this.opts.position,
+        rotation: new BS.Vector3(0, 0, 0),
+        scale: new BS.Vector3(k, k, 1),
+        layer: 5
       });
-      if (this.destroyed) { core.destroyObject(go); return; }
-      go.On('browser-message', e => this.onMessage(e));
-      const url = 'about:blank';
-      const component = this.component = await core.addComponent(go, core.bsComponent('Browser',
+      if (this.destroyed) {
+        core.destroyObject(go);
+        return;
+      }
+      go.On("browser-message", (e) => this.onMessage(e));
+      const url = "about:blank";
+      const component = this.component = await core.addComponent(go, core.bsComponent(
+        "Browser",
         { url, pageWidth: PAGE_W, pageHeight: PAGE_H, pixelsPerUnit: PIXELS_PER_M },
-        'BanterBrowser', [url, false, PIXELS_PER_M, PAGE_W, PAGE_H, null]));
-      if (this.destroyed) { core.destroyObject(go); return; }
-      try { if (typeof component.ToggleInteraction === 'function') component.ToggleInteraction(true); } catch (e) {}
-      // The whole script goes until the page says it has it ('hello'); after that only a tiny
-      // check, which says when a new page has lost it ('gone'), and the volume. A busy page (a
-      // headset's browser starting a stream) isn't sent 5 KB every second that way.
+        "BanterBrowser",
+        [url, false, PIXELS_PER_M, PAGE_W, PAGE_H, null]
+      ));
+      if (this.destroyed) {
+        core.destroyObject(go);
+        return;
+      }
+      try {
+        if (typeof component.ToggleInteraction === "function") component.ToggleInteraction(true);
+      } catch (e) {
+      }
       this.scriptIn = false;
       let ticks = 0;
       const inject = () => {
         if (this.destroyed) return;
-        // The page's sound follows the Fire Player's volume (see __fvpSetVolume in PAGE_SCRIPT).
         let volume = 1;
-        try { volume = Math.max(0, Math.min(100, Number(this.opts.getVolume()))) / 100; } catch (e) {}
+        try {
+          volume = Math.max(0, Math.min(100, Number(this.opts.getVolume()))) / 100;
+        } catch (e) {
+        }
         if (!Number.isFinite(volume)) volume = 1;
         const actions = [];
-        if (!this.scriptIn || ++ticks % RESEND_EVERY === 0) actions.push({ actionType: 'runscript', strParam1: PAGE_SCRIPT });
-        actions.push({ actionType: 'runscript', strParam1: `window.__fvpBrowse?(window.__fvpSetVolume&&window.__fvpSetVolume(${volume})):(window.O&&O.sendMessage&&O.sendMessage('app','{"from":"fvp-browse","type":"gone"}'))` });
-        try { component.RunActions(JSON.stringify({ actions })); } catch (e) {}
+        if (!this.scriptIn || ++ticks % RESEND_EVERY === 0) actions.push({ actionType: "runscript", strParam1: PAGE_SCRIPT });
+        actions.push({ actionType: "runscript", strParam1: volumeCheckScript(volume) });
+        try {
+          if (component.RunActions) component.RunActions(JSON.stringify({ actions }));
+        } catch (e) {
+        }
         this.injectTimer = setTimeout(inject, this.scriptIn ? CHECK_EVERY_MS : INJECT_EVERY_MS);
       };
       inject();
     }
-
     /** Opens a site ('shoutcast', 'internetradio' or 'tubi') in the window. */
     async open(site) {
       const s = SITES[site];
@@ -309,35 +324,58 @@ var FireSiteBrowser = (() => {
       await this.ready;
       if (this.component) this.component.url = s.url;
     }
-
     /** Shows the page's offer bar (see PAGE_SCRIPT), or hides it when `offer` is null. */
     offer(offer) {
       if (!this.component) return;
-      const msg = Object.assign({ type: 'offer' }, offer || {});
-      const json = JSON.stringify({ actions: [{ actionType: 'postmessage', strParam1: JSON.stringify(msg) }] });
-      try { this.component.RunActions(json); } catch (e) {}
-    }
-
-    onMessage(e) {
-      let msg = e && e.detail;
-      if (typeof msg === 'string') {
-        try { msg = JSON.parse(msg); } catch (err) { return; }
+      const msg = Object.assign({ type: "offer" }, offer || {});
+      const json = JSON.stringify({ actions: [{ actionType: "postmessage", strParam1: JSON.stringify(msg) }] });
+      try {
+        if (this.component.RunActions) this.component.RunActions(json);
+      } catch (e) {
       }
-      if (!msg || typeof msg !== 'object' || msg.from !== 'fvp-browse') return;
-      if (msg.type !== 'hello' && msg.type !== 'gone') console.log(`[SiteBrowser] From the page: ${msg.type}${msg.url ? ` ${String(msg.url).slice(0, 120)}` : ''}${msg.id ? ` ${msg.id}` : ''}${msg.text ? ` ${String(msg.text).slice(0, 200)}` : ''}`);
-      if (msg.type === 'gone') { this.scriptIn = false; return; }
-      if (msg.type === 'hello') { this.scriptIn = true; return; }
-      try { this.opts.onMessage(msg); } catch (err) { console.warn('[SiteBrowser] Message failed:', err); }
     }
-
+    onMessage(e) {
+      let raw = e && e.detail;
+      if (typeof raw === "string") {
+        try {
+          raw = JSON.parse(raw);
+        } catch (err) {
+          return;
+        }
+      }
+      if (!raw || typeof raw !== "object") return;
+      const msg = raw;
+      if (msg.from !== "fvp-browse") return;
+      if (msg.type !== "hello" && msg.type !== "gone") {
+        console.log(`[SiteBrowser] From the page: ${msg.type}${msg.url ? ` ${String(msg.url).slice(0, 120)}` : ""}${msg.id ? ` ${msg.id}` : ""}${msg.text ? ` ${String(msg.text).slice(0, 200)}` : ""}`);
+      }
+      if (msg.type === "gone") {
+        this.scriptIn = false;
+        return;
+      }
+      if (msg.type === "hello") {
+        this.scriptIn = true;
+        return;
+      }
+      try {
+        this.opts.onMessage(msg);
+      } catch (err) {
+        console.warn("[SiteBrowser] Message failed:", err);
+      }
+    }
     destroy() {
       this.destroyed = true;
       clearTimeout(this.injectTimer);
       const go = this.go;
       this.go = null;
       this.component = null;
-      try { if (go) this.core.destroyObject(go); } catch (e) { console.warn('[SiteBrowser] Could not remove the window:', e); }
+      try {
+        if (go) this.core.destroyObject(go);
+      } catch (e) {
+        console.warn("[SiteBrowser] Could not remove the window:", e);
+      }
     }
   };
-})();
+  return __toCommonJS(index_exports);
+})().FireSiteBrowser;
 window.FireSiteBrowser = FireSiteBrowser;

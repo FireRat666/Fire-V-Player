@@ -140,6 +140,15 @@ const TARGETS = [
       '  module.exports = Commands;',
       '}'
     ].join('\n')
+  },
+  {
+    name: 'site-browser',
+    sourceDir: 'src/site-browser/',
+    entry: 'src/site-browser/index.ts',
+    outFile: 'public/site-browser.js',
+    globalName: '__fvpSiteBrowser',
+    unwrapGlobal: 'FireSiteBrowser',
+    footer: 'window.FireSiteBrowser = FireSiteBrowser;'
   }
 ];
 

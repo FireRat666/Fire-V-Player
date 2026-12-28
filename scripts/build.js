@@ -76,6 +76,16 @@ const TARGETS = [
     noBuildMark: true,
     esTarget: ['es5'],
     iifeGuard: 'if (window.__fvpYtResolve) return;'
+  },
+  {
+    name: 'yt-potoken',
+    sourceDir: 'src/youtube/',
+    entry: 'src/youtube/yt-potoken.ts',
+    outFile: 'public/yt-potoken.js',
+    noBuildMark: true,
+    esTarget: ['es5'],
+    globalName: '__fvpPoTokens',
+    umdGlobal: 'FvpPoTokens'
   }
 ];
 
@@ -119,7 +129,22 @@ async function buildTarget(target, opts) {
     body = `${prefix}  ${target.iifeGuard}\n${body.slice(prefix.length)}`;
   }
   let output;
-  if (target.unwrapGlobal) {
+  if (target.umdGlobal) {
+    const prefix = `var ${target.globalName} = `;
+    if (!body.startsWith(prefix) || !body.endsWith(')();')) {
+      throw new Error(`Unexpected IIFE wrapper while building ${target.name}`);
+    }
+    const iife = `${body.slice(prefix.length, -4)})().${target.umdGlobal}`;
+    const umd = [
+      '(function(root, factory) {',
+      '  if (typeof module === "object" && module.exports) module.exports = factory();',
+      `  else root.${target.umdGlobal} = factory();`,
+      '})(typeof self !== "undefined" ? self : this, function() {',
+      `  return ${iife};`,
+      '});'
+    ].join('\n');
+    output = `${bannerFor(target)}\n\n${umd}\n`;
+  } else if (target.unwrapGlobal) {
     const prefix = `var ${target.globalName} = `;
     if (!body.startsWith(prefix) || !body.endsWith(')();')) {
       throw new Error(`Unexpected IIFE wrapper while building ${target.name}`);

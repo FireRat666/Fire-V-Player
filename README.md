@@ -28,6 +28,7 @@ It features a persistent state using a PostgreSQL database, making it suitable f
     -   `/shared`: Shared TypeScript types for the Creator SDK, player state, commands and Core.
     -   `/core`: Modular TypeScript sources for `public/core.js`.
     -   `/playlist-panel`: Modular TypeScript sources for the in-world playlist panel.
+    -   `/player`: Modular TypeScript sources for `public/player.js`.
 -   `/server`: Contains all backend Node.js code.
     -   `app.js`: The main application entry point, handling WebSocket connections, server logic, and the main tick loop.
     -   `/youtube`: Scraper for searching YouTube.
@@ -35,20 +36,20 @@ It features a persistent state using a PostgreSQL database, making it suitable f
     -   `core.js`: Built classic script generated from `src/core/`, providing the core in-world player runtime and server communication.
     -   `playlist.js` & `karaoke.js`: The main entry-point scripts for embedding the player into a 3D scene.
     -   `playlist-panel.js`: Built classic script generated from `src/playlist-panel/` (committed so production deploys only need `npm install` and `npm start`).
-    -   `player.js`: Manages the YouTube IFrame Player API, handling playback, sync, and events.
+    -   `player.js`: Built classic script generated from `src/player/`, managing the YouTube IFrame Player API, other media playback, sync, stall recovery, overlays, and world messaging.
     -   `/playlist` & `/karaoke`: The HTML, CSS, and JS for the separate management UIs.
 
 ## Building the TypeScript Scripts
 
-The core player runtime (`src/core/`) and the in-world playlist panel (`src/playlist-panel/`) are written in TypeScript (with shared types under `src/shared/`) and bundled into the plain scripts `public/core.js` and `public/playlist-panel.js`:
+The core player runtime (`src/core/`), the in-world playlist panel (`src/playlist-panel/`), and the browser screen player page (`src/player/`) are written in TypeScript (with shared types under `src/shared/`) and bundled into the plain scripts `public/core.js`, `public/playlist-panel.js`, and `public/player.js`:
 
 ```bash
 npm run typecheck   # run TypeScript strict type checking
-npm run build       # rebuild public/core.js and public/playlist-panel.js from src/
+npm run build       # rebuild public/core.js, public/playlist-panel.js and public/player.js from src/
 npm test            # run the test suite (checks that built scripts match src/)
 ```
 
-Commit the rebuilt `public/core.js` and `public/playlist-panel.js` alongside changes under `src/`.
+Commit the rebuilt `public/core.js`, `public/playlist-panel.js`, and `public/player.js` alongside changes under `src/`.
 
 ## License
 

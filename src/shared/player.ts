@@ -29,6 +29,7 @@ export interface VideoItem {
   mature?: boolean;
   live?: boolean;
   liveStart?: number;
+  start?: number;
 }
 
 export interface WaitingVideoItem {
@@ -374,6 +375,7 @@ export interface FireVPlayerBuildInfo {
 
 export interface CoreInstance {
   params: CoreParams;
+  urlParams?: URLSearchParams;
   isKaraoke?: boolean;
   blocked?: boolean;
   player?: PlayerStateData | null;
@@ -403,6 +405,16 @@ export interface CoreInstance {
   addMessageListener(fn: (msg: ServerMessage) => void): void;
   removeMessageListener?(fn: (msg: ServerMessage) => void): void;
   setupScript(callback: null, name: string, attrs?: Record<string, string>): Promise<unknown>;
+  setupWebsocket?(
+    type: string,
+    messageCallback?: ((data: string) => void) | null,
+    connectedCallback?: () => void,
+    closeCallback?: () => void
+  ): Promise<void>;
+  fixTrackMismatch?(
+    state: PlayerStateData | null | undefined,
+    data: { track?: VideoItem; newTrackIndex?: number } | null | undefined
+  ): boolean;
   assetUrl(file: string): string;
   getProtocol(): string;
   sendMessage(msg: OutgoingMessage): boolean;

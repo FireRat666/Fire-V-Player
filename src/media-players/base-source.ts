@@ -25,9 +25,7 @@ export abstract class BaseMediaSource<TOpts extends BaseMediaSourceOptions = Med
   }
 
   /** Sets playback rate. */
-  setRate(r: number): void {
-    void r;
-  }
+  setRate(r: number): void {}
 
   /** Gets playback rate. */
   rate(): number {

@@ -294,12 +294,10 @@ export class VideoElementSource extends BaseMediaSource {
               : { liveDurationInfinity: true }
           ));
           h.on(Hls.Events.LEVEL_LOADED, (e, data) => {
-            void e;
             if (data.details && data.details.live) this.live = true;
           });
           h.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => this.applyCaptions());
           h.on(Hls.Events.ERROR, (e, data) => {
-            void e;
             if (data.fatal) {
               opts.onError("Couldn't play this stream. It may be offline, or the site may not allow it here.");
             }

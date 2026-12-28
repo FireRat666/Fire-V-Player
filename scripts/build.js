@@ -60,10 +60,20 @@ const TARGETS = [
     outFile: 'public/native-video.js',
     globalName: '__fvpNativeVideo',
     unwrapGlobal: 'FireNativeScreen'
+  },
+  {
+    name: 'media-players',
+    sourceDir: 'src/media-players/',
+    entry: 'src/media-players/index.ts',
+    outFile: 'public/media-players.js',
+    noBuildMark: true
   }
 ];
 
 function bannerFor(target) {
+  if (target.noBuildMark) {
+    return `// Generated from ${target.sourceDir} by \`npm run build\`. Do not edit directly.`;
+  }
   return [
     `// Generated from ${target.sourceDir} by \`npm run build\`. Do not edit directly.`,
     '// Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).',
@@ -73,18 +83,19 @@ function bannerFor(target) {
 
 async function buildTarget(target, opts) {
   const write = !!(opts && opts.write);
-  const result = await esbuild.build({
+  const buildOpts = {
     entryPoints: [path.join(ROOT, target.entry)],
     bundle: true,
     format: 'iife',
-    globalName: target.globalName,
     target: ['es2017'],
     charset: 'utf8',
     minify: false,
     keepNames: false,
     absWorkingDir: ROOT,
     write: false
-  });
+  };
+  if (target.globalName) buildOpts.globalName = target.globalName;
+  const result = await esbuild.build(buildOpts);
   const body = result.outputFiles[0].text
     .replace(/\r\n/g, '\n')
     // esbuild prepends a top-level "use strict"; which is inert after the build-mark statement
@@ -99,8 +110,10 @@ async function buildTarget(target, opts) {
     }
     const unwrapped = `var ${target.unwrapGlobal} = ${body.slice(prefix.length, -4)})().${target.unwrapGlobal};`;
     output = `${bannerFor(target)}\n\n${unwrapped}\n`;
-  } else {
+  } else if (target.footer) {
     output = `${bannerFor(target)}\n\n${body}\n${target.footer}\n`;
+  } else {
+    output = `${bannerFor(target)}\n\n${body}\n`;
   }
   if (write) {
     fs.writeFileSync(path.join(ROOT, target.outFile), output, 'utf8');

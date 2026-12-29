@@ -328,7 +328,8 @@ const SERVER_TARGETS = [
   serverTarget('youtube/youtubeiService'),
   serverTarget('youtube/scraper'),
   serverTarget('youtube/search'),
-  serverTarget('youtube/hls')
+  serverTarget('youtube/hls'),
+  serverTarget('bilibili')
 ];
 
 function serverTarget(rel) {

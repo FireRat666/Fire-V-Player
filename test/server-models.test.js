@@ -68,3 +68,7 @@ async function verifyModelFactory(rel, envKey) {
 test('parity: server/models/blockedUser.js matches build, exports, and Sequelize schema', async () => {
   await verifyModelFactory('models/blockedUser', 'FVP_TEST_MODEL_BLOCKED_PATH');
 });
+
+test('parity: server/models/playerState.js matches build, exports, and Sequelize schema', async () => {
+  await verifyModelFactory('models/playerState', 'FVP_TEST_MODEL_PLAYER_STATE_PATH');
+});

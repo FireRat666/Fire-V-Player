@@ -321,7 +321,8 @@ const SERVER_TARGETS = [
   serverTarget('models/sharedLog'),
   serverTarget('models/index'),
   serverTarget('paste'),
-  serverTarget('logs')
+  serverTarget('logs'),
+  serverTarget('blacklist')
 ];
 
 function serverTarget(rel) {

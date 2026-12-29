@@ -316,7 +316,8 @@ const SERVER_TARGETS = [
   serverTarget('traffic'),
   serverTarget('config/config'),
   serverTarget('models/blockedUser'),
-  serverTarget('models/playerState')
+  serverTarget('models/playerState'),
+  serverTarget('models/sharedLog')
 ];
 
 function serverTarget(rel) {

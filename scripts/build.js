@@ -309,7 +309,8 @@ async function buildTarget(target, opts) {
 // file at the matching path under server/ (no bundling).
 const SERVER_TARGETS = [
   serverTarget('cache'),
-  serverTarget('room-log')
+  serverTarget('room-log'),
+  serverTarget('version')
 ];
 
 function serverTarget(rel) {

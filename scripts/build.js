@@ -310,7 +310,8 @@ async function buildTarget(target, opts) {
 const SERVER_TARGETS = [
   serverTarget('cache'),
   serverTarget('room-log'),
-  serverTarget('version')
+  serverTarget('version'),
+  serverTarget('hash-password')
 ];
 
 function serverTarget(rel) {

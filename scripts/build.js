@@ -326,7 +326,8 @@ const SERVER_TARGETS = [
   serverTarget('youtube/constants'),
   serverTarget('youtube/util'),
   serverTarget('youtube/youtubeiService'),
-  serverTarget('youtube/scraper')
+  serverTarget('youtube/scraper'),
+  serverTarget('youtube/search')
 ];
 
 function serverTarget(rel) {

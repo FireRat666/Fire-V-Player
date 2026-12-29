@@ -311,7 +311,8 @@ const SERVER_TARGETS = [
   serverTarget('cache'),
   serverTarget('room-log'),
   serverTarget('version'),
-  serverTarget('hash-password')
+  serverTarget('hash-password'),
+  serverTarget('build-stamp')
 ];
 
 function serverTarget(rel) {

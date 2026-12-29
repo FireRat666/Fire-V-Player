@@ -323,7 +323,8 @@ const SERVER_TARGETS = [
   serverTarget('paste'),
   serverTarget('logs'),
   serverTarget('blacklist'),
-  serverTarget('youtube/constants')
+  serverTarget('youtube/constants'),
+  serverTarget('youtube/util')
 ];
 
 function serverTarget(rel) {

@@ -315,6 +315,7 @@ const SERVER_TARGETS = [
   serverTarget('build-stamp'),
   serverTarget('traffic'),
   serverTarget('config/config'),
+  serverTarget('db'),
   serverTarget('models/blockedUser'),
   serverTarget('models/playerState'),
   serverTarget('models/sharedLog')

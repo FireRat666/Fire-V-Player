@@ -325,7 +325,8 @@ const SERVER_TARGETS = [
   serverTarget('blacklist'),
   serverTarget('youtube/constants'),
   serverTarget('youtube/util'),
-  serverTarget('youtube/youtubeiService')
+  serverTarget('youtube/youtubeiService'),
+  serverTarget('youtube/scraper')
 ];
 
 function serverTarget(rel) {

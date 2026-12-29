@@ -314,7 +314,8 @@ const SERVER_TARGETS = [
   serverTarget('hash-password'),
   serverTarget('build-stamp'),
   serverTarget('traffic'),
-  serverTarget('config/config')
+  serverTarget('config/config'),
+  serverTarget('models/blockedUser')
 ];
 
 function serverTarget(rel) {

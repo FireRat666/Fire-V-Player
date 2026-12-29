@@ -331,7 +331,8 @@ const SERVER_TARGETS = [
   serverTarget('youtube/hls'),
   serverTarget('bilibili'),
   serverTarget('loc'),
-  serverTarget('eso')
+  serverTarget('eso'),
+  serverTarget('archive')
 ];
 
 function serverTarget(rel) {

@@ -312,7 +312,8 @@ const SERVER_TARGETS = [
   serverTarget('room-log'),
   serverTarget('version'),
   serverTarget('hash-password'),
-  serverTarget('build-stamp')
+  serverTarget('build-stamp'),
+  serverTarget('traffic')
 ];
 
 function serverTarget(rel) {

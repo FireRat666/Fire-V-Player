@@ -1,6 +1,8 @@
 // Script loader and build-version verification helpers installed on window.FireVPlayer
 // by public/base-player.js.
 
+import { installOpenPlaylist } from '../shared';
+
 export interface LoadOwnScriptOptions {
   attrs?: Record<string, string | undefined>;
   check?: boolean;
@@ -15,6 +17,7 @@ export interface LoadOwnScriptOptions {
 // playlist-player.js, player.js), so nothing has kept it and its build is this page's build.
 export function installBuildLoader(): void {
   const FVP = (window.FireVPlayer = window.FireVPlayer || {});
+  installOpenPlaylist();
   /** Whether a build mark is a real build: not empty, and not the mark itself (a file the server didn't stamp, as in tests). */
   FVP.realBuild = (b: unknown): boolean => typeof b === 'string' && b !== '' && b.indexOf('__FVP') === -1;
   const own = FVP.builds && FVP.builds['base-player'];

@@ -196,6 +196,14 @@ export async function toggle(panel: PanelState, where?: string): Promise<void> {
     }
     return;
   }
+  // Refresh the head pose before checking frontPose / lookedAway so opening in front works even
+  // before WatchTransform or pose-update has fired (standing still), and turning away uses the live pose.
+  let fresh = false;
+  if (where === 'front' && !(panel.places && panel.places[where])) {
+    await panel.core.freshHeadPose();
+    if (panel.destroyed) return;
+    fresh = true;
+  }
   let want = 'home';
   if (where && panel.places && panel.places[where]) want = where;
   else if (where === 'front' && frontPose(panel, true)) want = 'front';
@@ -207,7 +215,7 @@ export async function toggle(panel: PanelState, where?: string): Promise<void> {
   // In front, a press while it's open in front closes it only when the player hasn't turned
   // away from it; otherwise it comes round to where they're looking.
   if (panel.visible && want === 'front' && panel.placement === 'front' && !lookedAway(panel)) return close(panel);
-  await place(panel, want, true);
+  await place(panel, want, true, fresh);
   if (!panel.visible) await open(panel);
 }
 
@@ -329,16 +337,16 @@ export function singerPoseFromLayout(panel: PanelState): PoseSample | null {
  * Positions and orients the playlist panel root and mover GameObjects.
  */
 // No drag starts while the panel is being placed (it may wait for a fresh head pose first).
-export async function place(panel: PanelState, where: string, fromHand?: boolean): Promise<void> {
+export async function place(panel: PanelState, where: string, fromHand?: boolean, fresh?: boolean): Promise<void> {
   panel.placing = (panel.placing || 0) + 1;
   try {
-    await placeNow(panel, where, fromHand);
+    await placeNow(panel, where, fromHand, fresh);
   } finally {
     panel.placing--;
   }
 }
 
-export async function placeNow(panel: PanelState, where: string, fromHand?: boolean): Promise<void> {
+export async function placeNow(panel: PanelState, where: string, fromHand?: boolean, fresh?: boolean): Promise<void> {
   const root = panel.root;
   const mover = panel.mover;
   if (!root || !mover) return;
@@ -360,7 +368,7 @@ export async function placeNow(panel: PanelState, where: string, fromHand?: bool
     if (grabbed() || !(await setLocal(panel, root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)))) return; // grabbed meanwhile: not placed
     if (grabbed() || !(await setLocal(panel, mover, fixed.moverPos, fixed.moverRot))) return;
   } else if (where === 'front') {
-    await panel.core.freshHeadPose(); // where the player looks now, not at the last report
+    if (!fresh) await panel.core.freshHeadPose(); // where the player looks now, not at the last report
     if (grabbed()) return;
     const pose = frontPose(panel, fromHand);
     if (!pose) return;

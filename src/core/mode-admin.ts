@@ -1,6 +1,7 @@
 // Mode switching (playlist / karaoke), protected space state overrides,
 // space admin take over, and blacklist enforcement.
 
+import { clearPendingOpenPlaylist, markPlaylistNotReady } from '../shared';
 import type { BSScene, BSSpaceStateChange, BSSpaceStateErrorDetail } from '../shared';
 import { ADMIN_STATE_KEY, BLOCKED_VOLUME_MS, MODE_STATE_KEY, MODE_WRITE_TIMEOUT_MS } from './constants';
 import type { CoreState } from './types';
@@ -264,6 +265,7 @@ export function setBlocked(core: CoreState, blocked: boolean): void {
   // (Commands.CLICK_BROWSER, for Twitch) are browser actions, so they still work.
   core.setScreenInteraction(!blocked);
   if (!blocked) return;
+  clearPendingOpenPlaylist();
   core.stopPreview();
   if (core.playlistPanel && core.playlistPanel.visible) {
     Promise.resolve(core.playlistPanel.close()).catch(() => {});
@@ -323,6 +325,7 @@ export async function _switchMode(core: CoreState, mode: string, forEveryone: bo
     // The panel's layout depends on the mode, so build a new one, open on the same view.
     const wasOpen = core.playlistPanel.visible;
     const view = core.playlistPanel.view;
+    markPlaylistNotReady(core);
     core.playlistPanel.destroy();
     core.playlistPanel = null;
     await core.setupPlaylistPanel();

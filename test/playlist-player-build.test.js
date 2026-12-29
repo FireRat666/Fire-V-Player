@@ -65,7 +65,11 @@ test('built playlist-player.js keeps generated header, build mark first, exact g
   assert.strictEqual(win.FireVPlayer.builds['playlist-player'], '__FVP_BUILD__');
   assert.deepStrictEqual(addedBuilt, []);
   assert.deepStrictEqual(addedBuilt, addedOrig);
-  assert.deepStrictEqual(Object.keys(win.FireVPlayer).sort(), Object.keys(origWin.FireVPlayer).sort());
+  assert.deepStrictEqual(
+    Object.keys(win.FireVPlayer).sort(),
+    Object.keys(origWin.FireVPlayer).concat(['openPlaylist']).sort()
+  );
+  assert.strictEqual(typeof win.FireVPlayer.openPlaylist, 'function');
 
   // Loading a second time leaves existing functions untouched (guarded by if (FVP.startPlaylistPlayer) return).
   const firstStart = win.FireVPlayer.startPlayer;
@@ -73,6 +77,7 @@ test('built playlist-player.js keeps generated header, build mark first, exact g
   vm.runInContext(builtSrc, builtSb, { filename: 'playlist-player.js' });
   assert.strictEqual(win.FireVPlayer.startPlayer, firstStart);
   assert.strictEqual(win.FireVPlayer.waitForBanter, firstWait);
+  assert.strictEqual(typeof win.FireVPlayer.openPlaylist, 'function');
 });
 
 test('built playlist-player.js uses no newer JavaScript syntax than original playlist-player.js', () => {

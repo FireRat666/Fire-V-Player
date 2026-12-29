@@ -163,6 +163,8 @@ Settings are the same as the script attributes below, except:
   playlist-panel-2-position="5.5 1.5 1"
   playlist-panel-2-rotation="0 90 0"
   ```
+
+  To open the panel in front of a player from your own button anywhere in the world (or on their hand), see [Opening the Playlist Panel](#opening-the-playlist-panel).
 - `singer-panel-position` and `singer-panel-rotation` (karaoke): where the Singers button opens the panel, a Unity world position (the panel's middle) and rotation, instead of just above the button. An empty or `0 0 0` rotation uses the screen's. Add them by hand like the rows above. The [live preview](#in-unity) outlines these places (`playlist-panel-2-position`, `singer-panel-position`) at the panel's size.
 - `playlist-reset-after` makes changes made in the world to the playlist last only that long once everyone has gone. See [How long a room remembers its playlist](#how-long-a-room-remembers-its-playlist).
 - `controls-follow-screen="true"` makes `button-position`, `playlist-panel-position`, `singer-button-position`, `playlist-panel-2-position`, `singer-panel-position` and their rotations offsets from the screen (in the screen's own axes) instead of world values, so the buttons and panel move and turn with the screen. Their drag handles then don't show where they'll be, as a gizmo can only show a setting's own value. For example `button-position="0 -0.67 0"` puts the buttons 0.67 m below the screen's centre.
@@ -229,6 +231,8 @@ The button only offers the places you can see: in VR the wrists but not the wind
 `hand-controls-place` sets where they start for players who haven't chosen. A place a player can't see starts them at the default for their device instead.
 
 The volume buttons are on the top row and Reload is at the far end of the bottom row, so reaching for the volume doesn't reload your screen. The orange button on the left folds the others away, leaving just that one button, and brings them back. Folded or not is remembered on your device.
+
+If you turn hand controls off (or leave their Playlist button out) and want your own button on a hand or anywhere in the world to open the panel in front of whoever presses it, call `FireVPlayer.openPlaylist()` — see [Opening the Playlist Panel](#opening-the-playlist-panel).
 
 ### Reloading your screen
 
@@ -534,12 +538,12 @@ To fade the sound from your world's own script instead, such as when players lea
 | `hand-controls` | Set to `true` to give each player seven buttons: mute, volume down and up, reload (your screen only), skip back and forward (your player only), and the Playlist / Singers panel, which opens in front of you, with a volume bar under them. They start on the back of the left wrist in VR and at the bottom right of the view on desktop, and each player can move them (see [Hand controls](#hand-controls)). They come back if you leave and rejoin the space. | `false` |
 | `hand-controls-place` | Where the hand buttons start, until a player picks somewhere else: `auto` (left wrist in VR, big view corner on desktop), `left`, `right`, `view`, `big-corner`, `corner`, `front` or `off`. The wrists are only for VR and the corners only for desktop: a player who can't see the place starts at their own default. | `auto` |
 | `hand-controls-position` | Moves the hand buttons on the wrist: `x y z` in metres, in the left hand's own Unity axes (mirrored on the right hand) (not converted, in a snippet or a script tag). Empty uses the built-in layout. `z` slides them along the hand, away from the wrist toward the fingers (bigger) or toward the wrist (smaller); `x` lifts them off the back of the hand (more negative). | `0 0.046 0.07` |
-| `hand-controls-playlist` | `false` leaves the Playlist (Singers) button off the hand controls, with a gap where it was. | `true` |
+| `hand-controls-playlist` | `false` leaves the Playlist (Singers) button off the hand controls, with a gap where it was. To open the panel from your own button instead, see [Opening the Playlist Panel](#opening-the-playlist-panel). | `true` |
 | `hand-controls-rotation` | Turns the hand buttons on the wrist: `x y z` in degrees, in the left hand's own Unity axes (mirrored on the right hand). For example add `180` to `y` if they face into the wrist, add `180` to `z` if they're upside down, or change `z` by `90` to turn them on the wrist. | `0 90 180` |
 | `button-position` | The `x y z` position of the in-world UI buttons, relative to the player screen. | `0 0 0` |
 | `button-rotation` | The `x y z` rotation of the in-world UI buttons. `0 0 0` (or empty) means "the same as the screen's rotation", not zero, so for a true zero on a turned screen use something like `0.001 0 0`. | `0 0 0` |
 | `button-scale` | The `x y z` scale of the in-world UI buttons. | `1 1 1` |
-| `button-playlist` | `false` leaves the Playlist (Singers) button out of the first row under the screen, with a gap where it was, so a space's owner can choose where people reach the playlist (for example only from a row by the stage) without locking it to admins. | `true` |
+| `button-playlist` | `false` leaves the Playlist (Singers) button out of the first row under the screen, with a gap where it was, so a space's owner can choose where people reach the playlist (for example only from a row by the stage) without locking it to admins. You can also open the panel from your own button anywhere in the world with [FireVPlayer.openPlaylist()](#opening-the-playlist-panel). | `true` |
 | `button-2-position`, `button-2-rotation`, `button-2-scale` (and `button-3-...`, and so on) | Another copy of the row of buttons, placed like the first with these three; each number makes one more row, while the numbers run on without a gap. Every row does the same as the first, except that `button-2-playlist="false"` (and so on) leaves the Playlist (Singers) button out of that row, like `button-playlist` for the first. An empty or `0 0 0` position means no row (and none after it). See [More rows of buttons](#sidequest--altspace-creator-sdk-snippet). | *(none)* |
 | `playlist-panel-2-position`, `playlist-panel-2-rotation` (and `playlist-panel-3-...`, and so on) | Where row 2's Playlist (Singers) button opens the in-world panel: its middle, in the same units as `position`, and a world rotation (empty or `0 0 0`: the row's). Empty or `0 0 0` position: where the first row's button opens it. | *(none)* |
 | `reload-button` | Adds a Reload button to the row under the screen, after Playlist, which reloads only that player's screen (see [Reloading your screen](#reloading-your-screen)). `false` leaves it out. | `true` |
@@ -591,7 +595,36 @@ The default icons are Material icons on a round disc, in the UI Kit's colours. T
 
 ## Programmatic Control
 
-You can control the player programmatically using the `window.videoPlayerCore` object once it has been initialized.
+You can control the player from your own scripts or Unity Visual Scripting graphs using `window.FireVPlayer` and, once initialized, `window.videoPlayerCore`.
+
+### Opening the Playlist Panel
+
+`FireVPlayer.openPlaylist()` opens the in-world playlist panel (or the **Singers** panel in karaoke mode) in front of the player who triggered it — the same way the hand controls' Playlist button does:
+
+- Only that player's panel opens or moves.
+- If they have turned away while it is open in front of them, pressing it again brings the panel round to face them; pressing it again while it is still in front of them closes it.
+- It works on desktop and in VR, from anywhere in the world, even when `hand-controls`, the buttons under the screen, and `button-playlist` are all turned off.
+- It is safe to call at any time, never throws, and returns nothing (no Promise, so it works cleanly with Visual Scripting's **Inject BullSchript**). If pressed before the player finishes starting, the latest press opens the panel as soon as it is ready (within about 15 seconds; older presses are dropped). For a blacklisted viewer, it does nothing.
+
+#### JavaScript button
+
+Any clickable object needs a collider on the **UI** layer (`BS.L.UI`, or **Menu**): clicks only reach colliders on **UI** or **Menu**.
+
+```javascript
+myObject.On('click', () => FireVPlayer.openPlaylist());
+```
+
+#### Unity Visual Scripting button (no JavaScript needed)
+
+You can wire a button in Unity without writing any JavaScript of your own:
+
+1. Create your button object (for example a Cube or Quad) and make sure it has a **Collider** (such as a Box Collider).
+2. In the Inspector's top-right **Layer** dropdown, set the object's layer to **UI** (or **Menu**). Clicks only reach colliders on **UI** or **Menu** (both in the app and in Play mode).
+3. Add a **Script Machine** component (**Add Component > Visual Scripting > Script Machine**), leave **Source** on **Embed**, and click **Edit Graph**.
+4. Right-click in the graph to add **On Click** (under `Events > BS > PlayerEvents`), and add **Inject BullSchript** (under `BS > Browser`; the node is labelled **Inject BS**).
+5. Wire the arrow from **On Click** into **Inject BS**, type `FireVPlayer.openPlaylist()` into its **BullSchript** field, and leave **Return ID** empty.
+
+**To put the button on a player's hand:** add a **BS Attached Object** component to the button (or to a parent object holding it), leave **Avatar Attachment Type** on **AttachToAvatar**, set **Avatar Attachment Point** to a hand bone such as `LEFTARM_HAND` or `RIGHTARM_HAND`, adjust **Attachment Position** and **Attachment Rotation** to place it on the hand, tick **Auto Attach**, and leave **Auto Sync** off so only that player sees their own button.
 
 ### Volume Control
 

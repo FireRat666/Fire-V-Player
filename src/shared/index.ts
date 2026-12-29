@@ -2,3 +2,4 @@
 
 export * from './bs-sdk';
 export * from './player';
+export * from './open-playlist';

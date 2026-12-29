@@ -1,5 +1,6 @@
 // Core class facade: initializes typed CoreState and delegates prototype methods to focused modules.
 
+import { markPlayerDestroyed, markPlayerStarting } from '../shared';
 import type {
   BSBrowserMessageEvent,
   BSGameObject,
@@ -248,6 +249,7 @@ export class Core implements CoreState {
   }
 
   async init(): Promise<void> {
+    markPlayerStarting(false);
     // For setVolumeScale. Here, not when it's made: core.js loaded twice (an old copy, then a fresh
     // one, see base-player.js) makes two, and only the one used is started.
     Core.volumeShare().cores.add(this);
@@ -1139,6 +1141,7 @@ export class Core implements CoreState {
     console.log('Cleaning up Fire-V-Player instance...');
     // Builds still running (buttons, screen, hand controls) stop when they see this.
     this.destroyed = true;
+    markPlayerDestroyed();
     Core.volumeShare().cores.delete(this);
     clearInterval(this.audioTimer);
     clearTimeout(this.handRejoinTimer);

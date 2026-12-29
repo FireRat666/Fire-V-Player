@@ -1,8 +1,11 @@
 // Shared script-tag entry helper for public/playlist.js and public/karaoke.js.
 
+import { installOpenPlaylist } from '../shared';
+
 export type EntryLauncherMethod = 'startPlaylistPlayer' | 'startKaraokePlayer';
 
 export function launchEntry(method: EntryLauncherMethod): void {
+  installOpenPlaylist();
   // Capture the current script element immediately, before any async work.
   const playerScript = document.currentScript as HTMLScriptElement;
   const currentScriptUrl = new URL(playerScript.src);

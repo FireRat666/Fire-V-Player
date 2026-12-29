@@ -71,7 +71,8 @@ test('built base-player.js keeps generated header, build mark first, extendable 
   assert.deepStrictEqual(built.events, orig.events);
   assert.deepStrictEqual(built.added, ['BasePlayer']);
   assert.deepStrictEqual(built.added, orig.added);
-  assert.deepStrictEqual(built.fvpKeys, orig.fvpKeys);
+  assert.deepStrictEqual(built.fvpKeys, orig.fvpKeys.concat(['openPlaylist']).sort());
+  assert.strictEqual(typeof built.sb.window.FireVPlayer.openPlaylist, 'function');
   assert.strictEqual(built.build, '2026-12-28 (abc1234)');
   assert.deepStrictEqual(built.proto, orig.proto);
   assert.deepStrictEqual(built.instKeys, orig.instKeys);
@@ -82,6 +83,7 @@ test('built base-player.js keeps generated header, build mark first, extendable 
   vm.runInContext(builtSrc, built.sb, { filename: 'base-player.js' });
   const reloaded = vm.runInContext('BasePlayer', built.sb);
   assert.notStrictEqual(reloaded, built.BP);
+  assert.strictEqual(typeof built.sb.window.FireVPlayer.openPlaylist, 'function');
 });
 
 test('built base-player.js does not clash with companion scripts and uses no newer syntax', () => {

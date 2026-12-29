@@ -3066,6 +3066,12 @@ var __fvpPlaylistPanel = (() => {
       }
       return;
     }
+    let fresh = false;
+    if (where === "front" && !(panel.places && panel.places[where])) {
+      await panel.core.freshHeadPose();
+      if (panel.destroyed) return;
+      fresh = true;
+    }
     let want = "home";
     if (where && panel.places && panel.places[where]) want = where;
     else if (where === "front" && frontPose(panel, true)) want = "front";
@@ -3075,7 +3081,7 @@ var __fvpPlaylistPanel = (() => {
     if (panel.destroyed) return;
     if (panel.visible && panel.placement === want && want !== "front") return close(panel);
     if (panel.visible && want === "front" && panel.placement === "front" && !lookedAway(panel)) return close(panel);
-    await place(panel, want, true);
+    await place(panel, want, true, fresh);
     if (!panel.visible) await open(panel);
   }
   async function moveTo(panel, pos) {
@@ -3156,15 +3162,15 @@ var __fvpPlaylistPanel = (() => {
     }
     return { position: { x: pos[0], y: pos[1], z: pos[2] }, rotation: { x: q[0], y: q[1], z: q[2], w: q[3] } };
   }
-  async function place(panel, where, fromHand) {
+  async function place(panel, where, fromHand, fresh) {
     panel.placing = (panel.placing || 0) + 1;
     try {
-      await placeNow(panel, where, fromHand);
+      await placeNow(panel, where, fromHand, fresh);
     } finally {
       panel.placing--;
     }
   }
-  async function placeNow(panel, where, fromHand) {
+  async function placeNow(panel, where, fromHand, fresh) {
     const root = panel.root;
     const mover = panel.mover;
     if (!root || !mover) return;
@@ -3180,7 +3186,7 @@ var __fvpPlaylistPanel = (() => {
       if (grabbed() || !await setLocal(panel, root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0))) return;
       if (grabbed() || !await setLocal(panel, mover, fixed.moverPos, fixed.moverRot)) return;
     } else if (where === "front") {
-      await panel.core.freshHeadPose();
+      if (!fresh) await panel.core.freshHeadPose();
       if (grabbed()) return;
       const pose = frontPose(panel, fromHand);
       if (!pose) return;
@@ -6032,11 +6038,11 @@ var __fvpPlaylistPanel = (() => {
     singerPoseFromLayout() {
       return singerPoseFromLayout(this);
     }
-    place(where, fromHand) {
-      return place(this, where, fromHand);
+    place(where, fromHand, fresh) {
+      return place(this, where, fromHand, fresh);
     }
-    placeNow(where, fromHand) {
-      return placeNow(this, where, fromHand);
+    placeNow(where, fromHand, fresh) {
+      return placeNow(this, where, fromHand, fresh);
     }
     setLocal(o, pos, euler, onPos) {
       return setLocal(this, o, pos, euler, onPos);

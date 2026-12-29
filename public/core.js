@@ -45,6 +45,156 @@ var __fvpCore = (() => {
     fireLog: () => fireLog
   });
 
+  // src/shared/open-playlist.ts
+  var PENDING_OPEN_MS = 15e3;
+  var STATE_KEY = "__fvpOpenPlaylist";
+  function safeLog(level, message, err) {
+    try {
+      if (typeof console === "undefined") return;
+      const fn = console[level];
+      if (typeof fn !== "function") return;
+      if (err !== void 0) fn.call(console, message, err);
+      else fn.call(console, message);
+    } catch (_) {
+    }
+  }
+  function getFvp() {
+    if (typeof window === "undefined") return null;
+    const win = window;
+    return win.FireVPlayer || (win.FireVPlayer = {});
+  }
+  function getState(fvp) {
+    const holder = fvp;
+    const existing = holder[STATE_KEY];
+    if (existing && typeof existing === "object") return existing;
+    const state = {
+      pendingAt: 0,
+      timer: null,
+      destroyed: false,
+      starting: false,
+      readyCore: null
+    };
+    try {
+      Object.defineProperty(fvp, STATE_KEY, {
+        value: state,
+        writable: true,
+        configurable: true,
+        enumerable: false
+      });
+    } catch (_) {
+      holder[STATE_KEY] = state;
+    }
+    return state;
+  }
+  function clearPending(state) {
+    if (state.timer !== null) {
+      try {
+        if (typeof clearTimeout === "function") clearTimeout(state.timer);
+      } catch (_) {
+      }
+      state.timer = null;
+    }
+    state.pendingAt = 0;
+  }
+  function openPlaylistCommand() {
+    try {
+      const fvp = getFvp();
+      if (!fvp) return;
+      const state = getState(fvp);
+      const win = window;
+      const rawCore = win.videoPlayerCore;
+      const core = rawCore && typeof rawCore === "object" ? rawCore : null;
+      if (core && core.blocked) {
+        clearPending(state);
+        return;
+      }
+      if (core && core.destroyed || !core && state.destroyed) {
+        clearPending(state);
+        safeLog("warn", "[Core] FireVPlayer.openPlaylist(): cannot open the playlist panel because the player was destroyed.");
+        return;
+      }
+      const ready = !!(core && typeof core.openPlaylist === "function" && !state.starting && (core.playlistPanel || core.playlistPanelFailed || state.readyCore === core));
+      if (ready) {
+        clearPending(state);
+        core.openPlaylist("front");
+        return;
+      }
+      clearPending(state);
+      state.pendingAt = Date.now();
+      safeLog("log", "[Core] FireVPlayer.openPlaylist(): player is not ready yet; will open the panel when ready.");
+      if (typeof setTimeout === "function") {
+        state.timer = setTimeout(() => {
+          state.timer = null;
+          if (!state.pendingAt) return;
+          state.pendingAt = 0;
+          safeLog("warn", "[Core] FireVPlayer.openPlaylist(): player did not become ready in time, dropping the press.");
+        }, PENDING_OPEN_MS);
+      }
+    } catch (e) {
+      safeLog("error", "[Core] FireVPlayer.openPlaylist(): could not open the playlist panel:", e);
+    }
+  }
+  function installOpenPlaylist() {
+    const fvp = getFvp();
+    if (!fvp) return;
+    getState(fvp);
+    fvp.openPlaylist = openPlaylistCommand;
+  }
+  function markPlayerStarting(holdUntilReady = true) {
+    const fvp = getFvp();
+    if (!fvp) return;
+    const state = getState(fvp);
+    state.destroyed = false;
+    state.readyCore = null;
+    if (holdUntilReady) state.starting = true;
+  }
+  function markPlaylistNotReady(core) {
+    if (typeof window === "undefined") return;
+    const fvp = window.FireVPlayer;
+    if (!fvp) return;
+    const state = getState(fvp);
+    if (!core || state.readyCore === core) state.readyCore = null;
+  }
+  function markPlaylistReady(core, fromStartup = false) {
+    const fvp = getFvp();
+    if (!fvp) return;
+    const state = getState(fvp);
+    if (fromStartup) state.starting = false;
+    if (!core || core.destroyed) return;
+    if (state.starting) return;
+    state.destroyed = false;
+    state.readyCore = core;
+    if (!state.pendingAt) return;
+    const age = Date.now() - state.pendingAt;
+    clearPending(state);
+    if (age > PENDING_OPEN_MS) {
+      safeLog("warn", "[Core] FireVPlayer.openPlaylist(): press expired before the player was ready.");
+      return;
+    }
+    if (core.blocked || core.destroyed || typeof core.openPlaylist !== "function") return;
+    try {
+      core.openPlaylist("front");
+    } catch (e) {
+      safeLog("error", "[Core] FireVPlayer.openPlaylist(): could not open the playlist panel:", e);
+    }
+  }
+  function clearPendingOpenPlaylist() {
+    if (typeof window === "undefined") return;
+    const fvp = window.FireVPlayer;
+    if (!fvp) return;
+    clearPending(getState(fvp));
+  }
+  function markPlayerDestroyed() {
+    if (typeof window === "undefined") return;
+    const fvp = window.FireVPlayer;
+    if (!fvp) return;
+    const state = getState(fvp);
+    clearPending(state);
+    state.destroyed = true;
+    state.starting = false;
+    state.readyCore = null;
+  }
+
   // src/core/constants.ts
   var MODE_STATE_KEY = "fire-v-player-mode";
   var MODE_WRITE_TIMEOUT_MS = 6e3;
@@ -1322,10 +1472,12 @@ var __fvpCore = (() => {
       console.log("[Core] Creating the in-world playlist panel.");
       core.playlistPanel = new FirePlaylistPanel(core);
       core.playlistPanel.build();
+      markPlaylistReady(core);
     } catch (e) {
       console.error("[Core] Could not create the in-world playlist panel:", e);
       core.playlistPanel = null;
       core.playlistPanelFailed = true;
+      if (!core.destroyed) markPlaylistReady(core);
     }
   }
   async function setupJoinLeaveButton(core) {
@@ -2162,6 +2314,7 @@ var __fvpCore = (() => {
     core.blockedTimer = null;
     core.setScreenInteraction(!blocked);
     if (!blocked) return;
+    clearPendingOpenPlaylist();
     core.stopPreview();
     if (core.playlistPanel && core.playlistPanel.visible) {
       Promise.resolve(core.playlistPanel.close()).catch(() => {
@@ -2204,6 +2357,7 @@ var __fvpCore = (() => {
     if (core.playlistPanel) {
       const wasOpen = core.playlistPanel.visible;
       const view = core.playlistPanel.view;
+      markPlaylistNotReady(core);
       core.playlistPanel.destroy();
       core.playlistPanel = null;
       await core.setupPlaylistPanel();
@@ -4517,6 +4671,7 @@ var __fvpCore = (() => {
       return warnStaleFiles(this);
     }
     async init() {
+      markPlayerStarting(false);
       _Core.volumeShare().cores.add(this);
       this.checkBuildMarks();
       await this.setupToastify();
@@ -5319,6 +5474,7 @@ var __fvpCore = (() => {
     destroy() {
       console.log("Cleaning up Fire-V-Player instance...");
       this.destroyed = true;
+      markPlayerDestroyed();
       _Core.volumeShare().cores.delete(this);
       clearInterval(this.audioTimer);
       clearTimeout(this.handRejoinTimer);
@@ -5406,6 +5562,9 @@ var __fvpCore = (() => {
       console.log("Clean up complete.");
     }
   };
+
+  // src/core/index.ts
+  installOpenPlaylist();
   return __toCommonJS(index_exports);
 })();
 var LAYER_UI = __fvpCore.LAYER_UI;

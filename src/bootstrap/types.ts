@@ -34,6 +34,9 @@ export interface LaunchedPlayerCore extends BasePlayerCore {
   allowMature?: boolean;
   instanceRoomUnknown?: boolean;
   modeStateRead?: boolean;
+  destroyed?: boolean;
+  blocked?: boolean;
+  openPlaylist?(where?: string): void;
 
   loadModeOverride(): Promise<PlayerMode | null>;
   setupWebsocket(

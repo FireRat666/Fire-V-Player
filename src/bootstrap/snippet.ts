@@ -2,6 +2,7 @@
 // Adapts Unity Inspector coordinate systems, transforms Euler rotations, handles
 // control-follow-screen offsets, and launches the player instance.
 
+import { installOpenPlaylist } from '../shared';
 import type { Vec3Tuple } from '../shared';
 import {
   KIND,
@@ -19,6 +20,7 @@ import type { TransformKind } from './snippet-math';
 import type { PlayerMode, PlayerScriptSource } from './types';
 
 function initSnippet(): void {
+  installOpenPlaylist();
   const SNIPPET_NAME = 'fire-v-player';
   // Read synchronously as the script loads (never after an await or DOMContentLoaded).
   const thisScript = document.currentScript;

@@ -1,6 +1,7 @@
 // In-world button rows under the screen, Playlist/Singers button & panel launch,
 // karaoke Singers button & stage trigger box, and volume/mute/skip controls.
 
+import { markPlaylistReady } from '../shared';
 import type { BSGameObject, BSVector3, SingerItem } from '../shared';
 import {
   LAYER_TRIGGER,
@@ -501,10 +502,12 @@ export async function setupPlaylistPanel(core: CoreState): Promise<void> {
     core.playlistPanel = new FirePlaylistPanel!(core);
     // Build in the background so the first click is quick. toggle() waits for it if needed.
     core.playlistPanel.build();
+    markPlaylistReady(core);
   } catch (e) {
     console.error('[Core] Could not create the in-world playlist panel:', e);
     core.playlistPanel = null;
     core.playlistPanelFailed = true;
+    if (!core.destroyed) markPlaylistReady(core);
   }
 }
 

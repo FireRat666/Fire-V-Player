@@ -622,8 +622,8 @@ export class FirePlaylistPanel implements PanelState {
   lookedAway(): boolean { return placement.lookedAway(this); }
   singerPose(): { yaw: number; position: BSVector3 } | null { return placement.singerPose(this); }
   singerPoseFromLayout(): PoseSample | null { return placement.singerPoseFromLayout(this); }
-  place(where: string, fromHand?: boolean): Promise<void> { return placement.place(this, where, fromHand); }
-  placeNow(where: string, fromHand?: boolean): Promise<void> { return placement.placeNow(this, where, fromHand); }
+  place(where: string, fromHand?: boolean, fresh?: boolean): Promise<void> { return placement.place(this, where, fromHand, fresh); }
+  placeNow(where: string, fromHand?: boolean, fresh?: boolean): Promise<void> { return placement.placeNow(this, where, fromHand, fresh); }
   setLocal(o: BSGameObject, pos?: BSVector3 | null, euler?: BSVector3 | null, onPos?: () => void): Promise<boolean> {
     return placement.setLocal(this, o, pos, euler, onPos);
   }

@@ -668,6 +668,7 @@ export interface FireVPlayerBuildInfo {
   startPlayer?: (source: PlayerScriptSource, mode?: PlayerMode | string) => Promise<BasePlayerInstance | undefined>;
   startPlaylistPlayer?: (source: PlayerScriptSource) => Promise<BasePlayerInstance | undefined>;
   startKaraokePlayer?: (source: PlayerScriptSource) => Promise<BasePlayerInstance | undefined>;
+  openPlaylist?: () => void;
 }
 
 export interface FvpI18nInstance {

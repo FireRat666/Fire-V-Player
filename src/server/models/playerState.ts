@@ -12,6 +12,11 @@ const {
   Model
 } = require('sequelize') as typeof import('sequelize');
 
+interface PlayerStateAttributes {
+  instanceId: string;
+  playerData: PlayerStateData;
+}
+
 /**
  * Initializes and exports the PlayerState model.
  *
@@ -27,7 +32,7 @@ export = (sequelize: Sequelize, DataTypes: typeof SequelizeDataTypes) => {
    * @property {string} instanceId - Unique identifier for the player room or world instance.
    * @property {Object} playerData - Serialized JSON payload containing playback status, playlist items, and host state.
    */
-  class PlayerState extends Model {
+  class PlayerState extends Model<PlayerStateAttributes> {
     declare instanceId: string;
     declare playerData: PlayerStateData;
   }

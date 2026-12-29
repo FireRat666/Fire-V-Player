@@ -9,6 +9,13 @@
 import type { DataTypes as SequelizeDataTypes, Sequelize } from 'sequelize';
 const { Model } = require('sequelize') as typeof import('sequelize');
 
+interface SharedLogAttributes {
+  code: string;
+  text: string;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
 /**
  * @param {import('sequelize').Sequelize} sequelize - Sequelize database instance.
  * @param {typeof import('sequelize').DataTypes} DataTypes - Sequelize data types.
@@ -19,7 +26,7 @@ export = (sequelize: Sequelize, DataTypes: typeof SequelizeDataTypes) => {
    * @property {string} code - The short code in its address (/log/CODE).
    * @property {string} text - The log.
    */
-  class SharedLog extends Model {
+  class SharedLog extends Model<SharedLogAttributes> {
     declare code: string;
     declare text: string;
     declare createdAt: Date;

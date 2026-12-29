@@ -8,6 +8,14 @@
 import type { DataTypes as SequelizeDataTypes, Sequelize } from 'sequelize';
 const { Model } = require('sequelize') as typeof import('sequelize');
 
+interface BlockedUserAttributes {
+  userId: string;
+  name?: string | null;
+  reason?: string | null;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
 /**
  * @param {import('sequelize').Sequelize} sequelize - Sequelize database instance.
  * @param {typeof import('sequelize').DataTypes} DataTypes - Sequelize data types.
@@ -19,7 +27,7 @@ export = (sequelize: Sequelize, DataTypes: typeof SequelizeDataTypes) => {
    * @property {string} name - Their name when they were blocked, to recognise them by.
    * @property {string} reason - A note on why.
    */
-  class BlockedUser extends Model {
+  class BlockedUser extends Model<BlockedUserAttributes> {
     declare userId: string;
     declare name: string | null;
     declare reason: string | null;

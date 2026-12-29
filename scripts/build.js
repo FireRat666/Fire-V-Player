@@ -313,7 +313,8 @@ const SERVER_TARGETS = [
   serverTarget('version'),
   serverTarget('hash-password'),
   serverTarget('build-stamp'),
-  serverTarget('traffic')
+  serverTarget('traffic'),
+  serverTarget('config/config')
 ];
 
 function serverTarget(rel) {

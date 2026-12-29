@@ -320,7 +320,8 @@ const SERVER_TARGETS = [
   serverTarget('models/playerState'),
   serverTarget('models/sharedLog'),
   serverTarget('models/index'),
-  serverTarget('paste')
+  serverTarget('paste'),
+  serverTarget('logs')
 ];
 
 function serverTarget(rel) {

@@ -3,6 +3,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const esbuild = require('esbuild');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -304,15 +305,77 @@ async function buildTarget(target, opts) {
   return output;
 }
 
+// Each entry compiles one TypeScript server source under src/server/ to a standalone CommonJS
+// file at the matching path under server/ (no bundling).
+const SERVER_TARGETS = [
+];
+
+function serverTarget(rel) {
+  return {
+    name: rel,
+    entry: `src/server/${rel}.ts`,
+    outFile: `server/${rel}.js`
+  };
+}
+
+function serverBannerFor(target) {
+  return `// Generated from ${target.entry} by \`npm run build\`. Do not edit directly.`;
+}
+
+async function buildServerTarget(target, opts) {
+  const write = !!(opts && opts.write);
+  const source = fs.readFileSync(path.join(ROOT, target.entry), 'utf8');
+  const result = await esbuild.transform(source, {
+    loader: 'ts',
+    target: 'node22',
+    charset: 'utf8',
+    minify: false,
+    keepNames: false,
+    sourcefile: target.entry,
+    tsconfigRaw: { compilerOptions: { useDefineForClassFields: false } }
+  });
+  const body = result.code.replace(/\r\n/g, '\n').trimEnd();
+  const output = `${serverBannerFor(target)}\n\n${body}\n`;
+  // Verify the compiled output parses as valid Node CommonJS (no top-level ESM import/export).
+  new vm.Script(`(function(exports, require, module, __filename, __dirname) {\n${output}\n})`, {
+    filename: target.outFile
+  });
+  if (write) {
+    const outPath = path.join(ROOT, target.outFile);
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, output, 'utf8');
+  }
+  return output;
+}
+
+async function buildAllServer(opts) {
+  const outputs = {};
+  for (const target of SERVER_TARGETS) {
+    outputs[target.name] = await buildServerTarget(target, opts);
+  }
+  return outputs;
+}
+
 async function buildAll(opts) {
   const outputs = {};
   for (const target of TARGETS) {
     outputs[target.name] = await buildTarget(target, opts);
   }
+  for (const target of SERVER_TARGETS) {
+    outputs[`server/${target.name}`] = await buildServerTarget(target, opts);
+  }
   return outputs;
 }
 
-module.exports = { TARGETS, buildTarget, buildAll };
+module.exports = {
+  TARGETS,
+  SERVER_TARGETS,
+  serverTarget,
+  buildTarget,
+  buildServerTarget,
+  buildAll,
+  buildAllServer
+};
 
 if (require.main === module) {
   buildAll({ write: true }).catch(err => {

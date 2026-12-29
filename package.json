@@ -9,7 +9,7 @@
     "start": "node server/app.js",
     "hash-password": "node server/hash-password.js",
     "build": "node scripts/build.js",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "node --test"
   },
   "engines": {
@@ -34,6 +34,9 @@
     "minimatch": "^11.0.1"
   },
   "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^25.3.2",
+    "@types/pg": "^8.23.1",
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2"
   }

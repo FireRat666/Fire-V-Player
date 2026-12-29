@@ -308,6 +308,7 @@ async function buildTarget(target, opts) {
 // Each entry compiles one TypeScript server source under src/server/ to a standalone CommonJS
 // file at the matching path under server/ (no bundling).
 const SERVER_TARGETS = [
+  serverTarget('cache')
 ];
 
 function serverTarget(rel) {

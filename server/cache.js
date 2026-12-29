@@ -1,10 +1,4 @@
-/**
- * @fileoverview Small in-memory TTL + LRU cache for upstream lookups (searches, Archive items).
- * Entries expire after their TTL, and the least recently used one goes once the cap is reached.
- * The pending promise is cached too, so identical requests made at the same time share one
- * upstream call. A failed lookup is not kept, so the next caller tries again.
- * @module server/cache
- */
+// Generated from src/server/cache.ts by `npm run build`. Do not edit directly.
 
 class TtlCache {
   /**
@@ -13,26 +7,23 @@ class TtlCache {
    */
   constructor({ maxEntries = 500 } = {}) {
     this.maxEntries = maxEntries;
-    this.map = new Map();
+    this.map = /* @__PURE__ */ new Map();
   }
-
   /**
    * @param {string} key
    * @returns {*} The cached value, or undefined if missing or expired.
    */
   get(key) {
     const entry = this.map.get(key);
-    if (!entry) return undefined;
+    if (!entry) return void 0;
     if (entry.expires <= Date.now()) {
       this.map.delete(key);
-      return undefined;
+      return void 0;
     }
-    // Re-insert to mark it most recently used (a Map keeps insertion order).
     this.map.delete(key);
     this.map.set(key, entry);
     return entry.value;
   }
-
   /**
    * @param {string} key
    * @param {*} value
@@ -42,15 +33,17 @@ class TtlCache {
   set(key, value, ttlMs) {
     this.map.delete(key);
     this.map.set(key, { value, expires: Date.now() + ttlMs });
-    while (this.map.size > this.maxEntries) this.map.delete(this.map.keys().next().value);
+    while (this.map.size > this.maxEntries) {
+      const oldest = this.map.keys().next();
+      if (oldest.done) break;
+      this.map.delete(oldest.value);
+    }
     return value;
   }
-
   /** @param {string} key */
   delete(key) {
     this.map.delete(key);
   }
-
   /**
    * Returns the cached result for a key, or runs the producer and caches what it returns.
    * @param {string} key
@@ -60,7 +53,7 @@ class TtlCache {
    */
   async remember(key, ttlMs, producer) {
     const hit = this.get(key);
-    if (hit !== undefined) return hit;
+    if (hit !== void 0) return hit;
     const promise = Promise.resolve().then(producer);
     this.set(key, promise, ttlMs);
     try {
@@ -73,5 +66,4 @@ class TtlCache {
     }
   }
 }
-
 module.exports = { TtlCache };

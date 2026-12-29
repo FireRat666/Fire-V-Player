@@ -319,7 +319,8 @@ const SERVER_TARGETS = [
   serverTarget('models/blockedUser'),
   serverTarget('models/playerState'),
   serverTarget('models/sharedLog'),
-  serverTarget('models/index')
+  serverTarget('models/index'),
+  serverTarget('paste')
 ];
 
 function serverTarget(rel) {

@@ -745,8 +745,8 @@ class App {
         const playerInstance = this.videoPlayers[ws.i];
         if (playerInstance) {
           playerInstance.sockets.forEach(socket => {
-            // Send only to the same user's UI sockets (playlist/karaoke)
-            if (socket.u.id === ws.u.id && (socket.type === 'playlist' || socket.type === 'space')) {
+            // Send only to the same user's in-world socket (for the playlist panel)
+            if (socket.u.id === ws.u.id && socket.type === 'space') {
               this.send(socket, Commands.AUTO_SYNC_STATE_CHANGED, msg.data);
             }
           });
@@ -889,7 +889,7 @@ class App {
    * setUserVideoPlayer) while it's open, or else their space pages, which run the world's video
    * player while it takes the browser page's place (core.js passes these on to it). A browser
    * page that comes back registers again, and is the user's player once more.
-   * @param {Object} ws - A socket of the user's (their menu page, say).
+   * @param {Object} ws - A socket of the user's (their in-world connection).
    * @returns {Object[]}
    */
   userScreens(ws) {

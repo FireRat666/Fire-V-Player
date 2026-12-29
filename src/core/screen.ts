@@ -50,11 +50,7 @@ export async function setupBrowserElement(core: CoreState, url: string): Promise
     iframe.style.zIndex = '1000';
     document.body.appendChild(iframe);
 
-    const proto = core.getProtocol();
-    const user = window.user!;
-    const playlistUrl = `${proto}://${core.hostUrl}/playlist/?instance=${encodeURIComponent(core.params.instance || '')}&legacy-instance=${encodeURIComponent(core.params['legacy-instance'] || '')}${core.worldRoomQuery()}&user=${user.id}-_-${encodeURIComponent(user.name || '')}&mature-links=${core.allowMature === true}&untrusted-links=${core.allowUntrusted === true}`;
-    core.showToast(`Player is in 2D mode. See console for playlist URL.`, 5000);
-    console.log(`Player is in 2D mode. Open the playlist controls here: ${playlistUrl}`);
+    core.showToast('Player is in 2D mode.', 5000);
     return;
   }
   // Second screens show the loading picture until the screen is up (see syncSecondScreens).

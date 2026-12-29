@@ -785,7 +785,7 @@ export interface CoreInstance {
   connected(): boolean;
   requestState(): boolean;
   openPage(url: string): boolean;
-  openPlaylistPage(): void;
+  playlistUnavailable?(reason?: string): void;
   showToast(text: string, duration?: number): void;
   banterScene(): BSScene | null;
   isVR(): Promise<boolean>;

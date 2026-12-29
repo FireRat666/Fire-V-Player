@@ -511,6 +511,7 @@ function createEnv(panelSrc, opts = {}) {
     requestState() { coreCalls.push(['requestState']); return wsConnected; },
     openPage(url) { coreCalls.push(['openPage', url]); return opts.openPageFails !== true; },
     openPlaylistPage() { coreCalls.push(['openPlaylistPage']); },
+    playlistUnavailable(reason) { coreCalls.push(['playlistUnavailable', reason]); },
     showToast(text, dur) { coreCalls.push(['showToast', text, dur]); },
     banterScene() { return scene; },
     async isVR() { return !!opts.vr; },
@@ -711,12 +712,16 @@ test('parity: build fallbacks (GrabHandle + Box, no slider, no UI Kit, destroy d
     await env.tick(150);
   });
 
-  const { snap: failSnap } = await runParity({ noUiKit: true }, async env => {
-    await env.panel.build();
-    await env.panel.toggle();
-  });
+  // Without UI Kit, the built panel marks itself failed and notifies Core instead of opening a 2D page.
+  const failEnv = createEnv(BUILT_SRC, { noUiKit: true });
+  await failEnv.panel.build();
+  await failEnv.panel.toggle();
+  await failEnv.flushMicrotasks();
+  const failSnap = failEnv.snapshot();
+  failEnv.panel.destroy();
   assert.equal(failSnap.panelFields.failed, true);
-  assert.ok(failSnap.coreCalls.some(c => c[0] === 'openPlaylistPage'));
+  assert.ok(failSnap.coreCalls.some(c => c[0] === 'playlistUnavailable' && c[1] === 'failed'));
+  assert.ok(!failSnap.coreCalls.some(c => c[0] === 'openPlaylistPage' || c[0] === 'openPage'));
 
   await runParity({}, async env => {
     const p = env.panel.build();

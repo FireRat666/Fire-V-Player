@@ -852,13 +852,6 @@ var __fvpCore = (() => {
   function getUniquId() {
     return (Math.random() + 1).toString(36).substring(7);
   }
-  function makeAndAddElement(type, style, parent) {
-    const element = document.createElement(type);
-    if (type === "img") element.referrerPolicy = "no-referrer";
-    Object.assign(element.style, style || {});
-    (parent ? parent : document.body).appendChild(element);
-    return element;
-  }
   async function setupToastify(core) {
     if (typeof Toastify === "undefined") {
       const cssLink = document.createElement("link");
@@ -1199,34 +1192,72 @@ var __fvpCore = (() => {
       () => core.mute()
     );
   }
+  function hasUiKit() {
+    const UIClass = typeof window !== "undefined" && window.BS && (BS.UI || BS.BanterUI);
+    return !!(UIClass && UIClass.prototype && typeof UIClass.prototype.CreateKitButton === "function");
+  }
+  function playlistUnavailable(core, reason = "failed") {
+    const what = core.isKaraoke ? "Singers" : "playlist";
+    let logMsg;
+    let screenMsg;
+    switch (reason) {
+      case "no-kit":
+        logMsg = `[Core] Cannot open the ${what} panel: this client does not have the UI Kit.`;
+        screenMsg = `This client can't open the ${what} panel.`;
+        break;
+      case "not-in-world":
+        logMsg = `[Core] Cannot open the ${what} panel: not in a world with the BS SDK.`;
+        screenMsg = `The ${what} panel only works in a world.`;
+        break;
+      case "not-ready":
+        logMsg = `[Core] Cannot open the ${what} panel: the panel is still loading.`;
+        screenMsg = `The ${what} panel is still loading.`;
+        break;
+      default:
+        logMsg = `[Core] Cannot open the ${what} panel: the panel failed to build.`;
+        screenMsg = `Couldn't open the ${what} panel.`;
+        break;
+    }
+    console.warn(logMsg);
+    try {
+      core.notice(screenMsg);
+    } catch (e) {
+      console.error("[Core] Could not show playlist notice:", e);
+    }
+    try {
+      if (core.browser && !core.nativeScreen && typeof Commands !== "undefined" && Commands.SCREEN_NOTICE) {
+        Promise.resolve(core.sendBrowserMessage({ path: Commands.SCREEN_NOTICE, data: { text: screenMsg } }, true)).catch(
+          () => {
+          }
+        );
+      }
+    } catch (e) {
+    }
+  }
   function openPlaylist(core, where) {
     if (core.blocked) return;
+    if (core.destroyed) {
+      console.warn("[Core] Cannot open the playlist panel: the player was destroyed.");
+      return;
+    }
     const now = Date.now();
     if (core._lastPlaylistToggle && now - core._lastPlaylistToggle < 600) return;
     core._lastPlaylistToggle = now;
-    console.log(
-      `[Core] Playlist button pressed (${core.playlistPanel ? "toggling the in-world panel" : "opening the menu page"}).`
-    );
     if (core.playlistPanel) {
-      core.playlistPanel.toggle(where);
+      console.log("[Core] Playlist button pressed (toggling the in-world panel).");
+      try {
+        Promise.resolve(core.playlistPanel.toggle(where)).catch((e) => {
+          console.error("[Core] Could not open the playlist panel:", e);
+          core.playlistUnavailable("failed");
+        });
+      } catch (e) {
+        console.error("[Core] Could not open the playlist panel:", e);
+        core.playlistUnavailable("failed");
+      }
       return;
     }
-    core.openPlaylistPage();
-  }
-  function getPlaylistPageUrl(core) {
-    const mode = core.isKaraoke ? "karaoke" : "playlist";
-    const playlistParam = (core.params.playlist ? `&playlist=${encodeURIComponent(core.params.playlist)}` : "") + (core.params.playlists ? `&playlists=${encodeURIComponent(core.params.playlists)}` : "");
-    const proto = core.getProtocol();
-    const legacy = core.params["legacy-instance"] ? `&legacy-instance=${encodeURIComponent(core.params["legacy-instance"])}` : "";
-    const user = window.user;
-    return `${proto}://${core.hostUrl}/${mode}/?instance=${encodeURIComponent(core.params.instance || "")}${legacy}${core.worldRoomQuery()}${playlistParam}&user=${user.id}-_-${encodeURIComponent(user.name || "")}&mode=${mode}&mature-links=${core.allowMature === true}&untrusted-links=${core.allowUntrusted === true}`;
-  }
-  function openPlaylistPage(core) {
-    if (!window.user || !window.user.id) {
-      console.warn("[Core] openPlaylist called but window.user is not set. Skipping.");
-      return false;
-    }
-    return core.openPage(core.getPlaylistPageUrl());
+    const reason = core.playlistPanelFailed ? "failed" : !core.inWorld() ? "not-in-world" : !hasUiKit() ? "no-kit" : "not-ready";
+    core.playlistUnavailable(reason);
   }
   function openPage(core, url) {
     const shown = core.urlForLog(url);
@@ -1251,21 +1282,23 @@ var __fvpCore = (() => {
       console.error("[Core] Failed to open page:", e);
       return false;
     }
-    console.warn(`[Core] No openPage API available. Playlist URL: ${shown}`);
+    console.warn(`[Core] No openPage API available. URL: ${shown}`);
     return false;
   }
   function shouldUsePlaylistPanel(core) {
     if (!window.isBanter) return false;
-    const UIClass = window.BS && (BS.UI || BS.BanterUI);
-    const hasKit = !!(UIClass && UIClass.prototype && typeof UIClass.prototype.CreateKitButton === "function");
+    const hasKit = hasUiKit();
     const mode = String(core.params["playlist-ui"] || "auto").toLowerCase();
-    const use = mode === "page" ? false : hasKit;
+    if (mode === "page") {
+      console.log('[Core] playlist-ui="page" is no longer supported; using the in-world panel instead.');
+    }
     console.log(
-      `[Core] playlist-ui=${mode}, UI Kit ${hasKit ? "found" : "missing"}, window.openPage ${typeof window.openPage}: using the ${use ? "in-world panel" : "menu page"}.`
+      `[Core] UI Kit ${hasKit ? "found" : "missing"}: ${hasKit ? "using the in-world panel" : "the in-world playlist panel is unavailable in this client"}.`
     );
-    return use;
+    return hasKit;
   }
   async function setupPlaylistPanel(core) {
+    core.playlistPanelFailed = false;
     try {
       if (typeof FvpI18n === "undefined") {
         let timer;
@@ -1283,12 +1316,16 @@ var __fvpCore = (() => {
         await core.setupScript(null, "playlist-panel");
         if (core.destroyed) return;
       }
+      if (typeof FirePlaylistPanel === "undefined") {
+        throw new Error("FirePlaylistPanel did not load.");
+      }
       console.log("[Core] Creating the in-world playlist panel.");
       core.playlistPanel = new FirePlaylistPanel(core);
       core.playlistPanel.build();
     } catch (e) {
-      console.error("[Core] Could not create the in-world playlist panel, falling back to the page.", e);
+      console.error("[Core] Could not create the in-world playlist panel:", e);
       core.playlistPanel = null;
+      core.playlistPanelFailed = true;
     }
   }
   async function setupJoinLeaveButton(core) {
@@ -1552,76 +1589,6 @@ var __fvpCore = (() => {
   function vol(core, num) {
     if (core.blocked) return;
     core.sendBrowserMessage({ path: Commands.SET_VOLUME, data: num });
-  }
-  function setupSearchOverlay(core, searchCallback, storageKey) {
-    core.searchOverlay = document.querySelector(".search-overlay");
-    if (!core.searchOverlay) return;
-    core.openSearchButton = document.querySelector("#open-search-overlay-btn");
-    core.searchInputOverlay = document.querySelector(".search-overlay-box .searchInput");
-    core.clearSearchButton = document.querySelector("#clear-search-btn");
-    core.closeSearchButton = document.querySelector("#close-search-btn");
-    core.submitSearchButton = document.querySelector("#submit-search-btn");
-    const populateRecentSearches = () => {
-      const recentSearches = JSON.parse(localStorage.getItem(`recent${storageKey}Searches`) || "[]");
-      const recentSearchesContainer = document.querySelector(".recent-searches");
-      if (!recentSearchesContainer) return;
-      recentSearchesContainer.innerHTML = "";
-      if (recentSearches.length > 0) {
-        recentSearches.forEach((search) => {
-          const item = document.createElement("div");
-          item.textContent = search;
-          item.classList.add("recent-search-item");
-          item.addEventListener("click", () => setSearchAndSubmit(search));
-          recentSearchesContainer.appendChild(item);
-        });
-      }
-    };
-    const showSearchOverlay = () => {
-      core.searchOverlay.style.display = "flex";
-      core.searchInputOverlay.focus();
-      const lastSearch = localStorage.getItem(`last${storageKey}Search`);
-      if (lastSearch) {
-        core.searchInputOverlay.value = lastSearch;
-      }
-      populateRecentSearches();
-    };
-    const hideSearchOverlay = () => {
-      core.searchOverlay.style.display = "none";
-      localStorage.setItem(`last${storageKey}Search`, core.searchInputOverlay.value);
-    };
-    const submitSearch = () => {
-      const query = core.searchInputOverlay.value;
-      if (query.trim() !== "") {
-        hideSearchOverlay();
-        localStorage.setItem(`last${storageKey}Search`, query);
-        let recentSearches = JSON.parse(localStorage.getItem(`recent${storageKey}Searches`) || "[]");
-        recentSearches = [query, ...recentSearches.filter((s) => s !== query)].slice(0, 5);
-        localStorage.setItem(`recent${storageKey}Searches`, JSON.stringify(recentSearches));
-        searchCallback(query);
-      }
-    };
-    const setSearchAndSubmit = (searchTerm) => {
-      core.searchInputOverlay.value = searchTerm;
-      submitSearch();
-    };
-    core.openSearchButton.addEventListener("click", showSearchOverlay);
-    core.closeSearchButton.addEventListener("click", hideSearchOverlay);
-    core.submitSearchButton.addEventListener("click", submitSearch);
-    core.clearSearchButton.addEventListener("click", () => {
-      core.searchInputOverlay.value = "";
-      core.searchInputOverlay.focus();
-    });
-    core.searchOverlay.addEventListener("click", (event) => {
-      if (event.target === core.searchOverlay) {
-        hideSearchOverlay();
-      }
-    });
-    core.searchInputOverlay.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        submitSearch();
-      }
-    });
   }
 
   // src/core/hand-controls.ts
@@ -3353,11 +3320,7 @@ var __fvpCore = (() => {
       iframe.style.left = "10vw";
       iframe.style.zIndex = "1000";
       document.body.appendChild(iframe);
-      const proto = core.getProtocol();
-      const user = window.user;
-      const playlistUrl = `${proto}://${core.hostUrl}/playlist/?instance=${encodeURIComponent(core.params.instance || "")}&legacy-instance=${encodeURIComponent(core.params["legacy-instance"] || "")}${core.worldRoomQuery()}&user=${user.id}-_-${encodeURIComponent(user.name || "")}&mature-links=${core.allowMature === true}&untrusted-links=${core.allowUntrusted === true}`;
-      core.showToast(`Player is in 2D mode. See console for playlist URL.`, 5e3);
-      console.log(`Player is in 2D mode. Open the playlist controls here: ${playlistUrl}`);
+      core.showToast("Player is in 2D mode.", 5e3);
       return;
     }
     try {
@@ -4990,11 +4953,8 @@ var __fvpCore = (() => {
     openPlaylist(where) {
       return openPlaylist(this, where);
     }
-    getPlaylistPageUrl() {
-      return getPlaylistPageUrl(this);
-    }
-    openPlaylistPage() {
-      return openPlaylistPage(this);
+    playlistUnavailable(reason) {
+      return playlistUnavailable(this, reason);
     }
     openPage(url) {
       return openPage(this, url);
@@ -5290,9 +5250,6 @@ var __fvpCore = (() => {
     sendBrowserMessage(msg, noAck) {
       return sendBrowserMessage(this, msg, noAck);
     }
-    makeAndAddElement(type, style, parent) {
-      return makeAndAddElement(type, style, parent);
-    }
     parseMessage(msg) {
       return parseMessage(this, msg);
     }
@@ -5444,18 +5401,9 @@ var __fvpCore = (() => {
       if (window.playerInstance) {
         window.playerInstance = null;
       }
-      if (window.playlistUiInstance) {
-        window.playlistUiInstance = null;
-      }
-      if (window.karaokeUiInstance) {
-        window.karaokeUiInstance = null;
-      }
       window.videoPlayerCore = null;
       window.onYouTubeIframeAPIReady = null;
       console.log("Clean up complete.");
-    }
-    setupSearchOverlay(searchCallback, storageKey) {
-      return setupSearchOverlay(this, searchCallback, storageKey);
     }
   };
   return __toCommonJS(index_exports);

@@ -3059,7 +3059,11 @@ var __fvpPlaylistPanel = (() => {
     await build(panel);
     if (panel.destroyed) return;
     if (panel.failed) {
-      panel.core.openPlaylistPage();
+      if (typeof panel.core.playlistUnavailable === "function") {
+        panel.core.playlistUnavailable("failed");
+      } else {
+        console.warn("[PlaylistPanel] Cannot open the playlist panel: the panel failed to build.");
+      }
       return;
     }
     let want = "home";
@@ -3808,7 +3812,7 @@ var __fvpPlaylistPanel = (() => {
     if (!panel.buildPromise) {
       panel.buildPromise = buildInternal(panel).catch((e) => {
         if (panel.destroyed) return;
-        console.error("[PlaylistPanel] Failed to build the in-world playlist panel, the Playlist button will try the menu page instead:", e);
+        console.error("[PlaylistPanel] Failed to build the in-world playlist panel:", e);
         panel.failed = true;
       });
     }

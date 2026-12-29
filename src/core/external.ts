@@ -105,8 +105,6 @@ declare global {
     playlistPlayerInstance?: unknown;
     karaokePlayerInstance?: unknown;
     playerInstance?: unknown;
-    playlistUiInstance?: unknown;
-    karaokeUiInstance?: unknown;
     onYouTubeIframeAPIReady?: (() => void) | null;
   }
 }

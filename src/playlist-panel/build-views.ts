@@ -94,7 +94,7 @@ export function build(panel: PanelState): Promise<void> {
   if (!panel.buildPromise) {
     panel.buildPromise = buildInternal(panel).catch(e => {
       if (panel.destroyed) return;
-      console.error('[PlaylistPanel] Failed to build the in-world playlist panel, the Playlist button will try the menu page instead:', e);
+      console.error('[PlaylistPanel] Failed to build the in-world playlist panel:', e);
       panel.failed = true;
     });
   }

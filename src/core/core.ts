@@ -158,6 +158,7 @@ export class Core implements CoreState {
   playPauseButton?: SwapButtonState | null;
   extraButtonRows?: ExtraButtonRow[] | null;
   playlistPanel?: PlaylistPanelHandle | null;
+  playlistPanelFailed?: boolean;
   _lastPlaylistToggle?: number;
   singerToken?: object | null;
   singerButtonElements?: BSGameObject[];
@@ -217,12 +218,6 @@ export class Core implements CoreState {
   modeWriteTimer?: TimerHandle | null;
   adminWriteTimer?: TimerHandle | null;
   modeSwitch?: Promise<void>;
-  searchOverlay?: HTMLElement | null;
-  openSearchButton?: HTMLElement | null;
-  searchInputOverlay?: HTMLInputElement | null;
-  clearSearchButton?: HTMLElement | null;
-  closeSearchButton?: HTMLElement | null;
-  submitSearchButton?: HTMLElement | null;
 
   constructor() {
     this.urlParams = new URLSearchParams(window.location.search);
@@ -738,11 +733,8 @@ export class Core implements CoreState {
   openPlaylist(where?: string): void {
     return buttons.openPlaylist(this, where);
   }
-  getPlaylistPageUrl(): string {
-    return buttons.getPlaylistPageUrl(this);
-  }
-  openPlaylistPage(): boolean {
-    return buttons.openPlaylistPage(this);
+  playlistUnavailable(reason?: string): void {
+    return buttons.playlistUnavailable(this, reason);
   }
   openPage(url: string): boolean {
     return buttons.openPage(this, url);
@@ -1072,13 +1064,6 @@ export class Core implements CoreState {
   sendBrowserMessage(msg: OutgoingMessage, noAck?: boolean): Promise<void> | undefined {
     return screenMod.sendBrowserMessage(this, msg, noAck);
   }
-  makeAndAddElement<K extends keyof HTMLElementTagNameMap>(
-    type: K,
-    style?: Partial<CSSStyleDeclaration> | null,
-    parent?: HTMLElement | null
-  ): HTMLElementTagNameMap[K] {
-    return world.makeAndAddElement(type, style, parent);
-  }
   parseMessage(msg: string): void {
     return websocket.parseMessage(this, msg);
   }
@@ -1252,12 +1237,6 @@ export class Core implements CoreState {
     if (window.playerInstance) {
       window.playerInstance = null;
     }
-    if (window.playlistUiInstance) {
-      window.playlistUiInstance = null;
-    }
-    if (window.karaokeUiInstance) {
-      window.karaokeUiInstance = null;
-    }
     window.videoPlayerCore = null;
 
     // Remove event listeners from the window, if any were added directly.
@@ -1266,9 +1245,5 @@ export class Core implements CoreState {
     // You might have other global event listeners. Add them here as needed.
 
     console.log('Clean up complete.');
-  }
-
-  setupSearchOverlay(searchCallback: (query: string) => void, storageKey: string): void {
-    return buttons.setupSearchOverlay(this, searchCallback, storageKey);
   }
 }

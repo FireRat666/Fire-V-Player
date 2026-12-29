@@ -60,11 +60,10 @@ It features a persistent state using a PostgreSQL database, making it suitable f
     -   `tubi-resolve.js` & `tubi-native.js`: Built classic scripts generated from `src/tubi/`, looking up Tubi search results, streams, ratings, and series episodes in a hidden `tubitv.com` browser.
     -   `config.js`: Hand-edited deployment configuration.
     -   `/i18n`: Per-language translation dictionaries loaded by `i18n.js`.
-    -   `/playlist` & `/karaoke`: The HTML, CSS, and JS for the separate management UIs.
 
 ## Building the TypeScript Scripts
 
-All classic runtime scripts under `public/` (except the hand-edited `config.js`, the translation files under `public/i18n/`, and the separate management UIs under `public/playlist/` and `public/karaoke/`) are written in TypeScript under `src/` (with shared types under `src/shared/`) and bundled into plain classic scripts under `public/` (`playlist-panel.js`, `core.js`, `player.js`, `native-video.js`, `media-players.js`, `yt-resolve.js`, `yt-potoken.js`, `youtube-native.js`, `tubi-resolve.js`, `tubi-native.js`, `media-sources.js`, `commands.js`, `site-browser.js`, `playlist-player.js`, `snippet.js`, `base-player.js`, `qr.js`, `i18n.js`, `fit-screen.js`, `say-names.js`, `playlist.js`, and `karaoke.js`; `commands.js`, `yt-resolve.js`, `yt-potoken.js`, and `tubi-resolve.js` target ES5 syntax):
+All classic runtime scripts under `public/` (except the hand-edited `config.js` and the translation files under `public/i18n/`) are written in TypeScript under `src/` (with shared types under `src/shared/`) and bundled into plain classic scripts under `public/` (`playlist-panel.js`, `core.js`, `player.js`, `native-video.js`, `media-players.js`, `yt-resolve.js`, `yt-potoken.js`, `youtube-native.js`, `tubi-resolve.js`, `tubi-native.js`, `media-sources.js`, `commands.js`, `site-browser.js`, `playlist-player.js`, `snippet.js`, `base-player.js`, `qr.js`, `i18n.js`, `fit-screen.js`, `say-names.js`, `playlist.js`, and `karaoke.js`; `commands.js`, `yt-resolve.js`, `yt-potoken.js`, and `tubi-resolve.js` target ES5 syntax):
 
 ```bash
 npm run typecheck   # run TypeScript strict type checking

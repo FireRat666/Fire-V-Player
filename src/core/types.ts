@@ -271,6 +271,7 @@ export interface CoreState {
   playPauseButton?: SwapButtonState | null;
   extraButtonRows?: ExtraButtonRow[] | null;
   playlistPanel?: PlaylistPanelHandle | null;
+  playlistPanelFailed?: boolean;
   _lastPlaylistToggle?: number;
   singerToken?: object | null;
   singerButtonElements?: BSGameObject[];
@@ -336,14 +337,6 @@ export interface CoreState {
   modeWriteTimer?: TimerHandle | null;
   adminWriteTimer?: TimerHandle | null;
   modeSwitch?: Promise<void>;
-
-  // 2D search overlay elements
-  searchOverlay?: HTMLElement | null;
-  openSearchButton?: HTMLElement | null;
-  searchInputOverlay?: HTMLInputElement | null;
-  clearSearchButton?: HTMLElement | null;
-  closeSearchButton?: HTMLElement | null;
-  submitSearchButton?: HTMLElement | null;
 
   // Cross-module prototype methods (called through `core` so tests can stub/override any method)
   getProtocol(): string;
@@ -504,8 +497,7 @@ export interface CoreState {
   makeButtonLabel(name: string, holder: BSGameObject, text: string): Promise<BSGameObject>;
   setPlaylistLabel(karaoke: boolean): Promise<void>;
   openPlaylist(where?: string): void;
-  getPlaylistPageUrl(): string;
-  openPlaylistPage(): boolean;
+  playlistUnavailable(reason?: string): void;
   openPage(url: string): boolean;
   roomForLog<T>(room: T): T;
   urlForLog(url: string): string;
@@ -625,11 +617,6 @@ export interface CoreState {
   loadCaptionsPref(): boolean | undefined;
   setCaptions(on: boolean): void;
   sendBrowserMessage(msg: OutgoingMessage, noAck?: boolean): Promise<void> | undefined;
-  makeAndAddElement<K extends keyof HTMLElementTagNameMap>(
-    type: K,
-    style?: Partial<CSSStyleDeclaration> | null,
-    parent?: HTMLElement | null
-  ): HTMLElementTagNameMap[K];
   parseMessage(msg: string): void;
   liveEnd(serverNow: number): number;
   liveRange(serverNow: number): LiveRange | null;
@@ -653,5 +640,4 @@ export interface CoreState {
   forward(): void;
   vol(num: number): void;
   destroy(): void;
-  setupSearchOverlay(searchCallback: (query: string) => void, storageKey: string): void;
 }

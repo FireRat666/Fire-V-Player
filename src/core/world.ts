@@ -340,20 +340,6 @@ export function getUniquId(): string {
   return (Math.random() + 1).toString(36).substring(7);
 }
 
-export function makeAndAddElement<K extends keyof HTMLElementTagNameMap>(
-  type: K,
-  style?: Partial<CSSStyleDeclaration> | null,
-  parent?: HTMLElement | null
-): HTMLElementTagNameMap[K] {
-  const element = document.createElement(type);
-  // Pictures (thumbnails) are asked for without saying which page wants them: Bilibili's picture
-  // server refuses ones asked for from other sites.
-  if (type === 'img') (element as HTMLImageElement).referrerPolicy = 'no-referrer';
-  Object.assign(element.style, style || {});
-  (parent ? parent : document.body).appendChild(element);
-  return element;
-}
-
 export async function setupToastify(core: CoreState): Promise<void> {
   if (typeof Toastify === 'undefined') {
     // Load CSS

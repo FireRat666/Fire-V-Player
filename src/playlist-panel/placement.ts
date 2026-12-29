@@ -189,7 +189,11 @@ export async function toggle(panel: PanelState, where?: string): Promise<void> {
   await build(panel);
   if (panel.destroyed) return;
   if (panel.failed) {
-    panel.core.openPlaylistPage();
+    if (typeof panel.core.playlistUnavailable === 'function') {
+      panel.core.playlistUnavailable('failed');
+    } else {
+      console.warn('[PlaylistPanel] Cannot open the playlist panel: the panel failed to build.');
+    }
     return;
   }
   let want = 'home';

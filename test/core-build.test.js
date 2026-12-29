@@ -139,7 +139,10 @@ test('built Core retains every prototype method, static member, and constructor 
   };
   const orig = inspect(ORIG_PATH);
   const built = inspect(BUILT_PATH);
-  assert.deepStrictEqual(built.proto, orig.proto);
+  // Methods removed with the 2D playlist/karaoke pages, and playlistUnavailable added for the fallback notice.
+  const removedProto = new Set(['getPlaylistPageUrl', 'makeAndAddElement', 'openPlaylistPage', 'setupSearchOverlay']);
+  const expectedProto = orig.proto.filter(m => !removedProto.has(m)).concat(['playlistUnavailable']).sort();
+  assert.deepStrictEqual(built.proto, expectedProto);
   assert.deepStrictEqual(built.stat, orig.stat);
   assert.deepStrictEqual(built.instKeys, orig.instKeys);
 });

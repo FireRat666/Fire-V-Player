@@ -979,7 +979,6 @@ test('parity: startup in playlist & karaoke modes, button rows, trigger box, 2D 
     }));
     await env.core.init();
     await env.core.setupBrowserElement('https://vidya.test/?mode=playlist&captions=true&mute=false&volume=40&start=0');
-    assert.strictEqual(env.core.shouldUsePlaylistPanel(), true);
     const panelP = env.core.setupPlaylistPanel();
     await env.tick(8100); // triggers 8s i18n timeout, then loads playlist-panel.js
     await awaitSettled(panelP, 'setupPlaylistPanel');
@@ -1012,7 +1011,6 @@ test('parity: startup in playlist & karaoke modes, button rows, trigger box, 2D 
     }));
     await env.core.init();
     assert.strictEqual(env.core.isKaraoke, true);
-    assert.strictEqual(env.core.shouldUsePlaylistPanel(), false);
     await env.core.setupBrowserElement('https://vidya.test/?mode=karaoke&captions=true&mute=false&volume=40&start=0');
     await env.core.setupJoinLeaveButton();
     // Connect a websocket so trigger commands send
@@ -1036,9 +1034,6 @@ test('parity: startup in playlist & karaoke modes, button rows, trigger box, 2D 
     assert.ok(!env.sockets[0].sent.some(s => s.includes('remove-from-players')), 'not removed before 5s');
     await env.tick(200);
     assert.ok(env.sockets[0].sent.some(s => s.includes('remove-from-players')), 'removed at 5s');
-    // Singers button click opens playlist page via scene.OpenPage
-    const singerBtn = env.findGo('FireVPlayer_SingerButton');
-    singerBtn.emit('click');
   });
 
   // 3) 2D fallback (non-Banter), guest user, URL ?user=, Toastify load timeout, and init cancellation
@@ -1053,7 +1048,6 @@ test('parity: startup in playlist & karaoke modes, button rows, trigger box, 2D 
     await env.tick(10100); // Toastify script timeout at 10s
     await awaitSettled(initP, 'init after Toastify timeout');
     assert.deepStrictEqual(cleanVal(env.win.user), { id: 'u77', name: 'Bob Smith' });
-    await env.core.setupBrowserElement('https://vidya.test/?mode=playlist');
   });
 
   // Guest user when no ?user= param
@@ -1757,39 +1751,10 @@ test('parity: captions, mode switches, admin take over, blacklist, notices, stal
     assert.strictEqual(okShare.ok, true);
     assert.strictEqual(okShare.url, 'https://vidya.test/log/LOG1234');
 
-    // Search overlay UI
-    const overlay = env.makeDomEl('div');
-    const openBtn = env.makeDomEl('button');
-    const input = env.makeDomEl('input');
-    const clearBtn = env.makeDomEl('button');
-    const closeBtn = env.makeDomEl('button');
-    const submitBtn = env.makeDomEl('button');
-    const recent = env.makeDomEl('div');
-    env.queryMap.set('.search-overlay', overlay);
-    env.queryMap.set('#open-search-overlay-btn', openBtn);
-    env.queryMap.set('.search-overlay-box .searchInput', input);
-    env.queryMap.set('#clear-search-btn', clearBtn);
-    env.queryMap.set('#close-search-btn', closeBtn);
-    env.queryMap.set('#submit-search-btn', submitBtn);
-    env.queryMap.set('.recent-searches', recent);
-    const searches = [];
-    env.core.setupSearchOverlay(q => searches.push(q), 'Playlist');
-    openBtn.emit('click');
-    input.value = 'synthwave';
-    input.emit('keydown', { key: 'Enter', preventDefault() {} });
-    assert.deepStrictEqual(searches, ['synthwave']);
-    openBtn.emit('click');
-    clearBtn.emit('click');
-    assert.strictEqual(input.value, '');
-    overlay.emit('click', { target: overlay });
-    assert.strictEqual(overlay.style.display, 'none');
-
     // Cleanup via window.cleanupVideoPlayer()
     env.win.playlistPlayerInstance = {};
     env.win.karaokePlayerInstance = {};
     env.win.playerInstance = {};
-    env.win.playlistUiInstance = {};
-    env.win.karaokeUiInstance = {};
     env.win.onYouTubeIframeAPIReady = () => {};
     env.win.cleanupVideoPlayer();
     assert.strictEqual(env.core.destroyed, true);

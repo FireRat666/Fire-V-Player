@@ -1,5 +1,5 @@
 // In-world button rows under the screen, Playlist/Singers button & panel launch,
-// karaoke Singers button & stage trigger box, volume/mute/skip controls, and 2D search overlay.
+// karaoke Singers button & stage trigger box, and volume/mute/skip controls.
 
 import type { BSGameObject, BSVector3, SingerItem } from '../shared';
 import {
@@ -347,48 +347,86 @@ export function setupMuteButton(
   );
 }
 
-// ---------------------------------------------------------------- playlist panel & page
+// ---------------------------------------------------------------- playlist panel
 
-/** Toggles or opens the playlist panel or web interface. */
+/** Whether the current client exposes the BS UI Kit required for the in-world playlist panel. */
+export function hasUiKit(): boolean {
+  const UIClass = typeof window !== 'undefined' && window.BS && (BS.UI || BS.BanterUI);
+  return !!(UIClass && UIClass.prototype && typeof UIClass.prototype.CreateKitButton === 'function');
+}
+
+/** Logs why the playlist panel cannot open and shows a short notice on the screen. Never throws. */
+export function playlistUnavailable(core: CoreState, reason: string = 'failed'): void {
+  const what = core.isKaraoke ? 'Singers' : 'playlist';
+  let logMsg: string;
+  let screenMsg: string;
+  switch (reason) {
+    case 'no-kit':
+      logMsg = `[Core] Cannot open the ${what} panel: this client does not have the UI Kit.`;
+      screenMsg = `This client can't open the ${what} panel.`;
+      break;
+    case 'not-in-world':
+      logMsg = `[Core] Cannot open the ${what} panel: not in a world with the BS SDK.`;
+      screenMsg = `The ${what} panel only works in a world.`;
+      break;
+    case 'not-ready':
+      logMsg = `[Core] Cannot open the ${what} panel: the panel is still loading.`;
+      screenMsg = `The ${what} panel is still loading.`;
+      break;
+    default:
+      logMsg = `[Core] Cannot open the ${what} panel: the panel failed to build.`;
+      screenMsg = `Couldn't open the ${what} panel.`;
+      break;
+  }
+  console.warn(logMsg);
+  try {
+    core.notice(screenMsg);
+  } catch (e) {
+    console.error('[Core] Could not show playlist notice:', e);
+  }
+  try {
+    if (core.browser && !core.nativeScreen && typeof Commands !== 'undefined' && Commands.SCREEN_NOTICE) {
+      Promise.resolve(core.sendBrowserMessage({ path: Commands.SCREEN_NOTICE, data: { text: screenMsg } }, true)).catch(
+        () => {}
+      );
+    }
+  } catch (e) {}
+}
+
+/** Toggles or opens the in-world playlist panel. Never throws. */
 export function openPlaylist(core: CoreState, where?: string): void {
   if (core.blocked) return;
+  if (core.destroyed) {
+    console.warn('[Core] Cannot open the playlist panel: the player was destroyed.');
+    return;
+  }
   // Clicks can arrive twice in quick succession (pointer + trigger), so debounce.
   const now = Date.now();
   if (core._lastPlaylistToggle && now - core._lastPlaylistToggle < 600) return;
   core._lastPlaylistToggle = now;
-  console.log(
-    `[Core] Playlist button pressed (${core.playlistPanel ? 'toggling the in-world panel' : 'opening the menu page'}).`
-  );
 
   // In-world UI Toolkit panel (new SDK), when one was set up for this player.
   if (core.playlistPanel) {
-    core.playlistPanel.toggle(where);
+    console.log('[Core] Playlist button pressed (toggling the in-world panel).');
+    try {
+      Promise.resolve(core.playlistPanel.toggle(where)).catch(e => {
+        console.error('[Core] Could not open the playlist panel:', e);
+        core.playlistUnavailable('failed');
+      });
+    } catch (e) {
+      console.error('[Core] Could not open the playlist panel:', e);
+      core.playlistUnavailable('failed');
+    }
     return;
   }
-  core.openPlaylistPage();
-}
-
-export function getPlaylistPageUrl(core: CoreState): string {
-  // Determine the mode ('karaoke' or 'playlist') based on the in-world script's setting.
-  const mode = core.isKaraoke ? 'karaoke' : 'playlist';
-  const playlistParam =
-    (core.params.playlist ? `&playlist=${encodeURIComponent(core.params.playlist)}` : '') +
-    (core.params.playlists ? `&playlists=${encodeURIComponent(core.params.playlists)}` : '');
-  // Pass the mode as a URL parameter so the UI page knows its context.
-  const proto = core.getProtocol();
-  // The room's old code too, so the old room is copied even when this page joins first.
-  const legacy = core.params['legacy-instance'] ? `&legacy-instance=${encodeURIComponent(core.params['legacy-instance'])}` : '';
-  const user = window.user!;
-  return `${proto}://${core.hostUrl}/${mode}/?instance=${encodeURIComponent(core.params.instance || '')}${legacy}${core.worldRoomQuery()}${playlistParam}&user=${user.id}-_-${encodeURIComponent(user.name || '')}&mode=${mode}&mature-links=${core.allowMature === true}&untrusted-links=${core.allowUntrusted === true}`;
-}
-
-// Opens the 2D playlist page in the client's menu browser.
-export function openPlaylistPage(core: CoreState): boolean {
-  if (!window.user || !window.user.id) {
-    console.warn('[Core] openPlaylist called but window.user is not set. Skipping.');
-    return false;
-  }
-  return core.openPage(core.getPlaylistPageUrl());
+  const reason = core.playlistPanelFailed
+    ? 'failed'
+    : !core.inWorld()
+      ? 'not-in-world'
+      : !hasUiKit()
+        ? 'no-kit'
+        : 'not-ready';
+  core.playlistUnavailable(reason);
 }
 
 // Old Banter exposed a global window.openPage. Some clients have window.banter.openPage or the
@@ -416,27 +454,27 @@ export function openPage(core: CoreState, url: string): boolean {
     console.error('[Core] Failed to open page:', e);
     return false;
   }
-  console.warn(`[Core] No openPage API available. Playlist URL: ${shown}`);
+  console.warn(`[Core] No openPage API available. URL: ${shown}`);
   return false;
 }
 
-// "panel" = in-world UI Toolkit panel, "page" = 2D menu browser page,
-// "auto" = panel whenever the app has the UI system and its UI Kit (the panel is built from the
-// kit's controls; an older app gets the page). (The SideQuest/Altspace client can define a
-// window.openPage that doesn't open anything, so its presence doesn't mean the page works.)
+// The in-world UI Toolkit panel is used whenever the app has the UI system and its UI Kit
+// (including worlds whose settings still say playlist-ui="page", since the 2D pages were removed).
 export function shouldUsePlaylistPanel(core: CoreState): boolean {
   if (!window.isBanter) return false;
-  const UIClass = window.BS && (BS.UI || BS.BanterUI);
-  const hasKit = !!(UIClass && UIClass.prototype && typeof UIClass.prototype.CreateKitButton === 'function');
+  const hasKit = hasUiKit();
   const mode = String(core.params['playlist-ui'] || 'auto').toLowerCase();
-  const use = mode === 'page' ? false : hasKit;
+  if (mode === 'page') {
+    console.log('[Core] playlist-ui="page" is no longer supported; using the in-world panel instead.');
+  }
   console.log(
-    `[Core] playlist-ui=${mode}, UI Kit ${hasKit ? 'found' : 'missing'}, window.openPage ${typeof window.openPage}: using the ${use ? 'in-world panel' : 'menu page'}.`
+    `[Core] UI Kit ${hasKit ? 'found' : 'missing'}: ${hasKit ? 'using the in-world panel' : 'the in-world playlist panel is unavailable in this client'}.`
   );
-  return use;
+  return hasKit;
 }
 
 export async function setupPlaylistPanel(core: CoreState): Promise<void> {
+  core.playlistPanelFailed = false;
   try {
     // The panel's translations (i18n.js), then the panel. Without i18n.js it stays in English,
     // and a load that never finishes doesn't hold the panel up for more than 8 seconds.
@@ -456,13 +494,17 @@ export async function setupPlaylistPanel(core: CoreState): Promise<void> {
       await core.setupScript(null, 'playlist-panel');
       if (core.destroyed) return;
     }
+    if (typeof FirePlaylistPanel === 'undefined') {
+      throw new Error('FirePlaylistPanel did not load.');
+    }
     console.log('[Core] Creating the in-world playlist panel.');
     core.playlistPanel = new FirePlaylistPanel!(core);
     // Build in the background so the first click is quick. toggle() waits for it if needed.
     core.playlistPanel.build();
   } catch (e) {
-    console.error('[Core] Could not create the in-world playlist panel, falling back to the page.', e);
+    console.error('[Core] Could not create the in-world playlist panel:', e);
     core.playlistPanel = null;
+    core.playlistPanelFailed = true;
   }
 }
 
@@ -804,94 +846,4 @@ export function forward(core: CoreState): void {
 export function vol(core: CoreState, num: number): void {
   if (core.blocked) return;
   core.sendBrowserMessage({ path: Commands.SET_VOLUME, data: num });
-}
-
-// ---------------------------------------------------------------- 2D search overlay (playlist/karaoke pages)
-
-// This new method centralizes all the logic for the search overlay UI.
-export function setupSearchOverlay(
-  core: CoreState,
-  searchCallback: (query: string) => void,
-  storageKey: string
-): void {
-  core.searchOverlay = document.querySelector<HTMLElement>('.search-overlay');
-  if (!core.searchOverlay) return; // Don't run if the overlay isn't on the page
-
-  core.openSearchButton = document.querySelector<HTMLElement>('#open-search-overlay-btn');
-  core.searchInputOverlay = document.querySelector<HTMLInputElement>('.search-overlay-box .searchInput');
-  core.clearSearchButton = document.querySelector<HTMLElement>('#clear-search-btn');
-  core.closeSearchButton = document.querySelector<HTMLElement>('#close-search-btn');
-  core.submitSearchButton = document.querySelector<HTMLElement>('#submit-search-btn');
-
-  const populateRecentSearches = (): void => {
-    const recentSearches: string[] = JSON.parse(localStorage.getItem(`recent${storageKey}Searches`) || '[]');
-    const recentSearchesContainer = document.querySelector<HTMLElement>('.recent-searches');
-    if (!recentSearchesContainer) return;
-
-    recentSearchesContainer.innerHTML = '';
-    if (recentSearches.length > 0) {
-      recentSearches.forEach(search => {
-        const item = document.createElement('div');
-        item.textContent = search;
-        item.classList.add('recent-search-item');
-        item.addEventListener('click', () => setSearchAndSubmit(search));
-        recentSearchesContainer.appendChild(item);
-      });
-    }
-  };
-
-  const showSearchOverlay = (): void => {
-    core.searchOverlay!.style.display = 'flex';
-    core.searchInputOverlay!.focus();
-    const lastSearch = localStorage.getItem(`last${storageKey}Search`);
-    if (lastSearch) {
-      core.searchInputOverlay!.value = lastSearch;
-    }
-    populateRecentSearches();
-  };
-
-  const hideSearchOverlay = (): void => {
-    core.searchOverlay!.style.display = 'none';
-    localStorage.setItem(`last${storageKey}Search`, core.searchInputOverlay!.value);
-  };
-
-  const submitSearch = (): void => {
-    const query = core.searchInputOverlay!.value;
-    if (query.trim() !== '') {
-      hideSearchOverlay();
-      localStorage.setItem(`last${storageKey}Search`, query);
-      let recentSearches: string[] = JSON.parse(localStorage.getItem(`recent${storageKey}Searches`) || '[]');
-      recentSearches = [query, ...recentSearches.filter(s => s !== query)].slice(0, 5);
-      localStorage.setItem(`recent${storageKey}Searches`, JSON.stringify(recentSearches));
-      searchCallback(query);
-    }
-  };
-
-  const setSearchAndSubmit = (searchTerm: string): void => {
-    core.searchInputOverlay!.value = searchTerm;
-    submitSearch();
-  };
-
-  core.openSearchButton!.addEventListener('click', showSearchOverlay);
-  core.closeSearchButton!.addEventListener('click', hideSearchOverlay);
-  core.submitSearchButton!.addEventListener('click', submitSearch);
-  core.clearSearchButton!.addEventListener('click', () => {
-    core.searchInputOverlay!.value = '';
-    core.searchInputOverlay!.focus();
-  });
-
-  // Add a listener to close the overlay when clicking on the dark background.
-  core.searchOverlay.addEventListener('click', event => {
-    if (event.target === core.searchOverlay) {
-      hideSearchOverlay();
-    }
-  });
-
-  // Add a listener for the Enter key on the input field.
-  core.searchInputOverlay!.addEventListener('keydown', event => {
-    if (event.key === 'Enter') {
-      event.preventDefault(); // Prevent any default form submission behavior
-      submitSearch();
-    }
-  });
 }

@@ -72,3 +72,7 @@ test('parity: server/models/blockedUser.js matches build, exports, and Sequelize
 test('parity: server/models/playerState.js matches build, exports, and Sequelize schema', async () => {
   await verifyModelFactory('models/playerState', 'FVP_TEST_MODEL_PLAYER_STATE_PATH');
 });
+
+test('parity: server/models/sharedLog.js matches build, exports, and Sequelize schema', async () => {
+  await verifyModelFactory('models/sharedLog', 'FVP_TEST_MODEL_SHARED_LOG_PATH');
+});

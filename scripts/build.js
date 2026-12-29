@@ -322,7 +322,8 @@ const SERVER_TARGETS = [
   serverTarget('models/index'),
   serverTarget('paste'),
   serverTarget('logs'),
-  serverTarget('blacklist')
+  serverTarget('blacklist'),
+  serverTarget('youtube/constants')
 ];
 
 function serverTarget(rel) {

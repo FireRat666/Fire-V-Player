@@ -207,3 +207,102 @@ test('parity: PasteCodes issue, collision retry, drop, sweep, rate limits, and r
   assert.strictEqual(b.replies.hugeStatus, 413);
   assert.deepStrictEqual(b.replies.wrongStatuses, [404, 404, 404, 404, 404, 404, 404, 404, 404, 429]);
 });
+
+test('parity: paste codes containing digits keep digits while stripping other characters', async () => {
+  const { orig, built, virtualFilename } = readServerSources(REL, 'FVP_TEST_PASTE_PATH');
+
+  async function runDigitScenario(source) {
+    const clock = createFakeClock(1_700_000_000_000);
+    const logs = createLogCapture();
+    const sent = [];
+    // ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' (indices 23..30 are '2'..'9').
+    const randSeq = [
+      0, 23, 5, 27, 10, 30,   // A2F6M9 (mixed letters and digits)
+      23, 24, 25, 26, 27, 30  // 234569 (all digits)
+    ];
+    let randIdx = 0;
+    const fakeCrypto = {
+      randomInt(max) {
+        const v = randSeq[randIdx % randSeq.length] % max;
+        randIdx++;
+        return v;
+      }
+    };
+
+    const { exports: PasteCodes } = loadCjsModule(source, {
+      filename: virtualFilename,
+      mocks: { crypto: fakeCrypto },
+      globals: {
+        Date: clock.Date,
+        setInterval: clock.setInterval,
+        clearInterval: clock.clearInterval,
+        console: logs.console
+      }
+    });
+
+    const app = { send: (ws, cmd, data) => sent.push({ user: ws.u && ws.u.name, cmd, data }) };
+    const paste = new PasteCodes(app);
+    const wsMixed = { u: { id: 'u1', name: 'Alice' }, readyState: 1 };
+    const wsDigits = { u: { id: 'u2', name: 'Bob' }, readyState: 1 };
+    paste.issue(wsMixed);
+    paste.issue(wsDigits);
+    const mixedCode = wsMixed.pasteCode;
+    const digitCode = wsDigits.pasteCode;
+
+    const web = express();
+    paste.setupRoutes(web);
+    const server = await new Promise(resolve => {
+      const s = web.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const port = server.address().port;
+
+    const postPaste = body => new Promise((resolve, reject) => {
+      const payload = JSON.stringify(body);
+      const r = http.request({
+        host: '127.0.0.1',
+        port,
+        method: 'POST',
+        path: '/api/paste',
+        headers: { 'Content-Type': 'application/json' }
+      }, res => {
+        let data = '';
+        res.on('data', d => { data += d; });
+        res.on('end', () => resolve({ status: res.statusCode, body: data }));
+      });
+      r.on('error', reject);
+      r.write(payload);
+      r.end();
+    });
+
+    try {
+      const mixedFormatted = `  ${mixedCode.slice(0, 2).toLowerCase()}-${mixedCode.slice(2, 4)} ${mixedCode.slice(4)}!  `;
+      const mixedOk = await postPaste({ code: mixedFormatted, text: 'https://youtu.be/abc' });
+      const digitsFormatted = `${digitCode.slice(0, 3)}-${digitCode.slice(3)}.`;
+      const digitsOk = await postPaste({ code: digitsFormatted, text: 'https://example.com/v.mp4' });
+      const numericCodeOk = await postPaste({ code: Number(digitCode), text: 'numeric' });
+      const wrongDigit = await postPaste({ code: `${digitCode.slice(0, 5)}8`, text: 'nope' });
+
+      return {
+        codes: [mixedCode, digitCode],
+        replies: { mixedOk, digitsOk, numericCodeOk, wrongDigit },
+        sent,
+        logs: logs.entries
+      };
+    } finally {
+      clock.clearAll();
+      server.closeAllConnections();
+      await new Promise(r => server.close(r));
+    }
+  }
+
+  const b = await runDigitScenario(built);
+  const o = await runDigitScenario(orig);
+  assert.deepStrictEqual(b, o);
+  assert.match(b.codes[0], /[A-Z]/);
+  assert.match(b.codes[0], /[2-9]/);
+  assert.match(b.codes[1], /^[2-9]{6}$/);
+  assert.strictEqual(b.replies.mixedOk.status, 200);
+  assert.strictEqual(b.replies.digitsOk.status, 200);
+  assert.strictEqual(b.replies.numericCodeOk.status, 200);
+  assert.strictEqual(b.replies.wrongDigit.status, 404);
+});

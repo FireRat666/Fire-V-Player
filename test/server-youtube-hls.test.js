@@ -232,3 +232,103 @@ test('parity: HLS HTTP routes (master/video/audio, seen IPv4/IPv6 mismatch, keep
     }
   }
 });
+
+test('parity: KEEP_MAX (1000) exact capacity boundary and LRU refresh on use', async () => {
+  const { orig, built, virtualFilename } = readServerSources(REL, 'FVP_TEST_YT_HLS_PATH');
+  const specs = Array.from({ length: 1002 }, (_, i) => packSpec(makeValidSpec({
+    v: { u: `https://rr1---sn.googlevideo.com/videoplayback?ip=1.2.3.4&id=keep${i}` }
+  })));
+
+  async function runKeepMax(source) {
+    const clock = createFakeClock(1_700_000_000_000);
+    const { exports: hls } = loadCjsModule(source, {
+      filename: virtualFilename,
+      globals: {
+        Date: clock.Date,
+        process: { env: {} }
+      }
+    });
+
+    const app = express();
+    hls.setupRoutes(app);
+    const server = await new Promise(resolve => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const port = server.address().port;
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 4 });
+
+    const reqHttp = (method, p, body) => new Promise((resolve, reject) => {
+      const headers = body !== undefined ? { 'Content-Type': 'text/plain' } : {};
+      const r = http.request({ host: '127.0.0.1', port, method, path: p, headers, agent }, res => {
+        let data = '';
+        res.on('data', d => { data += d; });
+        res.on('end', () => resolve({ status: res.statusCode, body: data }));
+      });
+      r.on('error', reject);
+      if (body !== undefined) r.write(body);
+      r.end();
+    });
+
+    try {
+      const keys = [];
+      // Fill exactly to KEEP_MAX = 1000.
+      for (let i = 0; i < 1000; i++) {
+        clock.advance(1);
+        const r = await reqHttp('POST', '/yt-hls/keep', specs[i]);
+        if (r.status !== 200) throw new Error(`keep #${i} failed: ${r.status}`);
+        keys.push(JSON.parse(r.body).k);
+      }
+
+      // At exactly 1000 entries, the oldest entry (k0) must still be present; reading it
+      // refreshes it to most-recently-used so k1 becomes the oldest.
+      const at1000K0 = (await reqHttp('GET', `/yt-hls/master.m3u8?k=${keys[0]}`)).status;
+      const at1000K999 = (await reqHttp('GET', `/yt-hls/master.m3u8?k=${keys[999]}`)).status;
+
+      // Adding entry #1001 exceeds KEEP_MAX=1000 and must evict only the oldest (k1).
+      clock.advance(1);
+      const k1000 = JSON.parse((await reqHttp('POST', '/yt-hls/keep', specs[1000])).body).k;
+      const after1001K1 = (await reqHttp('GET', `/yt-hls/master.m3u8?k=${keys[1]}`)).status;
+      const after1001K0 = (await reqHttp('GET', `/yt-hls/master.m3u8?k=${keys[0]}`)).status;
+      const after1001K2 = (await reqHttp('GET', `/yt-hls/master.m3u8?k=${keys[2]}`)).status;
+      const after1001K1000 = (await reqHttp('GET', `/yt-hls/master.m3u8?k=${k1000}`)).status;
+
+      // k2 was just refreshed above, so adding entry #1002 evicts k3 while keeping k2.
+      clock.advance(1);
+      const k1001 = JSON.parse((await reqHttp('POST', '/yt-hls/keep', specs[1001])).body).k;
+      const after1002K3 = (await reqHttp('GET', `/yt-hls/master.m3u8?k=${keys[3]}`)).status;
+      const after1002K2 = (await reqHttp('GET', `/yt-hls/master.m3u8?k=${keys[2]}`)).status;
+      const after1002K1001 = (await reqHttp('GET', `/yt-hls/master.m3u8?k=${k1001}`)).status;
+
+      return {
+        at1000K0,
+        at1000K999,
+        after1001K1,
+        after1001K0,
+        after1001K2,
+        after1001K1000,
+        after1002K3,
+        after1002K2,
+        after1002K1001
+      };
+    } finally {
+      agent.destroy();
+      server.closeAllConnections();
+      await new Promise(r => server.close(r));
+    }
+  }
+
+  const b = await runKeepMax(built);
+  const o = await runKeepMax(orig);
+  assert.deepStrictEqual(b, o);
+  assert.deepStrictEqual(b, {
+    at1000K0: 200,
+    at1000K999: 200,
+    after1001K1: 400,
+    after1001K0: 200,
+    after1001K2: 200,
+    after1001K1000: 200,
+    after1002K3: 400,
+    after1002K2: 200,
+    after1002K1001: 200
+  });
+});

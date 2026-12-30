@@ -3,6 +3,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { SERVER_TARGETS, buildServerTarget } = require('../scripts/build.js');
 const {
@@ -30,13 +32,31 @@ test('committed server/version.js matches a fresh build and preserves exact expo
   const origMod = loadCjsModule(orig, { filename: virtualFilename, mocks: { child_process: fakeCp }, globals: { process: { env: {} } } });
   const builtMod = loadCjsModule(built, { filename: virtualFilename, mocks: { child_process: fakeCp }, globals: { process: { env: {} } } });
   assertExportParity(builtMod, origMod, 'server/version.js');
+  assert.match(builtMod.exports, /^\d{4}-\d{2}-\d{2} \([0-9a-f]+\)$/);
 
-  // Direct require() in real repo returns a non-empty build label.
+  // Direct require() matches the original in both git checkouts and copies without a .git folder.
   const directPath = path.join(ROOT, 'server', 'version.js');
   delete require.cache[directPath];
   const required = require(directPath);
+  const origDirect = loadCjsModule(orig, { filename: virtualFilename }).exports;
   assert.strictEqual(typeof required, 'string');
-  assert.match(required, /^\d{4}-\d{2}-\d{2} \([0-9a-f]+\)$/);
+  assert.strictEqual(required, origDirect);
+  if (fs.existsSync(path.join(ROOT, '.git'))) {
+    assert.match(required, /^\d{4}-\d{2}-\d{2} \([0-9a-f]+\)$/);
+  }
+
+  // Real git execution in a directory without .git falls back cleanly to RENDER_GIT_COMMIT or ''.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fvp-version-nogit-'));
+  try {
+    const tmpServerFile = path.join(tmpDir, 'server', 'version.js');
+    for (const env of [{}, { RENDER_GIT_COMMIT: 'abcdef0123456789' }]) {
+      const oNoGit = loadCjsModule(orig, { filename: tmpServerFile, globals: { process: { env } } }).exports;
+      const bNoGit = loadCjsModule(built, { filename: tmpServerFile, globals: { process: { env } } }).exports;
+      assert.strictEqual(bNoGit, oNoGit);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('parity: git command arguments, cwd, timeout, stdio, and RENDER_GIT_COMMIT fallback cases', () => {

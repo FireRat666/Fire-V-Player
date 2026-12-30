@@ -1,78 +1,47 @@
-/**
- * @fileoverview Main server entry point and application controller for Fire-V-Player.
- * Orchestrates Express web server, WebSocket real-time synchronization, YouTube integration,
- * room instances state tracking, debounced database persistence, and playback ticker loops.
- * @module server/app
- */
+// Generated from src/server/app.ts by `npm run build`. Do not edit directly.
 
-const { WebSocketServer } = require('ws');
-const { roomForLog, errorForLog } = require('./room-log.js');
-const express = require('express');
-const compression = require('compression');
-const http = require('http');
-const path = require('path');
-const { searchVideos, videoById } = require('./youtube/search.js');
-const youtubeHls = require('./youtube/hls.js');
-const { getInnertube } = require('./youtube/youtubeiService.js');
-const archive = require('./archive.js');
-const streaming = require('./streaming.js');
-const eso = require('./eso.js');
-const radio = require('./radio.js');
-const media = require('./media.js');
-const MediaSources = require('../public/media-sources.js');
-const Commands = require('../public/commands.js');
-const playlistHandler = require('./handlers/playlistHandler.js');
-const karaokeHandler = require('./handlers/karaokeHandler.js');
-const hostHandler = require('./handlers/hostHandler.js');
-const { Op } = require('sequelize');
-const { initializeDatabase } = require('./db.js');
-const models = require('./models'); // Sequelize models
-const { Blacklist } = require('./blacklist.js');
-const PasteCodes = require('./paste.js');
-const SharedLogs = require('./logs.js');
-const VERSION = require('./version.js'); // this build, shown in the panel (see version.js)
-const buildStamp = require('./build-stamp.js');
-const traffic = require('./traffic.js');
-
-/** Seek skip increment in seconds for standard playlist mode. */
+const { WebSocketServer } = require("ws");
+const { roomForLog, errorForLog } = require("./room-log.js");
+const express = require("express");
+const compression = require("compression");
+const http = require("http");
+const path = require("path");
+const { searchVideos, videoById } = require("./youtube/search.js");
+const youtubeHls = require("./youtube/hls.js");
+const { getInnertube } = require("./youtube/youtubeiService.js");
+const archive = require("./archive.js");
+const streaming = require("./streaming.js");
+const eso = require("./eso.js");
+const radio = require("./radio.js");
+const media = require("./media.js");
+const MediaSources = require("../public/media-sources.js");
+const Commands = require("../public/commands.js");
+const playlistHandler = require("./handlers/playlistHandler.js");
+const karaokeHandler = require("./handlers/karaokeHandler.js");
+const hostHandler = require("./handlers/hostHandler.js");
+const { Op } = require("sequelize");
+const { initializeDatabase } = require("./db.js");
+const models = require("./models");
+const { Blacklist } = require("./blacklist.js");
+const PasteCodes = require("./paste.js");
+const SharedLogs = require("./logs.js");
+const VERSION = require("./version.js");
+const buildStamp = require("./build-stamp.js");
+const traffic = require("./traffic.js");
 const SkipJumpTimePlaylist = 5;
-/** Seek skip increment in seconds for karaoke mode (250ms). */
 const SkipJumpTimeKaraoke = 0.25;
-/**
- * The longest a new playlist track waits for the room's screens to load it before it starts,
- * unless the snippet's ready-delay says otherwise (see holdForReady).
- */
 const READY_DELAY_DEFAULT_S = 8;
-/** The most ready-delay can be. */
 const READY_DELAY_MAX_S = 15;
-/**
- * How far ahead a track starts once every screen has loaded it: the message reaches them first,
- * and the world's video player has time to go back to the start it has been playing muted from
- * (about 1.3 s there) before the sound comes on (see native-video.js WARM_REWIND_MS).
- */
 const READY_LEAD_S = 2;
-// How many times YouTube is asked whether a reported live video is live, and how far apart.
 const LIVE_CHECK_TRIES = 3;
-/** The shortest length a screen may report for a track (see setMediaDuration). */
 const MIN_MEDIA_DURATION_S = 1;
-// How often a radio station's song is looked up while a room plays it (see tickNowPlaying).
 const NOW_PLAYING_POLL_S = 15;
 const NOW_PLAYING_MIN_S = 10;
 const NOW_PLAYING_MAX_S = 5 * 60;
 const LIVE_CHECK_GAP_S = 20;
-/** How long a room's saved state is kept after its last change (see cleanupInactiveInstances). */
 const ROOM_KEEP_DAYS = 7;
-const ROOM_KEEP_MS = ROOM_KEEP_DAYS * 24 * 60 * 60 * 1000;
-/**
- * The shortest playlist-reset-after can be: longer than the 3 minutes an empty room stays loaded
- * (see handleClose), as the reset is made when the room is next loaded.
- */
-const RESET_AFTER_MIN_MS = 6 * 60 * 1000;
-
-/**
- * Main application coordinator managing server lifecycle, active room instances,
- * and client WebSocket communication.
- */
+const ROOM_KEEP_MS = ROOM_KEEP_DAYS * 24 * 60 * 60 * 1e3;
+const RESET_AFTER_MIN_MS = 6 * 60 * 1e3;
 class App {
   /**
    * A user for the logs: their name and UID, e.g. "Wyck (22de6bc5...)".
@@ -80,28 +49,21 @@ class App {
    * @returns {string}
    */
   static who(u) {
-    if (!u) return 'unknown';
-    return `${u.name || 'Unknown'} (${u.id || 'no id'})`;
+    if (!u) return "unknown";
+    return `${u.name || "Unknown"} (${u.id || "no id"})`;
   }
-
   /**
    * Initializes application state properties.
    */
   constructor() {
-    /** @type {Record<string, Object>} Map of instanceId to active room player states. */
     this.videoPlayers = {};
-    /** @type {NodeJS.Timeout|null} Playback ticker interval handle. */
     this.mainLoop = null;
-    /** @type {NodeJS.Timeout|null} DB maintenance interval handle. */
     this.cleanupLoop = null;
-    /** @type {boolean} Flag indicating whether persistent database connection is active. */
     this.dbConnected = false;
-    /** People who can't control the player in any world (see server/blacklist.js). */
     this.blacklist = new Blacklist(this, models);
-    this.pasteCodes = new PasteCodes(this); // paste from your phone (see paste.js)
-    this.sharedLogs = new SharedLogs(this, models); // logs viewers share from the panel (see logs.js)
-  };
-
+    this.pasteCodes = new PasteCodes(this);
+    this.sharedLogs = new SharedLogs(this, models);
+  }
   /**
    * Executes the actual database write for an instance's state.
    * Compresses the playlist and user data into a lean format for efficient storage.
@@ -114,31 +76,21 @@ class App {
     if (!this.dbConnected) return Promise.resolve(false);
     const player = this.videoPlayers[instanceId];
     if (!player) return Promise.resolve(false);
-
-    // Clear the timeout handle since we are now executing the save
     player.saveStateTimeout = null;
-    // One room's saves run one after another, each reading the room as it is when it runs, so an
-    // earlier one (the room as the last one left) can't finish after, and write over, a later one.
     const run = () => this._writeState(instanceId, player);
     const save = (player.saving || Promise.resolve()).then(run, run);
     player.saving = save;
     return save;
   }
-
   /** The database write of _performSave, for one room at a time. @private */
   async _writeState(instanceId, player) {
     if (!this.dbConnected) return false;
-
-    // This logic is now inside _performSave to be debounced.
     try {
-      // Build a map of all unique users to avoid storing redundant names.
       const userMap = {};
       if (player.host) {
         userMap[player.host.id] = player.host.name;
       }
-
-      // Create a lean version of the playlist for storage.
-      const lean = list => (list || []).map(video => {
+      const lean = (list) => (list || []).map((video) => {
         if (video.user && video.user.id) {
           userMap[video.user.id] = video.user.name;
         }
@@ -146,57 +98,51 @@ class App {
           title: video.title,
           duration: video.duration,
           link: video.link,
-          userId: video.user ? video.user.id : null,
+          userId: video.user ? video.user.id ?? null : null,
           // A live video, and where its stream's position 0 was (see setLivePosition), so the
           // room's saved time still means the same point in it.
-          ...(video.live ? { live: true } : {}),
-          ...(video.live && video.liveStart ? { liveStart: video.liveStart } : {})
+          ...video.live ? { live: true } : {},
+          ...video.live && video.liveStart ? { liveStart: video.liveStart } : {}
         };
       });
       const leanPlaylist = lean(player.playlist);
-      // The playlist kept aside while the room is in karaoke mode (see setInstanceMode).
-      const savedPlaylist = player.savedPlaylist
-        ? { playlist: lean(player.savedPlaylist.playlist), currentTrack: player.savedPlaylist.currentTrack }
-        : null;
-
+      const savedPlaylist = player.savedPlaylist ? { playlist: lean(player.savedPlaylist.playlist), currentTrack: player.savedPlaylist.currentTrack } : null;
       const stateToSave = {
         playlist: leanPlaylist,
-        userMap: userMap,
+        userMap,
         singers: player.singers,
         currentTrack: player.currentTrack,
         lastStartTime: player.lastStartTime,
-        currentTime: player.currentTime || 0, // where a paused track is held
+        currentTime: player.currentTime || 0,
+        // where a paused track is held
         locked: player.locked,
         canTakeOver: player.canTakeOver,
         canVote: player.canVote,
-        hostId: player.host ? player.host.id : null,
+        hostId: player.host ? player.host.id ?? null : null,
         autoAdvance: player.autoAdvance,
         isKaraoke: player.isKaraoke,
-        savedPlaylist: savedPlaylist,
+        savedPlaylist,
         paused: player.paused,
         lists: player.lists || [],
-        waiting: (player.waiting || []).slice(0, 30), // videos waiting for the host (playlist mode)
+        waiting: (player.waiting || []).slice(0, 30),
+        // videos waiting for the host (playlist mode)
         // The last time someone was in the room, and the snippet's playlist-reset-after, so the
         // room can go back to the snippet's playlist when it's next loaded (see createVideoPlayer).
-        lastSeen: player.sockets && player.sockets.length ? Date.now() : (player.emptySince || Date.now()),
+        lastSeen: player.sockets && player.sockets.length ? Date.now() : player.emptySince || Date.now(),
         // Whether lastSeen is only when someone was last seen here, not when the last one left: a
         // save while the room is full, if the server stopped before anyone left (see createVideoPlayer).
         lastSeenOccupied: !!(player.sockets && player.sockets.length),
         resetAfterMs: player.resetAfterMs || null
       };
-
-      // Use Sequelize's "upsert" method to insert or update the record.
       await models.PlayerState.upsert({
-        instanceId: instanceId,
+        instanceId,
         playerData: stateToSave
       });
-      // The model has no timestamps (an older database being moved may lack the column, see
-      // db.js), so an update never changed "updatedAt" and cleanupInactiveInstances forgot a room
-      // a week after it was made, however much it was used. It's the time of the last save now.
-      // The state is saved even if this fails.
       try {
-        await models.sequelize.query('UPDATE "player_state" SET "updatedAt" = NOW() WHERE "instance_id" = :id',
-          { replacements: { id: instanceId } });
+        await models.sequelize.query(
+          'UPDATE "player_state" SET "updatedAt" = NOW() WHERE "instance_id" = :id',
+          { replacements: { id: instanceId } }
+        );
       } catch (err) {
         console.warn(`Couldn't note when instance ${roomForLog(instanceId)} was saved:`, err.message);
       }
@@ -207,7 +153,6 @@ class App {
       return false;
     }
   }
-
   /**
    * Debounces saving player state to the database (1.5s delay).
    *
@@ -218,21 +163,14 @@ class App {
     if (!this.dbConnected) return;
     const player = this.videoPlayers[instanceId];
     if (!player) return;
-
-    // If there's a pending save, clear it. We'll schedule a new one.
     if (player.saveStateTimeout) {
       clearTimeout(player.saveStateTimeout);
     }
-
-    // Schedule the actual database write to happen after a short delay.
-    // A shorter delay of 1.5 seconds provides a better balance between
-    // responsiveness and reducing database load.
     const DEBOUNCE_DELAY_MS = 1500;
     player.saveStateTimeout = setTimeout(() => {
       this._performSave(instanceId);
     }, DEBOUNCE_DELAY_MS);
   }
-
   /**
    * Deletes database records for instances that have been inactive for more than ROOM_KEEP_DAYS.
    *
@@ -240,7 +178,7 @@ class App {
    */
   async cleanupInactiveInstances() {
     if (!this.dbConnected) return;
-    const cleanupThreshold = `${ROOM_KEEP_DAYS} days`; // The inactivity period before an instance is purged.
+    const cleanupThreshold = `${ROOM_KEEP_DAYS} days`;
     console.log(`Running cleanup for instances inactive for more than ${cleanupThreshold}...`);
     const sevenDaysAgo = new Date(Date.now() - ROOM_KEEP_MS);
     try {
@@ -250,25 +188,19 @@ class App {
       if (result > 0) {
         console.log(`Database cleanup: Removed ${result} inactive instance(s).`);
       } else {
-        console.log('Database cleanup: No inactive instances to remove.');
+        console.log("Database cleanup: No inactive instances to remove.");
       }
     } catch (err) {
-      console.error('Error during database cleanup of inactive instances:', err);
+      console.error("Error during database cleanup of inactive instances:", err);
     }
   }
-
   /**
    * Initializes Express HTTP server, routes, static asset serving, and WebSocket upgrade handler.
    * @returns {void}
    */
   setupWebserver() {
     this.app = express();
-    // Room for a /yt-hls/ playlist's address (its packed `m` can be 14,000 characters, see
-    // server/youtube/hls.js) beside ordinary headers: Node's default is 16 KiB in all.
     this.server = http.createServer({ maxHeaderSize: 64 * 1024 }, this.app);
-    // Messages are compressed when both ends support it (Banter's browsers do; a client that
-    // doesn't just gets them as they are). Small ones, like the regular time syncs, aren't worth
-    // it. No context is kept between messages, so each connection uses little memory.
     this.wss = new WebSocketServer({
       noServer: true,
       perMessageDeflate: {
@@ -277,78 +209,59 @@ class App {
         clientNoContextTakeover: true
       }
     });
-    this.server.on('upgrade', (request, socket, head) => {
+    this.server.on("upgrade", (request, socket, head) => {
       this.wss.handleUpgrade(request, socket, head, (ws) => {
-        this.wss.emit('connection', ws, request);
+        this.wss.emit("connection", ws, request);
       });
     });
-
-    // Behind the host's proxy (Render), so req.ip is the visitor's address, for the admin
-    // page's wrong-password limit.
-    this.app.set('trust proxy', 1);
-    // Counted before compression, so the counts are the bytes that leave the server.
+    this.app.set("trust proxy", 1);
     this.app.use(traffic.middleware());
-    // Scripts, pages and the API's answers are gzipped for browsers that ask for it (all do).
     this.app.use(compression());
     this.blacklist.setupRoutes(this.app);
     this.pasteCodes.setupRoutes(this.app);
     this.sharedLogs.setupRoutes(this.app);
     this.sharedLogs.setupAdminRoutes(this.blacklist.adminRouter);
-    // The stream to play for a Tubi or NASA+ link, asked for by the player page when it plays one
-    // (Tubi's stream links expire, so the playlist keeps the page's link). Only those sites' pages
-    // are looked up, from the id in the link.
-    // A radio station's stream is looked up the same way (server/radio.js).
-    this.app.get('/api/stream', async (req, res) => {
-      const link = String(req.query.link || '');
-      // Not cut short (that could drop a #radio mark, or change a signed address): refused.
-      if (link.length > media.MAX_LINK_LENGTH) { res.status(422).json({ error: 'That link is too long.' }); return; }
+    this.app.get("/api/stream", async (req, res) => {
+      const link = String(req.query.link || "");
+      if (link.length > media.MAX_LINK_LENGTH) {
+        res.status(422).json({ error: "That link is too long." });
+        return;
+      }
       try {
         const kind = media.detect(link);
-        res.set('Cache-Control', 'no-store').json(await (kind && kind.type === 'radio' ? radio.streamFor(link) : streaming.streamFor(link)));
+        res.set("Cache-Control", "no-store").json(await (kind && kind.type === "radio" ? radio.streamFor(link) : streaming.streamFor(link)));
       } catch (e) {
         res.status(422).json({ error: e.message || "Couldn't find that video's stream." });
       }
     });
-    // Whether a Tubi or Internet Archive link is for adults (see media.isMature), asked for by the
-    // player page before it plays an Archive file where the viewer's world doesn't allow them.
-    this.app.get('/api/rating', async (req, res) => {
-      const link = String(req.query.link || '').slice(0, 1000);
+    this.app.get("/api/rating", async (req, res) => {
+      const link = String(req.query.link || "").slice(0, 1e3);
       try {
-        res.set('Cache-Control', 'no-store').json({ mature: await media.isMature(link) });
+        res.set("Cache-Control", "no-store").json({ mature: await media.isMature(link) });
       } catch (e) {
         res.status(422).json({ error: e.message || "Couldn't look that video's rating up." });
       }
     });
-    // A Tubi picture as a JPEG, for the panel's thumbnails: Unity can't show the WebP that
-    // Tubi's picture server sends it (see streaming.tubiPictureFile). Only Tubi's pictures.
-    this.app.get('/api/tubi-picture', async (req, res) => {
+    this.app.get("/api/tubi-picture", async (req, res) => {
       try {
-        const { type, body } = await streaming.tubiPictureFile(String(req.query.u || '').slice(0, 600));
-        res.set({ 'Content-Type': type, 'Cache-Control': 'public, max-age=604800' }).send(body);
+        const { type, body } = await streaming.tubiPictureFile(String(req.query.u || "").slice(0, 600));
+        res.set({ "Content-Type": type, "Cache-Control": "public, max-age=604800" }).send(body);
       } catch (e) {
-        res.status(404).set('Cache-Control', 'no-store').json({ error: e.message || "Couldn't get that picture." });
+        res.status(404).set("Cache-Control", "no-store").json({ error: e.message || "Couldn't get that picture." });
       }
     });
-    // A radio station that only streams over http, sent on to the player page (see radio.relay).
-    // Only stations in a room's playlist are relayed, so it can't be used to relay any station.
-    const queued = link => Object.values(this.videoPlayers).some(p => p && Array.isArray(p.playlist) && p.playlist.some(t => t && t.link === link));
-    this.app.get('/api/radio', (req, res) => {
-      radio.relay(req, res, queued).catch(e => {
-        console.warn('[RADIO] Relay failed:', e && e.message);
+    const queued = (link) => Object.values(this.videoPlayers).some((p) => p && Array.isArray(p.playlist) && p.playlist.some((t) => t && t.link === link));
+    this.app.get("/api/radio", (req, res) => {
+      radio.relay(req, res, queued).catch((e) => {
+        console.warn("[RADIO] Relay failed:", e && e.message);
         if (!res.headersSent) res.status(502).json({ error: "Couldn't relay that station." });
         else res.destroy();
       });
     });
-    // A YouTube video's stream as HLS, for the world's own video player (see youtube/hls.js).
     youtubeHls.setupRoutes(this.app);
-    // A browser may keep the files, but checks with the server each time a page loads: an
-    // unchanged file is answered "not changed" with no body, and an updated one is sent in full,
-    // so nobody is left on an older version after an update.
-    // The player's own scripts carry this build's label (see build-stamp.js), so a page can tell
-    // when a browser handed it scripts from two builds.
-    this.app.use(buildStamp.middleware(path.join(__dirname, '..', 'public'), VERSION));
-    this.app.use(express.static(path.join(__dirname, '..', 'public'), {
-      setHeaders: res => res.set('Cache-Control', 'no-cache')
+    this.app.use(buildStamp.middleware(path.join(__dirname, "..", "public"), VERSION));
+    this.app.use(express.static(path.join(__dirname, "..", "public"), {
+      setHeaders: (res) => res.set("Cache-Control", "no-cache")
     }));
   }
   /**
@@ -357,27 +270,23 @@ class App {
    * @returns {void}
    */
   attachWebsocketListeners() {
-    // This logic is now separate and will be called only when the server is listening.
-    this.wss.on('connection', async (ws, req) => {
-      ws.t = new Date().getTime();
+    this.wss.on("connection", async (rawWs, req) => {
+      const ws = rawWs;
+      ws.t = (/* @__PURE__ */ new Date()).getTime();
       traffic.track(req.socket);
       ws.isAlive = true;
-      ws.on('pong', () => {
+      ws.on("pong", () => {
         ws.isAlive = true;
       });
-      ws.on('message', async (message) => {
-        const msg = JSON.parse(message);
-        // Answered straight away and not logged: a page asks every 20 s (core.js setupWebsocket).
+      ws.on("message", async (message) => {
+        const msg = JSON.parse(String(message));
         if (msg && msg.path === Commands.HEARTBEAT) return this.send(ws, Commands.HEARTBEAT);
-        if (msg.path !== 'spatial' && msg.path !== 'playback-update') {
-          // "instance" is the first message on a connection: it carries who and which room, so
-          // the socket doesn't know them yet.
-          const who = ws.u || (msg.path === 'instance' && msg.u) || null;
-          const where = ws.i || (msg.path === 'instance' && msg.data) || 'unset';
+        if (msg.path !== "spatial" && msg.path !== "playback-update") {
+          const who = ws.u || msg.path === "instance" && msg.u || null;
+          const where = ws.i || msg.path === "instance" && msg.data || "unset";
           console.log(`[CMD] ${msg.path} from ${App.who(who)} for instance ${roomForLog(where)}`);
         }
         try {
-          // Using Buffer.from to handle different message types gracefully.
           const messageString = Buffer.from(message).toString();
           if (messageString !== "keepalive") {
             await this.parseMessage(JSON.parse(messageString), ws);
@@ -385,25 +294,22 @@ class App {
             console.log(messageString);
           }
         } catch (e) {
-          // Not the message itself: it may carry a private instance's key, people's ids and links.
-          console.log(`Parse error in ${typeof msg.path === 'string' ? msg.path.slice(0, 40) : 'a message'} from ${App.who(ws.u || null)} for instance ${roomForLog(ws.i || 'unset')}:`, errorForLog(e));
+          console.log(`Parse error in ${typeof msg.path === "string" ? msg.path.slice(0, 40) : "a message"} from ${App.who(ws.u || null)} for instance ${roomForLog(ws.i || "unset")}:`, errorForLog(e));
         }
       });
-      ws.on('close', (code, reason) => {
+      ws.on("close", (code, reason) => {
         this.handleClose(ws, code, reason);
       });
     });
-
-    // The ping/pong interval should also start only when the server is live.
     const interval = setInterval(() => {
-      this.wss.clients.forEach(function each(ws) {
-        if (ws.isAlive === false) return ws.terminate(); // This triggers the 'close' event
+      this.wss.clients.forEach(function each(rawWs) {
+        const ws = rawWs;
+        if (ws.isAlive === false) return ws.terminate();
         ws.isAlive = false;
         ws.ping();
       });
-    }, 30000);
-
-    this.server.on('close', () => {
+    }, 3e4);
+    this.server.on("close", () => {
       clearInterval(this.mainLoop);
       clearInterval(interval);
       clearInterval(this.cleanupLoop);
@@ -411,7 +317,6 @@ class App {
     });
     traffic.start();
   }
-
   /**
    * Cleans up state when a client WebSocket disconnects.
    * Handles host absence (initiates 42s takeover timer), clears user votes,
@@ -424,101 +329,71 @@ class App {
    */
   handleClose(ws, code, reason) {
     this.pasteCodes.drop(ws);
-    // Convert the reason buffer to a string for readable logging, handling empty reasons.
-    const reasonString = reason && reason.length > 0 ? reason.toString() : 'No reason given';
-    console.log(`${App.who(ws.u)} disconnected from ${ws.type || 'N/A'}. Code: ${code}, Reason: ${reasonString}`);
+    const reasonString = reason && reason.length > 0 ? reason.toString() : "No reason given";
+    console.log(`${App.who(ws.u)} disconnected from ${ws.type || "N/A"}. Code: ${code}, Reason: ${reasonString}`);
     const instanceId = ws.i;
     if (!instanceId || !this.videoPlayers[instanceId]) {
-      return; // Socket was not in an instance, nothing to do.
+      return;
     }
     const videoPlayer = this.videoPlayers[instanceId];
     const wasHostSocket = ws.u && videoPlayer.host.id === ws.u.id;
     const wasSpaceSocket = ws.type === "space";
-
-    // Remove the disconnected socket
-    videoPlayer.sockets = videoPlayer.sockets.filter(_ws => _ws !== ws);
-    // A viewer who left can't load the track the room is waiting on. One still here with their
-    // other page (the browser page goes as the world's video player takes its place) still can.
+    videoPlayer.sockets = videoPlayer.sockets.filter((_ws) => _ws !== ws);
     if (videoPlayer.readyGate && App.isScreenSocket(ws)) {
       const key = App.viewerKey(ws);
-      const left = videoPlayer.sockets.filter(s => App.isScreenSocket(s) && App.viewerKey(s) === key);
+      const left = videoPlayer.sockets.filter((s) => App.isScreenSocket(s) && App.viewerKey(s) === key);
       if (!left.length) {
         videoPlayer.readyGate.waiting.delete(key);
         this.releaseIfReady(instanceId);
       } else if (videoPlayer.readyGate.acked && videoPlayer.readyGate.acked.get(key) === ws) {
-        // The page that said it had loaded went (the world's video player taking its place, or a
-        // reload): that doesn't count any more, so they're waited on until a screen still here
-        // reports. A report from their other socket still stands.
         videoPlayer.readyGate.acked.delete(key);
         videoPlayer.readyGate.waiting.add(key);
       }
     }
-
-    // Handle host disconnection. This logic is specifically for when the host leaves the 3D space.
-    // A host with only a playlist UI open is not considered "present" for retaining control.
     if (wasHostSocket && wasSpaceSocket) {
-      // Check if the host has any *other* connections of type "space" remaining.
       const hostHasAnotherSpaceConnection = videoPlayer.sockets.some(
-        s => s.u && s.u.id === videoPlayer.host.id && s.type === "space"
+        (s) => s.u && s.u.id === videoPlayer.host.id && s.type === "space"
       );
-
       if (!hostHasAnotherSpaceConnection) {
-        // The host's last "space" connection has dropped. Start the takeover timer.
-        console.log(`${ws.u.name || 'Unknown'} (host) has left the space. Enabling takeover in 42 secs.`);
-        videoPlayer.hostConnected = false; // This flag is checked by the timeout and on reconnect
+        console.log(`${ws.u.name || "Unknown"} (host) has left the space. Enabling takeover in 42 secs.`);
+        videoPlayer.hostConnected = false;
         videoPlayer.takeoverTimeout = setTimeout(async () => {
-          // The check is simple: has the host re-established a space connection?
           if (!videoPlayer.hostConnected) {
-            console.log(`${ws.u.name || 'Unknown'} takeover enabled after 42 secs`);
+            console.log(`${ws.u.name || "Unknown"} takeover enabled after 42 secs`);
             videoPlayer.canTakeOver = true;
-            this.updateClients(instanceId, 'takeover-enabled', { includePlaylist: false });
+            this.updateClients(instanceId, "takeover-enabled", { includePlaylist: false });
             await this.savePlayerState(instanceId);
           }
-        }, 42 * 1000);
+        }, 42 * 1e3);
       }
     }
-
-    // If the user had votes, remove them, once their last connection has gone: a screen reload or
-    // a closed panel leaves them in the room.
-    if (ws.u && !videoPlayer.sockets.some(s => s.u && s.u.id === ws.u.id)) {
+    if (ws.u && !videoPlayer.sockets.some((s) => s.u && s.u.id === ws.u.id)) {
       const voteCount = videoPlayer.votes.length;
-      videoPlayer.votes = videoPlayer.votes.filter(vote => vote.u.id !== ws.u.id);
-      // If the disconnected user had active votes, we need to update the clients.
+      videoPlayer.votes = videoPlayer.votes.filter((vote) => vote.u.id !== ws.u.id);
       if (voteCount > videoPlayer.votes.length) {
-        this.updateVotes(instanceId); // Recalculate vote counts on each video.
-        // Broadcast the updated playlist to all clients in the instance.
-        videoPlayer.sockets.forEach(socket => {
+        this.updateVotes(instanceId);
+        videoPlayer.sockets.forEach((socket) => {
           this.send(socket, Commands.PLAYLIST_UPDATED, { playlist: videoPlayer.playlist, currentTrack: videoPlayer.currentTrack });
         });
       }
     }
-    this.updateClients(instanceId, 'user-left', { includePlaylist: false }); // This lightweight message can remain.
-
-    // If the instance is now empty, schedule it for cleanup.
+    this.updateClients(instanceId, "user-left", { includePlaylist: false });
     if (videoPlayer.sockets.length === 0) {
-      videoPlayer.emptySince = Date.now(); // for playlist-reset-after (see createVideoPlayer)
-      // Saved now, so the room's lastSeen is when the last viewer left, even if the server stops
-      // before the cleanup below (an earlier save, such as the host's takeover timer, may have
-      // noted a time when others were still here).
+      videoPlayer.emptySince = Date.now();
       this.savePlayerState(instanceId);
       console.log(`Instance ${roomForLog(instanceId)} is empty. Scheduling cleanup in 3 minutes.`);
       clearTimeout(videoPlayer.deleteTimeout);
       const timer = videoPlayer.deleteTimeout = setTimeout(async () => {
         console.log(`Cleaning up inactive instance: ${roomForLog(instanceId)}`);
-        // Saved before the player goes, not debounced: a debounced save would run after the
-        // delete below, find no player and save nothing.
         clearTimeout(videoPlayer.saveStateTimeout);
         await this._performSave(instanceId);
-        // Not if someone came back while it saved, nor if they left again since: then a newer
-        // cleanup (its own timer) is the one to remove it.
         if (this.videoPlayers[instanceId] === videoPlayer && videoPlayer.sockets.length === 0 && videoPlayer.deleteTimeout === timer) {
           videoPlayer.deleteTimeout = null;
           delete this.videoPlayers[instanceId];
         }
-      }, 1000 * 60 * 3); // 3-minute grace period
+      }, 1e3 * 60 * 3);
     }
   }
-
   /**
    * Serializes and transmits a JSON command message to a client WebSocket.
    *
@@ -528,16 +403,14 @@ class App {
    * @param {Object} [extra] - More top-level fields for the message (e.g. a search's `searchId`).
    * @returns {void}
    */
-  send(socket, path, data, extra) {
-    const payload = JSON.stringify(extra ? { path, data, ...extra } : { path, data });
-    // Heartbeat answers aren't logged either (see the heartbeat in the message handler).
-    if (process.env.NODE_ENV !== 'production' && path !== Commands.HEARTBEAT) {
-      console.log(`[SEND] user: ${socket.u ? socket.u.name : 'N/A'}, instance: ${roomForLog(socket.i) || 'N/A'}, type: ${socket.type || 'N/A'}, path: ${path}, payload_size: ${payload.length}`);
+  send(socket, path2, data, extra) {
+    const payload = JSON.stringify(extra ? { path: path2, data, ...extra } : { path: path2, data });
+    if (process.env.NODE_ENV !== "production" && path2 !== Commands.HEARTBEAT) {
+      console.log(`[SEND] user: ${socket.u ? socket.u.name : "N/A"}, instance: ${roomForLog(socket.i) || "N/A"}, type: ${socket.type || "N/A"}, path: ${path2}, payload_size: ${payload.length}`);
     }
-    traffic.message(path, payload);
+    traffic.message(path2, payload);
     socket.send(payload);
   }
-
   /**
    * Primary incoming command dispatcher for client WebSocket messages.
    * Routes playback commands, playlist edits, karaoke requests, votes, and searches.
@@ -549,57 +422,42 @@ class App {
    * @returns {Promise<void>}
    */
   async parseMessage(msg, ws) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.log(`[RECV] user: ${ws.u ? ws.u.name : 'N/A'}, instance: ${roomForLog(ws.i) || 'N/A'}, type: ${ws.type || 'N/A'}, path: ${msg.path}`);
+    if (process.env.NODE_ENV !== "production") {
+      console.log(`[RECV] user: ${ws.u ? ws.u.name : "N/A"}, instance: ${roomForLog(ws.i) || "N/A"}, type: ${ws.type || "N/A"}, path: ${msg.path}`);
     }
-    // Blacklisted: every control is ignored without a reply, so the player just looks frozen.
     if (this.blacklist.refuses(msg, ws)) {
-      console.log(`[BLACKLIST] Ignored ${msg.path} from ${ws.u ? ws.u.name : 'unknown'} (${ws.u ? ws.u.id : 'N/A'}).`);
+      console.log(`[BLACKLIST] Ignored ${msg.path} from ${ws.u ? ws.u.name : "unknown"} (${ws.u ? ws.u.id : "N/A"}).`);
       return;
     }
     switch (msg.path) {
       case Commands.INSTANCE:
         if (msg.u) {
+          const instanceId = msg.data;
           ws.u = msg.u;
-          ws.i = msg.data;
-          // The world's snippet may allow links from any site (untrusted-links="true").
+          ws.i = instanceId;
           ws.allowUntrusted = msg.untrusted === true;
-          // And titles for adults from Tubi and the Internet Archive (mature-links="true"), which
-          // untrusted-links allows too: a file from any site has no rating to check.
           ws.allowMature = msg.mature === true || ws.allowUntrusted;
-          // The space and player pages also name the room its code used before (core.js setRoom),
-          // so the old room is copied whichever of them joins first.
-          // And the snippet's playlist-reset-after (only the space page sends it; undefined from
-          // the others, which leave the room's saved one).
-          const resetAfter = msg.resetAfter === undefined ? undefined : App.resetAfterMs(msg.resetAfter);
-          await this.createVideoPlayer(msg.data, msg.u, ws, typeof msg.legacy === 'string' ? msg.legacy : null, resetAfter);
-          // The snippet's ready-delay, from the space page (see holdForReady). The latest one to
-          // join sets it; a world's copies of the snippet normally agree.
+          const resetAfter = msg.resetAfter === void 0 ? void 0 : App.resetAfterMs(msg.resetAfter);
+          await this.createVideoPlayer(instanceId, msg.u, ws, typeof msg.legacy === "string" ? msg.legacy : null, resetAfter);
           const readyDelay = App.readyDelay(msg.readyDelay);
-          if (readyDelay !== null && this.videoPlayers[msg.data]) this.videoPlayers[msg.data].readyDelay = readyDelay;
-          this.blacklist.seen(msg.u, msg.data);
-          // Always, so a player that missed an unblock while disconnected is unfrozen.
+          if (readyDelay !== null && this.videoPlayers[instanceId]) this.videoPlayers[instanceId].readyDelay = readyDelay;
+          this.blacklist.seen(msg.u, instanceId);
           this.blacklist.tell(ws);
-          console.log(`${App.who(msg.u)} connected ${roomForLog(msg.data)} host: ${App.who(this.videoPlayers[msg.data].host)}`);
+          console.log(`${App.who(msg.u)} connected ${roomForLog(instanceId)} host: ${App.who(this.videoPlayers[instanceId].host)}`);
           this.getUserVideoPlayer(ws);
-          // Takeover cancellation logic is now handled in SET_WS_TYPE,
-          // as the socket type is not known at this point in the connection lifecycle.
         } else {
-          this.send(ws, 'error');
+          this.send(ws, "error");
         }
         break;
       case Commands.SET_WS_TYPE:
         ws.type = msg.data;
-        // Also update the socket's user identity in case Banter resolved it after the initial connect.
         if (msg.u) ws.u = msg.u;
         const player = this.videoPlayers[ws.i];
-        // If the host establishes a "space" connection, they are considered fully connected.
-        // This is the correct place to cancel any pending takeover.
-        if (player && player.host.id === ws.u.id && ws.type === 'space') {
+        if (player && player.host.id === ws.u.id && ws.type === "space") {
           clearTimeout(player.takeoverTimeout);
           player.takeoverTimeout = null;
           player.hostConnected = true;
-          console.log(`${ws.u.name || 'Unknown'} (host) returned to space, takeover not enabled.`);
+          console.log(`${ws.u.name || "Unknown"} (host) returned to space, takeover not enabled.`);
         }
         break;
       case Commands.REQUEST_STATE:
@@ -642,22 +500,21 @@ class App {
         this.search(msg.data, ws);
         break;
       case Commands.RADIO_CHECK: {
-        // Whether a station Browse found can play here: what /api/stream would give (kept a while).
-        // The reply names the link exactly as it came, which the panel matches its offer by.
-        const link = String(msg.data && msg.data.link || '');
-        if (link.length > 1000) {
+        const radioData = msg.data;
+        const link = String(radioData && radioData.link || "");
+        if (link.length > 1e3) {
           this.send(ws, Commands.RADIO_CHECK_RESULT, { link, ok: false, error: "That station's link is too long." });
           break;
         }
         const kind = MediaSources.detect(link);
-        // Every check gets an answer, so the panel's offer doesn't wait on one that never comes.
-        if (!kind || kind.type !== 'radio') {
+        if (!kind || kind.type !== "radio") {
           this.send(ws, Commands.RADIO_CHECK_RESULT, { link, ok: false, error: "That isn't a radio station's link." });
           break;
         }
         radio.streamFor(link).then(
           () => this.send(ws, Commands.RADIO_CHECK_RESULT, { link, ok: true }),
-          e => this.send(ws, Commands.RADIO_CHECK_RESULT, { link, ok: false, error: String(e && e.message || "Couldn't reach that radio station.") }));
+          (e) => this.send(ws, Commands.RADIO_CHECK_RESULT, { link, ok: false, error: String(e && e.message || "Couldn't reach that radio station.") })
+        );
         break;
       }
       case Commands.PASTE_CODE_REQUEST:
@@ -695,10 +552,10 @@ class App {
         this.syncWsTime(ws, ws.i, msg.data);
         break;
       case Commands.CLICK_BROWSER:
-        this.sendBrowserClick(msg.data, ws)
+        this.sendBrowserClick(msg.data, ws);
         break;
       case Commands.TOGGLE_VOTE:
-        await hostHandler.toggleVote(this, ws)
+        await hostHandler.toggleVote(this, ws);
         break;
       case Commands.DOWN_VOTE:
         await playlistHandler.setVote(this, ws, msg.data, true);
@@ -740,13 +597,10 @@ class App {
         await karaokeHandler.toggleAutoAdvance(this, ws);
         break;
       case Commands.AUTO_SYNC_STATE_CHANGED:
-        // This message comes from the player when it disables auto-sync internally.
-        // We need to broadcast this to the user's UI(s).
         const playerInstance = this.videoPlayers[ws.i];
         if (playerInstance) {
-          playerInstance.sockets.forEach(socket => {
-            // Send only to the same user's in-world socket (for the playlist panel)
-            if (socket.u.id === ws.u.id && socket.type === 'space') {
+          playerInstance.sockets.forEach((socket) => {
+            if (socket.u.id === ws.u.id && socket.type === "space") {
               this.send(socket, Commands.AUTO_SYNC_STATE_CHANGED, msg.data);
             }
           });
@@ -795,15 +649,12 @@ class App {
    * @private
    */
   _createVideoObject(videoData, userObject, source, isYoutubeWebsite = false) {
-    // A length in ms: a number (or numeric text), or { milis }. Anything else (a client can send
-    // anything) is 0, an unknown length.
     const ms = (d) => {
-      const raw = (typeof d === 'object' && d !== null) ? d.milis : d;
-      const n = typeof raw === 'number' || typeof raw === 'string' ? Number(raw) : NaN;
+      const raw = typeof d === "object" && d !== null ? d.milis : d;
+      const n = typeof raw === "number" || typeof raw === "string" ? Number(raw) : NaN;
       return Number.isFinite(n) && n >= 0 ? n : 0;
     };
-    // Standardizes video objects from different sources (ytfps, scraper)
-    if (source === 'ytfps') {
+    if (source === "ytfps") {
       return {
         title: videoData.title,
         thumbnail: videoData.thumbnail_url,
@@ -814,7 +665,6 @@ class App {
         is_youtube_website: isYoutubeWebsite
       };
     }
-    // Default to 'scraper' source
     return {
       title: videoData.title,
       thumbnail: videoData.thumbnail,
@@ -824,10 +674,9 @@ class App {
       user: userObject,
       is_youtube_website: isYoutubeWebsite,
       // Streaming now: the screens play it from the live point, not the room's time (see player.js).
-      ...(videoData.live === true ? { live: true } : {})
+      ...videoData.live === true ? { live: true } : {}
     };
   }
-
   /**
    * Checks whether a video link is already in the player playlist.
    * Compares 11-char YouTube IDs for YouTube links or direct URLs for others.
@@ -839,11 +688,9 @@ class App {
    */
   _isDuplicateVideo(player, videoLink) {
     const newVideoId = this.getYoutubeId(videoLink);
-    // Other links (Twitch, Vimeo, files) are the same video when the link is the same.
-    if (!newVideoId) return !!videoLink && player.playlist.some(v => v.link === videoLink);
-    return player.playlist.some(existingVideo => this.getYoutubeId(existingVideo.link) === newVideoId);
+    if (!newVideoId) return !!videoLink && player.playlist.some((v) => v.link === videoLink);
+    return player.playlist.some((existingVideo) => this.getYoutubeId(existingVideo.link) === newVideoId);
   }
-
   /**
    * Extracts a YouTube playlist ID from a URL or raw ID string.
    *
@@ -855,22 +702,16 @@ class App {
     if (!urlOrId) {
       return null;
     }
-    // First, check if the input is just a valid playlist ID.
-    if (urlOrId.startsWith('PL') && !urlOrId.includes('/') && !urlOrId.includes('?')) {
+    if (urlOrId.startsWith("PL") && !urlOrId.includes("/") && !urlOrId.includes("?")) {
       return urlOrId;
     }
-
-    // If it's a URL, try to extract the 'list' parameter.
     const regex = /[?&]list=([^#&?]+)/;
     const match = urlOrId.match(regex);
-
-    if (match && match[1] && match[1].startsWith('PL')) {
+    if (match && match[1] && match[1].startsWith("PL")) {
       return match[1];
     }
-
     return null;
   }
-
   /**
    * Relays a skip command from a client UI to that user's specific local player instance.
    *
@@ -879,11 +720,9 @@ class App {
    * @returns {void}
    */
   localSkip(ws, isForward) {
-    // This function relays a skip command from a UI to that user's specific player instance.
     const command = isForward ? Commands.SKIP_FORWARD : Commands.SKIP_BACK;
-    this.userScreens(ws).forEach(screen => this.send(screen, command));
+    this.userScreens(ws).forEach((screen) => this.send(screen, command));
   }
-
   /**
    * The sockets that play a user's screen: their browser page (user_video, see
    * setUserVideoPlayer) while it's open, or else their space pages, which run the world's video
@@ -896,9 +735,8 @@ class App {
     if (ws.user_video && ws.user_video.readyState === 1) return [ws.user_video];
     const player = this.videoPlayers[ws.i];
     if (!player || !ws.u || ws.u.id == null) return [];
-    return player.sockets.filter(s => s.type === 'space' && s.u && s.u.id === ws.u.id && s.readyState === 1);
+    return player.sockets.filter((s) => s.type === "space" && s.u && s.u.id === ws.u.id && s.readyState === 1);
   }
-
   /**
    * Updates auto-sync preferences on the user's connected video player socket.
    *
@@ -907,9 +745,8 @@ class App {
    * @returns {void}
    */
   setAutoSync(autoSync, ws) {
-    this.userScreens(ws).forEach(screen => this.send(screen, Commands.AUTO_SYNC, autoSync));
+    this.userScreens(ws).forEach((screen) => this.send(screen, Commands.AUTO_SYNC, autoSync));
   }
-
   /**
    * Relays browser click coordinates to non-video sockets of the same user.
    *
@@ -919,14 +756,13 @@ class App {
    */
   sendBrowserClick(click, video_ws) {
     if (this.videoPlayers[video_ws.i]) {
-      this.videoPlayers[video_ws.i].sockets.forEach(ws => {
+      this.videoPlayers[video_ws.i].sockets.forEach((ws) => {
         if (video_ws.u.id === ws.u.id && !ws.is_video_player) {
           this.send(ws, Commands.CLICK_BROWSER, click);
         }
       });
     }
   }
-
   /**
    * Finds and associates a newly connected user's video player socket.
    *
@@ -935,14 +771,13 @@ class App {
    */
   getUserVideoPlayer(new_ws) {
     if (this.videoPlayers[new_ws.i]) {
-      this.videoPlayers[new_ws.i].sockets.forEach(ws => {
+      this.videoPlayers[new_ws.i].sockets.forEach((ws) => {
         if (ws.is_video_player) {
           this.setUserVideoPlayer(new_ws.u, ws);
         }
       });
     }
   }
-
   /**
    * Stores the video player socket reference on all UI sockets matching the user.
    *
@@ -952,14 +787,13 @@ class App {
    */
   setUserVideoPlayer(data, user_video) {
     if (this.videoPlayers[user_video.i]) {
-      this.videoPlayers[user_video.i].sockets.forEach(ws => {
+      this.videoPlayers[user_video.i].sockets.forEach((ws) => {
         if (ws.u && ws.u.id === user_video.u.id) {
           ws.user_video = user_video;
         }
       });
     }
   }
-
   /**
    * Recalculates playlist ordering based on votes in the specified instance.
    *
@@ -967,10 +801,8 @@ class App {
    * @returns {void}
    */
   updateVotes(instanceId) {
-    // This is now a proxy to the real logic inside the playlist handler.
     playlistHandler.updateVotes(this, instanceId);
   }
-
   /**
    * Clears the current instance's playlist array and resets track indices.
    *
@@ -981,10 +813,8 @@ class App {
     this.videoPlayers[ws.i].playlist.length = 0;
     this.videoPlayers[ws.i].currentTrack = 0;
     this.videoPlayers[ws.i].currentTime = 0;
-    // Adds asked for before this (still waiting their turn) don't go into the new playlist.
     this.videoPlayers[ws.i].gen = (this.videoPlayers[ws.i].gen || 0) + 1;
   }
-
   /**
    * Populates the duration of non-YouTube media once first reported by a player.
    * Broadcasts updated duration to all clients and persists state.
@@ -997,41 +827,33 @@ class App {
    */
   async setMediaDuration(ws, data) {
     const player = this.videoPlayers[ws.i];
-    const seconds = data && Number(data.duration);
-    if (!player || !data || typeof data.link !== 'string' || !(seconds > 0 && seconds < 24 * 3600)) return;
-    // Only a screen, for the track it's playing (as it reports it, see player.js reportMediaDuration):
-    // the length ends the track for everyone. That's the browser's screen, or for a file the world's
-    // own video player, whose report comes over the space page's socket (native-video.js reportDuration).
+    const req = data;
+    const seconds = req && Number(req.duration);
+    if (!player || !req || typeof req.link !== "string" || !(seconds > 0 && seconds < 24 * 3600)) return;
     const playing = player.playlist[player.currentTrack];
-    const native = ws.type === 'space' && data.native === true;
-    if (!(ws.type === 'player' || native) || !playing || playing.link !== data.link) return;
-    // From the browser, under a second is a player that hadn't loaded it yet, not a length: the track
-    // would end at once. The world's player has none until Unity knows the file's, so a short clip's is real.
+    const native = ws.type === "space" && req.native === true;
+    if (!(ws.type === "player" || native) || !playing || playing.link !== req.link) return;
     if (!native && seconds < MIN_MEDIA_DURATION_S) return;
-    // A YouTube video's length normally comes with it from YouTube. One looked up while YouTube
-    // refused the server (oEmbed has no lengths) gets it from the screen, so it ends. A live
-    // video has none, and plays until someone moves on.
     let changed = false;
     const current = player.playlist[player.currentTrack];
-    const currentWasUnknown = !!current && current.link === data.link && !current.duration && !current.live;
-    player.playlist.forEach(v => {
-      if (v.link === data.link && !v.duration && !v.live) { v.duration = Math.round(seconds * 1000); changed = true; }
+    const currentWasUnknown = !!current && current.link === req.link && !current.duration && !current.live;
+    player.playlist.forEach((v) => {
+      if (v.link === req.link && !v.duration && !v.live) {
+        v.duration = Math.round(seconds * 1e3);
+        changed = true;
+      }
     });
     if (!changed) return;
-    // The track's time ran on while its length wasn't known (in an empty room, say), so it may be
-    // far past its end. It ended at its length, not then: the next track starts from its beginning,
-    // instead of the ticker spending the extra time on a run of tracks, each skipped seconds in as
-    // its own length comes in.
     if (currentWasUnknown) {
-      const length = current.duration / 1000;
-      const now = new Date().getTime() / 1000;
+      const length = current.duration / 1e3;
+      const now = (/* @__PURE__ */ new Date()).getTime() / 1e3;
       const elapsed = player.paused ? player.currentTime : now - player.lastStartTime;
       if (elapsed > length) {
         player.currentTime = length;
         if (!player.paused) player.lastStartTime = now - length;
       }
     }
-    player.sockets.forEach(socket => {
+    player.sockets.forEach((socket) => {
       this.send(socket, Commands.PLAYLIST_UPDATED, { playlist: player.playlist, currentTrack: player.currentTrack });
     });
     await this.savePlayerState(ws.i);
@@ -1045,15 +867,14 @@ class App {
    * @returns {number|null}
    */
   static resetAfterMs(value) {
-    if (value === undefined || value === null) return null;
+    if (value === void 0 || value === null) return null;
     const m = String(value).trim().toLowerCase().match(/^(\d+(?:\.\d+)?|\.\d+)\s*(m|min|mins|minutes?|h|hrs?|hours?|d|days?)?$/);
     if (!m) return null;
-    const unit = (m[2] || 'h')[0];
-    const ms = Number(m[1]) * (unit === 'm' ? 60e3 : unit === 'd' ? 864e5 : 36e5);
+    const unit = (m[2] || "h")[0];
+    const ms = Number(m[1]) * (unit === "m" ? 6e4 : unit === "d" ? 864e5 : 36e5);
     if (!Number.isFinite(ms) || ms <= 0) return null;
     return Math.min(ROOM_KEEP_MS, Math.max(RESET_AFTER_MIN_MS, ms));
   }
-
   /**
    * A snippet's ready-delay: seconds from 0 (no wait) to READY_DELAY_MAX_S, or null when it
    * doesn't say (an older page), so the room keeps what it has.
@@ -1061,11 +882,10 @@ class App {
    * @returns {number|null}
    */
   static readyDelay(value) {
-    if (value === undefined || value === null || String(value).trim() === '') return null;
+    if (value === void 0 || value === null || String(value).trim() === "") return null;
     const n = Number(value);
     return Number.isFinite(n) ? Math.min(READY_DELAY_MAX_S, Math.max(0, n)) : null;
   }
-
   /**
    * Holds a new playlist track at its start until the room's screens have loaded it, for at most
    * the room's ready-delay. Without this the clock starts at once and a slow screen (a Quest)
@@ -1092,40 +912,31 @@ class App {
    */
   holdForReady(player, minWait = 0) {
     player.readyGate = null;
-    // A track start, even of the same track again: the next tick takes a live one to its live
-    // point (see tickAllInstances), and a seek made before it no longer counts.
     player.liveTrack = null;
     player.seekedTrack = null;
-    if (player.paused || (player.isKaraoke && !(minWait > 0))) return;
+    if (player.paused || player.isKaraoke && !(minWait > 0)) return;
     const track = player.playlist[player.currentTrack];
-    // A live video starts at its live point, and a radio station is live too: neither waits.
     if (!track || track.live) return;
-    const kind = MediaSources.detect(track.link || '');
-    if (kind && kind.type === 'radio') return;
+    const kind = MediaSources.detect(track.link || "");
+    if (kind && kind.type === "radio") return;
     const delay = player.readyDelay != null ? player.readyDelay : READY_DELAY_DEFAULT_S;
     const wait = Math.max(minWait, delay);
     const viewers = new Set(player.sockets.filter(App.isScreenSocket).map(App.viewerKey));
     if (!(delay > 0) || !viewers.size) return;
-    const now = new Date().getTime() / 1000;
-    // Karaoke's countdown comes after the wait, not inside it, so it never runs twice: everyone's
-    // screen shows its numbers only in the last minWait seconds, which start once all have loaded
-    // the song (see releaseIfReady), or when the wait for them is over.
+    const now = (/* @__PURE__ */ new Date()).getTime() / 1e3;
     const total = minWait > 0 ? delay + minWait : wait;
     player.lastStartTime = now + total;
     player.currentTime = -total;
     player.readyGate = { link: track.link, start: player.lastStartTime, deadline: now + total - minWait, since: now, waiting: viewers, lead: minWait };
   }
-
   /** A socket that is, or speaks for, a viewer's screen: their browser page, or their space page (the world's video player). */
   static isScreenSocket(s) {
-    return (s.type === 'player' || s.type === 'space') && !!s.u && s.u.id != null && s.u.id !== '';
+    return (s.type === "player" || s.type === "space") && !!s.u && s.u.id != null && s.u.id !== "";
   }
-
   /** The viewer a screen socket belongs to (see holdForReady). */
   static viewerKey(s) {
     return String(s.u.id);
   }
-
   /**
    * A screen has loaded the track the room is waiting on (see holdForReady). `start` is the start
    * time the screen was told for it: a report for an earlier start of the same track (a restarted
@@ -1136,16 +947,14 @@ class App {
   trackReady(ws, data) {
     const player = this.videoPlayers[ws.i];
     const gate = player && player.readyGate;
-    if (!gate || !data || data.link !== gate.link || !App.isScreenSocket(ws)) return;
-    if (data.start != null && Number(data.start) !== gate.start) return;
-    // From a space page, only for the world's video player, which reports there.
-    if (ws.type === 'space' && data.native !== true) return;
+    const req = data;
+    if (!gate || !req || req.link !== gate.link || !App.isScreenSocket(ws)) return;
+    if (req.start != null && Number(req.start) !== gate.start) return;
+    if (ws.type === "space" && req.native !== true) return;
     gate.waiting.delete(App.viewerKey(ws));
-    // Which of the viewer's sockets said so (see handleClose).
-    (gate.acked = gate.acked || new Map()).set(App.viewerKey(ws), ws);
+    (gate.acked = gate.acked || /* @__PURE__ */ new Map()).set(App.viewerKey(ws), ws);
     this.releaseIfReady(ws.i);
   }
-
   /**
    * Starts the waiting track once no screen is still loading it. A wait that no longer applies
    * (another track, a seek, a pause, or its time is up) is dropped.
@@ -1155,7 +964,7 @@ class App {
     const player = this.videoPlayers[instanceId];
     const gate = player && player.readyGate;
     if (!gate) return;
-    const now = new Date().getTime() / 1000;
+    const now = (/* @__PURE__ */ new Date()).getTime() / 1e3;
     const track = player.playlist[player.currentTrack];
     if (!track || track.link !== gate.link || player.paused || player.lastStartTime !== gate.start || now >= gate.deadline) {
       player.readyGate = null;
@@ -1163,23 +972,20 @@ class App {
     }
     if (gate.waiting.size) return;
     player.readyGate = null;
-    // Karaoke counts down in full from here (gate.lead), once everyone has the song: ready at 2 s
-    // starts at 5 s, at 6 s starts at 9 s. Readiness counts until the wait's end (gate.deadline),
-    // which is gate.lead before the start, so this is never later than the start it replaces.
-    const start = now + (gate.lead > 0 ? gate.lead : READY_LEAD_S);
-    if (start >= player.lastStartTime) return;
-    player.lastStartTime = start;
-    player.currentTime = now - start;
-    console.log(`[READY] Every screen loaded "${track.title || track.link}" in ${(now - gate.since).toFixed(1)}s; starting it in ${(start - now).toFixed(1)}s for ${roomForLog(instanceId)}.`);
-    player.sockets.forEach(socket => {
+    const start2 = now + (gate.lead > 0 ? gate.lead : READY_LEAD_S);
+    if (start2 >= player.lastStartTime) return;
+    player.lastStartTime = start2;
+    player.currentTime = now - start2;
+    console.log(`[READY] Every screen loaded "${track.title || track.link}" in ${(now - gate.since).toFixed(1)}s; starting it in ${(start2 - now).toFixed(1)}s for ${roomForLog(instanceId)}.`);
+    player.sockets.forEach((socket) => {
       this.send(socket, Commands.READY_START, {
-        link: track.link, newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime
+        link: track.link,
+        newLastStartTime: player.lastStartTime,
+        newCurrentTime: player.currentTime
       });
     });
-    // The saved start was the wait's end (see holdForReady), so a restart would be that far out.
-    this.savePlayerState(instanceId).catch(e => console.error(`[READY] Could not save ${roomForLog(instanceId)}:`, e));
+    this.savePlayerState(instanceId).catch((e) => console.error(`[READY] Could not save ${roomForLog(instanceId)}:`, e));
   }
-
   /**
    * Takes a screen's report of where a live video's live point is: YouTube's position in the
    * stream (seconds), read by a screen that opened it there. The first one sets `liveStart`, the
@@ -1194,29 +1000,24 @@ class App {
    */
   async setLivePosition(ws, data) {
     const player = this.videoPlayers[ws.i];
-    const position = data && Number(data.position);
-    // A 24/7 stream can be months in: YouTube put one at 86 days. 10 years only keeps out nonsense.
-    if (!player || !data || typeof data.link !== 'string' || !(position > 0 && position < 10 * 365 * 24 * 3600)) return;
-    // It sets the room's time for everyone, so only a screen of someone not blocked reports it
-    // (YouTube saying the video is live says nothing about the position). The blacklist drops a
-    // blocked person's report already; this is in case it's let through.
-    if (ws.type !== 'player' || !ws.u || this.blacklist.has(ws.u.id)) return;
+    const req = data;
+    const position = req && Number(req.position);
+    if (!player || !req || typeof req.link !== "string" || !(position > 0 && position < 10 * 365 * 24 * 3600)) return;
+    if (ws.type !== "player" || !ws.u || this.blacklist.has(ws.u.id)) return;
     const track = player.playlist[player.currentTrack];
-    if (!track || track.link !== data.link || !this.getYoutubeId(track.link) || track.duration || track.liveStart) return;
-    // The position is YouTube's as the report came: the time is taken before YouTube is asked,
-    // as is the room's time then, which that position is (to move the room's time into the stream's).
-    const now = new Date().getTime() / 1000;
-    const roomAt = player.paused ? (player.currentTime || 0) : now - player.lastStartTime;
-    // A screen's say-so doesn't make a track live: YouTube is asked. A no (or no answer) is asked
-    // again on a later report, LIVE_CHECK_GAP_S apart and LIVE_CHECK_TRIES times in all.
+    if (!track || track.link !== req.link || !this.getYoutubeId(track.link) || track.duration || track.liveStart) return;
+    const now = (/* @__PURE__ */ new Date()).getTime() / 1e3;
+    const roomAt = player.paused ? player.currentTime || 0 : now - player.lastStartTime;
     if (!track.live) {
-      // Kept beside the track, not on it, as tracks are sent to the clients.
-      if (!this.liveChecks) this.liveChecks = new WeakMap();
+      if (!this.liveChecks) this.liveChecks = /* @__PURE__ */ new WeakMap();
       let check = this.liveChecks.get(track);
-      if (!check || (check.done && !check.live && check.tries < LIVE_CHECK_TRIES && now - check.at >= LIVE_CHECK_GAP_S)) {
+      if (!check || check.done && !check.live && check.tries < LIVE_CHECK_TRIES && now - check.at >= LIVE_CHECK_GAP_S) {
         const c = check = { tries: (check ? check.tries : 0) + 1, at: now, done: false, live: false };
-        c.result = videoById(this.getYoutubeId(track.link)).then(v => v && v.live === true, () => false)
-          .then(live => { c.done = true; c.live = !!live; return c.live; });
+        c.result = videoById(this.getYoutubeId(track.link)).then((v) => Boolean(v && v.live === true), () => false).then((live2) => {
+          c.done = true;
+          c.live = !!live2;
+          return c.live;
+        });
         this.liveChecks.set(track, c);
       }
       const live = await check.result;
@@ -1224,30 +1025,27 @@ class App {
         console.log(`[LIVE] ${track.link} was reported live, but YouTube doesn't say it is (check ${check.tries} of ${LIVE_CHECK_TRIES}).`);
         return;
       }
-      if (player.playlist[player.currentTrack] !== track || track.liveStart) return; // changed meanwhile
+      if (player.playlist[player.currentTrack] !== track || track.liveStart) return;
     }
     track.live = true;
     track.liveStart = now - position;
-    player.liveTrack = track; // already at the live point (see tickAllInstances)
-    player.readyGate = null; // the room goes to the live point, not to a start everyone waits for
-    // The room's time moves into the stream's: by as much as the report's position is from the
-    // room's time when the report came. Untouched since, that puts it at the live point plus the
-    // time YouTube took to answer. A seek or skip by the host meanwhile, or a pause (which stays
-    // paused, so a resume goes on from there and not from near the stream's start), moves with it
-    // and isn't undone. Never past the live point.
-    const later = new Date().getTime() / 1000;
-    const roomNow = player.paused ? (player.currentTime || 0) : later - player.lastStartTime;
+    player.liveTrack = track;
+    player.readyGate = null;
+    const later = (/* @__PURE__ */ new Date()).getTime() / 1e3;
+    const roomNow = player.paused ? player.currentTime || 0 : later - player.lastStartTime;
     player.currentTime = Math.min(later - track.liveStart, Math.max(0, roomNow + position - roomAt));
     player.lastStartTime = later - player.currentTime;
-    player.sockets.forEach(socket => {
+    player.sockets.forEach((socket) => {
       this.send(socket, Commands.LIVE_POSITION, {
-        link: track.link, liveStart: track.liveStart, paused: !!player.paused,
-        newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime
+        link: track.link,
+        liveStart: track.liveStart,
+        paused: !!player.paused,
+        newLastStartTime: player.lastStartTime,
+        newCurrentTime: player.currentTime
       });
     });
     await this.savePlayerState(ws.i);
   }
-
   /**
    * Searches YouTube or the Internet Archive, or looks up a pasted media link.
    * Transmits `SEARCH_RESULTS` back to the requesting WebSocket client.
@@ -1266,25 +1064,21 @@ class App {
    * @returns {Promise<void>}
    */
   async search(data, ws) {
-    const isObject = data && typeof data === 'object';
-    const raw = String((isObject ? data.term : data) || '').trim();
+    const isObject = Boolean(data && typeof data === "object");
+    const queryObj = isObject ? data : null;
+    const raw = String((queryObj ? queryObj.term : data) || "").trim();
     let term = raw.slice(0, 500);
-    const source = isObject && ['archive', 'tubi', 'nasa', 'eso', 'esodome', 'shoutcast', 'radiobrowser', 'somafm', 'internetradio', 'screen'].includes(data.source) ? data.source : 'youtube';
-    // A screen share's room code is its watch link; a pasted link (watch or publish) is used as it is.
-    if (source === 'screen' && term && !/^(https?:\/\/|www\.)/i.test(term)) {
+    const source = queryObj && typeof queryObj.source === "string" && ["archive", "tubi", "nasa", "eso", "esodome", "shoutcast", "radiobrowser", "somafm", "internetradio", "screen"].includes(queryObj.source) ? queryObj.source : "youtube";
+    if (source === "screen" && term && !/^(https?:\/\/|www\.)/i.test(term)) {
       term = `https://screen.sdq.st:8443/?room=${encodeURIComponent(term.slice(0, 100))}`;
     }
-    const rawId = isObject ? data.searchId : undefined;
-    const tag = (typeof rawId === 'number' && Number.isFinite(rawId)) || (typeof rawId === 'string' && rawId.length <= 64)
-      ? { searchId: rawId } : undefined;
-    // Titles for adults (Tubi's R and TV-MA, the Archive's adult films) are left out where the
-    // world doesn't allow them (see media.filterMature).
-    // `hidden` says how many were left out, for the panel's note under the results.
-    const results = videos => {
-      const { items, skipped } = media.filterMature(ws, videos);
+    const rawId = queryObj ? queryObj.searchId : void 0;
+    const tag = typeof rawId === "number" && Number.isFinite(rawId) || typeof rawId === "string" && rawId.length <= 64 ? { searchId: rawId } : void 0;
+    const results = (videos2) => {
+      const { items, skipped } = media.filterMature(ws, videos2);
       this.send(ws, Commands.SEARCH_RESULTS, items, Object.assign({}, tag, skipped ? { hidden: skipped } : {}));
     };
-    const fail = message => {
+    const fail = (message) => {
       results([]);
       this.send(ws, Commands.ERROR, { message }, tag);
     };
@@ -1292,22 +1086,18 @@ class App {
       results([]);
       return;
     }
-    // A link is never cut short: one longer than a search can be isn't looked up.
-    if (/^(https?:\/\/|www\.)/i.test(raw) && raw.length > 500) { fail('That link is too long.'); return; }
-    // Twitch, Vimeo, Internet Archive and direct video/stream links become results, as a YouTube
-    // link does. An Archive link lists each video in its item.
+    if (/^(https?:\/\/|www\.)/i.test(raw) && raw.length > 500) {
+      fail("That link is too long.");
+      return;
+    }
     const detected = media.detect(term);
-    if (detected && detected.type !== 'youtube') {
+    if (detected && detected.type !== "youtube") {
       if (!media.allowedFor(ws, term)) {
         fail(media.UNTRUSTED_MESSAGE);
         return;
       }
       try {
-        // One that needs a rating and came without one (an Archive file whose item couldn't be
-        // read) counts as for adults here; whether it plays is checked on its own (media.js).
-        const found = (await media.resolveMediaLinks(term)).map(v => (v && typeof v.mature !== 'boolean'
-          && MediaSources.needsRating(media.detect(v.link || '')) ? { ...v, mature: true } : v));
-        // A link to a title for adults says why it has no results (the reply still counts what was hidden).
+        const found = (await media.resolveMediaLinks(term)).map((v) => v && typeof v.mature !== "boolean" && MediaSources.needsRating(media.detect(v.link || "")) ? { ...v, mature: true } : v);
         results(found);
         if (found.length && !media.filterMature(ws, found).items.length) this.send(ws, Commands.ERROR, { message: media.matureMessage(term) }, tag);
       } catch (error) {
@@ -1315,27 +1105,18 @@ class App {
       }
       return;
     }
-    // A bare 11-character word is a video ID only for YouTube; another source's search for it searches.
-    const videoId = source !== 'youtube' && !/^(https?:\/\/|www\.)/i.test(term) ? false : this.getYoutubeId(term);
-
+    const videoId = source !== "youtube" && !/^(https?:\/\/|www\.)/i.test(term) ? false : this.getYoutubeId(term);
     if (videoId) {
-      // It's a URL, fetch the single video details. A failure still gets an (empty) results reply.
       try {
         const videoDetails = await videoById(videoId);
-        // The client expects an array of videos.
         results(videoDetails ? [videoDetails] : []);
       } catch (error) {
-        // The error message from the scraper is user-friendly enough to send to the client.
         console.error(`Error fetching video by URL (${JSON.stringify(term)}):`, error.message);
         fail(error.message);
       }
       return;
     }
-    // Check if it looks like a URL but didn't match getYoutubeId.
-    // If it starts with http://, https://, or www., we should return an error
-    // or empty results, rather than searching YouTube for the URL string.
     if (/^(https?:\/\/|www\.)/i.test(term)) {
-      // A radio station's playlist or stream, found by what the link sends.
       const station = /^https?:\/\//i.test(term) ? await media.sniffRadio(term) : null;
       if (station) {
         if (media.allowedFor(ws, station.link)) results([station]);
@@ -1345,27 +1126,30 @@ class App {
       fail("I can't play that link. Try YouTube, Twitch, Vimeo, Internet Archive, Library of Congress, a radio station (.pls, .m3u, Shoutcast), or a direct video link (.mp4, .m3u8, .mpd, VRCDN .live.ts).");
       return;
     }
-
     const started = Date.now();
-    if (source === 'tubi' || source === 'nasa') {
-      const name = source === 'tubi' ? 'Tubi' : 'NASA+';
+    if (source === "tubi" || source === "nasa") {
+      const name = source === "tubi" ? "Tubi" : "NASA+";
       try {
-        const videos = source === 'tubi' ? await streaming.searchTubi(term) : await streaming.searchNasa(term);
-        console.log(`[SEARCH] ${source} ${JSON.stringify(term)}: ${videos.length} results in ${Date.now() - started}ms (socket type: ${ws.type || 'N/A'}).`);
-        results(videos);
+        const videos2 = source === "tubi" ? await streaming.searchTubi(term) : await streaming.searchNasa(term);
+        console.log(`[SEARCH] ${source} ${JSON.stringify(term)}: ${videos2.length} results in ${Date.now() - started}ms (socket type: ${ws.type || "N/A"}).`);
+        results(videos2);
       } catch (error) {
         console.error(`Error searching ${name} for ${JSON.stringify(term)}:`, error.message);
         fail(`${name} search failed. Try again in a moment.`);
       }
       return;
     }
-    const radioSearches = { shoutcast: ['Shoutcast', radio.searchShoutcast], radiobrowser: ['Radio Browser', radio.searchRadioBrowser], somafm: ['SomaFM', radio.searchSomaFM],
-      internetradio: ['internet-radio.com', radio.searchInternetRadio] };
+    const radioSearches = {
+      shoutcast: ["Shoutcast", radio.searchShoutcast],
+      radiobrowser: ["Radio Browser", radio.searchRadioBrowser],
+      somafm: ["SomaFM", radio.searchSomaFM],
+      internetradio: ["internet-radio.com", radio.searchInternetRadio]
+    };
     if (radioSearches[source]) {
       const [name, searchFn] = radioSearches[source];
       try {
         const stations = await searchFn(term);
-        console.log(`[SEARCH] ${source} ${JSON.stringify(term)}: ${stations.length} results in ${Date.now() - started}ms (socket type: ${ws.type || 'N/A'}).`);
+        console.log(`[SEARCH] ${source} ${JSON.stringify(term)}: ${stations.length} results in ${Date.now() - started}ms (socket type: ${ws.type || "N/A"}).`);
         results(stations);
       } catch (error) {
         console.error(`Error searching ${name} for ${JSON.stringify(term)}:`, error.message);
@@ -1373,34 +1157,30 @@ class App {
       }
       return;
     }
-    if (source === 'eso' || source === 'esodome') {
+    if (source === "eso" || source === "esodome") {
       try {
-        const videos = await eso.search(term, source === 'esodome');
-        console.log(`[SEARCH] ${source} ${JSON.stringify(term)}: ${videos.length} results in ${Date.now() - started}ms (socket type: ${ws.type || 'N/A'}).`);
-        results(videos);
+        const videos2 = await eso.search(term, source === "esodome");
+        console.log(`[SEARCH] ${source} ${JSON.stringify(term)}: ${videos2.length} results in ${Date.now() - started}ms (socket type: ${ws.type || "N/A"}).`);
+        results(videos2);
       } catch (error) {
         console.error(`Error searching ESO for ${JSON.stringify(term)}:`, error.message);
-        fail('ESO search failed. Try again in a moment.');
+        fail("ESO search failed. Try again in a moment.");
       }
       return;
     }
-    if (source === 'archive') {
+    if (source === "archive") {
       try {
-        const videos = await archive.search(term);
-        // JSON-encode the user's text so newlines in it can't start a fake log line.
-        console.log(`[SEARCH] archive ${JSON.stringify(term)}: ${videos.length} results in ${Date.now() - started}ms (socket type: ${ws.type || 'N/A'}).`);
-        results(videos);
+        const videos2 = await archive.search(term);
+        console.log(`[SEARCH] archive ${JSON.stringify(term)}: ${videos2.length} results in ${Date.now() - started}ms (socket type: ${ws.type || "N/A"}).`);
+        results(videos2);
       } catch (error) {
         console.error(`Error searching the Internet Archive for ${JSON.stringify(term)}:`, error.message);
         fail("Internet Archive search failed. Try again in a moment.");
       }
       return;
     }
-
-    // It's a search term, perform a regular search
     const { videos, via } = await searchVideos(term);
-    // JSON-encode the user's text so newlines in it can't start a fake log line.
-    console.log(`[SEARCH] ${JSON.stringify(term)}: ${videos.length} results in ${Date.now() - started}ms via ${via} (socket type: ${ws.type || 'N/A'}).`);
+    console.log(`[SEARCH] ${JSON.stringify(term)}: ${videos.length} results in ${Date.now() - started}ms via ${via} (socket type: ${ws.type || "N/A"}).`);
     results(videos);
   }
   /**
@@ -1415,19 +1195,15 @@ class App {
   onlyIfHost(ws, callback, locked, inKaraoke = false) {
     if (ws.u && ws.u.id && ws.i) {
       const player = this.videoPlayers[ws.i];
-      // Unlocked, anyone may do what the caller opens this way (adding videos, saved lists).
-      // Playback and playlist changes don't pass a lock, so they stay the host's. In karaoke an
-      // unlocked action stays the host's too unless the caller says otherwise, so nobody can stop,
-      // seek, restart or remove someone's song.
       const open = locked === false && (!player || !player.isKaraoke || inKaraoke);
       if (player && (player.host.id === ws.u.id || open)) {
-        // The callbacks are async and nothing waits for them, so an error in one is caught and
-        // logged here: an unhandled rejection would stop the whole server, not just this action.
         const failed = (err) => {
           console.error(`[ERROR] Action by ${App.who(ws.u)} in ${roomForLog(ws.i)} failed:`, err);
-          try { this.send(ws, Commands.ERROR, { message: "That didn't work. Try again." }); } catch (e) { /* socket gone */ }
+          try {
+            this.send(ws, Commands.ERROR, { message: "That didn't work. Try again." });
+          } catch (e) {
+          }
         };
-        // The action's promise, for a caller that waits for it (nothing when it isn't allowed).
         try {
           return Promise.resolve(callback()).catch(failed);
         } catch (err) {
@@ -1447,112 +1223,82 @@ class App {
   async tickAllInstances() {
     for (const instanceId in this.videoPlayers) {
       const player = this.videoPlayers[instanceId];
-
-      // --- Logic from the old per-instance `tick` ---
       if (player.playlist.length) {
-        const now = new Date().getTime() / 1000;
-        
+        const now = (/* @__PURE__ */ new Date()).getTime() / 1e3;
         if (!player.paused) {
           player.currentTime = now - player.lastStartTime;
         }
-        if (player.readyGate) this.releaseIfReady(instanceId); // drops a wait that's over
-
-        // A live video whose live point is known, just made the current track (Previous, a loop,
-        // a pick from the list), starts at the live point, not at its stream's start.
+        if (player.readyGate) this.releaseIfReady(instanceId);
         const track = player.playlist[player.currentTrack];
-        // Not the first tick of a room just loaded, whose saved time is already right, nor a track
-        // the host has seeked in since it was made current (see hostHandler's seekedTrack).
-        // A start of the same track again clears liveTrack (see holdForReady), so it counts too.
         if (track !== player.liveTrack) {
-          const changed = player.liveTrack !== undefined;
+          const changed = player.liveTrack !== void 0;
           const seeked = player.seekedTrack === track;
-          player.liveTrack = track; // not saved (see _performSave), nor is seekedTrack
+          player.liveTrack = track;
           player.seekedTrack = null;
           if (changed && !seeked && track && track.live && track.liveStart && !player.paused) {
             player.lastStartTime = track.liveStart;
             player.currentTime = now - track.liveStart;
-            player.sockets.forEach(socket => {
+            player.sockets.forEach((socket) => {
               this.send(socket, Commands.LIVE_POSITION, {
-                link: track.link, liveStart: track.liveStart, paused: false,
-                newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime
+                link: track.link,
+                liveStart: track.liveStart,
+                paused: false,
+                newLastStartTime: player.lastStartTime,
+                newCurrentTime: player.currentTime
               });
             });
           }
         }
-
-        // --- Periodic Time Synchronization ---
-        // To prevent client drift over time, the server periodically sends an authoritative
-        // SYNC_TIME command to all connected video player clients.
         const SYNC_INTERVAL_SECONDS = 15;
-        if (!player.lastSyncTime || (now - player.lastSyncTime > SYNC_INTERVAL_SECONDS)) {
+        if (!player.lastSyncTime || now - player.lastSyncTime > SYNC_INTERVAL_SECONDS) {
           player.lastSyncTime = now;
-          player.sockets.forEach(socket => {
-            // We only need to sync the actual video player elements, not the UIs.
+          player.sockets.forEach((socket) => {
             if (socket.type === "player") {
               this.syncWsTime(socket, instanceId);
             }
           });
         }
-
-        // Use a while loop to correctly handle advancing multiple tracks after a long sleep/downtime.
         while (!player.paused) {
           if (!player.playlist.length) break;
-
-          const track = player.playlist[player.currentTrack];
-          const trackDuration = (track ? track.duration : 0) / 1000;
-
-          if (track && trackDuration > 0 && player.currentTime > trackDuration) {
-            // A track has finished.
+          const current = player.playlist[player.currentTrack];
+          const trackDuration = (current ? current.duration || 0 : 0) / 1e3;
+          if (current && trackDuration > 0 && player.currentTime > trackDuration) {
             if (player.isKaraoke) {
-              // In a karaoke context, a song ending means we either stop or auto-advance.
               if (player.autoAdvance && player.singers.some(karaokeHandler.isApproved)) {
                 await karaokeHandler.playNextKaraokeSong(this, instanceId);
               } else {
-                // If auto-advance is off, or the singer list is empty, stop the player.
                 await hostHandler.internalStop(this, instanceId);
               }
-              break; // Exit the while loop for this instance.
+              break;
             } else {
               if (player.canVote) {
-                // --- Voting Mode: Track Advancement ---
-                // First, remove the song that just finished from the playlist.
                 const finishedTrackIndex = player.currentTrack;
                 player.playlist.splice(finishedTrackIndex, 1);
-
-                // After removing the finished song, check if the playlist is empty.
                 if (player.playlist.length === 0) {
-                  // No more songs, stop the player.
                   await hostHandler.internalStop(this, instanceId);
                 } else {
-                  // The playlist is assumed to be sorted by votes already.
-                  // The next song to play is now at the top of the list.
                   player.currentTrack = 0;
-                  player.lastStartTime = new Date().getTime() / 1000;
-                  player.currentTime = 0; // Reset for the new track.
+                  player.lastStartTime = (/* @__PURE__ */ new Date()).getTime() / 1e3;
+                  player.currentTime = 0;
                   this.holdForReady(player);
-
-                  // Broadcast the change to all clients, including the updated playlist.
-                  player.sockets.forEach(socket => {
+                  player.sockets.forEach((socket) => {
                     this.send(socket, Commands.TRACK_CHANGED, { newTrackIndex: player.currentTrack, track: player.playlist[player.currentTrack], paused: player.paused, newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime, playlist: player.playlist });
                   });
                   await this.savePlayerState(instanceId);
                 }
               } else {
-                // --- Regular Playlist: Track Advancement ---
                 player.currentTime -= trackDuration;
                 player.lastStartTime += trackDuration;
                 player.currentTrack = (player.currentTrack + 1) % player.playlist.length;
                 this.resetBrowserIfNeedBe(player, player.currentTrack);
-                // Just now, not tracks run through while the server was asleep: it waits for the screens.
                 if (player.currentTime < 1) this.holdForReady(player);
-                player.sockets.forEach(socket => {
+                player.sockets.forEach((socket) => {
                   this.send(socket, Commands.TRACK_CHANGED, { newTrackIndex: player.currentTrack, track: player.playlist[player.currentTrack], paused: player.paused, newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime });
                 });
                 await this.savePlayerState(instanceId);
               }
             }
           } else {
-            // Current time is within the track's duration, so we can exit the loop.
             break;
           }
         }
@@ -1562,7 +1308,6 @@ class App {
       this.tickNowPlaying(player);
     }
   }
-
   /**
    * A radio station's song, for the stations that say (see radio.nowPlaying): looked up every
    * NOW_PLAYING_POLL_S (or when the song ends, where the station says) while a room with someone
@@ -1573,37 +1318,30 @@ class App {
    */
   tickNowPlaying(player) {
     const track = player.playlist.length ? player.playlist[player.currentTrack] : null;
-    const link = track && radio.nowPlayingKind(track.link) && !(track.duration > 0) ? track.link : '';
+    const link = track && radio.nowPlayingKind(track.link) && !(track.duration > 0) ? track.link : "";
     if (!link || player.paused || !player.sockets.length) {
-      // A song from before isn't sent once the station is no longer what plays.
       if (player.nowPlaying && player.nowPlaying.link !== link) player.nowPlaying = null;
       return;
     }
     const now = Date.now();
     if (!player.nowPlayingBusy && (!player.nowPlaying || player.nowPlaying.link !== link || now >= player.nowPlaying.next)) {
       player.nowPlayingBusy = true;
-      radio.nowPlaying(link).catch(() => null).then(found => {
+      radio.nowPlaying(link).catch(() => null).then((found) => {
         player.nowPlayingBusy = false;
         const current = player.playlist[player.currentTrack];
         if (!current || current.link !== link) return;
-        // A song whose end is known (Spoon Radio's) is looked up again just after it ends, though at
-        // least NOW_PLAYING_MIN_S apart (a site that's late with the next one) and at most
-        // NOW_PLAYING_MAX_S (a song cut short); any other every NOW_PLAYING_POLL_S.
         const at = Date.now();
-        const next = found && found.endsAt > 0
-          ? Math.min(Math.max(found.endsAt + 2000, at + NOW_PLAYING_MIN_S * 1000), at + NOW_PLAYING_MAX_S * 1000)
-          : at + NOW_PLAYING_POLL_S * 1000;
-        player.nowPlaying = { link, text: found && found.text || '', at, next };
+        const next = found && found.endsAt > 0 ? Math.min(Math.max(found.endsAt + 2e3, at + NOW_PLAYING_MIN_S * 1e3), at + NOW_PLAYING_MAX_S * 1e3) : at + NOW_PLAYING_POLL_S * 1e3;
+        player.nowPlaying = { link, text: found && found.text || "", at, next };
       });
     }
     const np = player.nowPlaying;
     if (!np || np.link !== link) return;
-    // Each play counts apart (a new start, even of the same station, gives a new lastStartTime): a
-    // screen clears the song when the track changes, so it's sent again for the new play.
-    const key = `${np.link}\n${player.lastStartTime}\n${np.text}`;
-    player.sockets.forEach(socket => {
+    const key = `${np.link}
+${player.lastStartTime}
+${np.text}`;
+    player.sockets.forEach((socket) => {
       if (socket.nowPlayingSent === key) return;
-      // Nothing to say to a socket that never had a song: a station with none sends nothing.
       if (!np.text && !socket.nowPlayingSent) return;
       socket.nowPlayingSent = key;
       this.send(socket, Commands.NOW_PLAYING, { link: np.link, text: np.text, start: player.lastStartTime });
@@ -1617,15 +1355,15 @@ class App {
    * @returns {void}
    */
   resetBrowserIfNeedBe(player, index) {
-    const users = [...new Set(player.sockets.map(ws => ws.u.id))];
-    users.forEach(uid => {
-      const userSockets = player.sockets.filter(ws => ws.u.id === uid);
-      userSockets.forEach(socket => {
+    const users = [...new Set(player.sockets.map((ws) => ws.u.id))];
+    users.forEach((uid) => {
+      const userSockets = player.sockets.filter((ws) => ws.u.id === uid);
+      userSockets.forEach((socket) => {
         if (socket.type === "space") {
           if (player.playlist[index].is_youtube_website) {
             this.send(socket, Commands.SET_BROWSER_URL, player.playlist[index]);
           } else {
-            const videoPlayer = userSockets.filter(ws => ws.type === "player");
+            const videoPlayer = userSockets.filter((ws) => ws.type === "player");
             if (!videoPlayer.length) {
               this.send(socket, Commands.RESET_BROWSER, {});
             }
@@ -1646,30 +1384,22 @@ class App {
   async handleVideoUnavailable(data, ws) {
     const player = this.videoPlayers[ws.i];
     if (!player) return;
-
-    const blockedVideo = player.playlist.find(v => v.link === data.link);
+    const req = data;
+    const blockedVideo = player.playlist.find((v) => v.link === req.link);
     if (!blockedVideo) return;
-
     console.log(`Video '${blockedVideo.title}' is unavailable for ${ws.u.name}. Searching for alternative.`);
-
-    // Search for a replacement using the title
-    // Only YouTube videos have YouTube alternatives.
     if (!this.getYoutubeId(blockedVideo.link)) return;
     const { videos } = await searchVideos(blockedVideo.title);
     if (videos.length > 0) {
-      // Find the first result that is not the same as the blocked video, or default to the first one.
-      const alternative = videos.find(v => v.link !== blockedVideo.link) || videos[0];
-
+      const alternative = videos.find((v) => v.link !== blockedVideo.link) || videos[0];
       console.log(`Found alternative: '${alternative.title}'. Prompting host.`);
-
-      // Find all of the host's sockets to send the prompt to.
-      const hostSockets = player.sockets.filter(s => s.u.id === player.host.id);
-
+      const hostSockets = player.sockets.filter((s) => s.u.id === player.host.id);
       if (hostSockets.length > 0) {
-        hostSockets.forEach(socket => {
+        hostSockets.forEach((socket) => {
           this.send(socket, Commands.SHOW_REPLACE_PROMPT, {
             original: blockedVideo,
-            alternative: alternative // This is a raw scraper object
+            alternative
+            // This is a raw scraper object
           });
         });
       }
@@ -1686,34 +1416,24 @@ class App {
     this.onlyIfHost(ws, async () => {
       const player = this.videoPlayers[ws.i];
       if (!player) return;
-
       const { originalLink, alternativeVideo } = data;
-      const videoIndex = player.playlist.findIndex(v => v.link === originalLink);
-
+      const videoIndex = player.playlist.findIndex((v) => v.link === originalLink);
       if (videoIndex > -1) {
         const originalVideo = player.playlist[videoIndex];
-        // Create a standardized video object from the raw scraper data
-        const newVideo = this._createVideoObject(alternativeVideo, originalVideo.user, 'scraper');
-
-        // Replace the old video with the new one
+        const newVideo = this._createVideoObject(alternativeVideo, originalVideo.user, "scraper");
         player.playlist[videoIndex] = newVideo;
-
         console.log(`Host ${ws.u.name} replaced '${originalVideo.title}' with '${newVideo.title}'.`);
-
-        // If the replaced video was the one currently playing, we need to send a SET_TRACK command
-        // to force clients to reload the video source. Otherwise, a simple update is fine.
-        const wasCurrentTrack = (videoIndex === player.currentTrack);
+        const wasCurrentTrack = videoIndex === player.currentTrack;
         if (wasCurrentTrack) {
-          player.lastStartTime = new Date().getTime() / 1000;
+          player.lastStartTime = (/* @__PURE__ */ new Date()).getTime() / 1e3;
           player.currentTime = 0;
           this.holdForReady(player);
-          player.sockets.forEach(socket => {
+          player.sockets.forEach((socket) => {
             this.send(socket, Commands.TRACK_CHANGED, { newTrackIndex: player.currentTrack, track: player.playlist[player.currentTrack], paused: player.paused, newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime, playlist: player.playlist });
           });
         } else {
-          player.sockets.forEach(socket => {
-            // Send a granular ITEM_REPLACED message instead of the whole playlist.
-            this.send(socket, Commands.ITEM_REPLACED, { index: videoIndex, newVideo: newVideo });
+          player.sockets.forEach((socket) => {
+            this.send(socket, Commands.ITEM_REPLACED, { index: videoIndex, newVideo });
           });
         }
         await this.savePlayerState(ws.i);
@@ -1747,16 +1467,12 @@ class App {
     if (!this.videoPlayers[instanceId]) {
       let existingState = null;
       let copiedFrom = null;
-      let keptLists = null; // a reset room's saved lists (see playlist-reset-after below)
-      let keptResetMs = null; // the playlist-reset-after the reset used, kept for the next save
+      let keptLists = null;
+      let keptResetMs = null;
       if (this.dbConnected) {
         try {
           let result = await models.PlayerState.findByPk(instanceId);
-          // A room with nothing saved yet starts with what was saved under the room its code
-          // used before. The old room is kept, as other worlds may still use it.
-          // Only that code's own old room: the code is everything after the first " room:" in the
-          // new room's name (the page address has no spaces), and must be exactly legacyId.
-          const at = instanceId.indexOf(' room:');
+          const at = instanceId.indexOf(" room:");
           const code = at === -1 ? null : instanceId.slice(at + 6);
           if (!result && legacyId && code === legacyId) {
             result = await models.PlayerState.findByPk(legacyId);
@@ -1764,36 +1480,24 @@ class App {
           }
           if (result) {
             existingState = result.playerData;
-
-            // --- Data Re-hydration and Migration ---
-            // This logic handles both the new "lean" format and the old "fat" format,
-            // ensuring seamless migration of old data.
             if (existingState.playlist && Array.isArray(existingState.playlist)) {
               const userMap = existingState.userMap || {};
-
-              // If we loaded an old record, build the userMap from the fat data.
               if (!existingState.userMap) {
                 if (existingState.host) userMap[existingState.host.id] = existingState.host.name;
-                existingState.playlist.forEach(video => {
+                existingState.playlist.forEach((video) => {
                   if (video.user) userMap[video.user.id] = video.user.name;
                 });
               }
-
-              const hydrate = video => {
-                // Re-hydrate thumbnail if missing (from lean format)
+              const hydrate = (video) => {
                 if (!video.thumbnail) {
                   const videoId = this.getYoutubeId(video.link);
-                  video.thumbnail = videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '';
+                  video.thumbnail = videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "";
                 }
-
-                // Re-hydrate user object if missing (from lean format)
                 if (!video.user && video.userId && userMap[video.userId]) {
                   video.user = { id: video.userId, name: userMap[video.userId] };
                 } else if (!video.user) {
-                  video.user = { id: null, name: 'Unknown' };
+                  video.user = { id: null, name: "Unknown" };
                 }
-
-                // Always reset non-persistent state
                 video.votes = 0;
                 return video;
               };
@@ -1801,30 +1505,18 @@ class App {
               if (existingState.savedPlaylist && Array.isArray(existingState.savedPlaylist.playlist)) {
                 existingState.savedPlaylist.playlist = existingState.savedPlaylist.playlist.map(hydrate);
               }
-
-              // Re-hydrate host object if missing (from lean format)
               if (!existingState.host && existingState.hostId && userMap[existingState.hostId]) {
                 existingState.host = { id: existingState.hostId, name: userMap[existingState.hostId] };
               }
             }
             console.log(`Loaded state for instance: ${roomForLog(instanceId)}`);
-            // The snippet's playlist-reset-after: nobody has been here for that long, so the room
-            // starts afresh, as a new one would, with the snippet's own playlist (player.js
-            // playPlaylist). The room's saved lists stay; they're saved on purpose.
-            // Always the room's saved setting (from its last visit), whichever page connects first:
-            // only the space page sends the snippet's own, and it may come after the screen page or
-            // panel has loaded the room, too late for a reset already made (or not) by another
-            // duration. A changed setting is saved as the space page joins, and counts from the next visit.
             const resetMs = existingState.resetAfterMs;
             const away = existingState.lastSeen ? Date.now() - existingState.lastSeen : 0;
-            // Only from a known departure: a room last saved with people in it (the server stopped
-            // before they left) may have had them for long after, so it isn't reset that time. The
-            // next time everyone leaves, the departure is saved, and it counts from then.
             const departed = existingState.lastSeenOccupied !== true;
             if (resetMs && departed && away > resetMs) {
-              console.log(`Instance ${roomForLog(instanceId)}: nobody here for ${Math.round(away / 60000)} min (playlist-reset-after ${Math.round(resetMs / 60000)} min). Starting afresh.`);
+              console.log(`Instance ${roomForLog(instanceId)}: nobody here for ${Math.round(away / 6e4)} min (playlist-reset-after ${Math.round(resetMs / 6e4)} min). Starting afresh.`);
               keptLists = Array.isArray(existingState.lists) ? existingState.lists : [];
-              keptResetMs = resetMs; // the setting stays, though the rest of the state goes
+              keptResetMs = resetMs;
               existingState = null;
               copiedFrom = null;
             }
@@ -1833,9 +1525,6 @@ class App {
           console.error(`Error loading player state for instance ${roomForLog(instanceId)}:`, errorForLog(err));
         }
       }
-
-      // Create the new player object, defaulting the connecting user as host.
-      // This will be overwritten by existingState if a host is already saved.
       this.videoPlayers[instanceId] = {
         singers: [],
         playlist: [],
@@ -1844,24 +1533,27 @@ class App {
         currentTime: 0,
         locked: false,
         host: user,
-        hostConnected: false, // Default to false. Will be set true upon "space" connection.
+        hostConnected: false,
+        // Default to false. Will be set true upon "space" connection.
         sockets: [ws],
         autoAdvance: false,
-        isKaraoke: false, // Default to playlist mode. Will be set by the client.
+        isKaraoke: false,
+        // Default to playlist mode. Will be set by the client.
         canTakeOver: true,
         canVote: false,
         currentPlayerUrl: "",
-        lastStartTime: new Date().getTime() / 1000,
-        saveStateTimeout: null, // For debouncing database writes
+        lastStartTime: (/* @__PURE__ */ new Date()).getTime() / 1e3,
+        saveStateTimeout: null,
+        // For debouncing database writes
         lastSyncTime: 0,
         paused: false,
-        lists: [], // the room's shared saved lists (see playlistHandler.saveList)
-        waiting: [] // videos added while locked, waiting for the host (see playlistHandler.suggestVideo)
+        lists: [],
+        // the room's shared saved lists (see playlistHandler.saveList)
+        waiting: []
+        // videos added while locked, waiting for the host (see playlistHandler.suggestVideo)
       };
-
       if (existingState) {
         Object.assign(this.videoPlayers[instanceId], existingState);
-        // Ensure the singers array exists if loading older state from the DB.
         if (!this.videoPlayers[instanceId].singers) {
           this.videoPlayers[instanceId].singers = [];
         }
@@ -1872,83 +1564,62 @@ class App {
           this.videoPlayers[instanceId].waiting = [];
         }
       }
-
       const player = this.videoPlayers[instanceId];
       player.emptySince = null;
-      if (resetAfter !== undefined) player.resetAfterMs = resetAfter;
+      if (resetAfter !== void 0) player.resetAfterMs = resetAfter;
       else if (keptLists) player.resetAfterMs = keptResetMs;
-      // Saved as occupied now: the saved state says when the room was last left, and if the server
-      // stopped before anything else saved it, that old departure would count the time people
-      // were here as time away (see playlist-reset-after).
       if (existingState) this.savePlayerState(instanceId);
       if (keptLists) {
         player.lists = keptLists;
-        this.savePlayerState(instanceId); // so the old state doesn't come back if nothing else changes
+        this.savePlayerState(instanceId);
       }
       if (copiedFrom) {
-        // Saved now, not after the usual delay, so the new room has its own record from the start.
-        // If that fails the old room is still there, and the next join copies it again.
         if (await this._performSave(instanceId)) {
           console.log(`Instance ${roomForLog(instanceId)} started from the saved state of ${roomForLog(copiedFrom)}, and saved it.`);
         } else {
           console.warn(`Instance ${roomForLog(instanceId)} started from the saved state of ${roomForLog(copiedFrom)}, but couldn't save it; the copy will be tried again next time.`);
         }
       }
-
-      // --- FIX for stuck takeover state on load ---
-      // If an instance is loaded from the database with an absent host and takeover disabled,
-      // there is no automatic trigger to re -enable it. This check fixes that.
-      // A blacklisted host (blocked while this room was unloaded) can't keep others out.
       if (existingState && player.canTakeOver === false && player.host && this.blacklist.has(player.host.id)) {
         console.log(`Instance ${roomForLog(instanceId)} loaded with a blacklisted host. Enabling takeover.`);
         player.canTakeOver = true;
         this.savePlayerState(instanceId);
       }
       if (existingState && player.canTakeOver === false) {
-        // We assume the host is not connected because the instance was dormant. The `hostConnected`
-        // flag is already correctly `false` by default. We start  the same 42-second timer that
-        // `handleClose` uses. If the host joins the space within this time, the `SET_WS_TYPE`
-        // handler will correctly cancel this timeout.
         if (player.host) {
           console.log(`Instance ${roomForLog(instanceId)} loaded with takeover disabled. Starting 42s timer for host ${player.host.name}.`);
           player.takeoverTimeout = setTimeout(async () => {
             if (!player.hostConnected) {
               console.log(`Host for ${roomForLog(instanceId)} did not return. Enabling takeover.`);
               player.canTakeOver = true;
-              this.updateClients(instanceId, 'takeover-enabled');
+              this.updateClients(instanceId, "takeover-enabled");
               await this.savePlayerState(instanceId);
             }
-          }, 42 * 1000);
+          }, 42 * 1e3);
         }
       }
-      // For a brand new instance (no state loaded from DB), the creator is the host and is connected.
       if (!existingState) {
         this.videoPlayers[instanceId].hostConnected = true;
       }
-      console.log(this.videoPlayers[instanceId].host.name, 'is host');
+      console.log(this.videoPlayers[instanceId].host.name, "is host");
     } else {
       const wasEmpty = this.videoPlayers[instanceId].emptySince != null;
-      // If a user reconnects to an instance that was scheduled for deletion, cancel the deletion.
       if (this.videoPlayers[instanceId].deleteTimeout) {
         console.log(`User reconnected to instance ${roomForLog(instanceId)}. Cancelling cleanup.`);
         clearTimeout(this.videoPlayers[instanceId].deleteTimeout);
         this.videoPlayers[instanceId].deleteTimeout = null;
       }
       this.videoPlayers[instanceId].emptySince = null;
-      if (resetAfter !== undefined) this.videoPlayers[instanceId].resetAfterMs = resetAfter;
+      if (resetAfter !== void 0) this.videoPlayers[instanceId].resetAfterMs = resetAfter;
       if (!this.videoPlayers[instanceId].sockets.includes(ws)) {
         this.videoPlayers[instanceId].sockets.push(ws);
       }
-      // Back in a room that was empty: saved as occupied, as above, so the departure saved when it
-      // emptied doesn't stand for a room people are in.
       if (wasEmpty) this.savePlayerState(instanceId);
     }
     this.syncWsTime(ws, instanceId);
-    // Send a single, comprehensive update including the singer list for karaoke mode.
-    // This prevents race conditions on the client and ensures all data is available on connect.
     this.send(ws, Commands.PLAYBACK_UPDATE, {
       video: this.getVideoObject(instanceId, { includePlaylist: true, includeSingers: true }),
-      type: 'initial-sync',
+      type: "initial-sync",
       version: VERSION
     });
   }
@@ -1963,11 +1634,10 @@ class App {
     this.syncWsTime(ws, ws.i);
     this.send(ws, Commands.PLAYBACK_UPDATE, {
       video: this.getVideoObject(ws.i, { includePlaylist: true, includeSingers: true }),
-      type: 'initial-sync',
+      type: "initial-sync",
       version: VERSION
     });
   }
-
   /**
    * Compiles the client-facing video state object for an instance.
    *
@@ -1980,7 +1650,6 @@ class App {
   getVideoObject(instanceId, { includePlaylist = true, includeSingers = false } = {}) {
     if (this.videoPlayers[instanceId]) {
       const player = this.videoPlayers[instanceId];
-
       const videoObject = {
         currentTime: player.currentTime,
         currentTrack: player.currentTrack,
@@ -1989,22 +1658,19 @@ class App {
         canTakeOver: player.canTakeOver,
         canVote: player.canVote,
         host: player.host,
-        duration: player.playlist.length && player.playlist[player.currentTrack] ? player.playlist[player.currentTrack].duration / 1000 : 0,
-        autoAdvance: player.autoAdvance, // Ensure autoAdvance state is always included
+        duration: player.playlist.length && player.playlist[player.currentTrack] ? player.playlist[player.currentTrack].duration / 1e3 : 0,
+        autoAdvance: player.autoAdvance,
+        // Ensure autoAdvance state is always included
         isKaraoke: !!player.isKaraoke,
         paused: player.paused
       };
-
       if (includePlaylist) {
         videoObject.playlist = player.playlist;
         videoObject.lists = player.lists || [];
         videoObject.waiting = playlistHandler.waitingFor(player);
       }
-
-      // Optionally include the singer list for karaoke mode.
       if (includeSingers && player.singers) {
-        // The client expects the list under the key 'players'
-        videoObject.players = player.singers.map(s => ({
+        videoObject.players = player.singers.map((s) => ({
           name: s.user.name,
           p: s.timestamp,
           id: s.user.id,
@@ -2012,11 +1678,9 @@ class App {
           a: karaokeHandler.isApproved(s)
         }));
       }
-
       return videoObject;
     }
   }
-
   /**
    * Calculates on-demand precise playback time and transmits `SYNC_TIME` to player sockets.
    *
@@ -2028,29 +1692,20 @@ class App {
    * @returns {void}
    */
   syncWsTime(socket, key, data = {}) {
-    // This command is specifically for the video player element to correct its time.
-    // The playlist/UI pages use the lastStartTime from PLAYBACK_UPDATE to calculate time.
-    // Therefore, we only send this to the 'player' type socket (or a world's native video player).
-    // The world's own connection ('space') asks too while a file plays on its native video player
-    // (public/native-video.js), as there is no browser page then.
-    const asker = socket.type === "player" || (socket.type === "space" && data && data.native === true);
+    const asker = socket.type === "player" || socket.type === "space" && data && data.native === true;
     if (this.videoPlayers[key] && this.videoPlayers[key].playlist.length && asker) {
-      // --- FIX: Calculate current time on-demand for accuracy ---
-      // The server's main loop updates currentTime only once per second.
-      // For an accurate sync, we must calculate the exact time at the moment of sending.
       const player = this.videoPlayers[key];
-      const now = new Date().getTime() / 1000;
-      const preciseCurrentTime = player.paused ? player.currentTime : (now - player.lastStartTime);
-
+      const now = (/* @__PURE__ */ new Date()).getTime() / 1e3;
+      const preciseCurrentTime = player.paused ? player.currentTime : now - player.lastStartTime;
       this.send(socket, Commands.SYNC_TIME, {
         currentTrack: player.currentTrack,
         clientTimestamp: data.clientTimestamp,
-        currentTime: preciseCurrentTime, // Use the precise time
-        duration: player.playlist.length && player.playlist[player.currentTrack] ? player.playlist[player.currentTrack].duration / 1000 : 0
+        currentTime: preciseCurrentTime,
+        // Use the precise time
+        duration: player.playlist.length && player.playlist[player.currentTrack] ? player.playlist[player.currentTrack].duration / 1e3 : 0
       });
     }
   }
-
   /**
    * Toggles the room between standard Playlist and Karaoke mode.
    * Preserves and restores regular playlists across karaoke sessions.
@@ -2073,27 +1728,25 @@ class App {
   async requestInstanceMode(ws, msg) {
     const player = this.videoPlayers[ws.i];
     if (!player) return;
-    const karaoke = msg.data === 'karaoke';
+    const karaoke = msg.data === "karaoke";
     if (!!player.isKaraoke === karaoke) return;
     if (msg.switch !== true) {
-      const othersHere = player.sockets.some(s => s !== ws && s.type === 'space' && s.u && (!ws.u || s.u.id !== ws.u.id));
+      const othersHere = player.sockets.some((s) => s !== ws && s.type === "space" && s.u && (!ws.u || s.u.id !== ws.u.id));
       if (othersHere) {
-        console.log(`[MODE] ${App.who(ws.u)} is in ${karaoke ? 'karaoke' : 'playlist'} mode; ${roomForLog(ws.i)} stays in ${player.isKaraoke ? 'karaoke' : 'playlist'} mode.`);
+        console.log(`[MODE] ${App.who(ws.u)} is in ${karaoke ? "karaoke" : "playlist"} mode; ${roomForLog(ws.i)} stays in ${player.isKaraoke ? "karaoke" : "playlist"} mode.`);
         return;
       }
     }
     await this.setInstanceMode(ws.i, karaoke);
   }
-
   async setInstanceMode(instanceId, karaoke) {
     const player = this.videoPlayers[instanceId];
     if (!player || !!player.isKaraoke === karaoke) return;
-    console.log(`Instance ${roomForLog(instanceId)} switching to ${karaoke ? 'karaoke' : 'playlist'} mode.`);
-    // Adds still waiting from the other mode are dropped (see addToPlaylist).
+    console.log(`Instance ${roomForLog(instanceId)} switching to ${karaoke ? "karaoke" : "playlist"} mode.`);
     player.gen = (player.gen || 0) + 1;
     player.votes = [];
     player.currentTime = 0;
-    player.lastStartTime = new Date().getTime() / 1000;
+    player.lastStartTime = (/* @__PURE__ */ new Date()).getTime() / 1e3;
     if (karaoke) {
       player.savedPlaylist = { playlist: player.playlist, currentTrack: player.currentTrack };
       player.playlist = [];
@@ -2105,24 +1758,24 @@ class App {
       player.savedPlaylist = null;
     }
     player.isKaraoke = karaoke;
-    player.paused = false; // a pause from the other mode would start the next song paused
-
+    player.paused = false;
     if (player.playlist.length) {
-      this.updateClients(instanceId, 'mode-changed', { includeSingers: true });
+      this.updateClients(instanceId, "mode-changed", { includeSingers: true });
       this.resetBrowserIfNeedBe(player, player.currentTrack);
-      player.sockets.forEach(socket => {
+      player.sockets.forEach((socket) => {
         this.send(socket, Commands.TRACK_CHANGED, {
-          newTrackIndex: player.currentTrack, track: player.playlist[player.currentTrack], paused: player.paused,
-          newLastStartTime: player.lastStartTime, playlist: player.playlist
+          newTrackIndex: player.currentTrack,
+          track: player.playlist[player.currentTrack],
+          paused: player.paused,
+          newLastStartTime: player.lastStartTime,
+          playlist: player.playlist
         });
       });
     } else {
-      // Nothing to play: the same as a stop, so every screen goes back to its idle video.
-      this.updateClients(instanceId, 'stop', { includeSingers: true });
+      this.updateClients(instanceId, "stop", { includeSingers: true });
     }
     await this.savePlayerState(instanceId);
   }
-
   /**
    * Broadcasts a `PLAYBACK_UPDATE` command with updated state to all connected sockets in an instance.
    *
@@ -2134,19 +1787,15 @@ class App {
   updateClients(instanceId, type, options = {}) {
     if (this.videoPlayers[instanceId]) {
       const player = this.videoPlayers[instanceId];
-      // For Karaoke mode, we should always include the singer list in general updates
-      // to ensure the UI stays in sync, as it's the primary view.
-      // This prevents the list from disappearing on a non-host's UI after a generic event.
-      if (player.isKaraoke && options.includeSingers === undefined) {
+      if (player.isKaraoke && options.includeSingers === void 0) {
         options.includeSingers = true;
       }
       const video = this.getVideoObject(instanceId, options);
-      player.sockets.forEach(socket => {
+      player.sockets.forEach((socket) => {
         this.send(socket, Commands.PLAYBACK_UPDATE, { video, type });
       });
     }
   }
-
   /**
    * Broadcasts `SINGER_LIST_UPDATED` containing the active singer queue to all clients in an instance.
    *
@@ -2156,58 +1805,37 @@ class App {
   broadcastSingerList(instanceId) {
     const player = this.videoPlayers[instanceId];
     if (!player) return;
-
-    // Create the payload with the current singer list.
-    const singers = player.singers.map(s => ({
+    const singers = player.singers.map((s) => ({
       name: s.user.name,
       p: s.timestamp,
       id: s.user.id,
       v: s.video,
       a: karaokeHandler.isApproved(s)
     }));
-
-    // Send the specific update to all connected UIs.
-    player.sockets.forEach(socket => this.send(socket, Commands.SINGER_LIST_UPDATED, { players: singers }));
+    player.sockets.forEach((socket) => this.send(socket, Commands.SINGER_LIST_UPDATED, { players: singers }));
   }
 }
-
 const app = new App();
-
-/**
- * Boots the application: connects database, initiates cleanup loops,
- * starts ticker interval, and binds HTTP / WebSocket listeners.
- * @returns {Promise<void>}
- */
 async function start() {
   try {
-    // Initialize the database connection, run migrations, and apply policies.
-    // This single function call replaces all the previous setup logic.
     const { dbConnected } = await initializeDatabase();
     app.dbConnected = dbConnected;
     await app.blacklist.load();
-
-    // Schedule the periodic cleanup of old database records.
-    const cleanupIntervalMs = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
+    const cleanupIntervalMs = 24 * 60 * 60 * 1e3;
     app.cleanupLoop = setInterval(() => app.cleanupInactiveInstances(), cleanupIntervalMs);
-
     app.setupWebserver();
-    app.mainLoop = setInterval(() => app.tickAllInstances(), 1000);
-
-    const port = process.env.PORT || 3000;
+    app.mainLoop = setInterval(() => app.tickAllInstances(), 1e3);
+    const port = process.env.PORT || 3e3;
     app.server.listen(port, () => {
-      // Attach the connection handlers only AFTER the server is successfully listening.
       app.attachWebsocketListeners();
-      console.log(`Video Player started and listening on port ${port}.${VERSION ? ` Version ${VERSION}.` : ''}`);
-      // YouTube.js now, not when the first room needs it: getting it ready takes a while (19 s
-      // seen), and while it did, a first visitor's short name for the world's video player
-      // (/yt-hls/keep) came too late and their video fell back to the browser. A failure is logged there, and the next use tries again.
-      setTimeout(() => getInnertube().catch(() => {}), 1000);
+      console.log(`Video Player started and listening on port ${port}.${VERSION ? ` Version ${VERSION}.` : ""}`);
+      setTimeout(() => getInnertube().catch(() => {
+      }), 1e3);
     });
   } catch (err) {
     console.error("Failed to start application:", err);
     process.exit(1);
   }
 }
-
 start();
 module.exports = app;

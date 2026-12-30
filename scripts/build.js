@@ -339,7 +339,8 @@ const SERVER_TARGETS = [
   serverTarget('lists'),
   serverTarget('handlers/hostHandler'),
   serverTarget('handlers/karaokeHandler'),
-  serverTarget('handlers/playlistHandler')
+  serverTarget('handlers/playlistHandler'),
+  serverTarget('app')
 ];
 
 function serverTarget(rel) {

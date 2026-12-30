@@ -336,7 +336,8 @@ const SERVER_TARGETS = [
   serverTarget('streaming'),
   serverTarget('radio'),
   serverTarget('media'),
-  serverTarget('lists')
+  serverTarget('lists'),
+  serverTarget('handlers/hostHandler')
 ];
 
 function serverTarget(rel) {

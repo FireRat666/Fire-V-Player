@@ -7,8 +7,9 @@ import type { MediaSourceOptions } from './types';
 
 /**
  * Player adapter for a Bilibili video, in Bilibili's own embed player (player.bilibili.com), in a
- * frame on this page: on the 2D page, and in a world when Bilibili's page couldn't be the screen
- * itself (in a world it normally is, run by a script on it: see native-video.js PageVideo). In a
+ * frame on the player page: when viewed directly in a browser, and in a world when Bilibili's page
+ * couldn't be the screen itself (in a world it normally is, run by a script on it: see
+ * native-video.js PageVideo). In a
  * frame, the player takes no commands from the page around it, only where to start (t=) and whether to start
  * muted, in its address. So this keeps the video's time itself: pausing takes the embed away and
  * shows the video's picture, and playing, seeking and muting load it again at the time it should

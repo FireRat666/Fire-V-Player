@@ -147,8 +147,8 @@ export const PLAIN_SYMBOLS: Record<string, string> = {
 
 // ---- The Altspace UI Kit (SDK 4.0.29 and an app that has it; see docs/components/ui-kit.md in the
 // creator SDK). Buttons are the kit's pill and round buttons, and the symbols that start a button's
-// text become the kit's icons. An app without the kit gets the menu page instead (see
-// Core.shouldUsePlaylistPanel).
+// text become the kit's icons. An app without the kit shows a notice on the screen instead (see
+// Core.shouldUsePlaylistPanel and Core.playlistUnavailable).
 //
 // The symbol at the start of a button's text, and the icon it becomes: a name from the kit's icon
 // set, or 'fvp:name' for one of ours (public/assets/kit-icons, white Material icons like the kit's,

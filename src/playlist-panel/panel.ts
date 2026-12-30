@@ -104,10 +104,9 @@ import type {
 
 // In-world playlist panel, built with the SDK's UI system (Unity UI Toolkit underneath).
 //
-// The new SideQuest/Altspace client may not open 2D "menu browser" pages, so this panel gives
-// every user playback controls, the playlist and YouTube search inside the world. It shares the
-// in-world script's websocket (core.ws); the server already sends that socket every playlist
-// update, and replies to searches on the socket that asked.
+// This panel gives every user playback controls, the playlist and YouTube search inside the
+// world. It shares the in-world script's websocket (core.ws); the server already sends that socket
+// every playlist update, and replies to searches on the socket that asked.
 //
 // In karaoke mode (core.isKaraoke) the same panel is the Singers panel: the list is the singer
 // queue, search results have "Sing It" to join the queue, and the host controls include Auto
@@ -407,7 +406,7 @@ export class FirePlaylistPanel implements PanelState {
     this.searchHidden = 0; // results left out as titles for adults (see the note under the results)
     this.searchQuery = '';
     this.searchSource = 'youtube'; // a key of SEARCH_SOURCES
-    // Recent searches, kept on this device (like the full playlist page did).
+    // Recent searches, kept on this device.
     this.recentKey = `recent${this.karaoke ? 'Karaoke' : 'Playlist'}Searches`;
     this.recentSearches = this.loadRecent();
     // Results of recent successful searches, kept on this device so going back to one shows it

@@ -4489,7 +4489,7 @@ var __fvpCore = (() => {
         json.volume = core.tempVolume;
         core.sendBrowserMessage(json);
         break;
-      // The viewer's own skips and Auto Sync from their menu page, sent here while the world's
+      // The viewer's own skips and Auto Sync, sent here while the world's
       // video player has the browser page's place (see the server's userScreens).
       case Commands.SKIP_FORWARD:
       case Commands.SKIP_BACK:

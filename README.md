@@ -24,8 +24,8 @@ It features a persistent state using a PostgreSQL database, making it suitable f
 
 ## Project Structure
 
--   `/src`: TypeScript source modules for frontend scripts built into `/public`.
-    -   `/shared`: Shared TypeScript types for the Creator SDK, player state, commands, Core, and helper scripts.
+-   `/src`: TypeScript source modules for frontend scripts built into `/public` and backend server modules built into `/server`.
+    -   `/shared`: Shared TypeScript types for the Creator SDK, player state, commands, Core, server modules, and helper scripts.
     -   `/bootstrap`: Modular TypeScript sources for `public/playlist-player.js`, `public/snippet.js`, `public/base-player.js`, `public/playlist.js`, and `public/karaoke.js`.
     -   `/commands`: TypeScript source for `public/commands.js`.
     -   `/core`: Modular TypeScript sources for `public/core.js`.
@@ -37,10 +37,11 @@ It features a persistent state using a PostgreSQL database, making it suitable f
     -   `/player`: Modular TypeScript sources for `public/player.js`.
     -   `/playlist-panel`: Modular TypeScript sources for the in-world playlist panel.
     -   `/qr`: Modular TypeScript sources for `public/qr.js`.
+    -   `/server`: TypeScript sources for the Node.js server modules compiled into `/server` (including `app.ts`, `/config`, `/handlers`, `/models`, and `/youtube`).
     -   `/site-browser`: Modular TypeScript sources for `public/site-browser.js`.
     -   `/tubi`: Modular TypeScript sources for `public/tubi-resolve.js` and `public/tubi-native.js`.
     -   `/youtube`: Modular TypeScript sources for `public/yt-resolve.js`, `public/yt-potoken.js`, and `public/youtube-native.js`.
--   `/server`: Contains all backend Node.js code.
+-   `/server`: Contains the compiled backend Node.js CommonJS modules generated from `/src/server/` (plus `/migrations`), committed so production deploys only need `npm install` and `npm start`.
     -   `app.js`: The main application entry point, handling WebSocket connections, server logic, and the main tick loop.
     -   `/youtube`: Scraper for searching YouTube.
 -   `/public`: Contains all frontend assets served to the client (built scripts are committed so production deploys only need `npm install` and `npm start`).
@@ -63,15 +64,15 @@ It features a persistent state using a PostgreSQL database, making it suitable f
 
 ## Building the TypeScript Scripts
 
-All classic runtime scripts under `public/` (except the hand-edited `config.js` and the translation files under `public/i18n/`) are written in TypeScript under `src/` (with shared types under `src/shared/`) and bundled into plain classic scripts under `public/` (`playlist-panel.js`, `core.js`, `player.js`, `native-video.js`, `media-players.js`, `yt-resolve.js`, `yt-potoken.js`, `youtube-native.js`, `tubi-resolve.js`, `tubi-native.js`, `media-sources.js`, `commands.js`, `site-browser.js`, `playlist-player.js`, `snippet.js`, `base-player.js`, `qr.js`, `i18n.js`, `fit-screen.js`, `say-names.js`, `playlist.js`, and `karaoke.js`; `commands.js`, `yt-resolve.js`, `yt-potoken.js`, and `tubi-resolve.js` target ES5 syntax):
+All classic runtime scripts under `public/` (except the hand-edited `config.js` and the translation files under `public/i18n/`) are written in TypeScript under `src/` (with shared types under `src/shared/`) and bundled into plain classic scripts under `public/` (`playlist-panel.js`, `core.js`, `player.js`, `native-video.js`, `media-players.js`, `yt-resolve.js`, `yt-potoken.js`, `youtube-native.js`, `tubi-resolve.js`, `tubi-native.js`, `media-sources.js`, `commands.js`, `site-browser.js`, `playlist-player.js`, `snippet.js`, `base-player.js`, `qr.js`, `i18n.js`, `fit-screen.js`, `say-names.js`, `playlist.js`, and `karaoke.js`; `commands.js`, `yt-resolve.js`, `yt-potoken.js`, and `tubi-resolve.js` target ES5 syntax). All Node.js server modules under `server/` (except `server/migrations/`) are written in TypeScript under `src/server/` and compiled standalone to plain CommonJS under `server/`:
 
 ```bash
-npm run typecheck   # run TypeScript strict type checking
-npm run build       # rebuild the bundled public/*.js scripts from src/
-npm test            # run the test suite (checks that built scripts match src/)
+npm run typecheck   # run TypeScript strict type checking (frontend and server)
+npm run build       # rebuild public/*.js and server/**/*.js from src/
+npm test            # run the test suite (checks that built files match src/)
 ```
 
-Commit the rebuilt `public/*.js` scripts alongside changes under `src/`.
+Commit the rebuilt `public/*.js` and `server/**/*.js` files alongside changes under `src/`.
 
 ## License
 

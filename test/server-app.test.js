@@ -292,8 +292,8 @@ test('committed server/app.js matches fresh build and preserves exact export, pr
     describeExports(origMod.exports.constructor),
     'App static/class shape mismatch'
   );
-  assert.strictEqual(builtMod.required.length, 28);
-  assert.strictEqual(Object.keys(describeExports(builtMod.exports).protoMethods).length, 41);
+  assert.strictEqual(builtMod.required.length, 30);
+  assert.strictEqual(Object.keys(describeExports(builtMod.exports).protoMethods).length, 42);
 });
 
 test('parity: static helpers, _createVideoObject, _isDuplicateVideo, and _getPlaylistId', () => {
@@ -898,4 +898,31 @@ test('parity: search across all sources, mature filtering, 500-char URL limit, r
   assert.deepStrictEqual(b, o);
   assert.strictEqual(b.ranBlocked, false);
   assert.strictEqual(b.ranAllowed, true);
+});
+
+test('the host and the singer change the lyrics for the room; nobody else does', async () => {
+  const { built } = readServerSources(REL, ENV_KEY);
+  const { app } = createAppHarness(built, {
+    clock: createFakeClock(1_700_000_000_000),
+    mocks: { './lyrics.js': { matches: async () => [{ id: 4 }, { id: 3 }] } }
+  });
+  const Commands = require('../public/commands.js');
+  const track = { link: 'L', title: 'Queen - Song', duration: 200000, user: { id: 'singer' } };
+  const player = { host: { id: 'host' }, isKaraoke: true, playlist: [track], currentTrack: 0, sockets: [{ n: 1 }] };
+  const sent = [];
+  Object.assign(app, {
+    videoPlayers: { room: player }, send: (to, path, data) => sent.push([path, JSON.parse(JSON.stringify(data))]), savePlayerState: async () => {}
+  });
+  const ask = async (id, data) => { sent.length = 0; await app.setLyrics({ i: 'room', u: { id } }, { link: 'L', ...data }); return sent[0]; };
+  assert.deepEqual(await ask('host', { shift: -0.5 }), [Commands.LYRICS_CHANGED, { link: 'L', lyrics: { offset: -0.5 } }]);
+  assert.deepEqual((await ask('singer', { shift: 1 }))[1].lyrics, { offset: 0.5 });
+  assert.deepEqual((await ask('singer', { next: true }))[1].lyrics, { id: 3 });
+  assert.deepEqual((await ask('host', { next: true }))[1].lyrics, { id: 4 });
+  assert.deepEqual((await ask('host', { reset: true }))[1].lyrics, {});
+  assert.equal((await ask('viewer', { shift: 1 }))[0], Commands.ERROR);
+  assert.equal(await ask('host', { shift: 1, link: 'gone' }), undefined);
+  assert.equal(await ask('host', { shift: 'x' }), undefined);
+  player.isKaraoke = false; // outside karaoke, whoever added it is not the singer
+  assert.equal((await ask('singer', { shift: 1 }))[0], Commands.ERROR);
+  assert.deepEqual(track.lyrics, {});
 });

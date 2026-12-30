@@ -3,6 +3,7 @@
 // through `this` so tests and runtime hooks can inspect or override individual methods.
 
 import type { NowPlayingInfo, OutgoingMessage, PlayerStateData, VideoItem } from '../shared';
+import type { LyricsFeed } from '../lyrics/feed';
 import * as captions from './captions';
 import { LOADING_TICK_MS, NOTICE_MS, START_SYNC_PASSES, SYNC_INTERVAL_SLOW } from './constants';
 import type {
@@ -14,6 +15,7 @@ import type {
   YTPlayerVars
 } from './external';
 import * as live from './live';
+import * as lyrics from './lyrics';
 import * as messaging from './messaging';
 import * as overlays from './overlays';
 import * as playback from './playback';
@@ -88,6 +90,11 @@ export function definePlayerClass(
     liveRetryTimer?: TimerHandle;
     liveReports?: LiveReportsState;
     captionsTimer?: TimerHandle;
+    lyricsFeed?: LyricsFeed;
+    lyricsUp?: boolean;
+    lyricsTimer?: IntervalHandle;
+    lyricsClock?: { read: number; at: number };
+    lyricsEl?: HTMLDivElement;
     captionCheckTimer?: TimerHandle;
     captionsApplied?: string | null;
     chosenCaptions?: Map<string, string>;
@@ -124,7 +131,13 @@ export function definePlayerClass(
       await this.setupBrowserMessaging();
       this.setupVisibilityHandler();
       this.setupStatusDisplay();
-      this.loadingTimer = setInterval(() => this.updateLoading(), LOADING_TICK_MS);
+      this.loadingTimer = setInterval(() => {
+        this.updateLoading();
+        this.updateLyrics();
+      }, LOADING_TICK_MS);
+      // Whether this viewer sees lyrics, as the world had it when it made this page.
+      const lyricsMode = this.core.urlParams && this.core.urlParams.get('lyrics');
+      if (lyricsMode === 'on' || lyricsMode === 'off') this.core.lyrics = lyricsMode;
       this.isResumingFromPassthrough = false;
       this.initialSyncComplete = false;
       this.currentTime = 0;
@@ -321,6 +334,9 @@ export function definePlayerClass(
     }
     updateLoading(): void {
       return overlays.updateLoading(this);
+    }
+    updateLyrics(): void {
+      return lyrics.updateLyrics(this);
     }
     hideCountdown(): void {
       return overlays.hideCountdown(this);

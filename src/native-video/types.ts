@@ -72,6 +72,14 @@ export interface CaptionPanel {
   label: ScreenUILabel;
 }
 
+export interface LyricsPanel {
+  go: BSGameObject;
+  ui: ScreenUIPanel;
+  root: ScreenUIElement;
+  line: ScreenUILabel;
+  next: ScreenUILabel;
+}
+
 export interface PageVideoWant {
   play: boolean;
   volume: number;
@@ -243,6 +251,11 @@ export interface NativeScreenState {
   captionText?: string;
   captionBuilding?: boolean;
   captionsFailed?: boolean;
+  lyricsFeed?: import('../lyrics/feed').LyricsFeed;
+  lyricsPanel?: LyricsPanel;
+  lyricsKey?: string;
+  lyricsBuilding?: boolean;
+  lyricsFailed?: boolean;
   stopSizeCheck?: (() => void) | null;
 
   // Timers

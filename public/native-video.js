@@ -119,10 +119,184 @@ var FireNativeScreen = (() => {
   send({ type: 'hello' });
 })();`;
 
+  // src/lyrics/feed.ts
+  var HAS_WORDS = /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
+  var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts"];
+  var NEXT_EARLY_MS = 6e3;
+  var RETRY_MS = 15e3;
+  var MAX_TRIES = 4;
+  function wantsLyrics(video, mode, karaoke) {
+    if (!video || !video.link || !video.title || video.live || !mode || mode === "off") return false;
+    const media = window.MediaSources ? window.MediaSources.detect(video.link) : null;
+    const type = media ? media.type || "" : "";
+    if (NOT_SONGS.includes(type)) return false;
+    return mode === "on" || type === "beatsaver" || karaoke && !HAS_WORDS.test(video.title);
+  }
+  function lyricsAt(song, ms) {
+    const lines = song.lines;
+    let at = -1;
+    while (at + 1 < lines.length && lines[at + 1][0] <= ms) at++;
+    const current = at >= 0 && ms < lines[at][1] ? lines[at] : null;
+    const after = lines[at + 1];
+    const next = after && (current || after[0] - ms <= NEXT_EARLY_MS) ? after[2] : "";
+    const name = song.track.toLowerCase().includes(song.artist.toLowerCase()) ? song.track : `${song.artist} - ${song.track}`;
+    const credit = at < 0 ? `♪ ${name} (lyrics from LRCLIB)` : "";
+    if (!current && !next && !credit) return null;
+    let sung = -1;
+    if (current && current[3]) {
+      sung = 0;
+      for (const w of current[3]) if (w[0] <= ms) sung += w[1].length;
+      sung = Math.min(sung, current[2].length);
+    }
+    return { line: current ? current[2] : "", sung, next, credit };
+  }
+  var LyricsFeed = class {
+    /** `base`: the server's address, as the world's own page is on another site. */
+    constructor(base) {
+      this.base = base;
+      this.key = "";
+      this.song = null;
+      this.offset = 0;
+      this.tries = 0;
+    }
+    /** The video playing now, or null when it shows no lyrics. Looks its lyrics up when it's a new one. */
+    follow(video) {
+      const chosen = video && video.lyrics || {};
+      this.offset = Number(chosen.offset) || 0;
+      const key = video ? JSON.stringify([video.link, video.title, video.duration || 0, chosen.id || 0]) : "";
+      if (key === this.key) return;
+      const same = !!video && !!this.key && JSON.parse(this.key)[0] === video.link;
+      this.key = key;
+      if (!same) this.song = null;
+      this.tries = 0;
+      clearTimeout(this.timer);
+      if (video) this.load(video, chosen.id);
+    }
+    load(video, id) {
+      const key = this.key;
+      const query = `title=${encodeURIComponent(video.title || "")}&duration=${Math.round(Number(video.duration) || 0)}`;
+      fetch(`${this.base}/api/lyrics?${query}${id ? `&id=${id}` : ""}`).then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      }).then((got) => {
+        if (this.key !== key) return;
+        this.song = got && got.found && Array.isArray(got.lines) ? got : null;
+        console.log(this.song ? `[Lyrics] "${got.track}" by ${got.artist} from LRCLIB.` : `[Lyrics] None found for "${video.title}".`);
+      }).catch((e) => {
+        if (this.key !== key) return;
+        console.warn("[Lyrics] Couldn't get the lyrics:", e.message);
+        if (++this.tries < MAX_TRIES) this.timer = setTimeout(() => this.load(video, id), RETRY_MS);
+      });
+    }
+    /** Whether the video has lyrics here to show. */
+    get ready() {
+      return !!this.song;
+    }
+    /** What to show at `seconds` into the video. */
+    at(seconds) {
+      return this.song && Number.isFinite(seconds) ? lyricsAt(this.song, (seconds - this.offset) * 1e3) : null;
+    }
+    stop() {
+      this.key = "";
+      this.song = null;
+      clearTimeout(this.timer);
+    }
+  };
+
+  // src/native-video/lyrics.ts
+  function lyricsUp(s) {
+    return !!s.lyricsFeed && s.lyricsFeed.ready;
+  }
+  function updateLyrics(s) {
+    if (s.destroyed || !s.go || s.lyricsFailed) return;
+    const song = s.isPreview() ? s.core.previewVideo : s.currentTrack();
+    const want = wantsLyrics(song, s.core.lyrics, s.core.isKaraoke === true);
+    if (!s.lyricsFeed) {
+      if (!want) return;
+      const core = s.core;
+      s.lyricsFeed = new LyricsFeed(core.getProtocol && core.hostUrl ? `${core.getProtocol()}://${core.hostUrl}` : "");
+    }
+    s.lyricsFeed.follow(want && song ? song : null);
+    const now = lyricsUp(s) && s.prepared && !s.overlayState() ? s.lyricsFeed.at(s.localTime()) : null;
+    const line = now ? now.line || now.credit : "";
+    const next = now ? now.next : "";
+    const key = `${line}
+${next}`;
+    if (key === (s.lyricsKey || "\n") || s.lyricsBuilding) return;
+    s.lyricsKey = key;
+    s.lyricsBuilding = true;
+    buildLyrics(s).then((p) => {
+      if (!p || s.destroyed) return;
+      p.line.text = line;
+      p.next.text = next;
+      const on = !!(line || next);
+      if (typeof p.go.SetActive === "function") p.go.SetActive(on);
+      else p.root.SetStyles({ display: on ? "flex" : "none" });
+    }).catch((e) => {
+      console.warn("[NativeScreen] Couldn't show the lyrics:", e);
+      s.lyricsFailed = true;
+      if (s.lyricsFeed) s.lyricsFeed.stop();
+    }).finally(() => {
+      s.lyricsBuilding = false;
+    });
+  }
+  async function buildLyrics(s) {
+    if (s.lyricsPanel) return s.lyricsPanel;
+    const UIClass = BS.UI || BS.BanterUI;
+    if (typeof UIClass !== "function" || !s.go) throw new Error("This client has no UI panels.");
+    const [w, h] = s.size();
+    const H = Math.round(OVERLAY_W * h / w);
+    const scale = w / (OVERLAY_W / 100);
+    const go = await s.core.makeObject("FireVPlayer_VideoScreenLyrics", {
+      parent: s.go,
+      position: new BS.Vector3(0, 0, -9e-3),
+      scale: new BS.Vector3(scale, scale, scale)
+    });
+    if (s.destroyed) {
+      s.core.destroyObject(go);
+      return null;
+    }
+    const made = new UIClass(new BS.Vector2(OVERLAY_W, H), false);
+    const ui = await go.AddComponent(made) || made;
+    if (s.destroyed) return null;
+    if (typeof ui.SetBackgroundColor === "function") ui.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
+    const root = await ui.CreateVisualElement();
+    root.SetStyles({
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "center",
+      justifyContent: "flex-end",
+      width: "100%",
+      height: "100%",
+      paddingBottom: `${Math.round(H * 0.05)}px`,
+      backgroundColor: "rgba(0, 0, 0, 0)"
+    });
+    const label = async (size2, color) => {
+      const el = await ui.CreateLabel(void 0, root);
+      el.SetStyles({
+        color,
+        backgroundColor: "rgba(0, 0, 0, 0.7)",
+        textAlign: "center",
+        whiteSpace: "normal",
+        maxWidth: "92%",
+        fontSize: `${Math.round(H * size2)}px`,
+        paddingLeft: `${Math.round(H * 0.02)}px`,
+        paddingRight: `${Math.round(H * 0.02)}px`
+      });
+      el.text = "";
+      return el;
+    };
+    const line = await label(0.07, "#ffd54f");
+    const next = await label(0.045, "#dddddd");
+    if (s.destroyed) return null;
+    s.lyricsPanel = { go, ui, root, line, next };
+    return s.lyricsPanel;
+  }
+
   // src/native-video/captions.ts
   function currentCaption(s) {
     const cues = s.cues || [];
-    if (!cues.length || s.core.captions === false || !s.prepared || s.overlayState()) return "";
+    if (!cues.length || s.core.captions === false || lyricsUp(s) || !s.prepared || s.overlayState()) return "";
     const t = s.localTime() * 1e3;
     let lo = 0;
     let hi = cues.length - 1;
@@ -877,6 +1051,7 @@ ${title}`
     }
     s.overlayTimer = setInterval(() => {
       s.updateOverlay();
+      updateLyrics(s);
       s.updateCaptions();
       s.updateSecondScreens();
     }, OVERLAY_TICK_MS);
@@ -1052,12 +1227,14 @@ ${title}`
     clearTimeout(s.settleTimer);
     clearTimeout(s.readyTimer);
     clearInterval(s.overlayTimer);
+    if (s.lyricsFeed) s.lyricsFeed.stop();
     clearTimeout(s.startTimer === null ? void 0 : s.startTimer);
     clearTimeout(s.rewindTimer);
     clearTimeout(s.setupTimer);
     if (s.stopSizeCheck) s.stopSizeCheck();
     if (s.vp && "destroy" in s.vp && typeof s.vp.destroy === "function") s.vp.destroy();
     s.core.forgetObjects([s.pageGo, s.overlay && s.overlay.go, s.captionPanel && s.captionPanel.go]);
+    if (s.lyricsPanel) s.core.forgetObjects([s.lyricsPanel.go]);
     if (s.go) s.core.destroyObject(s.go);
     s.go = null;
     s.vp = null;

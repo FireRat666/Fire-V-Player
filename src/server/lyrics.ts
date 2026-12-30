@@ -1,0 +1,245 @@
+/**
+ * @fileoverview Timed lyrics from LRCLIB (https://lrclib.net), a free, open lyrics database, for any
+ * song the player plays. A song is looked up by its title and length, as the player only knows
+ * those: the title is cleaned of words that aren't the song's ("Official Video", "Karaoke Version"),
+ * searched for, and the results are put in order of how well they fit.
+ *
+ * LRCLIB asks clients to name themselves, to send one request at a time and to wait when it says
+ * to (429 and 503 with Retry-After), so every lookup goes through one queue here and is kept a while.
+ * @module server/lyrics
+ */
+
+const { TtlCache } = require('./cache.js') as typeof import('./cache.js');
+
+interface LrclibRecord {
+  id?: unknown;
+  trackName?: unknown;
+  artistName?: unknown;
+  duration?: unknown;
+  instrumental?: unknown;
+  syncedLyrics?: unknown;
+  lyricsfile?: unknown;
+}
+
+/** A word of a line: when it starts (ms), and its text with the space after it. */
+type LyricWord = [number, string];
+
+/** A line of lyrics: when it starts and ends (ms), its text, and its words when they are timed. */
+type LyricLine = [number, number, string] | [number, number, string, LyricWord[]];
+
+interface LyricsMatch {
+  id: number;
+  track: string;
+  artist: string;
+  duration: number;
+  lines: LyricLine[];
+}
+
+const API = 'https://lrclib.net/api/search';
+// A general name: which player this is, and whose, isn't told to other sites.
+const HEADERS = { 'user-agent': 'karaoke-player/1.0', accept: 'application/json' };
+const TIMEOUT_MS = 10000;
+const FOUND_TTL_MS = 24 * 60 * 60 * 1000;
+/** Songs with no lyrics are asked for again sooner, as LRCLIB gets new ones all the time. */
+const MISSING_TTL_MS = 60 * 60 * 1000;
+/** The pause between requests that LRCLIB asks for. */
+const GAP_MS = 250;
+/** Lookups waiting at once; more than this are refused rather than kept for minutes. */
+const MAX_WAITING = 40;
+const MAX_MATCHES = 8;
+/** How long a line stays up when nothing says when it ends. */
+const LAST_LINE_MS = 8000;
+
+const cache = new TtlCache<LyricsMatch[]>({ maxEntries: 500 });
+
+/** Words in a title that say what kind of video it is, not which song. */
+const NOISE = /\b(official|video|audio|music video|lyrics?|lyric|karaoke|instrumental|version|visuali[sz]er|hd|hq|4k|1080p|720p|mv|m\/v|remaster(ed)?|sing[ -]?along|with|on[ -]?screen|full|backing track|no (lead )?vocals?|zoom|karafun|sing king|in the style of|made famous by|originally performed by|as made famous)\b/gi;
+
+/** Lower case, without accents, and only letters and digits of any script. */
+function plain(text: string): string {
+  return text.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().replace(/['’`]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/** A video's title with only what names the song left in it. */
+function cleanTitle(title: string): string {
+  const noisy = (inner: string): boolean => { NOISE.lastIndex = 0; return NOISE.test(inner); };
+  return title
+    // A bracket goes when it says what kind of video it is; "(Remix)" or a song's own stay.
+    .replace(/[([{【「]([^)\]}】」]*)[)\]}】」]/g, (all, inner: string) => (noisy(inner) || /^\s*\d{4}\s*$/.test(inner) ? ' ' : ` ${inner} `))
+    // "| Karaoke Version | KaraFun": everything after the first bar that isn't the song.
+    .split(/\s+[|｜]\s+|\s*\/\/\s*/).filter((part, i) => i === 0 || !noisy(part)).slice(0, 2).join(' ')
+    .replace(NOISE, ' ')
+    .replace(/\b(feat|ft|featuring)\b\.?/gi, ' ')
+    .replace(/["“”]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** How much of `words` is in `inside`, 0 to 1. */
+function coverage(words: string, inside: Set<string>): number {
+  const list = words.split(' ').filter(Boolean);
+  return list.length ? list.filter(w => inside.has(w)).length / list.length : 0;
+}
+
+/** A YAML scalar as it's written in a Lyricsfile, or null for a form this doesn't read. */
+function scalar(raw: string): string | null {
+  const s = raw.trim();
+  if (s.startsWith("'")) return s.length > 1 && s.endsWith("'") ? s.slice(1, -1).replace(/''/g, "'") : null;
+  if (s.startsWith('"')) {
+    try { return String(JSON.parse(s)); } catch (e) { return null; }
+  }
+  return /^[|>&*!]/.test(s) ? null : s;
+}
+
+/**
+ * The timed words of a Lyricsfile (LRCLIB's YAML format), by the lines they're in. Reads only the
+ * `lines` part, as LRCLIB writes it; [] when there is none or it's written another way, and the
+ * song's LRC lyrics are used then.
+ */
+function parseLyricsfile(text: string): LyricLine[] {
+  const rows = text.split(/\r?\n/);
+  const from = rows.indexOf('lines:');
+  if (from < 0) return [];
+  const lines: Array<{ text: string; start: number; end: number; words: LyricWord[] }> = [];
+  let inWords = false;
+  for (const row of rows.slice(from + 1)) {
+    if (!row.trim()) continue;
+    if (/^\S/.test(row) && !row.startsWith('- ')) break; // the next part of the file
+    const m = /^(\s*)(- )?(text|start_ms|end_ms|words):(?: (.*))?$/.exec(row);
+    if (!m) return [];
+    const [, indent, dash, key, value = ''] = m;
+    if (dash && !indent) {
+      lines.push({ text: '', start: NaN, end: NaN, words: [] });
+      inWords = false;
+    }
+    const line = lines[lines.length - 1];
+    if (!line) return [];
+    if (key === 'words') { inWords = true; continue; }
+    if (dash && indent) {
+      if (!inWords) return [];
+      line.words.push([NaN, '']);
+    }
+    const read = scalar(value);
+    if (read === null) return [];
+    const word = inWords ? line.words[line.words.length - 1] : null;
+    if (key === 'text') { if (word) word[1] = read; else line.text = read; }
+    else if (key === 'start_ms') { if (word) word[0] = Number(read); else line.start = Number(read); }
+    else if (!word) line.end = Number(read);
+  }
+  if (!lines.length || lines.some(l => !Number.isFinite(l.start))) return [];
+  return lines.map((l, i): LyricLine => {
+    const next = lines[i + 1];
+    const end = l.end > l.start ? l.end : next ? next.start : l.start + LAST_LINE_MS;
+    const timed = l.words.length > 0 && l.words.every(w => Number.isFinite(w[0]));
+    return timed ? [l.start, end, l.text.trim(), l.words] : [l.start, end, l.text.trim()];
+  }).filter(l => l[2]);
+}
+
+/** The lines of LRC lyrics ("[01:02.34] words"), in order. An empty one ends the line before it. */
+function parseLrc(text: string): LyricLine[] {
+  const marks: Array<[number, string]> = [];
+  for (const row of text.split(/\r?\n/)) {
+    const times = [...row.matchAll(/\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]/g)];
+    if (!times.length) continue;
+    const words = row.replace(/\[[^\]]*\]/g, '').replace(/<\d+:[\d.]+>/g, '').replace(/\s+/g, ' ').trim();
+    for (const t of times) marks.push([Math.round((Number(t[1]) * 60 + Number(t[2].replace(':', '.'))) * 1000), words]);
+  }
+  marks.sort((a, b) => a[0] - b[0]);
+  return marks
+    .map(([at, words], i): LyricLine => [at, i + 1 < marks.length ? marks[i + 1][0] : at + LAST_LINE_MS, words])
+    .filter(l => l[2]);
+}
+
+/** The results that fit a song, best first. `length` is in seconds, 0 when it isn't known. */
+function rank(records: unknown, title: string, length: number): LyricsMatch[] {
+  if (!Array.isArray(records)) return [];
+  const inTitle = new Set(plain(title).split(' '));
+  const scored: Array<{ score: number; match: LyricsMatch }> = [];
+  for (const r of records as Array<LrclibRecord | null>) {
+    if (!r || r.instrumental === true || !Number.isInteger(r.id)) continue;
+    const track = String(r.trackName || '');
+    const artist = String(r.artistName || '');
+    const named = coverage(plain(track), inTitle);
+    if (named < 0.6) continue; // another song with a word or two the same
+    const lines = parseLyricsfile(String(r.lyricsfile || ''));
+    const best = lines.length ? lines : parseLrc(String(r.syncedLyrics || ''));
+    if (!best.length) continue; // words with no times can't follow the song
+    const duration = Number(r.duration) || 0;
+    const off = length > 0 && duration > 0 ? Math.abs(length - duration) : 20;
+    const fit = off <= 2 ? 3 : off <= 5 ? 2 : off <= 15 ? 1 : off <= 45 ? 0 : -2;
+    const score = named * 3 + coverage(plain(artist), inTitle) * 3 + fit + (best.some(l => l.length > 3) ? 0.5 : 0);
+    scored.push({ score, match: { id: r.id as number, track, artist, duration, lines: best } });
+  }
+  return scored.sort((a, b) => b.score - a.score).slice(0, MAX_MATCHES).map(s => s.match);
+}
+
+let last: Promise<unknown> = Promise.resolve();
+let waiting = 0;
+let pausedUntil = 0;
+
+/** One request to LRCLIB, after the ones before it. */
+function ask(query: string): Promise<unknown> {
+  if (waiting >= MAX_WAITING || Date.now() < pausedUntil) {
+    return Promise.reject(new Error('The lyrics site is busy. Try again in a moment.'));
+  }
+  waiting++;
+  const run = last.then(async () => {
+    if (Date.now() < pausedUntil) throw new Error('The lyrics site is busy. Try again in a moment.');
+    const res = await fetch(`${API}?q=${encodeURIComponent(query)}`, { headers: HEADERS, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (res.status === 429 || res.status === 503) {
+      // Asking again before then can get this server banned.
+      const wait = Math.min(600, Math.max(1, Number(res.headers.get('retry-after')) || 30));
+      pausedUntil = Date.now() + wait * 1300;
+    }
+    if (!res.ok) throw new Error(`Couldn't reach the lyrics site (it answered ${res.status}). Try again in a moment.`);
+    return res.json();
+  }).finally(() => { waiting--; });
+  last = run.catch(() => {}).then(() => new Promise(resolve => setTimeout(resolve, GAP_MS)));
+  return run;
+}
+
+/**
+ * The timed lyrics that fit a song, best first, or [] when LRCLIB has none.
+ * @param {string} title - The video's title.
+ * @param {number} durationMs - Its length in ms, or 0 when it isn't known.
+ * @returns {Promise<LyricsMatch[]>}
+ */
+async function matches(title: string, durationMs: number): Promise<LyricsMatch[]> {
+  const query = cleanTitle(String(title || '').slice(0, 300)).slice(0, 150);
+  if (plain(query).length < 2) return [];
+  const length = Math.round((Number(durationMs) || 0) / 1000);
+  const key = `${plain(query)}|${length}`;
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit;
+  const lookup = (async () => {
+    let found = rank(await ask(query), query, length);
+    // A name LRCLIB doesn't have can hide the song: its words before or after a dash, on their own.
+    const parts = query.split(/\s+[-–—]\s+/).filter(p => plain(p).length > 1);
+    if (!found.length && parts.length > 1) {
+      for (const part of [parts[1], parts[0]]) {
+        found = rank(await ask(part), query, length);
+        if (found.length) break;
+      }
+    }
+    return found;
+  })();
+  // Shared by everyone in the room asking for the same song at once.
+  cache.set(key, lookup, FOUND_TTL_MS);
+  try {
+    return cache.set(key, await lookup, (await lookup).length ? FOUND_TTL_MS : MISSING_TTL_MS);
+  } catch (e) {
+    cache.delete(key);
+    throw e;
+  }
+}
+
+/**
+ * A song's lyrics as the players get them: the match with this `id` (one the host picked), or
+ * the best one.
+ */
+async function find(title: string, durationMs: number, id?: number) {
+  const list = await matches(title, durationMs);
+  const at = Math.max(0, list.findIndex(m => m.id === id));
+  return list.length ? { found: true as const, ...list[at], index: at, count: list.length } : { found: false as const };
+}
+
+export = { find, matches, cleanTitle, parseLrc, parseLyricsfile, rank };

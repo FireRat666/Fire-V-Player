@@ -141,6 +141,11 @@ export class FireNativeScreen implements NativeScreenState, NativeScreenInstance
   captionText?: string;
   captionBuilding?: boolean;
   captionsFailed?: boolean;
+  lyricsFeed?: import('../lyrics/feed').LyricsFeed;
+  lyricsPanel?: import('./types').LyricsPanel;
+  lyricsKey?: string;
+  lyricsBuilding?: boolean;
+  lyricsFailed?: boolean;
   stopSizeCheck?: (() => void) | null;
 
   setupTimer?: TimerHandle;

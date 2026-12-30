@@ -51,6 +51,7 @@ export type SearchSourceKey =
   | 'radiobrowser'
   | 'somafm'
   | 'internetradio'
+  | 'beatsaver'
   | 'screen';
 
 export type PlacementId = 'home' | 'front' | 'singer' | 'moved' | string | null;
@@ -493,6 +494,9 @@ export interface PanelState {
   loadDefaultBtn?: PanelElement;
   autoSyncBtn?: BSUIKitToggle;
   captionsBtn?: BSUIKitToggle;
+  lyricsDropdown?: BSUIKitDropdown;
+  lyricsSection?: BSUIKitSurface;
+  searchOptionChips?: Array<ReturnType<typeof import('./kit').kitChip>>;
   ytAudioOption?: PanelElement;
   ytAudioDropdown?: BSUIKitDropdown;
   ytCaptionOption?: PanelElement;

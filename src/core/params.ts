@@ -208,6 +208,8 @@ export function parseParams(core: CoreState, currentScript: CurrentScriptLike): 
   // Closed captions, for this viewer only. The setting is the default; loadCaptionsPref() and
   // setCaptions() change it.
   core.captions = String(core.params.captions).toLowerCase() !== 'false';
+  // Lyrics too are for this viewer, by themselves in karaoke until they choose (see setLyrics).
+  core.lyrics = 'auto';
   // Links from any site (video files, streams) besides YouTube, Twitch and Vimeo. Off unless the
   // world's owner turns it on, as those links aren't moderated.
   core.allowUntrusted = String(core.params['untrusted-links']).toLowerCase() === 'true';

@@ -1,6 +1,7 @@
 // In-world YouTube closed captions panel rendered at the bottom of the native video screen.
 
 import { OVERLAY_W } from './constants';
+import { lyricsUp } from './lyrics';
 import type { CaptionPanel, NativeScreenState } from './types';
 
 /**
@@ -12,7 +13,7 @@ import type { CaptionPanel, NativeScreenState } from './types';
 /** The caption line to show now ('' for none: captions off, words over the screen, or no line). */
 export function currentCaption(s: NativeScreenState): string {
   const cues = s.cues || [];
-  if (!cues.length || s.core.captions === false || !s.prepared || s.overlayState()) return '';
+  if (!cues.length || s.core.captions === false || lyricsUp(s) || !s.prepared || s.overlayState()) return '';
   const t = s.localTime() * 1000;
   // The last line started by now that hasn't ended (lines are in order of their start).
   let lo = 0;

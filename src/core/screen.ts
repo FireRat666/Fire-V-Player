@@ -92,7 +92,7 @@ export function browserUrl(core: CoreState): string {
   core.defaultResumeUrl = null; // set again below if this address carries it
   const url = String(core.initialUrl || '')
     .replace(/([?&]mode=)[^&]*/, `$1${core.getMode()}`)
-    .replace(/([?&]captions=)[^&]*/, `$1${core.captions !== false}`)
+    .replace(/([?&]captions=)[^&]*/, `$1${core.captions !== false}${core.lyrics && core.lyrics !== 'auto' ? `&lyrics=${core.lyrics}` : ''}`)
     .replace(/([?&]mute=)[^&]*/, `$1${core.params.mute}`)
     .replace(/([?&]volume=)[^&]*/, `$1${volume}`)
     // The default video going on from where the world's video player left it (see updateScreen).
@@ -403,6 +403,7 @@ export function sendBrowserMessage(core: CoreState, msg: OutgoingMessage, noAck?
   msg.id = core.getUniquId();
   msg.km = !!core.isKaraoke; // the current mode, which can change in world
   msg.cc = core.captions !== false; // this viewer's closed captions setting
+  if (core.lyrics && core.lyrics !== 'auto') msg.ly = core.lyrics; // and whether they see lyrics
   // While a file plays on the world's video player there is no browser page: it takes these.
   if (core.nativeScreen) {
     core.nativeScreen.handle(msg);

@@ -9,6 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 const { TARGETS, buildTarget } = require('../scripts/build.js');
 
@@ -20,13 +21,13 @@ test('committed public/commands.js matches a fresh build of src/commands/', asyn
   const target = TARGETS.find(t => t.name === 'commands');
   assert.ok(target, 'commands target should be configured in scripts/build.js');
   const fresh = await buildTarget(target, { write: false });
-  const committed = fs.readFileSync(BUILT_PATH, 'utf8');
+  const committed = readSource(BUILT_PATH);
   assert.strictEqual(committed, fresh, 'public/commands.js is out of date; run `npm run build`');
 });
 
 test('built commands.js keeps generated header, build mark first, exact globals, and reloadability', () => {
-  const builtSrc = fs.readFileSync(BUILT_PATH, 'utf8');
-  const origSrc = fs.readFileSync(ORIG_PATH, 'utf8');
+  const builtSrc = readSource(BUILT_PATH);
+  const origSrc = readSource(ORIG_PATH);
   assert.match(builtSrc, /^\/\/ Generated from src\/commands\//);
   assert.ok(builtSrc.includes('__FVP_BUILD__'));
 
@@ -66,7 +67,7 @@ test('built commands.js keeps generated header, build mark first, exact globals,
 });
 
 test('built commands.js exports via require without window and uses the exact process check', () => {
-  const builtSrc = fs.readFileSync(BUILT_PATH, 'utf8');
+  const builtSrc = readSource(BUILT_PATH);
 
   delete require.cache[BUILT_PATH];
   const required = require(BUILT_PATH);
@@ -94,7 +95,7 @@ test('built commands.js exports via require without window and uses the exact pr
 });
 
 test('built commands.js uses pure ES5 syntax matching original commands.js', () => {
-  const src = fs.readFileSync(BUILT_PATH, 'utf8');
+  const src = readSource(BUILT_PATH);
   const stripped = src
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/[^\n]*/g, '')

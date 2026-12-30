@@ -365,6 +365,8 @@ const SERVER_TARGETS: NodeTarget[] = [
   serverTarget('loc'),
   serverTarget('eso'),
   serverTarget('archive'),
+  serverTarget('beatsaver'),
+  serverTarget('lyrics'),
   serverTarget('streaming'),
   serverTarget('radio'),
   serverTarget('media'),

@@ -117,5 +117,8 @@ export var Commands: CommandsMap = {
   PAUSE_STATE_CHANGED: 'pause-state-changed',
   REQUEST_STATE: 'request-state',
   SET_BLOCKED: 'set-blocked', // server -> a player: its person is (or isn't) on the blacklist
-  ADMIN_TAKE_OVER: 'admin-take-over' // a space admin taking control, even when locked (see Core.adminTakeOver)
+  ADMIN_TAKE_OVER: 'admin-take-over', // a space admin taking control, even when locked (see Core.adminTakeOver)
+  SET_LYRICS: 'set-lyrics', // the host's or the singer's UI -> server: { link, shift } moves the playing song's lyrics by that many seconds, { link, next: true } takes the next match, { link, reset: true } goes back to the first, unmoved
+  LYRICS_CHANGED: 'lyrics-changed', // server -> everyone in the room: { link, lyrics } the playing song's lyrics after SET_LYRICS (lyrics: { id, offset })
+  LYRICS_MODE: 'lyrics-mode' // in-world script -> its own player page: 'auto', 'on' or 'off', whether this viewer sees lyrics
 };

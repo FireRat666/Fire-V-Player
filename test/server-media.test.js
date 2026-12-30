@@ -72,7 +72,8 @@ test('committed server/media.js matches fresh build and preserves exact export s
     './eso.js',
     './streaming.js',
     './radio.js',
-    './bilibili.js'
+    './bilibili.js',
+    './beatsaver.js'
   ]);
   assert.strictEqual(builtMod.exports.MAX_LINK_LENGTH, 1000);
   assert.strictEqual(builtMod.exports.UNTRUSTED_MESSAGE, origMod.exports.UNTRUSTED_MESSAGE);

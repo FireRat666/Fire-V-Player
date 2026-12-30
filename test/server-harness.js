@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const Module = require('node:module');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -17,8 +18,8 @@ function readServerSources(rel, envKey) {
   const origPath = path.join(ROOT, 'test', 'fixtures', 'server', `${rel}.orig.txt`);
   const builtPath = (envKey && process.env[envKey]) || path.join(ROOT, 'server', `${rel}.js`);
   return {
-    orig: fs.readFileSync(origPath, 'utf8'),
-    built: fs.readFileSync(builtPath, 'utf8'),
+    orig: readSource(origPath),
+    built: readSource(builtPath),
     origPath,
     builtPath,
     virtualFilename: path.join(ROOT, 'server', `${rel}.js`)

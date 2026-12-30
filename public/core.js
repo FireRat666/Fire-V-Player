@@ -3039,6 +3039,13 @@ var __fvpCore = (() => {
     });
     core.showToast(core.captions ? "Captions on" : "Captions off");
   }
+  function setLyrics(core, mode) {
+    if (core.blocked) return;
+    core.lyrics = mode;
+    Promise.resolve(core.sendBrowserMessage({ path: Commands.LYRICS_MODE, data: mode }, true)).catch(() => {
+    });
+    core.showToast(mode === "on" ? "Lyrics on" : mode === "off" ? "Lyrics off" : "Lyrics in karaoke only");
+  }
 
   // src/core/params.ts
   function roomForLog(room) {
@@ -3171,6 +3178,7 @@ var __fvpCore = (() => {
     core.tempVolume = Math.round(core.params.volume * volumeShare().scale);
     core.params.mute = core.params.mute === "true" ? "true" : "false";
     core.captions = String(core.params.captions).toLowerCase() !== "false";
+    core.lyrics = "auto";
     core.allowUntrusted = String(core.params["untrusted-links"]).toLowerCase() === "true";
     core.allowMature = String(core.params["mature-links"]).toLowerCase() === "true" || core.allowUntrusted === true;
     if (core.params["one-for-each-instance"] === "true" && window.user && window.user.instance) {
@@ -3504,7 +3512,7 @@ var __fvpCore = (() => {
   function browserUrl(core) {
     const volume2 = core.blocked ? core.params.volume : core.heardVolume();
     core.defaultResumeUrl = null;
-    const url = String(core.initialUrl || "").replace(/([?&]mode=)[^&]*/, `$1${core.getMode()}`).replace(/([?&]captions=)[^&]*/, `$1${core.captions !== false}`).replace(/([?&]mute=)[^&]*/, `$1${core.params.mute}`).replace(/([?&]volume=)[^&]*/, `$1${volume2}`).replace(/([?&]start=)[^&]*/, (all, key) => {
+    const url = String(core.initialUrl || "").replace(/([?&]mode=)[^&]*/, `$1${core.getMode()}`).replace(/([?&]captions=)[^&]*/, `$1${core.captions !== false}${core.lyrics && core.lyrics !== "auto" ? `&lyrics=${core.lyrics}` : ""}`).replace(/([?&]mute=)[^&]*/, `$1${core.params.mute}`).replace(/([?&]volume=)[^&]*/, `$1${volume2}`).replace(/([?&]start=)[^&]*/, (all, key) => {
       const r = core.defaultResume;
       if (!r || core.currentLink() || r.link !== core.defaultLink() || !Number.isFinite(r.start) || r.start < 0) return all;
       core.defaultResumeUrl = r;
@@ -3750,6 +3758,7 @@ var __fvpCore = (() => {
     msg.id = core.getUniquId();
     msg.km = !!core.isKaraoke;
     msg.cc = core.captions !== false;
+    if (core.lyrics && core.lyrics !== "auto") msg.ly = core.lyrics;
     if (core.nativeScreen) {
       core.nativeScreen.handle(msg);
       return Promise.resolve();
@@ -4233,6 +4242,14 @@ var __fvpCore = (() => {
     console.log(`[Core] Screen page is now ${w} x ${h}.`);
   }
 
+  // src/lyrics/feed.ts
+  function setLyricsOf(items, data) {
+    const d = data || {};
+    items.forEach((v) => {
+      if (v && d.link && v.link === d.link) v.lyrics = d.lyrics || {};
+    });
+  }
+
   // src/core/websocket.ts
   function addMessageListener(core, fn) {
     core.messageListeners = core.messageListeners || [];
@@ -4590,6 +4607,9 @@ var __fvpCore = (() => {
           core.player.currentTime = data.newCurrentTime;
           if (typeof data.paused === "boolean") core.player.paused = data.paused;
         }
+        break;
+      case Commands.LYRICS_CHANGED:
+        if (core.player && data) setLyricsOf(core.player.playlist || [], data);
         break;
       case Commands.LIVE_POSITION:
         if (core.player && data) {
@@ -5401,6 +5421,9 @@ var __fvpCore = (() => {
     }
     setCaptions(on) {
       return setCaptions(this, on);
+    }
+    setLyrics(mode) {
+      return setLyrics(this, mode);
     }
     sendBrowserMessage(msg, noAck) {
       return sendBrowserMessage(this, msg, noAck);

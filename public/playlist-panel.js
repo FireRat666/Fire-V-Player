@@ -81,6 +81,7 @@ var __fvpPlaylistPanel = (() => {
   var BROWSE_SITES = ["shoutcast", "internetradio", "tubi"];
   var SEARCH_SOURCES = {
     youtube: { label: "YouTube", status: "Searching YouTube." },
+    beatsaver: { label: "BeatSaver", status: "Searching BeatSaver songs." },
     archive: { label: "Archive Films", status: "Searching Internet Archive films and TV." },
     tubi: { label: "Tubi", status: "Searching Tubi. The first search takes a few seconds." },
     nasa: { label: "NASA+", status: "Searching NASA+." },
@@ -394,6 +395,7 @@ var __fvpPlaylistPanel = (() => {
       radio: "Radio",
       tubi: "Tubi",
       bilibili: "Bilibili",
+      beatsaver: "BeatSaver",
       image: "Image"
     };
     return names[m.type] || "";
@@ -478,6 +480,7 @@ var __fvpPlaylistPanel = (() => {
     return panel.core.allowMature === true ? items : items.filter((item) => !(item && item.mature === true));
   }
   function searchSources(panel) {
+    if (panel.karaoke) return ["youtube", "beatsaver"];
     return Object.keys(SEARCH_SOURCES).filter((k) => k !== "screen" || panel.core.allowUntrusted === true);
   }
   function loadRecent(panel) {
@@ -2337,6 +2340,7 @@ var __fvpPlaylistPanel = (() => {
     }
     setOnOff(panel, panel.autoSyncBtn, panel.autoSync);
     setOnOff(panel, panel.captionsBtn, panel.core.captions !== false);
+    setDropdownValue(panel, panel.lyricsDropdown, panel.core.lyrics || "auto");
     const named = (list2) => list2.map((t) => [t.id, list2.filter((x) => x.name === t.name).length > 1 ? `${t.name} (${t.id})` : t.name, true]);
     const yt = youtubeTracks(panel);
     panel.ytChoicesFor = ytVideoNow(panel);
@@ -2408,6 +2412,9 @@ var __fvpPlaylistPanel = (() => {
       host ? "Press one to change it. It shows on the padlock at the top for everyone." : player.canTakeOver ? "Only the host can change this. Press Take Over to become the host." : "Only the host can change this. A space admin can press Admin Take Over to become the host."
     );
     panel.display(panel.hostSection, host);
+    const singing = panel.karaoke && current && current.user;
+    panel.display(panel.lyricsSection, !!current && !current.live && (host || !!(singing && window.user && singing.id === window.user.id)));
+    (panel.searchOptionChips || []).forEach((chip) => panel.display(chip, panel.searchSource === "youtube"));
     if (panel.karaoke) {
       setOnOff(panel, panel.autoAdvanceBtn, !!player.autoAdvance);
     } else {
@@ -4214,21 +4221,19 @@ var __fvpPlaylistPanel = (() => {
     panel.searchField = await textField(panel, panel.searchRow, searchHint, (v) => {
       panel.searchQuery = v;
     }, () => doSearch(panel), true);
-    if (!panel.karaoke) {
-      panel.sourceDropdown = kitDropdown(
-        panel,
-        panel.searchRow,
-        [],
-        (k) => {
-          const src = k;
-          panel.searchSource = src;
-          panel.setStatus(panel.tr("Search will look on {source}.", { source: SEARCH_SOURCES[src].label }), 4e3);
-          panel.render();
-        },
-        { width: "200px", marginRight: "6px" }
-      );
-      fillLookChoices(panel);
-    }
+    panel.sourceDropdown = kitDropdown(
+      panel,
+      panel.searchRow,
+      [],
+      (k) => {
+        const src = k;
+        panel.searchSource = src;
+        panel.setStatus(panel.tr("Search will look on {source}.", { source: SEARCH_SOURCES[src].label }), 4e3);
+        panel.render();
+      },
+      { width: "200px", marginRight: "6px" }
+    );
+    fillLookChoices(panel);
     if (!panel.karaoke) {
       panel.browseBtn = await button(panel, panel.searchRow, "@fvp:web Browse", () => {
         toggleBrowse(panel);
@@ -4293,7 +4298,7 @@ var __fvpPlaylistPanel = (() => {
     panel.searchToolsRow = await row(panel.mainView, { flexWrap: "wrap", overflow: "hidden" });
     if (panel.karaoke) {
       const options = Array.isArray(panel.core.karaokeSearchOptions) ? panel.core.karaokeSearchOptions : ["karaoke", "lyrics", "zoom karaoke", "silence"];
-      for (const option of options) kitChip(panel, panel.searchToolsRow, option, () => searchOption(panel, option), "add", "add");
+      panel.searchOptionChips = options.map((option) => kitChip(panel, panel.searchToolsRow, option, () => searchOption(panel, option), "add", "add"));
     }
     panel.recentLabel = await label(panel, panel.searchToolsRow, "Recent:", {
       fontSize: "18px",
@@ -4728,6 +4733,20 @@ var __fvpPlaylistPanel = (() => {
         { backgroundColor: "#2e7d32" }
       );
     }
+    panel.lyricsSection = kitSurface(panel, col);
+    kitHeading(panel, panel.lyricsSection, "Lyrics (everyone)");
+    await note(panel.lyricsSection, "If the words come too early or too late, or they're another song's.");
+    const lyricsRow = await buttons(panel.lyricsSection);
+    const setLyrics = (change) => () => {
+      const p = panel.core.player;
+      const track = p && p.playlist && p.playlist[p.currentTrack || 0];
+      const link2 = track && track.link;
+      if (link2) send(panel, Commands.SET_LYRICS, Object.assign({ link: link2 }, change));
+    };
+    await button(panel, lyricsRow, "Sooner 0.5s", setLyrics({ shift: -0.5 }));
+    await button(panel, lyricsRow, "Later 0.5s", setLyrics({ shift: 0.5 }));
+    await button(panel, lyricsRow, "Other lyrics", setLyrics({ next: true }), { backgroundColor: "#1565c0" });
+    await button(panel, lyricsRow, "Reset", setLyrics({ reset: true }));
     const mine = kitSurface(panel, col);
     kitHeading(panel, mine, "Just for you (nobody else's player changes)");
     const mineRow = await buttons(mine);
@@ -4749,6 +4768,16 @@ var __fvpPlaylistPanel = (() => {
       panel.core.setCaptions(v);
       panel.render();
     });
+    panel.lyricsDropdown = kitDropdown(
+      panel,
+      kitOption(panel, mine, "Lyrics", "The song's words on your screen, from LRCLIB"),
+      [["auto", "Karaoke only"], ["on", "On"], ["off", "Off"]],
+      (k) => {
+        if (panel.core.setLyrics) panel.core.setLyrics(k);
+        panel.render();
+      },
+      { width: "300px" }
+    );
     panel.ytAudioOption = kitOption(panel, mine, "Audio track", "The language you hear this video in");
     const sameVideo = () => panel.ytChoicesFor === ytVideoNow(panel);
     panel.ytAudioDropdown = kitDropdown(

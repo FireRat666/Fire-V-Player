@@ -1,0 +1,138 @@
+// A song's timed lyrics (from LRCLIB, by the server's /api/lyrics), for the screens that show them:
+// the browser player page and the world's own video player. When to show them, and which line is
+// sung now.
+
+import type { LyricsMode, VideoItem } from '../shared';
+
+export type LyricWord = [start: number, text: string];
+export type LyricLine = [start: number, end: number, text: string, words?: LyricWord[]];
+
+/** What the screen says now. */
+export interface LyricsNow {
+  line: string; // being sung ('' between lines)
+  sung: number; // how many of the line's characters have been sung, when its words are timed; else -1
+  next: string; // the line after
+  credit: string; // before the first line: which song's words these are
+}
+
+interface Song {
+  track: string;
+  artist: string;
+  lines: LyricLine[];
+}
+
+/** Titles that say the video has the words in it already. */
+const HAS_WORDS =
+  /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
+/** What has no song to look up: calls, screens, pictures and streams. */
+const NOT_SONGS = ['sdq', 'vdoninja', 'image', 'radio', 'twitch', 'mpegts'];
+/** How soon before a line it shows as the next one, after a gap. */
+const NEXT_EARLY_MS = 6000;
+const RETRY_MS = 15000;
+const MAX_TRIES = 4;
+
+/**
+ * Whether this viewer sees lyrics over a video. By itself ('auto'): in karaoke, unless the video's
+ * title says its words are in the picture, and on a BeatSaver song, which has no picture, anywhere.
+ * No mode (a core.js kept from an older build) shows none.
+ */
+export function wantsLyrics(video: VideoItem | null | undefined, mode: LyricsMode | undefined, karaoke: boolean): boolean {
+  if (!video || !video.link || !video.title || video.live || !mode || mode === 'off') return false;
+  const media = window.MediaSources ? window.MediaSources.detect(video.link) : null;
+  const type = media ? media.type || '' : '';
+  if (NOT_SONGS.includes(type)) return false;
+  return mode === 'on' || type === 'beatsaver' || (karaoke && !HAS_WORDS.test(video.title));
+}
+
+/** What to show `ms` into a song's lyrics, or null for nothing. */
+export function lyricsAt(song: Song, ms: number): LyricsNow | null {
+  const lines = song.lines;
+  let at = -1;
+  while (at + 1 < lines.length && lines[at + 1][0] <= ms) at++;
+  const current = at >= 0 && ms < lines[at][1] ? lines[at] : null;
+  const after = lines[at + 1];
+  const next = after && (current || after[0] - ms <= NEXT_EARLY_MS) ? after[2] : '';
+  // Some of LRCLIB's songs have the artist in their name as well.
+  const name = song.track.toLowerCase().includes(song.artist.toLowerCase()) ? song.track : `${song.artist} - ${song.track}`;
+  const credit = at < 0 ? `♪ ${name} (lyrics from LRCLIB)` : '';
+  if (!current && !next && !credit) return null;
+  let sung = -1;
+  if (current && current[3]) {
+    sung = 0;
+    for (const w of current[3]) if (w[0] <= ms) sung += w[1].length;
+    sung = Math.min(sung, current[2].length);
+  }
+  return { line: current ? current[2] : '', sung, next, credit };
+}
+
+/** Keeps the lyrics of the video a screen plays. */
+export class LyricsFeed {
+  private key = '';
+  private song: Song | null = null;
+  private offset = 0;
+  private tries = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  /** `base`: the server's address, as the world's own page is on another site. */
+  constructor(private readonly base: string) {}
+
+  /** The video playing now, or null when it shows no lyrics. Looks its lyrics up when it's a new one. */
+  follow(video: VideoItem | null): void {
+    const chosen = (video && video.lyrics) || {};
+    this.offset = Number(chosen.offset) || 0;
+    const key = video ? JSON.stringify([video.link, video.title, video.duration || 0, chosen.id || 0]) : '';
+    if (key === this.key) return;
+    // The same video, with its length known now or another match picked: the words shown stay
+    // until the new ones come.
+    const same = !!video && !!this.key && JSON.parse(this.key)[0] === video.link;
+    this.key = key;
+    if (!same) this.song = null;
+    this.tries = 0;
+    clearTimeout(this.timer);
+    if (video) this.load(video, chosen.id);
+  }
+
+  private load(video: VideoItem, id: number | undefined): void {
+    const key = this.key;
+    const query = `title=${encodeURIComponent(video.title || '')}&duration=${Math.round(Number(video.duration) || 0)}`;
+    fetch(`${this.base}/api/lyrics?${query}${id ? `&id=${id}` : ''}`)
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<{ found?: boolean } & Song>;
+      })
+      .then(got => {
+        if (this.key !== key) return;
+        this.song = got && got.found && Array.isArray(got.lines) ? got : null;
+        console.log(this.song ? `[Lyrics] "${got.track}" by ${got.artist} from LRCLIB.` : `[Lyrics] None found for "${video.title}".`);
+      })
+      .catch((e: Error) => {
+        if (this.key !== key) return;
+        console.warn("[Lyrics] Couldn't get the lyrics:", e.message);
+        if (++this.tries < MAX_TRIES) this.timer = setTimeout(() => this.load(video, id), RETRY_MS);
+      });
+  }
+
+  /** Whether the video has lyrics here to show. */
+  get ready(): boolean {
+    return !!this.song;
+  }
+
+  /** What to show at `seconds` into the video. */
+  at(seconds: number): LyricsNow | null {
+    return this.song && Number.isFinite(seconds) ? lyricsAt(this.song, (seconds - this.offset) * 1000) : null;
+  }
+
+  stop(): void {
+    this.key = '';
+    this.song = null;
+    clearTimeout(this.timer);
+  }
+}
+
+/** Takes LYRICS_CHANGED into a copy of the playlist. */
+export function setLyricsOf(items: Array<VideoItem | null | undefined>, data: unknown): void {
+  const d = (data || {}) as { link?: string; lyrics?: VideoItem['lyrics'] };
+  items.forEach(v => {
+    if (v && d.link && v.link === d.link) v.lyrics = d.lyrics || {};
+  });
+}

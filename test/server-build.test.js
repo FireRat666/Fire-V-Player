@@ -42,7 +42,10 @@ test('every src/server/**/*.ts source is in SERVER_TARGETS and matches its fresh
     assert.ok(!committed.includes('__esModule'), `${target.outFile} must not emit __esModule`);
 
     // Strict directive prologue must match the original fixture.
-    const orig = fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'server', `${target.name}.orig.txt`), 'utf8');
+    // (Files made since the conversion have none.)
+    const fixture = path.join(ROOT, 'test', 'fixtures', 'server', `${target.name}.orig.txt`);
+    if (!fs.existsSync(fixture)) continue;
+    const orig = fs.readFileSync(fixture, 'utf8');
     const hasStrict = s => /^(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*['"]use strict['"]/.test(s);
     assert.strictEqual(hasStrict(committed), hasStrict(orig), `${target.outFile} strict mode mismatch`);
   }

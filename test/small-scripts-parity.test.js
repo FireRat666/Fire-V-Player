@@ -8,13 +8,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
 
 function loadSrc(name, envKey) {
-  const orig = fs.readFileSync(path.join(ROOT, 'test', 'fixtures', `${name}.orig.txt`), 'utf8');
-  const built = fs.readFileSync(process.env[envKey] || path.join(ROOT, 'public', `${name}.js`), 'utf8');
+  const orig = readSource(path.join(ROOT, 'test', 'fixtures', `${name}.orig.txt`));
+  const built = readSource(process.env[envKey] || path.join(ROOT, 'public', `${name}.js`));
   return { orig, built };
 }
 
@@ -309,7 +310,7 @@ test('parity: playlist.js and karaoke.js entry scripts (preloaded, dynamic load,
 // ---- End-to-end startup chains: script tag (playlist & karaoke) and snippet (playlist & karaoke) ----
 
 test('parity: end-to-end startup chains (script tag & snippet, playlist & karaoke) through playlist-player.js and base-player.js', async () => {
-  const readFile = (dir, file) => fs.readFileSync(path.join(ROOT, dir, file), 'utf8');
+  const readFile = (dir, file) => readSource(path.join(ROOT, dir, file));
   const scriptSets = {
     orig: {
       'playlist.js': readFile('test/fixtures', 'playlist.orig.txt'),

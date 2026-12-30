@@ -60,7 +60,7 @@ import {
 } from './constants';
 import { buildDragBar, endPanelDrag } from './drag';
 import { button, div, label, link, openLink, scrollColumn, sendToggle, textField } from './elements';
-import type { BSStyleMap, BSUIMouseEvent, DropdownChoice, PanelElement, Vec3Tuple } from './external';
+import type { BSStyleMap, BSUIMouseEvent, DropdownChoice, LyricsMode, PanelElement, Vec3Tuple } from './external';
 import {
   fillLookChoices,
   kitChip,
@@ -563,24 +563,22 @@ export async function buildInternal(panel: PanelState): Promise<void> {
   panel.searchField = await textField(panel, panel.searchRow, searchHint, v => {
     panel.searchQuery = v;
   }, () => doSearch(panel), true);
-  // What to search: YouTube, Internet Archive films and TV, Tubi, NASA+, ESO, Shoutcast radio or a
-  // screen share (not for karaoke).
-  if (!panel.karaoke) {
-    panel.sourceDropdown = kitDropdown(
-      panel,
-      panel.searchRow,
-      [],
-      k => {
-        const src = k as SearchSourceKey;
-        panel.searchSource = src;
-        panel.setStatus(panel.tr('Search will look on {source}.', { source: SEARCH_SOURCES[src].label }), 4000);
-        // Browse shows for Shoutcast, internet-radio.com and Tubi (and while a window is open, so it can be closed).
-        panel.render();
-      },
-      { width: '200px', marginRight: '6px' }
-    );
-    fillLookChoices(panel);
-  }
+  // What to search: YouTube, Internet Archive films and TV, Tubi, NASA+, ESO, Shoutcast radio, a
+  // screen share... In karaoke, YouTube or BeatSaver (see searchSources).
+  panel.sourceDropdown = kitDropdown(
+    panel,
+    panel.searchRow,
+    [],
+    k => {
+      const src = k as SearchSourceKey;
+      panel.searchSource = src;
+      panel.setStatus(panel.tr('Search will look on {source}.', { source: SEARCH_SOURCES[src].label }), 4000);
+      // Browse shows for Shoutcast, internet-radio.com and Tubi (and while a window is open, so it can be closed).
+      panel.render();
+    },
+    { width: '200px', marginRight: '6px' }
+  );
+  fillLookChoices(panel);
   // Shoutcast's, internet-radio.com's or Tubi's own site in a browser window beside the panel (see toggleBrowse).
   if (!panel.karaoke) {
     panel.browseBtn = await button(panel, panel.searchRow, '@fvp:web Browse', () => { toggleBrowse(panel); }, { backgroundColor: '#00838f' });
@@ -661,7 +659,7 @@ export async function buildInternal(panel: PanelState): Promise<void> {
     const options = Array.isArray(panel.core.karaokeSearchOptions)
       ? panel.core.karaokeSearchOptions
       : ['karaoke', 'lyrics', 'zoom karaoke', 'silence'];
-    for (const option of options) kitChip(panel, panel.searchToolsRow, option, () => searchOption(panel, option), 'add', 'add');
+    panel.searchOptionChips = options.map(option => kitChip(panel, panel.searchToolsRow!, option, () => searchOption(panel, option), 'add', 'add'));
   }
   panel.recentLabel = await label(panel, panel.searchToolsRow, 'Recent:', {
     fontSize: '18px',
@@ -1146,6 +1144,22 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
     );
   }
 
+  // The playing song's lyrics, for everyone: the host's, or its singer's.
+  panel.lyricsSection = kitSurface(panel, col);
+  kitHeading(panel, panel.lyricsSection, 'Lyrics (everyone)');
+  await note(panel.lyricsSection as PanelElement, "If the words come too early or too late, or they're another song's.");
+  const lyricsRow = await buttons(panel.lyricsSection as PanelElement);
+  const setLyrics = (change: { shift?: number; next?: true; reset?: true }) => () => {
+    const p = panel.core.player;
+    const track = p && p.playlist && p.playlist[p.currentTrack || 0];
+    const link = track && track.link;
+    if (link) send(panel, Commands.SET_LYRICS, Object.assign({ link }, change));
+  };
+  await button(panel, lyricsRow, 'Sooner 0.5s', setLyrics({ shift: -0.5 }));
+  await button(panel, lyricsRow, 'Later 0.5s', setLyrics({ shift: 0.5 }));
+  await button(panel, lyricsRow, 'Other lyrics', setLyrics({ next: true }), { backgroundColor: '#1565c0' });
+  await button(panel, lyricsRow, 'Reset', setLyrics({ reset: true }));
+
   // Just for you
   const mine = kitSurface(panel, col);
   kitHeading(panel, mine, "Just for you (nobody else's player changes)");
@@ -1164,6 +1178,16 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
     panel.core.setCaptions(v);
     panel.render();
   });
+  panel.lyricsDropdown = kitDropdown(
+    panel,
+    kitOption(panel, mine, 'Lyrics', "The song's words on your screen, from LRCLIB"),
+    [['auto', 'Karaoke only'], ['on', 'On'], ['off', 'Off']],
+    k => {
+      if (panel.core.setLyrics) panel.core.setLyrics(k as LyricsMode);
+      panel.render();
+    },
+    { width: '300px' }
+  );
   // A YouTube video on the world's video player: which of its sounds (a dubbed video has one for
   // each language) and which captions this viewer gets. Shown only when there's a choice.
   panel.ytAudioOption = kitOption(panel, mine, 'Audio track', 'The language you hear this video in');

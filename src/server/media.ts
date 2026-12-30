@@ -12,6 +12,7 @@ import eso = require('./eso.js');
 import streaming = require('./streaming.js');
 import radio = require('./radio.js');
 import bilibili = require('./bilibili.js');
+import beatsaver = require('./beatsaver.js');
 
 interface MediaClient {
   allowUntrusted?: boolean;
@@ -155,6 +156,9 @@ async function resolveMediaLink(link: string): Promise<PlaylistItem | null> {
   // Tubi and NASA+ pages keep their page link; the player asks for the stream (/api/stream).
   if (media.type === 'tubi' || media.type === 'nasa') return streaming.resolveLink(link);
 
+  // A BeatSaver map keeps its page link; the player asks for its .zip, which has the song.
+  if (media.type === 'beatsaver') return beatsaver.resolveLink(link);
+
   // A Bilibili video plays in Bilibili's own embed player; its page gives its title and length.
   if (media.type === 'bilibili') return bilibili.resolveLink(link);
   // A biliplayer.91vrchat.com or btv.rspark.cn link plays the video's .mp4 it redirects to; the
@@ -236,6 +240,7 @@ async function isMature(link: string): Promise<boolean> {
   const m = MediaSources.detect(link);
   if (!MediaSources.needsRating(m)) return false;
   if (m!.type === 'bilibili' || m!.bilibili) return true;
+  if (m!.type === 'beatsaver') return beatsaver.isMature(link);
   return m!.type === 'tubi' ? streaming.isMature(link) : archive.isMature(link);
 }
 

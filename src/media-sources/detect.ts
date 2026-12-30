@@ -147,6 +147,11 @@ export function detect(link: string): DetectedMedia | null {
     if (parts[0] === 'movie' && parts[1]) return { type: 'archive', page: `https://publicdomainmovie.net/movie/${encodeURIComponent(parts[1])}` };
     return null;
   }
+  // BeatSaver: a map's page (beatsaver.com/maps/<id>, or the old /beatmap/<id>), played as its song.
+  if (host === 'beatsaver.com') {
+    const id = /^(maps|beatmap)$/.test(parts[0] || '') && parts.length === 2 ? parts[1].toLowerCase() : '';
+    return /^[0-9a-f]{1,8}$/.test(id) ? { type: 'beatsaver', id, stream: true } : null;
+  }
   // Library of Congress films: an item page (loc.gov/item/<id>/ or lccn.loc.gov/<id>), a film's
   // handle (hdl.loc.gov/loc.mbrsmi/<collection>.<number>) or resource page
   // (loc.gov/resource/mbrsmi.<collection>.<number>/), which the server turns into the film's

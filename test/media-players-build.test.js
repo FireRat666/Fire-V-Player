@@ -9,6 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 const { TARGETS, buildTarget } = require('../scripts/build.js');
 
@@ -17,7 +18,7 @@ const BUILT_PATH = path.join(ROOT, 'public', 'media-players.js');
 const ORIG_PATH = path.join(ROOT, 'test', 'fixtures', 'media-players.orig.txt');
 const CORE_BUILT_PATH = path.join(ROOT, 'public', 'core.js');
 const CORE_ORIG_PATH = path.join(ROOT, 'test', 'fixtures', 'core.orig.txt');
-const MEDIA_SOURCES_SRC = fs.readFileSync(path.join(ROOT, 'public', 'media-sources.js'), 'utf8');
+const MEDIA_SOURCES_SRC = readSource(path.join(ROOT, 'public', 'media-sources.js'));
 
 function makeMiniEl(tag = 'div', doc) {
   const el = {
@@ -149,13 +150,13 @@ test('committed public/media-players.js matches a fresh build of src/media-playe
   const target = TARGETS.find(t => t.name === 'media-players');
   assert.ok(target, 'media-players target should be configured in scripts/build.js');
   const fresh = await buildTarget(target, { write: false });
-  const committed = fs.readFileSync(BUILT_PATH, 'utf8');
+  const committed = readSource(BUILT_PATH);
   assert.strictEqual(committed, fresh, 'public/media-players.js is out of date; run `npm run build`');
 });
 
 test('built media-players.js has generated header, no build mark, exact load order, and adds no extra globals', () => {
-  const builtSrc = fs.readFileSync(BUILT_PATH, 'utf8');
-  const origSrc = fs.readFileSync(ORIG_PATH, 'utf8');
+  const builtSrc = readSource(BUILT_PATH);
+  const origSrc = readSource(ORIG_PATH);
   assert.match(builtSrc, /^\/\/ Generated from src\/media-players\//);
   assert.ok(!builtSrc.includes('__FVP_BUILD__'), 'media-players.js must have no build mark');
   assert.ok(!builtSrc.includes('FireVPlayer'), 'media-players.js must not touch window.FireVPlayer');
@@ -230,7 +231,7 @@ test('built media-players.js has generated header, no build mark, exact load ord
 });
 
 test('built media-players.js looks up MediaSources and third-party SDKs as globals at call time', async () => {
-  const builtSrc = fs.readFileSync(BUILT_PATH, 'utf8');
+  const builtSrc = readSource(BUILT_PATH);
   const doc = makeMiniDoc();
   const appendedScripts = [];
   const origAppend = doc.head.appendChild.bind(doc.head);
@@ -385,7 +386,7 @@ test('built media-players.js looks up MediaSources and third-party SDKs as globa
 
 test('built MediaSwitch and every source class retain exact prototype, static, accessor, and constructor members from original', async () => {
   const inspectFile = async (file) => {
-    const src = fs.readFileSync(file, 'utf8');
+    const src = readSource(file);
     const doc = makeMiniDoc();
     const headScripts = [];
     const origAppend = doc.head.appendChild.bind(doc.head);
@@ -554,14 +555,14 @@ test('built MediaSwitch and every source class retain exact prototype, static, a
 });
 
 test('built media-players.js globals do not clash with core.js (built or original), player.js, base-player.js, commands.js, or media-sources.js', () => {
-  const mediaPlayersSrc = fs.readFileSync(BUILT_PATH, 'utf8');
-  const playerSrc = fs.readFileSync(path.join(ROOT, 'public', 'player.js'), 'utf8')
+  const mediaPlayersSrc = readSource(BUILT_PATH);
+  const playerSrc = readSource(path.join(ROOT, 'public', 'player.js'))
     .replace('window.playerInstance = new Player();', 'window.Player = Player;');
-  const commandsSrc = fs.readFileSync(path.join(ROOT, 'public', 'commands.js'), 'utf8');
-  const basePlayerSrc = fs.readFileSync(path.join(ROOT, 'public', 'base-player.js'), 'utf8');
+  const commandsSrc = readSource(path.join(ROOT, 'public', 'commands.js'));
+  const basePlayerSrc = readSource(path.join(ROOT, 'public', 'base-player.js'));
 
   for (const corePath of [CORE_BUILT_PATH, CORE_ORIG_PATH]) {
-    const coreSrc = fs.readFileSync(corePath, 'utf8')
+    const coreSrc = readSource(corePath)
       .replace(/\nwindow\.videoPlayerCore = new Core\(\);[\s\S]*$/, '\n');
     const script = { src: 'https://player.test/player.js', setAttribute() {}, addEventListener(type, fn) { script.loaded = fn; } };
     const win = { location: { search: '' } };
@@ -606,7 +607,7 @@ test('built media-players.js globals do not clash with core.js (built or origina
 });
 
 test('built media-players.js uses no newer JavaScript syntax than original media-players.js', () => {
-  const src = fs.readFileSync(BUILT_PATH, 'utf8');
+  const src = readSource(BUILT_PATH);
   const stripped = src
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/[^\n]*/g, '')

@@ -1208,6 +1208,97 @@
     }
   };
 
+  // src/media-players/beatsaver.ts
+  var MAX_ZIP_BYTES = 80 * 1024 * 1024;
+  function zipEntries(zip) {
+    const v = new DataView(zip);
+    const bad = new Error("Not a .zip file.");
+    let end = zip.byteLength - 22;
+    while (end >= 0 && v.getUint32(end, true) !== 101010256) end--;
+    if (end < 0) throw bad;
+    const list = [];
+    let p = v.getUint32(end + 16, true);
+    for (let n = v.getUint16(end + 10, true); n > 0; n--) {
+      if (v.getUint32(p, true) !== 33639248) throw bad;
+      const nameLength = v.getUint16(p + 28, true);
+      list.push({
+        name: new TextDecoder().decode(new Uint8Array(zip, p + 46, nameLength)),
+        method: v.getUint16(p + 10, true),
+        size: v.getUint32(p + 20, true),
+        at: v.getUint32(p + 42, true)
+      });
+      p += 46 + nameLength + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+    }
+    return list;
+  }
+  function unzip(zip, entry) {
+    const v = new DataView(zip);
+    const from = entry.at + 30 + v.getUint16(entry.at + 26, true) + v.getUint16(entry.at + 28, true);
+    const data = zip.slice(from, from + entry.size);
+    if (entry.method === 0) return Promise.resolve(data);
+    if (entry.method !== 8) return Promise.reject(new Error(`Unknown .zip method ${entry.method}.`));
+    return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer();
+  }
+  async function beatSaverSong(url, signal) {
+    const res = await fetch(url, { signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (Number(res.headers.get("content-length")) > MAX_ZIP_BYTES) throw new Error("The map is too big.");
+    const zip = await res.arrayBuffer();
+    const files = zipEntries(zip);
+    const named = (name) => files.find((f) => f.name.toLowerCase() === name.toLowerCase());
+    let song;
+    const info = named("info.dat");
+    if (info) {
+      try {
+        const text = new TextDecoder().decode(await unzip(zip, info)).replace(/^\uFEFF/, "");
+        const map = JSON.parse(text);
+        song = named(String(map._songFilename || map.audio && map.audio.songFilename || ""));
+      } catch (e) {
+        console.warn("[MediaSwitch] Couldn't read the map's Info.dat:", e);
+      }
+    }
+    song = song || files.filter((f) => /\.(egg|ogg|wav)$/i.test(f.name)).sort((a, b) => b.size - a.size)[0];
+    if (!song) throw new Error("No song in the map.");
+    return new Blob([await unzip(zip, song)], { type: /\.wav$/i.test(song.name) ? "audio/wav" : "audio/ogg" });
+  }
+  function makeSongCard(opts) {
+    const card = document.createElement("div");
+    Object.assign(card.style, {
+      position: "absolute",
+      inset: "0",
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "center",
+      // Lyrics take the bottom half (see src/player/lyrics.ts).
+      justifyContent: "flex-start",
+      paddingTop: "5vh",
+      boxSizing: "border-box",
+      textAlign: "center",
+      color: "#fff",
+      background: "radial-gradient(circle at 50% 30%, #3a1466 0%, #160a2e 55%, #000 100%)"
+    });
+    if (/^https:\/\//.test(opts.thumbnail || "")) {
+      const img = document.createElement("img");
+      img.src = opts.thumbnail;
+      Object.assign(img.style, { height: "34vh", borderRadius: "2vh", objectFit: "contain" });
+      img.onerror = () => img.remove();
+      card.appendChild(img);
+    }
+    const title = document.createElement("div");
+    title.textContent = opts.title || "BeatSaver song";
+    Object.assign(title.style, {
+      font: "bold 5vh sans-serif",
+      marginTop: "2vh",
+      maxWidth: "90vw",
+      whiteSpace: "nowrap",
+      overflow: "hidden",
+      textOverflow: "ellipsis"
+    });
+    card.appendChild(title);
+    opts.container.appendChild(card);
+    return card;
+  }
+
   // src/media-players/no-referrer-loader.ts
   var NoReferrerLoader = class {
     constructor() {
@@ -1391,7 +1482,7 @@
   var VideoElementSource = class extends BaseMediaSource {
     constructor(opts, media) {
       super(opts);
-      const hls = media.type === "hls" || !!media.stream && media.type !== "radio";
+      const hls = media.type === "hls" || !!media.stream && media.type !== "radio" && media.type !== "beatsaver";
       if (media.type === "radio") this.live = true;
       if (media.type === "mpegts" && media.live) this.live = true;
       const el = this.el = document.createElement("video");
@@ -1405,6 +1496,10 @@
       if (media.type === "radio") {
         el.style.visibility = "hidden";
         this.radioCard = new RadioCard(opts, media, el);
+      }
+      if (media.type === "beatsaver") {
+        el.style.visibility = "hidden";
+        this.songCard = makeSongCard(opts);
       }
       el.addEventListener("loadedmetadata", () => {
         this.ready = true;
@@ -1514,12 +1609,29 @@
           return;
         }
         if (body.live) this.live = true;
+        if (body.type === "beatsaver") {
+          this.loadBeatSaver(opts, el, body.url);
+          return;
+        }
         const type = body.type === "mpegts" ? "mpegts" : body.audio ? "file" : "hls";
         this.load(opts, { type, live: !!body.live, noReferrer: !!body.noReferrer }, el, body.url);
       }).catch((err) => {
         if (this.destroyed) return;
         if (this.radioCard) this.radioCard.show(false, false, true);
         opts.onError(err.message);
+      });
+    }
+    /** Fetches a BeatSaver map's .zip and plays the song in it. */
+    loadBeatSaver(opts, el, url) {
+      const stop = this.zipFetch = new AbortController();
+      beatSaverSong(url, stop.signal).then((song) => {
+        if (this.destroyed) return;
+        this.songUrl = URL.createObjectURL(song);
+        el.src = this.songUrl;
+      }).catch((err) => {
+        if (this.destroyed) return;
+        console.warn("[MediaSwitch] BeatSaver song failed:", err);
+        opts.onError("Couldn't load this song from BeatSaver.");
       });
     }
     /** Starts loading `url` into the video element, as the media's type needs. */
@@ -1756,10 +1868,13 @@
         }
       }
       if (this.mpegts) this.mpegts.destroy();
+      if (this.zipFetch) this.zipFetch.abort();
+      if (this.songCard) this.songCard.remove();
       this.el.pause();
       this.el.removeAttribute("src");
       this.el.load();
       this.el.remove();
+      if (this.songUrl) URL.revokeObjectURL(this.songUrl);
     }
   };
 

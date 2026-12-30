@@ -8,6 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 const { TARGETS, buildTarget } = require('../scripts/build.js');
 const { loadPlayer } = require('./browser-scripts.js');
@@ -22,12 +23,12 @@ test('committed public/player.js matches a fresh build of src/player/', async ()
   const target = TARGETS.find(t => t.name === 'player');
   assert.ok(target, 'player target should be configured in scripts/build.js');
   const fresh = await buildTarget(target, { write: false });
-  const committed = fs.readFileSync(BUILT_PATH, 'utf8');
+  const committed = readSource(BUILT_PATH);
   assert.strictEqual(committed, fresh, 'public/player.js is out of date; run `npm run build`');
 });
 
 test('built player.js keeps header comment, build mark first, exact startup line, and loadPlayer compatibility', () => {
-  const src = fs.readFileSync(BUILT_PATH, 'utf8');
+  const src = readSource(BUILT_PATH);
   assert.match(src, /^\/\/ Generated from src\/player\//);
   assert.ok(src.includes('__FVP_BUILD__'));
 
@@ -42,7 +43,7 @@ test('built player.js keeps header comment, build mark first, exact startup line
 });
 
 test('built player.js runs build mark, currentScript, space-frame listener, base-player.js injection, and deferred class creation in exact order', () => {
-  const src = fs.readFileSync(BUILT_PATH, 'utf8');
+  const src = readSource(BUILT_PATH);
   const events = [];
   const winListeners = {};
   const parentSent = [];
@@ -199,7 +200,7 @@ test('built player.js runs build mark, currentScript, space-frame listener, base
 
 test('built Player retains every prototype method, static member, and constructor own key from original player.js', () => {
   const inspect = file => {
-    const raw = fs.readFileSync(file, 'utf8');
+    const raw = readSource(file);
     const script = { src: 'https://player.test/player.js', setAttribute() {}, addEventListener(type, fn) { script.loaded = fn; } };
     const win = { location: { search: '' } };
     const sandbox = {
@@ -241,14 +242,14 @@ test('built Player retains every prototype method, static member, and constructo
 });
 
 test('built player.js top-level globals do not clash with core.js (built or original) or companion scripts', () => {
-  const playerSrc = fs.readFileSync(BUILT_PATH, 'utf8').replace('window.playerInstance = new Player();', 'window.Player = Player;');
-  const commandsSrc = fs.readFileSync(path.join(ROOT, 'public', 'commands.js'), 'utf8');
-  const mediaSourcesSrc = fs.readFileSync(path.join(ROOT, 'public', 'media-sources.js'), 'utf8');
-  const mediaPlayersSrc = fs.readFileSync(path.join(ROOT, 'public', 'media-players.js'), 'utf8');
-  const basePlayerSrc = fs.readFileSync(path.join(ROOT, 'public', 'base-player.js'), 'utf8');
+  const playerSrc = readSource(BUILT_PATH).replace('window.playerInstance = new Player();', 'window.Player = Player;');
+  const commandsSrc = readSource(path.join(ROOT, 'public', 'commands.js'));
+  const mediaSourcesSrc = readSource(path.join(ROOT, 'public', 'media-sources.js'));
+  const mediaPlayersSrc = readSource(path.join(ROOT, 'public', 'media-players.js'));
+  const basePlayerSrc = readSource(path.join(ROOT, 'public', 'base-player.js'));
 
   for (const corePath of [CORE_BUILT_PATH, CORE_ORIG_PATH]) {
-    const coreSrc = fs.readFileSync(corePath, 'utf8').replace(/\nwindow\.videoPlayerCore = new Core\(\);[\s\S]*$/, '\n');
+    const coreSrc = readSource(corePath).replace(/\nwindow\.videoPlayerCore = new Core\(\);[\s\S]*$/, '\n');
     const script = { src: 'https://player.test/player.js', setAttribute() {}, addEventListener(type, fn) { script.loaded = fn; } };
     const win = { location: { search: '' } };
     const sandbox = {
@@ -293,7 +294,7 @@ test('built player.js top-level globals do not clash with core.js (built or orig
 });
 
 test('built player.js uses no newer JavaScript syntax than original player.js', () => {
-  const src = fs.readFileSync(BUILT_PATH, 'utf8');
+  const src = readSource(BUILT_PATH);
   const stripped = src
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/[^\n]*/g, '')

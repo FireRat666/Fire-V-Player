@@ -8,16 +8,17 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
-const ORIG_SRC = fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'playlist-panel.orig.txt'), 'utf8');
-const BUILT_SRC = fs.readFileSync(path.join(ROOT, 'public', 'playlist-panel.js'), 'utf8');
-const COMMANDS_SRC = fs.readFileSync(path.join(ROOT, 'public', 'commands.js'), 'utf8');
-const MEDIA_SRC = fs.readFileSync(path.join(ROOT, 'public', 'media-sources.js'), 'utf8');
-const I18N_SRC = fs.readFileSync(path.join(ROOT, 'public', 'i18n.js'), 'utf8');
-const FR_SRC = fs.readFileSync(path.join(ROOT, 'public', 'i18n', 'fr.js'), 'utf8');
-const QR_SRC = fs.readFileSync(path.join(ROOT, 'public', 'qr.js'), 'utf8');
+const ORIG_SRC = readSource(path.join(ROOT, 'test', 'fixtures', 'playlist-panel.orig.txt'));
+const BUILT_SRC = readSource(path.join(ROOT, 'public', 'playlist-panel.js'));
+const COMMANDS_SRC = readSource(path.join(ROOT, 'public', 'commands.js'));
+const MEDIA_SRC = readSource(path.join(ROOT, 'public', 'media-sources.js'));
+const I18N_SRC = readSource(path.join(ROOT, 'public', 'i18n.js'));
+const FR_SRC = readSource(path.join(ROOT, 'public', 'i18n', 'fr.js'));
+const QR_SRC = readSource(path.join(ROOT, 'public', 'qr.js'));
 
 function roundNum(n) {
   if (typeof n !== 'number' || !Number.isFinite(n)) return n;

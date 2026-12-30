@@ -1,7 +1,7 @@
 // Native video player screen handoffs, YouTube native & embed tracks/captions,
 // Tubi local resolver, previews, screen switching, reload, and closed captions.
 
-import type { ServerMessage, TubiResolver, VideoItem, YouTubeTrackEntry, YouTubeTracksInfo } from '../shared';
+import type { LyricsMode, ServerMessage, TubiResolver, VideoItem, YouTubeTrackEntry, YouTubeTracksInfo } from '../shared';
 import {
   CAPTIONS_PREF_KEY,
   COUNTDOWN_SAME_MS,
@@ -1023,4 +1023,13 @@ export function setCaptions(core: CoreState, on: boolean): void {
   core.captions = !!on; // for this visit (see loadCaptionsPref)
   Promise.resolve(core.sendBrowserMessage({ path: Commands.CAPTIONS, data: core.captions })).catch(() => {});
   core.showToast(core.captions ? 'Captions on' : 'Captions off');
+}
+
+// Whether this viewer sees lyrics (see src/lyrics/feed.ts), for this visit: by itself in karaoke
+// ('auto'), on any song ('on') or never ('off').
+export function setLyrics(core: CoreState, mode: LyricsMode): void {
+  if (core.blocked) return;
+  core.lyrics = mode;
+  Promise.resolve(core.sendBrowserMessage({ path: Commands.LYRICS_MODE, data: mode }, true)).catch(() => {});
+  core.showToast(mode === 'on' ? 'Lyrics on' : mode === 'off' ? 'Lyrics off' : 'Lyrics in karaoke only');
 }

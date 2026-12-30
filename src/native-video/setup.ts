@@ -1,5 +1,6 @@
 // Screen setup, Bilibili page creation, world video home lookup, startup tracing, and teardown.
 
+import { updateLyrics } from './lyrics';
 import type { BSGameObject } from '../shared';
 import {
   HOME_NAME,
@@ -68,6 +69,7 @@ export async function create(s: NativeScreenState): Promise<void> {
   }
   s.overlayTimer = setInterval(() => {
     s.updateOverlay();
+    updateLyrics(s);
     s.updateCaptions();
     s.updateSecondScreens();
   }, OVERLAY_TICK_MS);
@@ -289,6 +291,7 @@ export function destroy(s: NativeScreenState): void {
   clearTimeout(s.settleTimer);
   clearTimeout(s.readyTimer);
   clearInterval(s.overlayTimer);
+  if (s.lyricsFeed) s.lyricsFeed.stop();
   clearTimeout(s.startTimer === null ? undefined : s.startTimer);
   clearTimeout(s.rewindTimer);
   clearTimeout(s.setupTimer);
@@ -297,6 +300,7 @@ export function destroy(s: NativeScreenState): void {
   // Destroying the object destroys the video player (or a page's browser) with it, and the
   // objects made under it, which come off the world's list too.
   s.core.forgetObjects([s.pageGo, s.overlay && s.overlay.go, s.captionPanel && s.captionPanel.go]);
+  if (s.lyricsPanel) s.core.forgetObjects([s.lyricsPanel.go]);
   if (s.go) s.core.destroyObject(s.go);
   s.go = null;
   s.vp = null;

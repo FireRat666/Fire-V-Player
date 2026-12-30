@@ -9,6 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 const { TARGETS, buildTarget } = require('../scripts/build.js');
 
@@ -31,13 +32,13 @@ test('committed public/media-sources.js matches a fresh build of src/media-sourc
   const target = TARGETS.find(t => t.name === 'media-sources');
   assert.ok(target, 'media-sources target should be configured in scripts/build.js');
   const fresh = await buildTarget(target, { write: false });
-  const committed = fs.readFileSync(BUILT_PATH, 'utf8');
+  const committed = readSource(BUILT_PATH);
   assert.strictEqual(committed, fresh, 'public/media-sources.js is out of date; run `npm run build`');
 });
 
 test('built media-sources.js keeps generated header, build mark first, exact globals, and reloadability', () => {
-  const builtSrc = fs.readFileSync(BUILT_PATH, 'utf8');
-  const origSrc = fs.readFileSync(ORIG_PATH, 'utf8');
+  const builtSrc = readSource(BUILT_PATH);
+  const origSrc = readSource(ORIG_PATH);
   assert.match(builtSrc, /^\/\/ Generated from src\/media-sources\//);
   assert.ok(builtSrc.includes('__FVP_BUILD__'));
 
@@ -83,7 +84,7 @@ test('built media-sources.js keeps generated header, build mark first, exact glo
 });
 
 test('built media-sources.js exports via require without window and skips module.exports in non-Node runtimes', () => {
-  const builtSrc = fs.readFileSync(BUILT_PATH, 'utf8');
+  const builtSrc = readSource(BUILT_PATH);
 
   // Direct Node require() works with no window global.
   delete require.cache[BUILT_PATH];
@@ -115,9 +116,9 @@ test('built media-sources.js exports via require without window and skips module
 });
 
 test('built media-sources.js does not clash with companion scripts and uses no newer syntax', () => {
-  const builtSrc = fs.readFileSync(BUILT_PATH, 'utf8');
-  const commandsSrc = fs.readFileSync(path.join(ROOT, 'public', 'commands.js'), 'utf8');
-  const coreSrc = fs.readFileSync(path.join(ROOT, 'public', 'core.js'), 'utf8')
+  const builtSrc = readSource(BUILT_PATH);
+  const commandsSrc = readSource(path.join(ROOT, 'public', 'commands.js'));
+  const coreSrc = readSource(path.join(ROOT, 'public', 'core.js'))
     .replace(/\nwindow\.videoPlayerCore = new Core\(\);[\s\S]*$/, '\n');
 
   const win = { location: { search: '' } };

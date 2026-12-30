@@ -63,6 +63,9 @@ export interface NativeScreenCore {
   tempVolume?: number;
   autoSync?: boolean;
   captions?: boolean;
+  lyrics?: import('../shared').LyricsMode;
+  hostUrl?: string;
+  getProtocol?(): string;
   isKaraoke?: boolean;
   countdownUntil?: number;
   nativeSeekLead?: number;

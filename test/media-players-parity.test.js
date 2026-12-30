@@ -11,15 +11,16 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
-const ORIG_SRC = fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'media-players.orig.txt'), 'utf8');
+const ORIG_SRC = readSource(path.join(ROOT, 'test', 'fixtures', 'media-players.orig.txt'));
 const BUILT_SRC = fs.readFileSync(
   process.env.FVP_TEST_MEDIA_PLAYERS_PATH || path.join(ROOT, 'public', 'media-players.js'),
   'utf8'
 );
-const MEDIA_SOURCES_SRC = fs.readFileSync(path.join(ROOT, 'public', 'media-sources.js'), 'utf8');
+const MEDIA_SOURCES_SRC = readSource(path.join(ROOT, 'public', 'media-sources.js'));
 
 function roundNum(n) {
   if (typeof n !== 'number' || !Number.isFinite(n)) return n;

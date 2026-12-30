@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 const { TARGETS, buildTarget } = require('../scripts/build.js');
 
@@ -13,7 +14,7 @@ const BUILT_PATH = path.join(ROOT, 'public', 'playlist-panel.js');
 const ORIG_PATH = path.join(ROOT, 'test', 'fixtures', 'playlist-panel.orig.txt');
 
 function extractI18nStrings(source) {
-  const scriptSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'translate-i18n.js'), 'utf8');
+  const scriptSrc = readSource(path.join(ROOT, 'scripts', 'translate-i18n.js'));
   const patched = scriptSrc.replace(/main\(\)\.catch[\s\S]*$/, 'module.exports = { trKeys, literals, isWords };');
   const sandbox = {
     require,
@@ -38,12 +39,12 @@ test('committed public/playlist-panel.js matches a fresh build of src/playlist-p
   const target = TARGETS.find(t => t.name === 'playlist-panel');
   assert.ok(target, 'playlist-panel target should be configured in scripts/build.js');
   const fresh = await buildTarget(target, { write: false });
-  const committed = fs.readFileSync(BUILT_PATH, 'utf8');
+  const committed = readSource(BUILT_PATH);
   assert.strictEqual(committed, fresh, 'public/playlist-panel.js is out of date; run `npm run build`');
 });
 
 test('built playlist-panel.js keeps header comment, build mark, globals, and reloadability', () => {
-  const src = fs.readFileSync(BUILT_PATH, 'utf8');
+  const src = readSource(BUILT_PATH);
   assert.match(src, /^\/\/ Generated from src\/playlist-panel\//);
   assert.ok(src.includes('__FVP_BUILD__'));
 
@@ -74,8 +75,8 @@ test('built playlist-panel.js keeps header comment, build mark, globals, and rel
 });
 
 test('scripts/translate-i18n.js finds the exact same set of strings as in the original panel', () => {
-  const origStrings = extractI18nStrings(fs.readFileSync(ORIG_PATH, 'utf8'));
-  const builtStrings = extractI18nStrings(fs.readFileSync(BUILT_PATH, 'utf8'));
+  const origStrings = extractI18nStrings(readSource(ORIG_PATH));
+  const builtStrings = extractI18nStrings(readSource(BUILT_PATH));
   assert.deepStrictEqual(builtStrings, origStrings);
 });
 
@@ -86,7 +87,7 @@ test('built FirePlaylistPanel.prototype retains every method from the original c
     vm.runInContext(src, sandbox);
     return Object.getOwnPropertyNames(sandbox.FirePlaylistPanel.prototype).sort();
   };
-  const origMethods = getMethods(fs.readFileSync(ORIG_PATH, 'utf8'));
-  const builtMethods = getMethods(fs.readFileSync(BUILT_PATH, 'utf8'));
+  const origMethods = getMethods(readSource(ORIG_PATH));
+  const builtMethods = getMethods(readSource(BUILT_PATH));
   assert.deepStrictEqual(builtMethods, origMethods);
 });

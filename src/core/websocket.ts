@@ -11,6 +11,7 @@ import type {
   VideoItem,
   WaitingVideoItem
 } from '../shared';
+import { setLyricsOf } from '../lyrics/feed';
 import { HEARTBEAT_DEAD_MS, HEARTBEAT_EVERY_MS, HEARTBEAT_REPLY } from './constants';
 import type { CoreState } from './types';
 
@@ -441,6 +442,9 @@ export function parseMessage(core: CoreState, msg: string): void {
         core.player.currentTime = data.newCurrentTime as number;
         if (typeof data.paused === 'boolean') core.player.paused = data.paused;
       }
+      break;
+    case Commands.LYRICS_CHANGED:
+      if (core.player && data) setLyricsOf(core.player.playlist || [], data);
       break;
     case Commands.LIVE_POSITION:
       // A live video's live point is known: the room's time is now the stream's own (see liveEnd).

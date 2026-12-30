@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 const { TARGETS, buildTarget } = require('../scripts/build.js');
 
@@ -45,12 +46,12 @@ test('committed public/core.js matches a fresh build of src/core/', async () => 
   const target = TARGETS.find(t => t.name === 'core');
   assert.ok(target, 'core target should be configured in scripts/build.js');
   const fresh = await buildTarget(target, { write: false });
-  const committed = fs.readFileSync(BUILT_PATH, 'utf8');
+  const committed = readSource(BUILT_PATH);
   assert.strictEqual(committed, fresh, 'public/core.js is out of date; run `npm run build`');
 });
 
 test('built core.js keeps header comment, build mark first, footer pattern, globals, and reloadability', async () => {
-  const src = fs.readFileSync(BUILT_PATH, 'utf8');
+  const src = readSource(BUILT_PATH);
   assert.match(src, /^\/\/ Generated from src\/core\//);
   assert.ok(src.includes('__FVP_BUILD__'));
 
@@ -127,7 +128,7 @@ test('built core.js keeps header comment, build mark first, footer pattern, glob
 
 test('built Core retains every prototype method, static member, and constructor field from original core.js', () => {
   const inspect = file => {
-    const src = fs.readFileSync(file, 'utf8').replace(/\nwindow\.videoPlayerCore = new Core\(\);[\s\S]*$/, '\n');
+    const src = readSource(file).replace(/\nwindow\.videoPlayerCore = new Core\(\);[\s\S]*$/, '\n');
     const sandbox = makeSandbox();
     vm.runInContext(src, sandbox, { filename: 'core.js' });
     const CoreCtor = vm.runInContext('Core', sandbox);
@@ -151,8 +152,8 @@ test('built core.js exposes screen/layer globals needed by native-video.js', () 
   const sandbox = makeSandbox({
     BS: { Vector3: class { constructor(x, y, z) { this.x = x; this.y = y; this.z = z; } } }
   });
-  vm.runInContext(fs.readFileSync(BUILT_PATH, 'utf8').replace(/\nwindow\.videoPlayerCore = new Core\(\);[\s\S]*$/, '\n'), sandbox, { filename: 'core.js' });
-  vm.runInContext(fs.readFileSync(NATIVE_PATH, 'utf8'), sandbox, { filename: 'native-video.js' });
+  vm.runInContext(readSource(BUILT_PATH).replace(/\nwindow\.videoPlayerCore = new Core\(\);[\s\S]*$/, '\n'), sandbox, { filename: 'core.js' });
+  vm.runInContext(readSource(NATIVE_PATH), sandbox, { filename: 'native-video.js' });
   const Screen = vm.runInContext('FireNativeScreen', sandbox);
   const s = Object.create(Screen.prototype);
   s.bilibili = { id: 'BV1' };
@@ -164,7 +165,7 @@ test('built core.js exposes screen/layer globals needed by native-video.js', () 
 });
 
 test('built core.js uses no newer JavaScript syntax than original core.js', () => {
-  const src = fs.readFileSync(BUILT_PATH, 'utf8');
+  const src = readSource(BUILT_PATH);
   // Strip comments and string literals before syntax feature checks.
   const stripped = src
     .replace(/\/\*[\s\S]*?\*\//g, '')

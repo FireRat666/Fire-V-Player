@@ -10,7 +10,7 @@ import type { PlayerState } from './types';
 export function applyCaptions(p: PlayerState, force?: boolean): void {
   const pl = p.player;
   if (!pl || typeof pl.getVideoData !== 'function') return;
-  const on = p.core.captions !== false;
+  const on = p.core.captions !== false && !p.lyricsUp; // lyrics show in their place
   // Twitch, Vimeo, streams and files have their own captions (where they have any).
   if (typeof pl.setCaptions === 'function') pl.setCaptions(on);
   if (pl.isYouTube && !pl.isYouTube()) return;

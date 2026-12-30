@@ -9,13 +9,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
-const ORIG_SRC = fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'core.orig.txt'), 'utf8');
-const BUILT_SRC = fs.readFileSync(process.env.FVP_TEST_CORE_PATH || path.join(ROOT, 'public', 'core.js'), 'utf8');
-const COMMANDS_SRC = fs.readFileSync(path.join(ROOT, 'public', 'commands.js'), 'utf8');
-const MEDIA_SRC = fs.readFileSync(path.join(ROOT, 'public', 'media-sources.js'), 'utf8');
+const ORIG_SRC = readSource(path.join(ROOT, 'test', 'fixtures', 'core.orig.txt'));
+const BUILT_SRC = readSource(process.env.FVP_TEST_CORE_PATH || path.join(ROOT, 'public', 'core.js'));
+const COMMANDS_SRC = readSource(path.join(ROOT, 'public', 'commands.js'));
+const MEDIA_SRC = readSource(path.join(ROOT, 'public', 'media-sources.js'));
 
 async function awaitSettled(promise, label = 'promise') {
   let settled = false;

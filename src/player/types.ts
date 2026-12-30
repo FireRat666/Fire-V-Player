@@ -3,6 +3,7 @@
 
 import type {
   CoreInstance,
+  LyricsMode,
   NowPlayingInfo,
   OutgoingMessage,
   PlayerStateData,
@@ -78,6 +79,7 @@ export interface PlayerCoreParams {
 
 export interface PlayerCore extends Omit<CoreInstance, 'params'> {
   params: PlayerCoreParams;
+  lyrics?: LyricsMode;
   urlParams?: URLSearchParams;
   setupWebsocket(
     type: string,
@@ -195,6 +197,7 @@ export interface IncomingPlayerMessage {
   id?: string;
   km?: boolean;
   cc?: boolean;
+  ly?: LyricsMode;
   type?: string;
 }
 
@@ -249,6 +252,11 @@ export interface PlayerState extends BasePlayerInstance {
   liveRetryTimer?: TimerHandle;
   liveReports?: LiveReportsState;
   captionsTimer?: TimerHandle;
+  lyricsFeed?: import('../lyrics/feed').LyricsFeed;
+  lyricsUp?: boolean;
+  lyricsTimer?: IntervalHandle;
+  lyricsClock?: { read: number; at: number };
+  lyricsEl?: HTMLDivElement;
   captionCheckTimer?: TimerHandle;
   captionsApplied?: string | null;
   chosenCaptions?: Map<string, string>;
@@ -330,6 +338,7 @@ export interface PlayerState extends BasePlayerInstance {
   loadedSome(): boolean;
   showCountdown(number: number | null, singer?: string | null, title?: string): void;
   updateLoading(): void;
+  updateLyrics(): void;
   hideCountdown(): void;
   syncAfterLoad(passes?: number): void;
   restartLoading(): void;

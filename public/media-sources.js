@@ -85,9 +85,10 @@ var MediaSources = (() => {
     "tubi",
     "nasa",
     "eso",
-    "bilibili"
+    "bilibili",
+    "beatsaver"
   ]);
-  var UNTRUSTED_MESSAGE = "This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.";
+  var UNTRUSTED_MESSAGE = "This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.";
   var SUITABLE_RATINGS = /* @__PURE__ */ new Set([
     "G",
     "PG",
@@ -209,6 +210,10 @@ var MediaSources = (() => {
       if (id) return /^[A-Za-z0-9._-]{1,200}$/.test(id) ? { type: "archive", id, file: "" } : null;
       if (parts[0] === "movie" && parts[1]) return { type: "archive", page: `https://publicdomainmovie.net/movie/${encodeURIComponent(parts[1])}` };
       return null;
+    }
+    if (host === "beatsaver.com") {
+      const id = /^(maps|beatmap)$/.test(parts[0] || "") && parts.length === 2 ? parts[1].toLowerCase() : "";
+      return /^[0-9a-f]{1,8}$/.test(id) ? { type: "beatsaver", id, stream: true } : null;
     }
     if (host === "loc.gov" || host === "lccn.loc.gov" || host === "hdl.loc.gov") {
       const ID = /^[A-Za-z]{0,8}\d{6,14}$/;
@@ -342,7 +347,7 @@ var MediaSources = (() => {
     return !list.length || list.some((r) => !SUITABLE_RATINGS.has(r));
   }
   function needsRating(media) {
-    return !!media && (media.type === "tubi" || media.type === "archive" || media.type === "bilibili" || media.type === "file" && (!!media.archive || !!media.bilibili));
+    return !!media && (media.type === "tubi" || media.type === "archive" || media.type === "bilibili" || media.type === "beatsaver" || media.type === "file" && (!!media.archive || !!media.bilibili));
   }
   function matureMessage(media) {
     const m = typeof media === "string" ? detect(media) : media;

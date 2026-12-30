@@ -31,7 +31,7 @@ var __fvpPlayer = (() => {
   function applyCaptions(p, force) {
     const pl = p.player;
     if (!pl || typeof pl.getVideoData !== "function") return;
-    const on = p.core.captions !== false;
+    const on = p.core.captions !== false && !p.lyricsUp;
     if (typeof pl.setCaptions === "function") pl.setCaptions(on);
     if (pl.isYouTube && !pl.isYouTube()) return;
     p.logAudioApi(p.yt || pl);
@@ -322,6 +322,179 @@ var __fvpPlayer = (() => {
     }
   }
 
+  // src/lyrics/feed.ts
+  var HAS_WORDS = /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
+  var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts"];
+  var NEXT_EARLY_MS = 6e3;
+  var RETRY_MS = 15e3;
+  var MAX_TRIES = 4;
+  function wantsLyrics(video, mode, karaoke) {
+    if (!video || !video.link || !video.title || video.live || !mode || mode === "off") return false;
+    const media = window.MediaSources ? window.MediaSources.detect(video.link) : null;
+    const type = media ? media.type || "" : "";
+    if (NOT_SONGS.includes(type)) return false;
+    return mode === "on" || type === "beatsaver" || karaoke && !HAS_WORDS.test(video.title);
+  }
+  function lyricsAt(song, ms) {
+    const lines = song.lines;
+    let at = -1;
+    while (at + 1 < lines.length && lines[at + 1][0] <= ms) at++;
+    const current = at >= 0 && ms < lines[at][1] ? lines[at] : null;
+    const after = lines[at + 1];
+    const next = after && (current || after[0] - ms <= NEXT_EARLY_MS) ? after[2] : "";
+    const name = song.track.toLowerCase().includes(song.artist.toLowerCase()) ? song.track : `${song.artist} - ${song.track}`;
+    const credit = at < 0 ? `♪ ${name} (lyrics from LRCLIB)` : "";
+    if (!current && !next && !credit) return null;
+    let sung = -1;
+    if (current && current[3]) {
+      sung = 0;
+      for (const w of current[3]) if (w[0] <= ms) sung += w[1].length;
+      sung = Math.min(sung, current[2].length);
+    }
+    return { line: current ? current[2] : "", sung, next, credit };
+  }
+  var LyricsFeed = class {
+    /** `base`: the server's address, as the world's own page is on another site. */
+    constructor(base) {
+      this.base = base;
+      this.key = "";
+      this.song = null;
+      this.offset = 0;
+      this.tries = 0;
+    }
+    /** The video playing now, or null when it shows no lyrics. Looks its lyrics up when it's a new one. */
+    follow(video) {
+      const chosen = video && video.lyrics || {};
+      this.offset = Number(chosen.offset) || 0;
+      const key = video ? JSON.stringify([video.link, video.title, video.duration || 0, chosen.id || 0]) : "";
+      if (key === this.key) return;
+      const same = !!video && !!this.key && JSON.parse(this.key)[0] === video.link;
+      this.key = key;
+      if (!same) this.song = null;
+      this.tries = 0;
+      clearTimeout(this.timer);
+      if (video) this.load(video, chosen.id);
+    }
+    load(video, id) {
+      const key = this.key;
+      const query = `title=${encodeURIComponent(video.title || "")}&duration=${Math.round(Number(video.duration) || 0)}`;
+      fetch(`${this.base}/api/lyrics?${query}${id ? `&id=${id}` : ""}`).then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      }).then((got) => {
+        if (this.key !== key) return;
+        this.song = got && got.found && Array.isArray(got.lines) ? got : null;
+        console.log(this.song ? `[Lyrics] "${got.track}" by ${got.artist} from LRCLIB.` : `[Lyrics] None found for "${video.title}".`);
+      }).catch((e) => {
+        if (this.key !== key) return;
+        console.warn("[Lyrics] Couldn't get the lyrics:", e.message);
+        if (++this.tries < MAX_TRIES) this.timer = setTimeout(() => this.load(video, id), RETRY_MS);
+      });
+    }
+    /** Whether the video has lyrics here to show. */
+    get ready() {
+      return !!this.song;
+    }
+    /** What to show at `seconds` into the video. */
+    at(seconds) {
+      return this.song && Number.isFinite(seconds) ? lyricsAt(this.song, (seconds - this.offset) * 1e3) : null;
+    }
+    stop() {
+      this.key = "";
+      this.song = null;
+      clearTimeout(this.timer);
+    }
+  };
+  function setLyricsOf(items, data) {
+    const d = data || {};
+    items.forEach((v) => {
+      if (v && d.link && v.link === d.link) v.lyrics = d.lyrics || {};
+    });
+  }
+
+  // src/player/lyrics.ts
+  var LYRICS_TICK_MS = 100;
+  function songNow(p) {
+    if (p.previewVideo) return p.previewVideo;
+    const pd = p.playerData;
+    const track = pd && Array.isArray(pd.playlist) && pd.currentTrack !== void 0 ? pd.playlist[pd.currentTrack] : null;
+    return track && p.currentVideo && track.link === p.currentVideo.link ? track : null;
+  }
+  function timeNow(p) {
+    const read = p.player.getCurrentTime();
+    const last = p.lyricsClock;
+    const now = Date.now();
+    if (!last || last.read !== read) {
+      p.lyricsClock = { read, at: now };
+      return read;
+    }
+    const playing = p.player.getPlayerState() === YT.PlayerState.PLAYING;
+    return playing ? read + Math.min(1, (now - last.at) / 1e3) : read;
+  }
+  function updateLyrics(p) {
+    const song = songNow(p);
+    const want = wantsLyrics(song, p.core.lyrics, p.core.isKaraoke === true);
+    if (!p.lyricsFeed) {
+      if (!want) return;
+      p.lyricsFeed = new LyricsFeed("");
+    }
+    p.lyricsFeed.follow(want ? song : null);
+    const up = p.lyricsFeed.ready;
+    if (up !== !!p.lyricsUp) {
+      p.lyricsUp = up;
+      p.applyCaptions(true);
+      clearInterval(p.lyricsTimer);
+      if (up) p.lyricsTimer = setInterval(() => p.updateLyrics(), LYRICS_TICK_MS);
+    }
+    let now = null;
+    if (up && song && p.player && !p.countdownEl && !p.holdTimer && !p.loadingEl && p.loadedLink === song.link) {
+      try {
+        now = p.lyricsFeed.at(timeNow(p));
+      } catch (e) {
+      }
+    }
+    if (!now) {
+      if (p.lyricsEl) p.lyricsEl.style.display = "none";
+      return;
+    }
+    const el = p.lyricsEl || (p.lyricsEl = makeLyrics());
+    el.style.display = "flex";
+    const [sung, rest, next] = Array.from(el.querySelectorAll("span"));
+    const set = (part, text) => {
+      if (part.textContent !== text) part.textContent = text;
+    };
+    const at = now.sung < 0 ? now.line.length : now.sung;
+    set(sung, now.line.slice(0, at));
+    set(rest, now.line.slice(at) || (now.line ? "" : now.credit));
+    set(next, now.next);
+    sung.style.color = now.sung < 0 ? "#ffffff" : "#ffd54f";
+    sung.parentElement.style.fontSize = now.line ? "6.5vh" : "4vh";
+  }
+  function makeLyrics() {
+    const el = document.createElement("div");
+    el.id = "fvp-lyrics";
+    Object.assign(el.style, {
+      position: "fixed",
+      left: "0",
+      right: "0",
+      bottom: "0",
+      zIndex: "9000",
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "center",
+      padding: "8vh 5vw 6vh",
+      background: "linear-gradient(transparent, rgba(0, 0, 0, 0.75) 35%)",
+      color: "#fff",
+      fontFamily: "'Roboto', sans-serif",
+      textAlign: "center",
+      textShadow: "0 0 1vh #000, 0 0.2vh 0.4vh #000",
+      pointerEvents: "none"
+    });
+    el.innerHTML = '<div style="font-weight: 700; line-height: 1.25; min-height: 1.25em; white-space: pre-wrap"><span></span><span></span></div><div style="font-size: 4.2vh; line-height: 1.3; margin-top: 1vh; min-height: 1.3em; opacity: 0.7"><span></span></div>';
+    document.body.appendChild(el);
+    return el;
+  }
+
   // src/player/sync.ts
   function setupVisibilityHandler(p) {
     document.addEventListener("visibilitychange", () => {
@@ -606,6 +779,7 @@ var __fvpPlayer = (() => {
       p.core.captions = json.cc;
       p.applyCaptions(true);
     }
+    if (json && json.ly) p.core.lyrics = json.ly;
     switch (json.path) {
       // Words from the world (a video YouTube won't play here, which its player didn't take back).
       case Commands.SCREEN_NOTICE: {
@@ -908,6 +1082,12 @@ var __fvpPlayer = (() => {
         }
         break;
       }
+      case Commands.LYRICS_MODE:
+        p.core.lyrics = json.data === "on" || json.data === "off" ? json.data : "auto";
+        break;
+      case Commands.LYRICS_CHANGED:
+        if (p.playerData) setLyricsOf(p.playerData.playlist || [], json.data);
+        break;
       case Commands.CAPTIONS:
         p.core.captions = json.data !== false;
         p.applyCaptions(true);
@@ -929,7 +1109,7 @@ var __fvpPlayer = (() => {
         }
         if (nowVideo !== d.videoId) break;
         p.captionAnswerDue = true;
-        if (p.core.captions !== false) p.pickCaptionTrack(0);
+        if (p.core.captions !== false && !p.lyricsUp) p.pickCaptionTrack(0);
         break;
       }
       case Commands.MUTE:
@@ -1892,7 +2072,12 @@ var __fvpPlayer = (() => {
         await this.setupBrowserMessaging();
         this.setupVisibilityHandler();
         this.setupStatusDisplay();
-        this.loadingTimer = setInterval(() => this.updateLoading(), LOADING_TICK_MS);
+        this.loadingTimer = setInterval(() => {
+          this.updateLoading();
+          this.updateLyrics();
+        }, LOADING_TICK_MS);
+        const lyricsMode = this.core.urlParams && this.core.urlParams.get("lyrics");
+        if (lyricsMode === "on" || lyricsMode === "off") this.core.lyrics = lyricsMode;
         this.isResumingFromPassthrough = false;
         this.initialSyncComplete = false;
         this.currentTime = 0;
@@ -2070,6 +2255,9 @@ var __fvpPlayer = (() => {
       }
       updateLoading() {
         return updateLoading(this);
+      }
+      updateLyrics() {
+        return updateLyrics(this);
       }
       hideCountdown() {
         return hideCountdown(this);

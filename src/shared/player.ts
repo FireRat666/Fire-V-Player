@@ -10,6 +10,7 @@ import type {
 import type {
   DetectedMedia,
   LiveRange,
+  LyricsMode,
   OutgoingMessage,
   PlayerMode,
   PlayerStateData,
@@ -507,6 +508,7 @@ export interface CoreInstance {
   allowUntrusted?: boolean;
   autoSync?: boolean;
   captions?: boolean;
+  lyrics?: LyricsMode;
   defaultMode?: 'playlist' | 'karaoke';
   modeOverride?: 'playlist' | 'karaoke' | null;
   serverVersion?: string;
@@ -565,6 +567,7 @@ export interface CoreInstance {
   heardVolume?(): number;
   updateHandVolume?(): void;
   setCaptions(on: boolean): void;
+  setLyrics?(mode: LyricsMode): void;
   setYouTubeAudio(trackId: string): void;
   setYouTubeCaptions(trackId: string | null, retry?: boolean): void;
   youtubeTracks?(): YouTubeTracksInfo | null;

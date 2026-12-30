@@ -3,6 +3,7 @@
 // and full command dispatch in parseMessage).
 
 import type { OutgoingMessage, VideoItem } from '../shared';
+import { setLyricsOf } from '../lyrics/feed';
 import {
   NOTICE_MS,
   SILENCE_VIDEO_URL,
@@ -183,6 +184,8 @@ export function parseMessage(p: PlayerState, msg: string): void {
     p.core.captions = json.cc;
     p.applyCaptions(true);
   }
+  // ...and whether they see lyrics.
+  if (json && json.ly) p.core.lyrics = json.ly;
   switch (json.path) {
     // Words from the world (a video YouTube won't play here, which its player didn't take back).
     case Commands.SCREEN_NOTICE: {
@@ -554,6 +557,12 @@ export function parseMessage(p: PlayerState, msg: string): void {
       }
       break;
     }
+    case Commands.LYRICS_MODE:
+      p.core.lyrics = json.data === 'on' || json.data === 'off' ? json.data : 'auto';
+      break;
+    case Commands.LYRICS_CHANGED:
+      if (p.playerData) setLyricsOf(p.playerData.playlist || [], json.data);
+      break;
     case Commands.CAPTIONS:
       p.core.captions = json.data !== false;
       p.applyCaptions(true);
@@ -577,7 +586,7 @@ export function parseMessage(p: PlayerState, msg: string): void {
       } catch (e) {}
       if (nowVideo !== d.videoId) break;
       p.captionAnswerDue = true; // the world waits to hear what shows now, even if unchanged
-      if (p.core.captions !== false) p.pickCaptionTrack(0);
+      if (p.core.captions !== false && !p.lyricsUp) p.pickCaptionTrack(0);
       break;
     }
     case Commands.MUTE:

@@ -13,6 +13,7 @@ import type {
   HeadPose,
   LiveRange,
   NowPlayingInfo,
+  LyricsMode,
   OutgoingMessage,
   PlayerStateData,
   PoseSample,
@@ -1062,6 +1063,9 @@ export class Core implements CoreState {
   }
   setCaptions(on: boolean): void {
     return nativeMod.setCaptions(this, on);
+  }
+  setLyrics(mode: LyricsMode): void {
+    return nativeMod.setLyrics(this, mode);
   }
   sendBrowserMessage(msg: OutgoingMessage, noAck?: boolean): Promise<void> | undefined {
     return screenMod.sendBrowserMessage(this, msg, noAck);

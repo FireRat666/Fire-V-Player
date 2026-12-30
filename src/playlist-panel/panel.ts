@@ -360,6 +360,9 @@ export class FirePlaylistPanel implements PanelState {
   loadDefaultBtn?: PanelElement;
   autoSyncBtn?: BSUIKitToggle;
   captionsBtn?: BSUIKitToggle;
+  lyricsDropdown?: BSUIKitDropdown;
+  lyricsSection?: BSUIKitSurface;
+  searchOptionChips?: Array<ReturnType<typeof import('./kit').kitChip>>;
   ytAudioOption?: PanelElement;
   ytAudioDropdown?: BSUIKitDropdown;
   ytCaptionOption?: PanelElement;

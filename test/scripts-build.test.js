@@ -8,6 +8,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const { loadCjsModule, describeExports } = require('./server-harness.js');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -115,7 +116,7 @@ test('every src/scripts/**/*.ts source is in SCRIPT_TARGETS (with build last) an
   for (const target of buildMod.SCRIPT_TARGETS) {
     const fresh = await buildMod.buildServerTarget(target, { write: false });
     const committedPath = target.name === 'build' ? BUILT_BUILD_PATH : path.join(ROOT, target.outFile);
-    const committed = fs.readFileSync(committedPath, 'utf8');
+    const committed = readSource(committedPath);
     if (!process.env.FVP_TEST_BUILD_JS || target.name !== 'build') {
       assert.strictEqual(committed, fresh, `${target.outFile} is out of date; run \`npm run build\``);
     }
@@ -137,7 +138,7 @@ test('src/scripts/**/*.ts sources contain no @ts-nocheck, @ts-ignore, any, or as
   assert.ok(tsFiles.length >= 2);
 
   for (const file of tsFiles) {
-    const raw = fs.readFileSync(file, 'utf8');
+    const raw = readSource(file);
     assert.ok(!/@ts-nocheck/.test(raw), `${file}: @ts-nocheck is forbidden`);
     assert.ok(!/@ts-ignore/.test(raw), `${file}: @ts-ignore is forbidden`);
     assert.ok(!/@ts-expect-error/.test(raw), `${file}: @ts-expect-error is forbidden`);
@@ -152,8 +153,8 @@ test('src/scripts/**/*.ts sources contain no @ts-nocheck, @ts-ignore, any, or as
 });
 
 test('parity: exports, require order, strict mode, and requiring scripts/build.js does not build anything', () => {
-  const origSrc = fs.readFileSync(ORIG_BUILD_PATH, 'utf8');
-  const builtSrc = fs.readFileSync(BUILT_BUILD_PATH, 'utf8');
+  const origSrc = readSource(ORIG_BUILD_PATH);
+  const builtSrc = readSource(BUILT_BUILD_PATH);
   const virtualFilename = path.join(ROOT, 'scripts', 'build.js');
 
   let sideEffects = 0;
@@ -212,8 +213,8 @@ test('parity: exports, require order, strict mode, and requiring scripts/build.j
 });
 
 test('parity: original and new build.js write byte-for-byte identical public/ and server/, idempotent twice, and work from another cwd', async () => {
-  const origSrc = fs.readFileSync(ORIG_BUILD_PATH, 'utf8');
-  const builtSrc = fs.readFileSync(BUILT_BUILD_PATH, 'utf8');
+  const origSrc = readSource(ORIG_BUILD_PATH);
+  const builtSrc = readSource(BUILT_BUILD_PATH);
   const origRepo = makeTempRepo(origSrc);
   const builtRepo = makeTempRepo(builtSrc);
 
@@ -300,8 +301,8 @@ test('parity: original and new build.js write byte-for-byte identical public/ an
 });
 
 test('parity: buildAll with and without write, exact key order, and compile/write ordering', async () => {
-  const origSrc = fs.readFileSync(ORIG_BUILD_PATH, 'utf8');
-  const builtSrc = fs.readFileSync(BUILT_BUILD_PATH, 'utf8');
+  const origSrc = readSource(ORIG_BUILD_PATH);
+  const builtSrc = readSource(BUILT_BUILD_PATH);
   const origRepo = makeTempRepo(origSrc);
   const builtRepo = makeTempRepo(builtSrc);
 
@@ -345,9 +346,9 @@ test('parity: buildAll with and without write, exact key order, and compile/writ
       origLoaded.buildAll(),
       builtLoaded.buildAll({ write: false })
     ]);
-    assert.strictEqual(fs.readFileSync(path.join(builtRepo, 'public', 'playlist-panel.js'), 'utf8'), sentinel);
-    assert.strictEqual(fs.readFileSync(path.join(builtRepo, 'server', 'app.js'), 'utf8'), sentinel);
-    assert.strictEqual(fs.readFileSync(path.join(builtRepo, 'scripts', 'translate-i18n.js'), 'utf8'), sentinel);
+    assert.strictEqual(readSource(path.join(builtRepo, 'public', 'playlist-panel.js')), sentinel);
+    assert.strictEqual(readSource(path.join(builtRepo, 'server', 'app.js')), sentinel);
+    assert.strictEqual(readSource(path.join(builtRepo, 'scripts', 'translate-i18n.js')), sentinel);
     assert.strictEqual(events.filter(e => e[0] === 'write').length, 0, 'write: false must not call writeFileSync');
 
     const origKeys = Object.keys(origOut);
@@ -388,11 +389,11 @@ test('parity: buildAll with and without write, exact key order, and compile/writ
       'scripts/build.js must be written last of all'
     );
     assert.strictEqual(
-      fs.readFileSync(path.join(builtRepo, 'public', 'playlist-panel.js'), 'utf8'),
+      readSource(path.join(builtRepo, 'public', 'playlist-panel.js')),
       writtenOut['playlist-panel']
     );
     assert.strictEqual(
-      fs.readFileSync(path.join(builtRepo, 'scripts', 'build.js'), 'utf8'),
+      readSource(path.join(builtRepo, 'scripts', 'build.js')),
       writtenOut['scripts/build']
     );
 
@@ -421,7 +422,7 @@ test('parity: buildAll with and without write, exact key order, and compile/writ
 });
 
 test('failing compile or CommonJS check exits 1 BEFORE overwriting any file (including scripts/build.js)', async () => {
-  const builtSrc = fs.readFileSync(BUILT_BUILD_PATH, 'utf8');
+  const builtSrc = readSource(BUILT_BUILD_PATH);
   const scenarios = [
     {
       label: 'syntax error in src/scripts/build.ts',
@@ -462,17 +463,17 @@ test('failing compile or CommonJS check exits 1 BEFORE overwriting any file (inc
       assert.strictEqual(res.code, 1, `${sc.label}: expected exit code 1`);
       assert.ok(res.stderr.length > 0, `${sc.label}: expected error message on stderr`);
       assert.strictEqual(
-        fs.readFileSync(path.join(repo, 'public', 'playlist-panel.js'), 'utf8'),
+        readSource(path.join(repo, 'public', 'playlist-panel.js')),
         sentinelPublic,
         `${sc.label}: public/playlist-panel.js must not be overwritten`
       );
       assert.strictEqual(
-        fs.readFileSync(path.join(repo, 'server', 'app.js'), 'utf8'),
+        readSource(path.join(repo, 'server', 'app.js')),
         sentinelServer,
         `${sc.label}: server/app.js must not be overwritten`
       );
       assert.strictEqual(
-        fs.readFileSync(path.join(repo, 'scripts', 'translate-i18n.js'), 'utf8'),
+        readSource(path.join(repo, 'scripts', 'translate-i18n.js')),
         sentinelTranslate,
         `${sc.label}: scripts/translate-i18n.js must not be overwritten`
       );

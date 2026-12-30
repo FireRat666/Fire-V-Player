@@ -18,6 +18,7 @@ import type {
   PlayerStateData,
   PoseSample,
   SavedListItem,
+  LyricsMode,
   ServerMessage,
   SingerItem,
   SingerLayout,
@@ -213,6 +214,7 @@ export interface CoreState {
   countdownUntil?: number;
   autoSync?: boolean;
   captions?: boolean;
+  lyrics?: LyricsMode;
   blocked?: boolean;
   blockedTimer?: IntervalHandle | null;
 
@@ -616,6 +618,7 @@ export interface CoreState {
   recieveBrowserMessage(msg: ServerMessage): void;
   loadCaptionsPref(): boolean | undefined;
   setCaptions(on: boolean): void;
+  setLyrics(mode: LyricsMode): void;
   sendBrowserMessage(msg: OutgoingMessage, noAck?: boolean): Promise<void> | undefined;
   parseMessage(msg: string): void;
   liveEnd(serverNow: number): number;

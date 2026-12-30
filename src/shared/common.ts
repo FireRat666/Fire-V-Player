@@ -11,7 +11,16 @@ export interface VideoChannel {
   name?: string;
 }
 
+/** A song's lyrics as the host or its singer set them for everyone: which match, and how far they're moved. */
+export interface LyricsChoice {
+  id?: number;
+  offset?: number; // seconds; above 0 the words come later
+}
+
+export type LyricsMode = 'auto' | 'on' | 'off';
+
 export interface VideoItem {
+  lyrics?: LyricsChoice;
   link: string;
   title?: string;
   duration?: number;
@@ -77,6 +86,7 @@ export interface OutgoingMessage {
   id?: string;
   km?: boolean;
   cc?: boolean;
+  ly?: LyricsMode;
   type?: string;
   switch?: boolean;
   volume?: number;
@@ -250,6 +260,9 @@ export interface CommandsMap {
   REQUEST_STATE: string;
   SET_BLOCKED: string;
   ADMIN_TAKE_OVER: string;
+  SET_LYRICS: string;
+  LYRICS_CHANGED: string;
+  LYRICS_MODE: string;
 }
 
 export type PlayerMode = 'playlist' | 'karaoke';

@@ -8,13 +8,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
 const ORIG_PATH = path.join(ROOT, 'test', 'fixtures', 'media-sources.orig.txt');
 const BUILT_PATH = process.env.FVP_TEST_MEDIA_SOURCES_PATH || path.join(ROOT, 'public', 'media-sources.js');
-const ORIG_SRC = fs.readFileSync(ORIG_PATH, 'utf8');
-const BUILT_SRC = fs.readFileSync(BUILT_PATH, 'utf8');
+const ORIG_SRC = readSource(ORIG_PATH);
+const BUILT_SRC = readSource(BUILT_PATH);
 
 function plain(v) {
   return v === undefined ? undefined : JSON.parse(JSON.stringify(v));

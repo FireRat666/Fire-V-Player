@@ -258,6 +258,7 @@ export function render(panel: PanelState): void {
   // More view: its switches and dropdowns.
   setOnOff(panel, panel.autoSyncBtn, panel.autoSync);
   setOnOff(panel, panel.captionsBtn, panel.core.captions !== false);
+  setDropdownValue(panel, panel.lyricsDropdown, panel.core.lyrics || 'auto');
   // The video's own names for its tracks (YouTube's), not translated; a dropdown picks by its
   // text, so a name two tracks share gets the track's id too.
   const named = (list: YouTubeTrackEntry[]): DropdownChoice[] =>
@@ -363,6 +364,10 @@ export function render(panel: PanelState): void {
 
   // Host controls
   panel.display(panel.hostSection, host);
+  const singing = panel.karaoke && current && current.user;
+  panel.display(panel.lyricsSection, !!current && !current.live && (host || !!(singing && window.user && singing.id === window.user.id)));
+  // Karaoke's words to add are for YouTube: BeatSaver's songs don't have them in their names.
+  (panel.searchOptionChips || []).forEach(chip => panel.display(chip, panel.searchSource === 'youtube'));
   if (panel.karaoke) {
     setOnOff(panel, panel.autoAdvanceBtn, !!player.autoAdvance);
   } else {

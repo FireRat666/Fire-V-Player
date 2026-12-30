@@ -81,6 +81,7 @@ export interface SearchSourceInfo {
 // What Search can search, in the order its dropdown lists them.
 export const SEARCH_SOURCES: Record<SearchSourceKey, SearchSourceInfo> = {
   youtube: { label: 'YouTube', status: 'Searching YouTube.' },
+  beatsaver: { label: 'BeatSaver', status: 'Searching BeatSaver songs.' },
   archive: { label: 'Archive Films', status: 'Searching Internet Archive films and TV.' },
   tubi: { label: 'Tubi', status: 'Searching Tubi. The first search takes a few seconds.' },
   nasa: { label: 'NASA+', status: 'Searching NASA+.' },

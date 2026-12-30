@@ -2,6 +2,7 @@
 
 import type { DetectedMedia } from '../shared';
 import { BaseMediaSource } from './base-source';
+import { beatSaverSong, makeSongCard } from './beatsaver';
 import { MEDIA_STATE, RATING_TIMEOUT_MS } from './constants';
 import type { DashPlayer, HlsInstance, MpegTsPlayer } from './external';
 import { NoReferrerLoader } from './no-referrer-loader';
@@ -29,12 +30,15 @@ export class VideoElementSource extends BaseMediaSource {
   autoMuted?: boolean;
   wantMuted?: boolean;
   unmuteOnClick?: () => void;
+  songCard?: HTMLElement;
+  songUrl?: string;
+  zipFetch?: AbortController;
 
   constructor(opts: MediaSourceOptions, media: DetectedMedia) {
     super(opts);
     // A Tubi or NASA+ page: its HLS stream comes from the server first (see loadStream). A radio
     // station's stream comes from there too, but is sound, played as a file.
-    const hls = media.type === 'hls' || (!!media.stream && media.type !== 'radio');
+    const hls = media.type === 'hls' || (!!media.stream && media.type !== 'radio' && media.type !== 'beatsaver');
     if (media.type === 'radio') this.live = true;
     // A live MPEG-TS stream has no length or position to seek to, as with a live .m3u8.
     if (media.type === 'mpegts' && media.live) this.live = true;
@@ -51,6 +55,12 @@ export class VideoElementSource extends BaseMediaSource {
     if (media.type === 'radio') {
       el.style.visibility = 'hidden';
       this.radioCard = new RadioCard(opts, media, el);
+    }
+
+    // A BeatSaver song is only sound too: its cover and name show, under its lyrics.
+    if (media.type === 'beatsaver') {
+      el.style.visibility = 'hidden';
+      this.songCard = makeSongCard(opts);
     }
 
     el.addEventListener('loadedmetadata', () => {
@@ -191,6 +201,10 @@ export class VideoElementSource extends BaseMediaSource {
           return;
         }
         if (body.live) this.live = true;
+        if (body.type === 'beatsaver') {
+          this.loadBeatSaver(opts, el, body.url!);
+          return;
+        }
         // A radio station's MPEG-TS stream goes through mpegts.js; its other sound plays as a file.
         const type = body.type === 'mpegts' ? 'mpegts' : body.audio ? 'file' : 'hls';
         this.load(opts, { type, live: !!body.live, noReferrer: !!body.noReferrer }, el, body.url!);
@@ -200,6 +214,22 @@ export class VideoElementSource extends BaseMediaSource {
         // A station whose stream couldn't be found says so on its card, not "Tuning in...".
         if (this.radioCard) this.radioCard.show(false, false, true);
         opts.onError(err.message);
+      });
+  }
+
+  /** Fetches a BeatSaver map's .zip and plays the song in it. */
+  loadBeatSaver(opts: MediaSourceOptions, el: HTMLVideoElement, url: string): void {
+    const stop = (this.zipFetch = new AbortController());
+    beatSaverSong(url, stop.signal)
+      .then(song => {
+        if (this.destroyed) return;
+        this.songUrl = URL.createObjectURL(song);
+        el.src = this.songUrl;
+      })
+      .catch((err: Error) => {
+        if (this.destroyed) return;
+        console.warn('[MediaSwitch] BeatSaver song failed:', err);
+        opts.onError("Couldn't load this song from BeatSaver.");
       });
   }
 
@@ -473,9 +503,12 @@ export class VideoElementSource extends BaseMediaSource {
       } catch (e) {}
     }
     if (this.mpegts) this.mpegts.destroy();
+    if (this.zipFetch) this.zipFetch.abort();
+    if (this.songCard) this.songCard.remove();
     this.el.pause();
     this.el.removeAttribute('src');
     this.el.load();
     this.el.remove();
+    if (this.songUrl) URL.revokeObjectURL(this.songUrl);
   }
 }

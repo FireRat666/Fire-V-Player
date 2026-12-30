@@ -17,6 +17,8 @@ const { getInnertube } = require('./youtube/youtubeiService.js') as typeof impor
 import archive = require('./archive.js');
 import streaming = require('./streaming.js');
 import eso = require('./eso.js');
+import beatsaver = require('./beatsaver.js');
+import lyrics = require('./lyrics.js');
 import radio = require('./radio.js');
 import media = require('./media.js');
 import MediaSources = require('../public/media-sources.js');
@@ -156,6 +158,7 @@ interface LeanVideoItem {
   live?: true;
   liveStart?: number;
   thumbnail?: string;
+  lyrics?: import('../shared/common').LyricsChoice;
   user?: { id?: string | null; name?: string } | null;
   votes?: number;
 }
@@ -408,6 +411,7 @@ class App {
           userId: video.user ? (video.user.id ?? null) : null,
           // A live video, and where its stream's position 0 was (see setLivePosition), so the
           // room's saved time still means the same point in it.
+          ...(video.lyrics ? { lyrics: video.lyrics } : {}),
           ...(video.live ? { live: true as const } : {}),
           ...(video.live && video.liveStart ? { liveStart: video.liveStart } : {})
         };
@@ -563,9 +567,30 @@ class App {
       if (link.length > media.MAX_LINK_LENGTH) { res.status(422).json({ error: 'That link is too long.' }); return; }
       try {
         const kind = media.detect(link);
-        res.set('Cache-Control', 'no-store').json(await (kind && kind.type === 'radio' ? radio.streamFor(link) : streaming.streamFor(link)));
+        res.set('Cache-Control', 'no-store').json(await (kind && kind.type === 'radio' ? radio.streamFor(link)
+          : kind && kind.type === 'beatsaver' ? beatsaver.streamFor(link) : streaming.streamFor(link)));
       } catch (e) {
         res.status(422).json({ error: (e as Error).message || "Couldn't find that video's stream." });
+      }
+    });
+    // A song's timed lyrics from LRCLIB (server/lyrics.js), by its title and length, asked for by
+    // every screen that shows them (the page, and the world's own, which is on another site).
+    // Each address gets a minute's worth of new songs, as LRCLIB limits this server as a whole.
+    let lyricsAsks = new Map<string, number>();
+    let lyricsMinute = 0;
+    this.app.get('/api/lyrics', async (req, res) => {
+      res.set('Access-Control-Allow-Origin', '*');
+      const minute = Math.floor(Date.now() / 60000);
+      if (minute !== lyricsMinute) { lyricsMinute = minute; lyricsAsks = new Map(); }
+      const ip = String(req.ip || 'unknown');
+      const asks = (lyricsAsks.get(ip) || 0) + 1;
+      lyricsAsks.set(ip, asks);
+      if (asks > 60) { res.status(429).set('Cache-Control', 'no-store').json({ error: 'Too many lyrics lookups. Try again in a minute.' }); return; }
+      try {
+        const found = await lyrics.find(String(req.query.title || ''), Number(req.query.duration) || 0, Number(req.query.id) || undefined);
+        res.set('Cache-Control', 'public, max-age=600').json(found);
+      } catch (e) {
+        res.status(503).set('Cache-Control', 'no-store').json({ error: (e as Error).message || "Couldn't look the lyrics up." });
       }
     });
     // Whether a Tubi or Internet Archive link is for adults (see media.isMature), asked for by the
@@ -998,6 +1023,9 @@ class App {
         break;
       case Commands.RESTART_SONG:
         await karaokeHandler.restartSong(this, ws);
+        break;
+      case Commands.SET_LYRICS:
+        await this.setLyrics(ws, msg.data);
         break;
       case Commands.TOGGLE_AUTO_ADVANCE:
         await karaokeHandler.toggleAutoAdvance(this, ws);
@@ -1520,14 +1548,61 @@ class App {
   }
 
   /**
+   * Moves the playing song's lyrics, or takes the next match when they're another song's, for
+   * everyone in the room (see Commands.SET_LYRICS). For the host, or whoever is singing it.
+   *
+   * @param {Object} ws - The client asking.
+   * @param {Object} data - { link } and one of { shift }, { next } or { reset }.
+   * @returns {Promise<void>}
+   */
+  async setLyrics(ws: AppSocket, data: unknown): Promise<void> {
+    const player = this.videoPlayers[ws.i];
+    const ask = (data || {}) as { link?: unknown; shift?: unknown; next?: unknown; reset?: unknown };
+    const current = () => player && player.playlist[player.currentTrack];
+    const track = current();
+    if (!player || !track || !ws.u || !ws.u.id || track.link !== ask.link) return;
+    const allowed = (): boolean => player.host.id === ws.u!.id
+      || !!(player.isKaraoke && track.user && track.user.id === ws.u!.id);
+    if (!allowed()) {
+      this.send(ws, Commands.ERROR, { message: 'Only the host or the singer can change the lyrics.' });
+      return;
+    }
+    const now = track.lyrics || {};
+    const shift = Number(ask.shift);
+    if (ask.reset === true) track.lyrics = {};
+    else if (ask.next === true) {
+      try {
+        const list = await lyrics.matches(track.title || '', track.duration || 0);
+        // Another song, or another host, since it was asked.
+        if (current() !== track || !allowed()) return;
+        if (list.length < 2) {
+          this.send(ws, Commands.ERROR, { message: list.length ? 'There are no other lyrics for this song.' : 'No timed lyrics were found for this song.' });
+          return;
+        }
+        const at = Math.max(0, list.findIndex(m => m.id === now.id));
+        track.lyrics = { id: list[(at + 1) % list.length].id };
+      } catch (error) {
+        this.send(ws, Commands.ERROR, { message: (error as Error).message });
+        return;
+      }
+    } else if (Number.isFinite(shift) && Math.abs(shift) <= 60) {
+      const offset = Math.round(((track.lyrics && track.lyrics.offset || 0) + shift) * 100) / 100;
+      track.lyrics = { ...track.lyrics, offset: Math.max(-120, Math.min(120, offset)) };
+    } else return;
+    player.sockets.forEach(socket => this.send(socket, Commands.LYRICS_CHANGED, { link: track.link, lyrics: track.lyrics }));
+    await this.savePlayerState(ws.i);
+  }
+
+  /**
    * Searches YouTube or the Internet Archive, or looks up a pasted media link.
    * Transmits `SEARCH_RESULTS` back to the requesting WebSocket client.
    *
    * The SEARCH message's data is either a plain string (a YouTube search or a link) or
-   * `{ term: string, source: 'youtube' | 'archive' | 'tubi' | 'nasa' | 'eso' | 'esodome' | 'shoutcast' | 'radiobrowser' | 'somafm' | 'internetradio' | 'screen', searchId?: string|number }`;
+   * `{ term: string, source: 'youtube' | 'archive' | 'tubi' | 'nasa' | 'eso' | 'esodome' | 'shoutcast' | 'radiobrowser' | 'somafm' | 'internetradio' | 'screen' | 'beatsaver', searchId?: string|number }`;
    * 'screen' takes a screen.sdq.st room code (or its link) and gives that room's screen share.
    * 'archive' searches the Internet Archive's public-domain movies and TV, 'tubi' the titles in Tubi's
    * categories, 'nasa' NASA+ (see server/streaming.js), 'eso' ESO's videos and 'esodome' its fulldome ones (server/eso.js),
+   * 'beatsaver' the songs of BeatSaver's maps (server/beatsaver.js),
    * and 'shoutcast', 'radiobrowser', 'somafm' and 'internetradio' radio stations in Shoutcast's, Radio Browser's and internet-radio.com's directories and SomaFM's channels (server/radio.js). A pasted link is looked up whichever source
    * is picked. A `searchId` comes back on the SEARCH_RESULTS reply (and on the search's ERROR), so
    * a client can tell which of its searches a reply answers. Every search gets one SEARCH_RESULTS.
@@ -1542,7 +1617,7 @@ class App {
     const raw = String((queryObj ? queryObj.term : data) || '').trim();
     let term = raw.slice(0, 500);
     const source = queryObj && typeof queryObj.source === 'string'
-      && ['archive', 'tubi', 'nasa', 'eso', 'esodome', 'shoutcast', 'radiobrowser', 'somafm', 'internetradio', 'screen'].includes(queryObj.source)
+      && ['archive', 'tubi', 'nasa', 'eso', 'esodome', 'shoutcast', 'radiobrowser', 'somafm', 'internetradio', 'screen', 'beatsaver'].includes(queryObj.source)
       ? queryObj.source : 'youtube';
     // A screen share's room code is its watch link; a pasted link (watch or publish) is used as it is.
     if (source === 'screen' && term && !/^(https?:\/\/|www\.)/i.test(term)) {
@@ -1648,6 +1723,17 @@ class App {
       } catch (error) {
         console.error(`Error searching ${name} for ${JSON.stringify(term)}:`, (error as Error).message);
         fail(`${name} search failed. Try again in a moment.`);
+      }
+      return;
+    }
+    if (source === 'beatsaver') {
+      try {
+        const songs = await beatsaver.search(term);
+        console.log(`[SEARCH] beatsaver ${JSON.stringify(term)}: ${songs.length} results in ${Date.now() - started}ms (socket type: ${ws.type || 'N/A'}).`);
+        results(songs);
+      } catch (error) {
+        console.error(`Error searching BeatSaver for ${JSON.stringify(term)}:`, (error as Error).message);
+        fail('BeatSaver search failed. Try again in a moment.');
       }
       return;
     }

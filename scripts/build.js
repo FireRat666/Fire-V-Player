@@ -332,7 +332,8 @@ const SERVER_TARGETS = [
   serverTarget('bilibili'),
   serverTarget('loc'),
   serverTarget('eso'),
-  serverTarget('archive')
+  serverTarget('archive'),
+  serverTarget('streaming')
 ];
 
 function serverTarget(rel) {

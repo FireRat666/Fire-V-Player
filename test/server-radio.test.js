@@ -536,14 +536,26 @@ test('parity: streamFor and Express relay (direct HTTPS, MPEG-TS, HLS, relay lim
     if (relayEnv.RADIO_RELAY === 'on') {
       const app = express();
       app.set('trust proxy', true);
-      app.get('/api/radio', (req, res) => r.relay(req, res, l => !l.includes('forbidden')));
+      let activeServerRes = 0;
+      const onResClosedWaiters = [];
+      app.get('/api/radio', (req, res) => {
+        activeServerRes++;
+        res.on('close', () => {
+          activeServerRes--;
+          if (activeServerRes === 0) while (onResClosedWaiters.length) onResClosedWaiters.shift()();
+        });
+        return r.relay(req, res, l => !l.includes('forbidden'));
+      });
+      const waitServerDrained = () => activeServerRes === 0
+        ? Promise.resolve()
+        : new Promise(resolve => onResClosedWaiters.push(resolve));
       const server = await new Promise(resolve => {
         const s = app.listen(0, '127.0.0.1', () => resolve(s));
       });
       const port = server.address().port;
 
       const reqHttp = (p, headers = {}) => new Promise((resolve, reject) => {
-        const req = http.request({ host: '127.0.0.1', port, path: p, headers }, res => {
+        const req = http.request({ host: '127.0.0.1', port, path: p, headers, agent: false }, res => {
           const bufs = [];
           res.on('data', d => bufs.push(d));
           res.on('end', () => resolve({
@@ -559,7 +571,7 @@ test('parity: streamFor and Express relay (direct HTTPS, MPEG-TS, HLS, relay lim
 
       const opened = [];
       const openRelay = (p, headers = {}) => new Promise((resolve, reject) => {
-        const req = http.request({ host: '127.0.0.1', port, path: p, headers }, res => {
+        const req = http.request({ host: '127.0.0.1', port, path: p, headers, agent: false }, res => {
           const entry = { status: res.statusCode, req, res };
           opened.push(entry);
           if (res.statusCode !== 200) {
@@ -606,8 +618,8 @@ test('parity: streamFor and Express relay (direct HTTPS, MPEG-TS, HLS, relay lim
           h.res.on('end', res);
           h.res.on('close', res);
         })));
-        // Allow close callbacks to settle
-        await new Promise(res => setImmediate(res));
+        // Wait deterministically until every server-side response has emitted 'close'.
+        await waitServerDrained();
         out.timersAfterRelayClose = clock.pendingTimers();
       } finally {
         for (const fn of openUpstreams) fn();
@@ -848,5 +860,155 @@ test('parity: directory searches (Shoutcast, Radio Browser, SomaFM, internet-rad
     assert.strictEqual(b.out.npSpoon.text, 'Pink Floyd - Time');
     assert.strictEqual(typeof b.out.npSpoon.endsAt, 'number');
     assert.deepStrictEqual(b.pendingTimers, []);
+  }
+});
+
+
+test('parity: relay total and per-address limits at limit and one over, with and without RADIO_RELAY_MAX', async () => {
+  const { orig, built } = readServerSources(REL, 'FVP_TEST_RADIO_PATH');
+
+  async function runLimitScenario(source, relayEnv, expectedTotal) {
+    const clock = createFakeClock(1_700_000_000_000);
+    const logs = createLogCapture();
+    const openUpstreams = [];
+
+    const fetchPublic = async (url, opts = {}) => {
+      if (url === 'https://st.example/cap.pls') {
+        return makeFakeRes({
+          url,
+          headers: { 'content-type': 'audio/x-scpls' },
+          chunks: ['[playlist]\nFile1=http://cap.example:8000/live\n']
+        });
+      }
+      if (url === 'https://cap.example:8000/live') throw new Error('ECONNREFUSED');
+      if (url === 'http://cap.example:8000/live') {
+        let release;
+        const hold = new Promise(resolve => { release = resolve; });
+        const entry = { release: () => release({ done: true, value: undefined }) };
+        openUpstreams.push(entry);
+        if (opts.signal) {
+          opts.signal.addEventListener('abort', entry.release, { once: true });
+        }
+        return makeFakeRes({
+          url,
+          headers: { 'content-type': 'audio/mpeg' },
+          chunks: [Buffer.from('OK'), () => hold]
+        });
+      }
+      return makeFakeRes({ ok: false, status: 404, url });
+    };
+
+    const r = makeRadioEnv(source, { clock, logs, env: relayEnv, fetchPublic });
+    const app = express();
+    app.set('trust proxy', true);
+    let activeServerRes = 0;
+    const closeWaiters = [];
+    app.get('/api/radio', (req, res) => {
+      activeServerRes++;
+      res.on('close', () => {
+        activeServerRes--;
+        for (let i = closeWaiters.length - 1; i >= 0; i--) {
+          if (activeServerRes <= closeWaiters[i].target) {
+            const w = closeWaiters.splice(i, 1)[0];
+            w.resolve();
+          }
+        }
+      });
+      return r.relay(req, res, () => true);
+    });
+    const waitActiveAtMost = target => activeServerRes <= target
+      ? Promise.resolve()
+      : new Promise(resolve => closeWaiters.push({ target, resolve }));
+
+    const server = await new Promise(resolve => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const port = server.address().port;
+    const opened = [];
+
+    const openRelay = (p, ip) => new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path: p, headers: { 'X-Forwarded-For': ip }, agent: false }, res => {
+        const entry = { status: res.statusCode, req, res };
+        opened.push(entry);
+        if (res.statusCode !== 200) {
+          let b = '';
+          res.on('data', d => { b += d; });
+          res.on('end', () => resolve({ status: res.statusCode, body: b }));
+          return;
+        }
+        res.once('data', () => resolve({ status: res.statusCode, entry }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+
+    try {
+      const relayPath = `/api/radio?link=${encodeURIComponent('https://st.example/cap.pls#radio')}`;
+
+      // 1. Per-IP limit (3): 3 streams on .0 succeed, 4th on .0 gets 429
+      const perIp = [];
+      for (let i = 0; i < 4; i++) {
+        perIp.push((await openRelay(relayPath, '198.51.100.0')).status);
+      }
+
+      // 2. Fill remaining global slots across distinct IPs (at most 3 per IP) up to expectedTotal
+      const fillStatuses = [];
+      for (let n = 3; n < expectedTotal; n++) {
+        const ip = `198.51.100.${Math.floor(n / 3)}`;
+        fillStatuses.push((await openRelay(relayPath, ip)).status);
+      }
+
+      // 3. One over global limit from a brand-new IP -> 429!
+      const overTotal = await openRelay(relayPath, '198.51.100.99');
+
+      // 4. Release one active stream -> slot opens for 1 new stream (200), next gets 429!
+      const closedTarget = activeServerRes - 1;
+      openUpstreams[0].release();
+      await waitActiveAtMost(closedTarget);
+      const afterFreeOk = (await openRelay(relayPath, '198.51.100.99')).status;
+      const afterRefill429 = (await openRelay(relayPath, '198.51.100.100')).status;
+
+      // 5. Release all streams and verify every timer is cleared
+      for (const u of openUpstreams) u.release();
+      await Promise.all(opened.map(h => new Promise(res => {
+        if (h.res.complete || h.res.destroyed) return res();
+        h.res.resume();
+        h.res.on('end', res);
+        h.res.on('close', res);
+      })));
+      await waitActiveAtMost(0);
+
+      return {
+        perIp,
+        allFilledOk: fillStatuses.every(s => s === 200),
+        filledCount: fillStatuses.length,
+        overTotalStatus: overTotal.status,
+        overTotalBody: overTotal.body,
+        afterFreeOk,
+        afterRefill429,
+        timersAfterClose: clock.pendingTimers()
+      };
+    } finally {
+      for (const u of openUpstreams) u.release();
+      for (const h of opened) h.req.destroy();
+      server.closeAllConnections();
+      await new Promise(res => server.close(res));
+    }
+  }
+
+  for (const [relayEnv, expectedTotal] of [
+    [{ RADIO_RELAY: 'on' }, 40],
+    [{ RADIO_RELAY: 'on', RADIO_RELAY_MAX: '5' }, 5]
+  ]) {
+    const b = await runLimitScenario(built, relayEnv, expectedTotal);
+    const o = await runLimitScenario(orig, relayEnv, expectedTotal);
+    assert.deepStrictEqual(b, o, `relayEnv=${JSON.stringify(relayEnv)}`);
+    assert.deepStrictEqual(b.perIp, [200, 200, 200, 429]);
+    assert.strictEqual(b.allFilledOk, true);
+    assert.strictEqual(b.filledCount, expectedTotal - 3);
+    assert.strictEqual(b.overTotalStatus, 429);
+    assert.strictEqual(b.afterFreeOk, 200);
+    assert.strictEqual(b.afterRefill429, 429);
+    assert.deepStrictEqual(b.timersAfterClose, []);
   }
 });

@@ -36,7 +36,7 @@ interface HostPlayerState {
   votes: HostVote[];
   sockets: HostSocket[];
   takeoverTimeout?: ReturnType<typeof setTimeout> | null;
-  seekedTrack?: VideoItem;
+  seekedTrack?: VideoItem | null;
 }
 
 interface HostAppLike {

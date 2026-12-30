@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "rootDirs": ["src", "src/server/ambient"]
   },
-  "include": ["src/server/**/*.ts"]
+  "include": ["src/server/**/*.ts", "src/scripts/**/*.ts"]
 }

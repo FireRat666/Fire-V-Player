@@ -24,7 +24,7 @@ It features a persistent state using a PostgreSQL database, making it suitable f
 
 ## Project Structure
 
--   `/src`: TypeScript source modules for frontend scripts built into `/public` and backend server modules built into `/server`.
+-   `/src`: TypeScript source modules for frontend scripts built into `/public`, backend server modules built into `/server`, and CLI scripts built into `/scripts`.
     -   `/shared`: Shared TypeScript types for the Creator SDK, player state, commands, Core, server modules, and helper scripts.
     -   `/bootstrap`: Modular TypeScript sources for `public/playlist-player.js`, `public/snippet.js`, `public/base-player.js`, `public/playlist.js`, and `public/karaoke.js`.
     -   `/commands`: TypeScript source for `public/commands.js`.
@@ -37,10 +37,14 @@ It features a persistent state using a PostgreSQL database, making it suitable f
     -   `/player`: Modular TypeScript sources for `public/player.js`.
     -   `/playlist-panel`: Modular TypeScript sources for the in-world playlist panel.
     -   `/qr`: Modular TypeScript sources for `public/qr.js`.
+    -   `/scripts`: TypeScript sources for `scripts/build.js` and `scripts/translate-i18n.js`.
     -   `/server`: TypeScript sources for the Node.js server modules compiled into `/server` (including `app.ts`, `/config`, `/handlers`, `/models`, and `/youtube`).
     -   `/site-browser`: Modular TypeScript sources for `public/site-browser.js`.
     -   `/tubi`: Modular TypeScript sources for `public/tubi-resolve.js` and `public/tubi-native.js`.
     -   `/youtube`: Modular TypeScript sources for `public/yt-resolve.js`, `public/yt-potoken.js`, and `public/youtube-native.js`.
+-   `/scripts`: Compiled Node.js CommonJS CLI scripts generated from `/src/scripts/` (plus hand-edited `i18n-fixes.json`).
+    -   `build.js`: Rebuilds `/public`, `/server`, and `/scripts` from `/src`.
+    -   `translate-i18n.js`: Extracts playlist panel strings and updates `/public/i18n/` with LibreTranslate.
 -   `/server`: Contains the compiled backend Node.js CommonJS modules generated from `/src/server/` (plus `/migrations`), committed so production deploys only need `npm install` and `npm start`.
     -   `app.js`: The main application entry point, handling WebSocket connections, server logic, and the main tick loop.
     -   `/youtube`: Scraper for searching YouTube.
@@ -64,15 +68,15 @@ It features a persistent state using a PostgreSQL database, making it suitable f
 
 ## Building the TypeScript Scripts
 
-All classic runtime scripts under `public/` (except the hand-edited `config.js` and the translation files under `public/i18n/`) are written in TypeScript under `src/` (with shared types under `src/shared/`) and bundled into plain classic scripts under `public/` (`playlist-panel.js`, `core.js`, `player.js`, `native-video.js`, `media-players.js`, `yt-resolve.js`, `yt-potoken.js`, `youtube-native.js`, `tubi-resolve.js`, `tubi-native.js`, `media-sources.js`, `commands.js`, `site-browser.js`, `playlist-player.js`, `snippet.js`, `base-player.js`, `qr.js`, `i18n.js`, `fit-screen.js`, `say-names.js`, `playlist.js`, and `karaoke.js`; `commands.js`, `yt-resolve.js`, `yt-potoken.js`, and `tubi-resolve.js` target ES5 syntax). All Node.js server modules under `server/` (except `server/migrations/`) are written in TypeScript under `src/server/` and compiled standalone to plain CommonJS under `server/`:
+All classic runtime scripts under `public/` (except the hand-edited `config.js` and the translation files under `public/i18n/`) are written in TypeScript under `src/` (with shared types under `src/shared/`) and bundled into plain classic scripts under `public/` (`playlist-panel.js`, `core.js`, `player.js`, `native-video.js`, `media-players.js`, `yt-resolve.js`, `yt-potoken.js`, `youtube-native.js`, `tubi-resolve.js`, `tubi-native.js`, `media-sources.js`, `commands.js`, `site-browser.js`, `playlist-player.js`, `snippet.js`, `base-player.js`, `qr.js`, `i18n.js`, `fit-screen.js`, `say-names.js`, `playlist.js`, and `karaoke.js`; `commands.js`, `yt-resolve.js`, `yt-potoken.js`, and `tubi-resolve.js` target ES5 syntax). All Node.js server modules under `server/` (except `server/migrations/`) are written in TypeScript under `src/server/` and compiled standalone to plain CommonJS under `server/`. The build and translation scripts under `scripts/` (`build.js` and `translate-i18n.js`; `scripts/i18n-fixes.json` is hand-edited) are written in TypeScript under `src/scripts/` and compiled standalone to plain CommonJS under `scripts/`:
 
 ```bash
-npm run typecheck   # run TypeScript strict type checking (frontend and server)
-npm run build       # rebuild public/*.js and server/**/*.js from src/
+npm run typecheck   # run TypeScript strict type checking (frontend, server, and scripts)
+npm run build       # rebuild public/*.js, server/**/*.js, and scripts/*.js from src/
 npm test            # run the test suite (checks that built files match src/)
 ```
 
-Commit the rebuilt `public/*.js` and `server/**/*.js` files alongside changes under `src/`.
+Commit the rebuilt `public/*.js`, `server/**/*.js`, and `scripts/*.js` files alongside changes under `src/`. Because `scripts/build.js` builds itself last (and only writes after every source compiles), if `scripts/build.js` ever gets broken you can restore it with `git checkout -- scripts/build.js`.
 
 ## License
 

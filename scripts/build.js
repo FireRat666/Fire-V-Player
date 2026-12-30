@@ -333,7 +333,8 @@ const SERVER_TARGETS = [
   serverTarget('loc'),
   serverTarget('eso'),
   serverTarget('archive'),
-  serverTarget('streaming')
+  serverTarget('streaming'),
+  serverTarget('radio')
 ];
 
 function serverTarget(rel) {

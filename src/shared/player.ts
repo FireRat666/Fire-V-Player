@@ -477,7 +477,7 @@ export interface SiteBrowserMessage {
 }
 
 export interface FireSiteBrowserInstance {
-  open(site: string): Promise<void>;
+  open(site: string, query?: string): Promise<void>;
   moveTo(position: BSVector3): Promise<void>;
   offer(offer: SiteBrowserOffer | null): void;
   destroy(): void;

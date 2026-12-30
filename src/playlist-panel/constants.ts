@@ -71,7 +71,9 @@ export const SETUP_GUIDE_QR: readonly string[] = [
   '1111111001110111111100011'
 ];
 // Sources whose site can be opened in a browser window beside the panel (Browse, site-browser.js).
-export const BROWSE_SITES: readonly BrowseSiteKey[] = ['shoutcast', 'internetradio', 'tubi'];
+export const BROWSE_SITES: readonly BrowseSiteKey[] = ['shoutcast', 'internetradio', 'tubi', 'soundcloud', 'audiomack'];
+// Those searched on their own site, in Browse's window: their search takes a key from anywhere else.
+export const SITE_SEARCHES: readonly BrowseSiteKey[] = ['soundcloud', 'audiomack'];
 
 export interface SearchSourceInfo {
   label: string;
@@ -81,7 +83,13 @@ export interface SearchSourceInfo {
 // What Search can search, in the order its dropdown lists them.
 export const SEARCH_SOURCES: Record<SearchSourceKey, SearchSourceInfo> = {
   youtube: { label: 'YouTube', status: 'Searching YouTube.' },
+  soundcloud: { label: 'SoundCloud', status: 'Searching SoundCloud on its own site.' },
+  audiomack: { label: 'Audiomack', status: 'Searching Audiomack on its own site.' },
+  audius: { label: 'Audius', status: 'Searching Audius songs.' },
+  archiveaudio: { label: 'Archive Music', status: "Searching the Internet Archive's music." },
   beatsaver: { label: 'BeatSaver', status: 'Searching BeatSaver songs.' },
+  jamendo: { label: 'Jamendo', status: 'Searching Jamendo songs.' },
+  mixcloud: { label: 'Mixcloud', status: 'Searching Mixcloud shows.' },
   archive: { label: 'Archive Films', status: 'Searching Internet Archive films and TV.' },
   tubi: { label: 'Tubi', status: 'Searching Tubi. The first search takes a few seconds.' },
   nasa: { label: 'NASA+', status: 'Searching NASA+.' },

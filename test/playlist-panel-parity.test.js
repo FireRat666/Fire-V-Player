@@ -358,8 +358,8 @@ function createEnv(panelSrc, opts = {}) {
     }
     static width() { return 1.6; }
     static height() { return 1.0; }
-    async open(site) {
-      siteBrowserCalls.push(['open', site]);
+    async open(site, query) {
+      siteBrowserCalls.push(query ? ['open', site, query] : ['open', site]);
       if (opts.failBrowseOpen) throw new Error('open failed');
     }
     async moveTo(pos) { siteBrowserCalls.push(['moveTo', cleanVal(pos)]); }
@@ -1091,6 +1091,46 @@ test('parity: Browse window, radio checks, Tubi offers, and Donate window', asyn
     donateGo.emit('browser-message', JSON.stringify({ from: 'donate-panel', action: 'open', url: 'https://evil.example/phish' }));
     donateGo.emit('browser-message', JSON.stringify({ from: 'donate-panel', action: 'close' }));
   });
+});
+
+// New since the conversion, so there's no original to compare with.
+test('SoundCloud and Audiomack are searched on their own sites, and offer the song that is open', async () => {
+  for (const karaoke of [false, true]) {
+    const env = createEnv(BUILT_SRC, { karaoke });
+    const { panel } = env;
+    await panel.build();
+    await panel.open();
+    panel.openSearch();
+    env.change(panel.sourceDropdown, 'SoundCloud');
+    panel.searchQuery = 'bad guy';
+    panel.doSearch();
+    await env.flushMicrotasks();
+    await env.tick(150);
+    const snap = env.snapshot();
+    assert.deepEqual(snap.siteBrowserCalls.filter(c => c[0] === 'open'), [['open', 'soundcloud', 'bad guy']]);
+    assert.ok(!JSON.stringify(snap.coreCalls).includes('"term":"bad guy"'), 'the server is not asked');
+
+    panel.onBrowseMessage({ type: 'page', url: 'https://soundcloud.com/search/sounds?q=bad%20guy', title: 'x' });
+    assert.ok(!panel.browseOffer);
+    panel.onBrowseMessage({ type: 'page', url: 'https://soundcloud.com/billieeilish/bad-guy?in=x', title: 'Stream bad guy by Billie Eilish | Listen online for free on SoundCloud' });
+    assert.deepEqual([panel.browseOffer.link, panel.browseOffer.title], ['https://soundcloud.com/billieeilish/bad-guy', 'bad guy by Billie Eilish']);
+
+    // Another search goes to the window that's open.
+    env.change(panel.sourceDropdown, 'Audiomack');
+    panel.searchQuery = 'ophelia';
+    panel.doSearch();
+    await env.flushMicrotasks();
+    assert.deepEqual(env.snapshot().siteBrowserCalls.filter(c => c[0] === 'open' || c[0] === 'new').map(c => c[0]), ['new', 'open', 'open']);
+    panel.onBrowseMessage({ type: 'page', url: 'https://audiomack.com/singer/song/tune', title: 'Tune by Singer: Listen on Audiomack' });
+    assert.equal(panel.browseOffer.title, 'Tune by Singer');
+    await panel.addBrowseOffer(false);
+    await env.flushMicrotasks();
+    const calls = JSON.stringify(env.snapshot().coreCalls);
+    // In karaoke it becomes Search's result, to preview or sing; otherwise it's added.
+    if (karaoke) assert.match(calls, /"term":"https:\/\/audiomack\.com\/singer\/song\/tune"/);
+    else assert.match(calls, /audiomack\.com\/singer\/song\/tune/);
+    panel.destroy();
+  }
 });
 
 test('parity: settings (More view), host controls, YouTube tracks, language, and theme/accent changes', async () => {

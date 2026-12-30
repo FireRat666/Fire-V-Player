@@ -55,6 +55,62 @@ var MediaSources = (() => {
     "popular",
     "archive"
   ]);
+  var MUSIC_PAGES = /* @__PURE__ */ new Set([
+    "discover",
+    "explore",
+    "trending",
+    "search",
+    "charts",
+    "stream",
+    "you",
+    "pages",
+    "settings",
+    "upload",
+    "feed",
+    "library",
+    "genres",
+    "tags",
+    "jobs",
+    "legal",
+    "developers",
+    "oembed",
+    "login",
+    "signup",
+    "popular",
+    "world",
+    "playlists",
+    "dashboard",
+    "signin",
+    "messages",
+    "notifications",
+    "premium",
+    "pro",
+    "about",
+    "blog",
+    "live"
+  ]);
+  var MUSIC_LISTS = /* @__PURE__ */ new Set([
+    "sets",
+    "albums",
+    "tracks",
+    "popular-tracks",
+    "reposts",
+    "likes",
+    "followers",
+    "following",
+    "comments",
+    "playlists",
+    "playlist",
+    "album",
+    "song",
+    "songs",
+    "uploads",
+    "favorites",
+    "listens",
+    "stream",
+    "spotlight",
+    "collectibles"
+  ]);
   var TWITCH_PAGES = /* @__PURE__ */ new Set([
     "videos",
     "directory",
@@ -86,9 +142,14 @@ var MediaSources = (() => {
     "nasa",
     "eso",
     "bilibili",
-    "beatsaver"
+    "beatsaver",
+    "soundcloud",
+    "audiomack",
+    "mixcloud",
+    "audius",
+    "jamendo"
   ]);
-  var UNTRUSTED_MESSAGE = "This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.";
+  var UNTRUSTED_MESSAGE = "This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Jamendo and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.";
   var SUITABLE_RATINGS = /* @__PURE__ */ new Set([
     "G",
     "PG",
@@ -214,6 +275,23 @@ var MediaSources = (() => {
     if (host === "beatsaver.com") {
       const id = /^(maps|beatmap)$/.test(parts[0] || "") && parts.length === 2 ? parts[1].toLowerCase() : "";
       return /^[0-9a-f]{1,8}$/.test(id) ? { type: "beatsaver", id, stream: true } : null;
+    }
+    if (["soundcloud.com", "m.soundcloud.com", "audiomack.com", "mixcloud.com", "audius.co", "jamendo.com"].includes(host)) {
+      const NAME = /^[\p{L}\p{N}._%~()'!*-]{1,200}$/u;
+      if (host === "jamendo.com") {
+        return parts[0] === "track" && /^\d{1,12}$/.test(parts[1] || "") ? { type: "jamendo", id: parts[1], stream: true } : null;
+      }
+      let names = parts;
+      if (host === "audiomack.com") {
+        const p = parts[0] === "embed" ? parts.slice(1) : parts;
+        names = p.length !== 3 ? [] : p[1] === "song" ? [p[0], p[2]] : p[0] === "song" ? [p[1], p[2]] : [];
+      }
+      const secret = host.endsWith("soundcloud.com") && names.length === 3 && /^s-[A-Za-z0-9]{4,40}$/.test(names[2]);
+      if (!(names.length === 2 || secret) || !names.every((n) => NAME.test(n))) return null;
+      if (MUSIC_PAGES.has(names[0].toLowerCase()) || MUSIC_LISTS.has(names[1].toLowerCase())) return null;
+      const id = names.join("/");
+      if (host === "audius.co") return { type: "audius", id, stream: true };
+      return { type: host === "audiomack.com" ? "audiomack" : host === "mixcloud.com" ? "mixcloud" : "soundcloud", id };
     }
     if (host === "loc.gov" || host === "lccn.loc.gov" || host === "hdl.loc.gov") {
       const ID = /^[A-Za-z]{0,8}\d{6,14}$/;

@@ -2,7 +2,9 @@
 
 const { TtlCache } = require("./cache.js");
 const API = "https://lrclib.net/api/search";
-const HEADERS = { "user-agent": "karaoke-player/1.0", accept: "application/json" };
+const HEADERS = { "user-agent": "Fire-V-Player (https://github.com/FireRat666/Fire-V-Player)", accept: "application/json" };
+const LRCMUX = "https://api.lrcmux.dev/get";
+const LRCMUX_HEADERS = { "user-agent": "karaoke-player/1.0", accept: "application/json" };
 const TIMEOUT_MS = 1e4;
 const FOUND_TTL_MS = 24 * 60 * 60 * 1e3;
 const MISSING_TTL_MS = 60 * 60 * 1e3;
@@ -111,10 +113,49 @@ function rank(records, title, length) {
     const off = length > 0 && duration > 0 ? Math.abs(length - duration) : 20;
     const fit = off <= 2 ? 3 : off <= 5 ? 2 : off <= 15 ? 1 : off <= 45 ? 0 : -2;
     const score = named * 3 + coverage(plain(artist), inTitle) * 3 + fit + (best.some((l) => l.length > 3) ? 0.5 : 0);
-    scored.push({ score, match: { id: r.id, track, artist, duration, lines: best } });
+    scored.push({ score, match: { id: r.id, track, artist, duration, lines: best, from: "LRCLIB" } });
   }
   return scored.sort((a, b) => b.score - a.score).slice(0, MAX_MATCHES).map((s) => s.match);
 }
+function readLrcmux(answer, title, length) {
+  const a = answer || {};
+  const rows = Array.isArray(a.lines) ? a.lines : [];
+  const track = String(a.track && a.track.title || "");
+  const artist = String(a.track && a.track.artist || "");
+  const duration = Number(a.track && a.track.duration) || 0;
+  if (a.meta && a.meta.instrumental === true || !rows.length) return null;
+  const inTitle = new Set(plain(title).split(" "));
+  if (coverage(plain(track), inTitle) < 0.6 || coverage(plain(artist), inTitle) < 0.5) return null;
+  if (length > 0 && duration > 0 && Math.abs(length - duration) > 45) return null;
+  const lines = rows.map((l, i) => {
+    const start = Number(l && l.start);
+    const text = String(l && l.text || "").trim();
+    if (!l || l.start == null || !Number.isFinite(start) || !text) return null;
+    const next = rows.slice(i + 1).find((n) => n && n.start != null);
+    const end = Number(l.end) > start ? Number(l.end) : next ? Number(next.start) : start + LAST_LINE_MS;
+    const words = (l.words || []).map((w) => [w.start == null ? NaN : Number(w.start), String(w.text || "")]);
+    const timed = words.length > 0 && words.every((w) => Number.isFinite(w[0])) && plain(words.map((w) => w[1]).join("")) === plain(text);
+    return timed ? [start, end, text, words] : [start, end, text];
+  }).filter((l) => !!l);
+  return lines.length ? { id: -1, track, artist, duration, lines, from: "lrcmux" } : null;
+}
+async function askLrcmux(query, length) {
+  const [artist, ...rest] = query.split(/\s+[-–—]\s+/);
+  const title = rest.join(" ");
+  if (plain(artist).length < 1 || plain(title).length < 1 || Date.now() < lrcmuxPausedUntil) return null;
+  try {
+    const ask2 = new URLSearchParams({ artist, title, format: "json", level: "line", ...length ? { duration: String(length) } : {} });
+    const res = await fetch(`${LRCMUX}?${ask2}`, { headers: LRCMUX_HEADERS, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (res.status === 429 || res.status === 503) {
+      lrcmuxPausedUntil = Date.now() + Math.min(600, Math.max(1, Number(res.headers.get("retry-after")) || 30)) * 1e3;
+    }
+    return res.ok ? readLrcmux(await res.json(), query, length) : null;
+  } catch (e) {
+    console.warn("[Lyrics] lrcmux didn't answer:", e.message);
+    return null;
+  }
+}
+let lrcmuxPausedUntil = 0;
 let last = Promise.resolve();
 let waiting = 0;
 let pausedUntil = 0;
@@ -155,6 +196,10 @@ async function matches(title, durationMs) {
         if (found.length) break;
       }
     }
+    if (!found.length) {
+      const other = await askLrcmux(query, length);
+      if (other) found = [other];
+    }
     return found;
   })();
   cache.set(key, lookup, FOUND_TTL_MS);
@@ -170,4 +215,4 @@ async function find(title, durationMs, id) {
   const at = Math.max(0, list.findIndex((m) => m.id === id));
   return list.length ? { found: true, ...list[at], index: at, count: list.length } : { found: false };
 }
-module.exports = { find, matches, cleanTitle, parseLrc, parseLyricsfile, rank };
+module.exports = { find, matches, cleanTitle, parseLrc, parseLyricsfile, rank, readLrcmux };

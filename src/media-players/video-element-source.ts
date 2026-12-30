@@ -3,7 +3,7 @@
 import type { DetectedMedia } from '../shared';
 import { BaseMediaSource } from './base-source';
 import { beatSaverSong, makeSongCard } from './beatsaver';
-import { MEDIA_STATE, RATING_TIMEOUT_MS } from './constants';
+import { MEDIA_STATE, RATING_TIMEOUT_MS, SONG_TYPES } from './constants';
 import type { DashPlayer, HlsInstance, MpegTsPlayer } from './external';
 import { NoReferrerLoader } from './no-referrer-loader';
 import { RadioCard } from './radio-card';
@@ -38,7 +38,7 @@ export class VideoElementSource extends BaseMediaSource {
     super(opts);
     // A Tubi or NASA+ page: its HLS stream comes from the server first (see loadStream). A radio
     // station's stream comes from there too, but is sound, played as a file.
-    const hls = media.type === 'hls' || (!!media.stream && media.type !== 'radio' && media.type !== 'beatsaver');
+    const hls = media.type === 'hls' || (!!media.stream && media.type !== 'radio' && !SONG_TYPES.includes(media.type));
     if (media.type === 'radio') this.live = true;
     // A live MPEG-TS stream has no length or position to seek to, as with a live .m3u8.
     if (media.type === 'mpegts' && media.live) this.live = true;
@@ -57,8 +57,8 @@ export class VideoElementSource extends BaseMediaSource {
       this.radioCard = new RadioCard(opts, media, el);
     }
 
-    // A BeatSaver song is only sound too: its cover and name show, under its lyrics.
-    if (media.type === 'beatsaver') {
+    // A song is only sound too: its cover and name show, under its lyrics.
+    if (SONG_TYPES.includes(media.type) || (media.archive && /\.(mp3|m4a|ogg)$/i.test(String(media.file || '')))) {
       el.style.visibility = 'hidden';
       this.songCard = makeSongCard(opts);
     }

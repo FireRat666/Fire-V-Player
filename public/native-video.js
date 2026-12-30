@@ -64,6 +64,51 @@ var FireNativeScreen = (() => {
   var WARM_REWIND_MS = 1500;
   var WARM_RUN_MS = 400;
   var WARM_START_S = 0.1;
+  var AUDIOMACK_SCRIPT = `(function () {
+  if (window.__fvpBili) return;
+  var want = { play: false, volume: 0, seek: 0, seekN: 0 }, seekN = 0, blocked = '', el = null, pressed = 0;
+  function send(o) {
+    o.from = 'fvp-bili';
+    try { if (window.O && typeof window.O.sendMessage === 'function') window.O.sendMessage('app', JSON.stringify(o)); } catch (e) {}
+  }
+  var play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function () {
+    if (/^audiomack-player/.test(this.id || '')) { el = this; this.volume = want.play ? want.volume : 0; }
+    var r = play.apply(this, arguments);
+    if (el === this && r && typeof r.then === 'function') r.then(function () { blocked = ''; }, function (e) { if (e && e.name === 'NotAllowedError') blocked = e.name; });
+    return r;
+  };
+  function apply() {
+    if (!el) {
+      var b = document.querySelector('[data-amlabs-play-button],button[aria-label^="Play"]');
+      if (b && Date.now() - pressed > 3000) { pressed = Date.now(); b.click(); }
+      return;
+    }
+    if (el.readyState < 1) { if (blocked) { try { el.play(); } catch (e) {} } return; }
+    if (want.seekN > seekN) { seekN = want.seekN; try { el.currentTime = want.seek; } catch (e) {} }
+    if (el.volume !== want.volume) { try { el.volume = want.volume; } catch (e) {} }
+    if (want.play && el.paused && !el.ended) { try { el.play(); } catch (e) {} }
+    else if (!want.play && !el.paused) el.pause();
+  }
+  function report() {
+    send({ type: 'state', ready: !!(el && el.readyState >= 2), t: el ? el.currentTime : 0, dur: el && isFinite(el.duration) ? el.duration : 0,
+      paused: !el || el.paused, ended: !!(el && el.ended), seekN: seekN, blocked: blocked });
+  }
+  function dress() {
+    if (!document.body) return false;
+    var cover = document.createElement('div');
+    cover.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483647;background:transparent';
+    ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'contextmenu', 'wheel'].forEach(function (n) {
+      cover.addEventListener(n, function (e) { e.preventDefault(); e.stopPropagation(); if (n === 'click') { pressed = 0; apply(); } }, true);
+    });
+    document.body.appendChild(cover);
+    return true;
+  }
+  window.__fvpBili = { set: function (w) { if (w && typeof w === 'object') want = w; apply(); report(); } };
+  var dressed = dress();
+  setInterval(function () { if (!dressed) dressed = dress(); apply(); report(); }, 500);
+  send({ type: 'hello' });
+})();`;
   var BILIBILI_SCRIPT = `(function () {
   if (window.__fvpBili) return;
   var want = { play: false, volume: 1, seek: 0, seekN: 0 }, seekN = 0, blocked = '';
@@ -121,7 +166,9 @@ var FireNativeScreen = (() => {
 
   // src/lyrics/feed.ts
   var HAS_WORDS = /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
-  var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts"];
+  var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts", "mixcloud"];
+  var SONG_SITES = ["beatsaver", "soundcloud", "audiomack", "audius", "jamendo"];
+  var SOUND_FILE = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
   var NEXT_EARLY_MS = 6e3;
   var RETRY_MS = 15e3;
   var MAX_TRIES = 4;
@@ -130,7 +177,8 @@ var FireNativeScreen = (() => {
     const media = window.MediaSources ? window.MediaSources.detect(video.link) : null;
     const type = media ? media.type || "" : "";
     if (NOT_SONGS.includes(type)) return false;
-    return mode === "on" || type === "beatsaver" || karaoke && !HAS_WORDS.test(video.title);
+    const sound = type === "file" && SOUND_FILE.test(video.link.split(/[?#]/)[0]);
+    return mode === "on" || SONG_SITES.includes(type) || karaoke && (sound || !HAS_WORDS.test(video.title));
   }
   function lyricsAt(song, ms) {
     const lines = song.lines;
@@ -140,7 +188,7 @@ var FireNativeScreen = (() => {
     const after = lines[at + 1];
     const next = after && (current || after[0] - ms <= NEXT_EARLY_MS) ? after[2] : "";
     const name = song.track.toLowerCase().includes(song.artist.toLowerCase()) ? song.track : `${song.artist} - ${song.track}`;
-    const credit = at < 0 ? `♪ ${name} (lyrics from LRCLIB)` : "";
+    const credit = at < 0 ? `♪ ${name} (lyrics from ${song.from || "LRCLIB"})` : "";
     if (!current && !next && !credit) return null;
     let sung = -1;
     if (current && current[3]) {
@@ -181,7 +229,7 @@ var FireNativeScreen = (() => {
       }).then((got) => {
         if (this.key !== key) return;
         this.song = got && got.found && Array.isArray(got.lines) ? got : null;
-        console.log(this.song ? `[Lyrics] "${got.track}" by ${got.artist} from LRCLIB.` : `[Lyrics] None found for "${video.title}".`);
+        console.log(this.song ? `[Lyrics] "${got.track}" by ${got.artist} from ${got.from || "LRCLIB"}.` : `[Lyrics] None found for "${video.title}".`);
       }).catch((e) => {
         if (this.key !== key) return;
         console.warn("[Lyrics] Couldn't get the lyrics:", e.message);
@@ -875,8 +923,12 @@ ${title}`
     const key = /^av/i.test(id) ? `aid=${id.slice(2)}` : `bvid=${encodeURIComponent(id)}`;
     return `https://player.bilibili.com/player.html?${key}&p=${media.part || 1}&autoplay=0&danmaku=0&high_quality=1`;
   }
+  function audiomackEmbed(media) {
+    return `https://audiomack.com/embed/${String(media.id || "").replace("/", "/song/")}`;
+  }
   var PageVideo = class {
-    constructor(go, component, volume, play) {
+    constructor(go, component, volume, play, type = "bilibili") {
+      this.script = type === "audiomack" ? AUDIOMACK_SCRIPT : BILIBILI_SCRIPT;
       this.go = go;
       this.component = component;
       this.want = { play: !!play, volume: Number(volume) || 0, seek: 0, seekN: 0 };
@@ -953,7 +1005,7 @@ ${title}`
     tick() {
       if (this.destroyed) return;
       const scripts = [];
-      if (!this.scriptIn) scripts.push(BILIBILI_SCRIPT);
+      if (!this.scriptIn) scripts.push(this.script);
       scripts.push(
         `window.__fvpBili?window.__fvpBili.set(${JSON.stringify(this.want)}):(window.O&&O.sendMessage&&O.sendMessage('app','{"from":"fvp-bili","type":"gone"}'))`
       );
@@ -1179,7 +1231,8 @@ ${title}`
       core.forgetObjects([holder]);
       return;
     }
-    const url = bilibiliEmbed(s.bilibili);
+    const audiomack = s.bilibili.type === "audiomack";
+    const url = audiomack ? audiomackEmbed(s.bilibili) : bilibiliEmbed(s.bilibili);
     const mips = core.params["mip-maps"];
     const component = await core.addComponent(
       holder,
@@ -1195,7 +1248,7 @@ ${title}`
     s.pageSize = [w, h];
     clearTimeout(s.setupTimer);
     if (s.destroyed || s.warned) return;
-    const pageVp = new PageVideo(holder, component, s.unityVolume(), !s.wantPaused && !s.held());
+    const pageVp = new PageVideo(holder, component, s.unityVolume(), !s.wantPaused && !s.held(), s.bilibili.type);
     pageVp.onFresh = () => {
       if (!s.destroyed) s.requestSync(true);
     };
@@ -1204,7 +1257,7 @@ ${title}`
     s.startedAt = performance.now();
     s.startPolling();
     core.applyAudio(true);
-    console.log(`[NativeScreen] Playing ${s.link} as the screen's own page (Bilibili's player).`);
+    console.log(`[NativeScreen] Playing ${s.link} as the screen's own page (${audiomack ? "Audiomack" : "Bilibili"}'s player).`);
   }
   function findHome(s) {
     try {
@@ -1811,7 +1864,7 @@ ${title}`
       this.audioOnce = opts && typeof opts.audioOnce === "string" ? opts.audioOnce : null;
       this.youtubeId = typeof MediaSources !== "undefined" ? MediaSources.youtubeId(link) || null : null;
       const detected = typeof MediaSources !== "undefined" ? MediaSources.detect(link) : null;
-      this.bilibili = detected && detected.type === "bilibili" ? detected : null;
+      this.bilibili = detected && (detected.type === "bilibili" || detected.type === "audiomack") ? detected : null;
       this.destroyed = false;
       this.prepared = false;
       this.autoSync = core.autoSync === true;

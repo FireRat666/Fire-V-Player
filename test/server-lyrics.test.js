@@ -63,7 +63,8 @@ test('the best match is the right song at the right length, and only ones with t
   assert.deepEqual(found.lines, [[1000, 3500, 'one'], [3500, 5000, 'two']]);
   assert.equal((await lyrics.find('Queen - Song (Official Video)', 200000, 3)).id, 3);
   assert.equal(asked.length, 1); // kept
-  assert.equal(asked[0].headers['user-agent'], 'karaoke-player/1.0'); // nobody's details
+  // LRCLIB asks apps to say which they are.
+  assert.equal(asked[0].headers['user-agent'], 'Fire-V-Player (https://github.com/FireRat666/Fire-V-Player)');
 });
 
 test('a song LRCLIB has only by its name is found, and one it has not says so', async () => {

@@ -13,6 +13,7 @@ import streaming = require('./streaming.js');
 import radio = require('./radio.js');
 import bilibili = require('./bilibili.js');
 import beatsaver = require('./beatsaver.js');
+import music = require('./music.js');
 
 interface MediaClient {
   allowUntrusted?: boolean;
@@ -158,6 +159,9 @@ async function resolveMediaLink(link: string): Promise<PlaylistItem | null> {
 
   // A BeatSaver map keeps its page link; the player asks for its .zip, which has the song.
   if (media.type === 'beatsaver') return beatsaver.resolveLink(link);
+
+  // Songs on music sites keep their page's link (see server/music.js).
+  if (['soundcloud', 'audiomack', 'mixcloud', 'audius', 'jamendo'].includes(media.type)) return music.resolveLink(link);
 
   // A Bilibili video plays in Bilibili's own embed player; its page gives its title and length.
   if (media.type === 'bilibili') return bilibili.resolveLink(link);

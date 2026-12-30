@@ -400,8 +400,8 @@ export function render(panel: PanelState): void {
         : panel.tr(bo.kind === 'series' ? 'In the browser: "{title}" (series)' : 'In the browser: "{title}"', { title: bo.title })
     );
     const ready = !bad && bo.check !== 'checking';
-    panel.display(panel.browseNowBtn, ready && bo.kind !== 'series' && host);
-    panel.display(panel.browseAddBtn, ready && bo.kind !== 'series' && (canAdd(panel) || addWaits(panel)));
+    panel.display(panel.browseNowBtn, ready && bo.kind !== 'series' && host && !panel.karaoke);
+    panel.display(panel.browseAddBtn, ready && bo.kind !== 'series' && (!!panel.karaoke || canAdd(panel) || addWaits(panel)));
     panel.display(panel.browseEpisodesBtn, bo.kind === 'series');
   }
   if (panel.browseBtn) {

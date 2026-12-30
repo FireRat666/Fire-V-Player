@@ -7,6 +7,8 @@ const TIMEOUT_MS = 8e3;
 const SEARCH_TTL_MS = 10 * 60 * 1e3;
 const ITEM_TTL_MS = 60 * 60 * 1e3;
 const SEARCH_ROWS = 30;
+const AUDIO_ITEMS = 12;
+const SONGS_PER_ITEM = 6;
 const MAX_ITEM_FILES = 100;
 const cache = new TtlCache({ maxEntries: 300 });
 const COLLECTIONS = [
@@ -68,16 +70,18 @@ const ADULT_MARKS = /* @__PURE__ */ new Set(["no-preview", "deemphasize"]);
 const ADULT_WORDS = /\b(stag ?(films?|reels?|movies?|loops?)|vintage stag|porn|porno|pornography|pornographic|xxx|erotic[as]?|erotica|erotikon|sexploitation|nudie|nudist|nudism|nudes?|nudity|topless|strip-?tease|strippers?|fetish|peep ?shows?|roughies?|x-rated|hentai|sex scenes?|adult (films?|movies?|stars?|actress(es)?|entertainment|content)|adults only)\b/i;
 const ADULT_TITLE_WORDS = /\b(naked|burlesque|bondage|spank(ing|ed)?|pin-?ups?|sexy|sex|sexuality|lingerie|cheesecake|stags?|bares?|playgirls?|strips|strip-?off)\b/i;
 const ADULT_SUBJECTS = /^\s*(adult|adults|mature|erotic|18\+|nsfw)\s*$/i;
+const isAudio = (meta) => /^(audio|etree)$/.test(String(first(meta && meta.mediatype) || ""));
 function isMatureMeta(meta) {
   if (!meta) return true;
   const toList = (value) => (Array.isArray(value) ? value : value ? [value] : []).map(String);
   const collections = toList(meta.collection);
-  if (!collections.some((c) => COLLECTIONS.includes(c))) return true;
+  const audio = isAudio(meta);
+  if (!audio && !collections.some((c) => COLLECTIONS.includes(c))) return true;
   if (collections.some((c) => ADULT_MARKS.has(c.toLowerCase()))) return true;
   const subjects = toList(meta.subject).map(decodeEntities).flatMap((s) => s.split(/[;,]/));
   if (subjects.some((s) => ADULT_SUBJECTS.test(s))) return true;
   const named = toList(meta.title).map(decodeEntities).concat(subjects).join(" ").replace(/\s+/g, " ");
-  if (ADULT_TITLE_WORDS.test(named)) return true;
+  if (!audio && ADULT_TITLE_WORDS.test(named)) return true;
   const description = decodeEntities(toList(meta.description).join(" ").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ");
   const all = `${named} ${description}`;
   return ADULT_WORDS.test(all);
@@ -96,8 +100,8 @@ function downloadLink(id, name) {
 function queryWords(term) {
   return String(term || "").replace(/[^\p{L}\p{N}'\s-]/gu, " ").split(/\s+/).map((w) => w.replace(/^[-']+|[-']+$/g, "")).filter(Boolean).slice(0, 12);
 }
-async function advancedSearch(query) {
-  const params = new URLSearchParams({ q: query, rows: String(SEARCH_ROWS), output: "json" });
+async function advancedSearch(query, rows = SEARCH_ROWS) {
+  const params = new URLSearchParams({ q: query, rows: String(rows), output: "json" });
   for (const f of ["identifier", "title", "runtime", "year", "collection", "subject", "description"]) params.append("fl[]", f);
   params.append("sort[]", "downloads desc");
   const json = await fetchJson(`https://archive.org/advancedsearch.php?${params}`);
@@ -141,16 +145,18 @@ async function getItem(id) {
     if (json.is_dark || String(first(meta["access-restricted-item"])) === "true") {
       throw new Error("That Internet Archive item can't be streamed (it is restricted).");
     }
+    const audio = isAudio(meta);
     const groups = /* @__PURE__ */ new Map();
     for (const f of json.files) {
-      if (!f || typeof f.name !== "string" || !/\.(mp4|m4v)$/i.test(f.name) || String(f.private) === "true") continue;
-      if (!/h\.?264|mpeg-?4/i.test(String(f.format || ""))) continue;
+      if (!f || typeof f.name !== "string" || !(audio ? /\.(mp3|m4a|ogg)$/i : /\.(mp4|m4v)$/i).test(f.name) || String(f.private) === "true") continue;
+      if (!audio && !/h\.?264|mpeg-?4/i.test(String(f.format || ""))) continue;
       const validFile = f;
       const key = validFile.source === "derivative" && validFile.original ? validFile.original : validFile.name;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(validFile);
     }
     const rank = (f) => {
+      if (audio) return /64\s*kbps/i.test(String(f.format || "")) ? 2 : /\.mp3$/i.test(f.name) ? 0 : 1;
       const fmt = String(f.format || "");
       const height = Number(f.height) || 0;
       if (/^h\.264$/i.test(fmt)) return 0;
@@ -165,7 +171,7 @@ async function getItem(id) {
     files.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true, sensitivity: "base" }));
     const describe = (f) => ({
       name: f.name,
-      title: cleanText(f.title) || (f.name.split("/").pop() || "").replace(/\.[a-z0-9]+$/i, "").replace(/_/g, " "),
+      title: audio ? trackTitle(f, meta) : cleanText(f.title) || (f.name.split("/").pop() || "").replace(/\.[a-z0-9]+$/i, "").replace(/_/g, " "),
       duration: parseSeconds(f.length) * 1e3
     });
     const allRaw = [].concat(...groups.values());
@@ -173,6 +179,7 @@ async function getItem(id) {
       id,
       title: cleanText(meta.title) || id,
       mature: isMatureMeta(meta),
+      ...audio ? { audio: true } : {},
       // The best copy of each video (each group above picked its own best).
       files: files.slice(0, MAX_ITEM_FILES).map(describe),
       // Every copy, for a link straight to one of them.
@@ -180,9 +187,42 @@ async function getItem(id) {
     };
   });
 }
+function trackTitle(f, meta) {
+  const song = cleanText(f.title);
+  const artist = cleanText(f.artist) || cleanText(f.creator) || cleanText(meta.creator);
+  if (song) return song.toLowerCase().includes(artist.toLowerCase()) ? song : `${artist} - ${song}`.slice(0, 200);
+  let name = (String(f.name).split("/").pop() || "").replace(/\.[a-z0-9]+$/i, "");
+  try {
+    name = decodeURIComponent(name);
+  } catch (e) {
+  }
+  name = cleanText(name.replace(/_/g, " ")).replace(/^(?:[A-Z]{2,6}\d{1,5}-\d{1,3}\s*-|\d{1,3}\s*[-.])\s*(?=\S)/, "");
+  return new RegExp("\\p{L}", "u").test(name) ? name : cleanText(meta.title) || name;
+}
+async function searchAudio(term) {
+  const words = queryWords(term);
+  if (!words.length) return [];
+  return cache.remember(`audio:${words.join(" ").toLowerCase()}`, SEARCH_TTL_MS, async () => {
+    const scope = "mediatype:(audio OR etree) AND -collection:(podcasts OR librivoxaudio OR stream_only) AND -access-restricted-item:true";
+    let docs = await advancedSearch(`title:(${words.join(" AND ")}) AND ${scope}`, AUDIO_ITEMS);
+    if (!docs.length) docs = await advancedSearch(`(${words.join(" AND ")}) AND ${scope}`, AUDIO_ITEMS);
+    const items = await Promise.all(docs.map((d) => getItem(String(d.identifier || "")).catch(() => null)));
+    const flat = (s) => s.toLowerCase().replace(/['’]/g, "");
+    const missing = (title) => words.filter((w) => !flat(title).includes(flat(w))).length;
+    const found = [];
+    for (const it of items) {
+      if (!it || !it.files.length) continue;
+      const songs = it.files.map((f) => ({ v: toVideo(it, f, it.files.length > 1), n: missing(`${it.files.length > 1 ? "" : it.title} ${f.title}`) })).sort((a, b) => a.n - b.n);
+      const best = songs[0].n;
+      found.push(...songs.filter((s) => s.n === best).slice(0, SONGS_PER_ITEM));
+    }
+    return found.sort((a, b) => a.n - b.n).map((f) => f.v);
+  });
+}
 function toVideo(item, file, many) {
   return {
-    title: (many ? `${item.title} - ${file.title}` : item.title).slice(0, 200),
+    // A song goes by its own name (its lyrics are found by it), not its album's.
+    title: (item.audio && file.title ? file.title : many ? `${item.title} - ${file.title}` : item.title).slice(0, 200),
     thumbnail: thumbnailFor(item.id),
     duration: file.duration,
     link: downloadLink(item.id, file.name),
@@ -238,4 +278,4 @@ async function isMature(link) {
   if (!id) throw new Error("That isn't an Internet Archive link.");
   return (await getItem(id)).mature;
 }
-module.exports = { search, getItem, resolveLink, resolveLinkAll, parseSeconds, isMatureMeta, isMature, COLLECTIONS };
+module.exports = { search, searchAudio, getItem, resolveLink, resolveLinkAll, parseSeconds, isMatureMeta, isMature, COLLECTIONS };

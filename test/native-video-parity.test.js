@@ -9,10 +9,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
-const ORIG_SRC = fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'native-video.orig.txt'), 'utf8');
+const ORIG_SRC = readSource(path.join(ROOT, 'test', 'fixtures', 'native-video.orig.txt'));
 const BUILT_SRC = fs.readFileSync(
   process.env.FVP_TEST_NATIVE_VIDEO_PATH || path.join(ROOT, 'public', 'native-video.js'),
   'utf8'

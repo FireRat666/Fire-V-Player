@@ -9,6 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 const { TARGETS, buildTarget } = require('../scripts/build.js');
 
@@ -48,7 +49,7 @@ test('committed public/native-video.js matches a fresh build of src/native-video
 
 test('built native-video.js keeps header comment, build mark first with window guard, single var global, and reloadability', () => {
   const src = fs.readFileSync(BUILT_PATH, 'utf8');
-  const origSrc = fs.readFileSync(ORIG_PATH, 'utf8');
+  const origSrc = readSource(ORIG_PATH);
   assert.match(src, /^\/\/ Generated from src\/native-video\//);
   assert.ok(src.includes('__FVP_BUILD__'));
 
@@ -166,7 +167,7 @@ test('built native-video.js looks up companion globals at call time, never bundl
 
 test('built FireNativeScreen and PageVideo retain every prototype, static, accessor, and constructor member from original', async () => {
   const inspect = async file => {
-    const raw = fs.readFileSync(file, 'utf8');
+    const raw = readSource(file);
     const createdTimers = [];
     const sandbox = makeSandbox({
       window: {},

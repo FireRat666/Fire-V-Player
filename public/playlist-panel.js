@@ -78,10 +78,17 @@ var __fvpPlaylistPanel = (() => {
     "1000001011100010110001000",
     "1111111001110111111100011"
   ];
-  var BROWSE_SITES = ["shoutcast", "internetradio", "tubi"];
+  var BROWSE_SITES = ["shoutcast", "internetradio", "tubi", "soundcloud", "audiomack"];
+  var SITE_SEARCHES = ["soundcloud", "audiomack"];
   var SEARCH_SOURCES = {
     youtube: { label: "YouTube", status: "Searching YouTube." },
+    soundcloud: { label: "SoundCloud", status: "Searching SoundCloud on its own site." },
+    audiomack: { label: "Audiomack", status: "Searching Audiomack on its own site." },
+    audius: { label: "Audius", status: "Searching Audius songs." },
+    archiveaudio: { label: "Archive Music", status: "Searching the Internet Archive's music." },
     beatsaver: { label: "BeatSaver", status: "Searching BeatSaver songs." },
+    jamendo: { label: "Jamendo", status: "Searching Jamendo songs." },
+    mixcloud: { label: "Mixcloud", status: "Searching Mixcloud shows." },
     archive: { label: "Archive Films", status: "Searching Internet Archive films and TV." },
     tubi: { label: "Tubi", status: "Searching Tubi. The first search takes a few seconds." },
     nasa: { label: "NASA+", status: "Searching NASA+." },
@@ -396,6 +403,11 @@ var __fvpPlaylistPanel = (() => {
       tubi: "Tubi",
       bilibili: "Bilibili",
       beatsaver: "BeatSaver",
+      soundcloud: "SoundCloud",
+      audiomack: "Audiomack",
+      mixcloud: "Mixcloud",
+      audius: "Audius",
+      jamendo: "Jamendo",
       image: "Image"
     };
     return names[m.type] || "";
@@ -480,7 +492,7 @@ var __fvpPlaylistPanel = (() => {
     return panel.core.allowMature === true ? items : items.filter((item) => !(item && item.mature === true));
   }
   function searchSources(panel) {
-    if (panel.karaoke) return ["youtube", "beatsaver"];
+    if (panel.karaoke) return ["youtube", "soundcloud", "audiomack", "audius", "archiveaudio", "beatsaver", "jamendo"];
     return Object.keys(SEARCH_SOURCES).filter((k) => k !== "screen" || panel.core.allowUntrusted === true);
   }
   function loadRecent(panel) {
@@ -1518,9 +1530,165 @@ var __fvpPlaylistPanel = (() => {
     toggleList(panel, id);
   }
 
+  // src/playlist-panel/search.ts
+  function showSearchSource(panel) {
+    setDropdownValue(panel, panel.sourceDropdown, panel.searchSource);
+  }
+  function setSearchText(panel, text) {
+    panel.searchQuery = text;
+    if (panel.searchField) {
+      try {
+        panel.searchField.value = text;
+      } catch (e) {
+      }
+    }
+  }
+  function searchOption(panel, option) {
+    if (String(option).trim().toLowerCase() === "silence") {
+      setSearchText(panel, "silence");
+      doSearch(panel);
+      return;
+    }
+    addSearchWord(panel, option);
+  }
+  function addSearchWord(panel, word) {
+    const q = (panel.searchQuery || "").trim();
+    const escaped = String(word).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(^|\\s)${escaped}(\\s|$)`, "i").test(q)) return;
+    setSearchText(panel, q ? `${q} ${word}` : word);
+    if (panel.searchField && typeof panel.searchField.Focus === "function") {
+      try {
+        panel.searchField.Focus();
+      } catch (e) {
+      }
+    }
+  }
+  function clearResults(panel) {
+    if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
+    panel.searchTimer = null;
+    panel.searchId++;
+    panel.pendingSearchKey = null;
+    panel.searchResults = [];
+    panel.searchHidden = 0;
+    panel.searchPage = 0;
+    try {
+      localStorage.setItem(`${panel.searchCacheKey}:cleared`, String(Date.now()));
+    } catch (e) {
+    }
+    resetScroll(panel);
+    panel.setStatus("");
+    panel.render();
+  }
+  function clearRecent(panel) {
+    panel.recentSearches = [];
+    try {
+      localStorage.removeItem(panel.recentKey);
+    } catch (e) {
+    }
+    try {
+      localStorage.removeItem(panel.searchCacheKey);
+    } catch (e) {
+    }
+    panel.render();
+  }
+  function doSearch(panel) {
+    const q = (panel.searchQuery || "").trim();
+    if (q.length < 2) {
+      panel.setStatus("Type at least two characters to search.");
+      return;
+    }
+    if (askAboutList(panel, q)) return;
+    saveRecent(panel, q);
+    panel.tab = "search";
+    const bareId = !/[\/.]/.test(q);
+    const isLink = /^(https?|rtspt?):\/\//i.test(q) || !!panel.core.getId(q) && (!bareId || panel.searchSource === "youtube") || panel.searchSource === "screen";
+    if (!isLink && SITE_SEARCHES.includes(panel.searchSource)) {
+      if (canBrowse(panel)) openBrowse(panel, panel.searchSource, q);
+      else {
+        panel.setStatus(
+          panel.tr("Search {site} on its own site, then paste the song's link here.", { site: SEARCH_SOURCES[panel.searchSource].label }),
+          8e3
+        );
+        panel.render();
+      }
+      return;
+    }
+    const key = searchKey(panel, q, panel.searchSource);
+    const hit = !isLink ? cachedSearch(panel, key) : null;
+    const kept = hit ? keptResults(panel, hit) : null;
+    if (kept) {
+      if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
+      panel.searchTimer = null;
+      panel.searchId++;
+      panel.pendingSearchKey = null;
+      panel.searchResults = kept.results;
+      panel.searchHidden = Number(kept.hidden) || 0;
+      panel.searchPage = 0;
+      markShown(panel, key);
+      resetScroll(panel);
+      const n = kept.results.length;
+      panel.setStatus(
+        panel.tr(n === 1 ? "{count} result (from your recent searches)" : "{count} results (from your recent searches)", { count: n })
+      );
+      panel.render();
+      return;
+    }
+    const searchId = ++panel.searchId;
+    panel.pendingSearchKey = isLink ? null : { key, query: q };
+    const data = { term: q, searchId };
+    if (panel.searchSource !== "youtube") data.source = panel.searchSource;
+    if (panel.searchSource === "tubi" && !isLink && window.isBanter && typeof panel.core.tubiResolver === "function") {
+      searchTubiHere(panel, q, data);
+    } else {
+      send(panel, Commands.SEARCH, data);
+    }
+    console.log(`[PlaylistPanel] Searching for "${q}"...`);
+    panel.setStatus("Searching...", 0);
+    if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
+    const started = Date.now();
+    panel.searchTimer = setInterval(() => {
+      const secs = Math.round((Date.now() - started) / 1e3);
+      if (secs >= 120) {
+        if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
+        panel.searchTimer = null;
+        console.warn("[PlaylistPanel] No search results from the server after 120s.");
+        panel.setStatus("No reply from the server for that search. Try again.");
+        panel.renderSoon();
+      } else {
+        panel.setStatus(`${panel.tr("Searching...")} ${secs}s`, 0);
+      }
+    }, 1e3);
+    panel.tab = "search";
+    panel.render();
+  }
+  async function searchTubiHere(panel, q, data) {
+    let results = null;
+    try {
+      const tubi = panel.core.tubiResolver ? await panel.core.tubiResolver() : null;
+      if (tubi) results = await tubi.search(q);
+    } catch (e) {
+      console.warn("[PlaylistPanel] Tubi search on this device failed:", e);
+    }
+    if (panel.destroyed || data.searchId !== panel.searchId) return;
+    if (results && results.length) {
+      const allowed = withoutMature(panel, results);
+      panel.onMessage({ path: Commands.SEARCH_RESULTS, data: allowed, searchId: data.searchId, hidden: results.length - allowed.length });
+      return;
+    }
+    console.log("[PlaylistPanel] No Tubi results from this device, so the server searches.");
+    send(panel, Commands.SEARCH, data);
+  }
+
   // src/playlist-panel/browse.ts
+  var BROWSE_OPENED = {
+    tubi: "Tubi is open beside the panel. Open a movie or a series there to add it.",
+    internetradio: "internet-radio.com is open beside the panel. Press Play on a station there, or open a station's page, to add it.",
+    shoutcast: "Shoutcast is open beside the panel. Press Play on a station there to add it.",
+    soundcloud: "SoundCloud is open beside the panel. Press a song's name there to open it, then pick it. Most official uploads there are cut short or copy-protected, so pick another.",
+    audiomack: "Audiomack is open beside the panel. Press a song's name there to open it, then pick it."
+  };
   function canBrowse(panel) {
-    return !panel.karaoke && typeof BS !== "undefined" && (typeof BS.Browser === "function" || typeof BS.BanterBrowser === "function");
+    return typeof BS !== "undefined" && (typeof BS.Browser === "function" || typeof BS.BanterBrowser === "function");
   }
   async function toggleBrowse(panel) {
     if (panel.siteBrowser || panel.browseOpening) {
@@ -1532,8 +1700,18 @@ var __fvpPlaylistPanel = (() => {
       panel.setStatus("Pick Shoutcast, internet-radio.com or Tubi in the drop-down to browse its site.");
       return;
     }
+    await openBrowse(panel, site);
+  }
+  async function openBrowse(panel, site, query) {
     if (!canBrowse(panel)) {
       panel.setStatus("This app can't open a browser window here.");
+      return;
+    }
+    if (panel.siteBrowser) {
+      setBrowseOffer(panel, null);
+      panel.siteBrowser.open(site, query).catch(() => {
+      });
+      panel.setStatus(BROWSE_OPENED[site], 8e3);
       return;
     }
     if (typeof FireSiteBrowser === "undefined") {
@@ -1563,7 +1741,7 @@ var __fvpPlaylistPanel = (() => {
       getVolume: () => typeof panel.core.heardVolume === "function" ? panel.core.heardVolume() : 100
     });
     try {
-      await browser.open(site);
+      await browser.open(site, query);
     } catch (e) {
       const ours = panel.siteBrowser === browser;
       if (ours) panel.siteBrowser = null;
@@ -1577,10 +1755,7 @@ var __fvpPlaylistPanel = (() => {
       return;
     }
     if (panel.siteBrowser !== browser || panel.destroyed) return;
-    panel.setStatus(
-      site === "tubi" ? "Tubi is open beside the panel. Open a movie or a series there to add it." : site === "internetradio" ? "internet-radio.com is open beside the panel. Press Play on a station there, or open a station's page, to add it." : "Shoutcast is open beside the panel. Press Play on a station there to add it.",
-      8e3
-    );
+    panel.setStatus(BROWSE_OPENED[site], 8e3);
     panel.render();
   }
   function browsePlace() {
@@ -1747,6 +1922,13 @@ var __fvpPlaylistPanel = (() => {
       askRadioCheck(panel, link2);
       return;
     }
+    if (media && (media.type === "soundcloud" || media.type === "audiomack")) {
+      const link2 = media.type === "soundcloud" ? `https://soundcloud.com/${media.id}` : `https://audiomack.com/${String(media.id).replace("/", "/song/")}`;
+      if (panel.browseOffer && panel.browseOffer.link === link2) return;
+      const title2 = String(msg.title || "").replace(/^Stream\s+/i, "").replace(/\s*\|\s*(Listen online|Audiomack|SoundCloud).*$/i, "").replace(/:\s*Listen on Audiomack.*$/i, "").trim().slice(0, 120) || panel.tr("Song");
+      setBrowseOffer(panel, { link: link2, title: title2, kind: "song" });
+      return;
+    }
     if (!media || media.type !== "tubi") {
       if (panel.browseOffer && panel.browseOffer.kind !== "station") setBrowseOffer(panel, null);
       return;
@@ -1780,11 +1962,11 @@ var __fvpPlaylistPanel = (() => {
       panel.siteBrowser.offer(
         offer ? {
           text: bad ? panel.tr(`"{title}" can't play here.`, { title: offer.title }) : panel.tr(
-            offer.kind === "series" ? 'Add episodes of "{title}" to the playlist?' : 'Add "{title}" to the playlist?',
+            offer.kind === "series" ? 'Add episodes of "{title}" to the playlist?' : panel.karaoke ? 'Sing "{title}"?' : 'Add "{title}" to the playlist?',
             { title: offer.title }
           ),
-          now: ready2 && offer.kind !== "series" && isHost(panel) ? panel.tr("Play Now") : "",
-          add: !ready2 || offer.kind === "series" ? "" : panel.tr("Add to Playlist"),
+          now: ready2 && offer.kind !== "series" && isHost(panel) && !panel.karaoke ? panel.tr("Play Now") : "",
+          add: !ready2 || offer.kind === "series" ? "" : panel.tr(panel.karaoke ? "Pick This Song" : "Add to Playlist"),
           extra: offer.kind === "series" ? panel.tr("Pick Episodes") : "",
           note,
           what: offer.kind,
@@ -1800,6 +1982,12 @@ var __fvpPlaylistPanel = (() => {
     if (!o) return;
     if (o.kind === "series") {
       showEpisodes(panel, o.link);
+      return;
+    }
+    if (panel.karaoke) {
+      closeBrowse(panel);
+      setSearchText(panel, o.link);
+      doSearch(panel);
       return;
     }
     if (o.check === "bad") {
@@ -2046,144 +2234,6 @@ var __fvpPlaylistPanel = (() => {
       }
     }
     for (let k = used; k < boxes.length; k++) boxes[k].SetStyles({ display: "none" });
-  }
-
-  // src/playlist-panel/search.ts
-  function showSearchSource(panel) {
-    setDropdownValue(panel, panel.sourceDropdown, panel.searchSource);
-  }
-  function setSearchText(panel, text) {
-    panel.searchQuery = text;
-    if (panel.searchField) {
-      try {
-        panel.searchField.value = text;
-      } catch (e) {
-      }
-    }
-  }
-  function searchOption(panel, option) {
-    if (String(option).trim().toLowerCase() === "silence") {
-      setSearchText(panel, "silence");
-      doSearch(panel);
-      return;
-    }
-    addSearchWord(panel, option);
-  }
-  function addSearchWord(panel, word) {
-    const q = (panel.searchQuery || "").trim();
-    const escaped = String(word).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (new RegExp(`(^|\\s)${escaped}(\\s|$)`, "i").test(q)) return;
-    setSearchText(panel, q ? `${q} ${word}` : word);
-    if (panel.searchField && typeof panel.searchField.Focus === "function") {
-      try {
-        panel.searchField.Focus();
-      } catch (e) {
-      }
-    }
-  }
-  function clearResults(panel) {
-    if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
-    panel.searchTimer = null;
-    panel.searchId++;
-    panel.pendingSearchKey = null;
-    panel.searchResults = [];
-    panel.searchHidden = 0;
-    panel.searchPage = 0;
-    try {
-      localStorage.setItem(`${panel.searchCacheKey}:cleared`, String(Date.now()));
-    } catch (e) {
-    }
-    resetScroll(panel);
-    panel.setStatus("");
-    panel.render();
-  }
-  function clearRecent(panel) {
-    panel.recentSearches = [];
-    try {
-      localStorage.removeItem(panel.recentKey);
-    } catch (e) {
-    }
-    try {
-      localStorage.removeItem(panel.searchCacheKey);
-    } catch (e) {
-    }
-    panel.render();
-  }
-  function doSearch(panel) {
-    const q = (panel.searchQuery || "").trim();
-    if (q.length < 2) {
-      panel.setStatus("Type at least two characters to search.");
-      return;
-    }
-    if (askAboutList(panel, q)) return;
-    saveRecent(panel, q);
-    panel.tab = "search";
-    const bareId = !/[\/.]/.test(q);
-    const isLink = /^(https?|rtspt?):\/\//i.test(q) || !!panel.core.getId(q) && (!bareId || panel.searchSource === "youtube") || panel.searchSource === "screen";
-    const key = searchKey(panel, q, panel.searchSource);
-    const hit = !isLink ? cachedSearch(panel, key) : null;
-    const kept = hit ? keptResults(panel, hit) : null;
-    if (kept) {
-      if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
-      panel.searchTimer = null;
-      panel.searchId++;
-      panel.pendingSearchKey = null;
-      panel.searchResults = kept.results;
-      panel.searchHidden = Number(kept.hidden) || 0;
-      panel.searchPage = 0;
-      markShown(panel, key);
-      resetScroll(panel);
-      const n = kept.results.length;
-      panel.setStatus(
-        panel.tr(n === 1 ? "{count} result (from your recent searches)" : "{count} results (from your recent searches)", { count: n })
-      );
-      panel.render();
-      return;
-    }
-    const searchId = ++panel.searchId;
-    panel.pendingSearchKey = isLink ? null : { key, query: q };
-    const data = { term: q, searchId };
-    if (panel.searchSource !== "youtube") data.source = panel.searchSource;
-    if (panel.searchSource === "tubi" && !isLink && window.isBanter && typeof panel.core.tubiResolver === "function") {
-      searchTubiHere(panel, q, data);
-    } else {
-      send(panel, Commands.SEARCH, data);
-    }
-    console.log(`[PlaylistPanel] Searching for "${q}"...`);
-    panel.setStatus("Searching...", 0);
-    if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
-    const started = Date.now();
-    panel.searchTimer = setInterval(() => {
-      const secs = Math.round((Date.now() - started) / 1e3);
-      if (secs >= 120) {
-        if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
-        panel.searchTimer = null;
-        console.warn("[PlaylistPanel] No search results from the server after 120s.");
-        panel.setStatus("No reply from the server for that search. Try again.");
-        panel.renderSoon();
-      } else {
-        panel.setStatus(`${panel.tr("Searching...")} ${secs}s`, 0);
-      }
-    }, 1e3);
-    panel.tab = "search";
-    panel.render();
-  }
-  async function searchTubiHere(panel, q, data) {
-    let results = null;
-    try {
-      const tubi = panel.core.tubiResolver ? await panel.core.tubiResolver() : null;
-      if (tubi) results = await tubi.search(q);
-    } catch (e) {
-      console.warn("[PlaylistPanel] Tubi search on this device failed:", e);
-    }
-    if (panel.destroyed || data.searchId !== panel.searchId) return;
-    if (results && results.length) {
-      const allowed = withoutMature(panel, results);
-      panel.onMessage({ path: Commands.SEARCH_RESULTS, data: allowed, searchId: data.searchId, hidden: results.length - allowed.length });
-      return;
-    }
-    console.log("[PlaylistPanel] No Tubi results from this device, so the server searches.");
-    send(panel, Commands.SEARCH, data);
   }
 
   // src/playlist-panel/render.ts
@@ -2440,8 +2490,8 @@ var __fvpPlaylistPanel = (() => {
         bad ? panel.tr(`"{title}" can't play here.`, { title: bo.title }) : panel.tr(bo.kind === "series" ? 'In the browser: "{title}" (series)' : 'In the browser: "{title}"', { title: bo.title })
       );
       const ready2 = !bad && bo.check !== "checking";
-      panel.display(panel.browseNowBtn, ready2 && bo.kind !== "series" && host);
-      panel.display(panel.browseAddBtn, ready2 && bo.kind !== "series" && (canAdd(panel) || addWaits(panel)));
+      panel.display(panel.browseNowBtn, ready2 && bo.kind !== "series" && host && !panel.karaoke);
+      panel.display(panel.browseAddBtn, ready2 && bo.kind !== "series" && (!!panel.karaoke || canAdd(panel) || addWaits(panel)));
       panel.display(panel.browseEpisodesBtn, bo.kind === "series");
     }
     if (panel.browseBtn) {
@@ -4234,20 +4284,16 @@ var __fvpPlaylistPanel = (() => {
       { width: "200px", marginRight: "6px" }
     );
     fillLookChoices(panel);
-    if (!panel.karaoke) {
-      panel.browseBtn = await button(panel, panel.searchRow, "@fvp:web Browse", () => {
-        toggleBrowse(panel);
-      }, { backgroundColor: "#00838f" });
-    }
+    panel.browseBtn = await button(panel, panel.searchRow, "@fvp:web Browse", () => {
+      toggleBrowse(panel);
+    }, { backgroundColor: "#00838f" });
     panel.searchSpinner = panel.ui.CreateKitSpinner(panel.searchRow);
     panel.searchSpinner.size = "lg";
     panel.searchSpinner.tone = "accent";
     panel.searchSpinner.SetStyles({ display: "none", flexShrink: 0, marginLeft: "4px", marginRight: "10px" });
     panel.searchGoBtn = await button(panel, panel.searchRow, "@search Search", () => doSearch(panel), { backgroundColor: "#1565c0" });
-    if (!panel.karaoke) {
-      panel.moveBrowseBtn = await button(panel, panel.searchRow, "⇄ Move Browser", () => moveBrowse(panel), { backgroundColor: "#00838f" });
-      panel.display(panel.moveBrowseBtn, false);
-    }
+    panel.moveBrowseBtn = await button(panel, panel.searchRow, "⇄ Move Browser", () => moveBrowse(panel), { backgroundColor: "#00838f" });
+    panel.display(panel.moveBrowseBtn, false);
     await button(panel, panel.searchRow, "☎ Phone", () => askPasteCode(panel), { backgroundColor: "#6a1b9a" });
     const scene = panel.core.banterScene();
     if (SPEAK_ENABLED && scene && typeof scene.StartTTS === "function" && typeof scene.StopTTS === "function") {

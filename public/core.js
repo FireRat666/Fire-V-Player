@@ -2378,8 +2378,8 @@ var __fvpCore = (() => {
     if (!link || !window.isBanter || typeof FireNativeScreen === "undefined" || !window.MediaSources) return false;
     if (!core.inWorld()) return false;
     const media = MediaSources.detect(link);
-    if (media && media.type === "bilibili") {
-      return core.allowMature === true && (typeof BS.Browser === "function" || typeof BS.BanterBrowser === "function") && !(core.browserFiles && core.browserFiles.has(link));
+    if (media && (media.type === "bilibili" || media.type === "audiomack")) {
+      return (core.allowMature === true || media.type === "audiomack") && (typeof BS.Browser === "function" || typeof BS.BanterBrowser === "function") && !(core.browserFiles && core.browserFiles.has(link));
     }
     if (!(BS.VideoPlayer || BS.BanterVideoPlayer)) return false;
     if (media && media.type === "youtube") return core.wantsNativeYouTube(link);
@@ -2411,7 +2411,9 @@ var __fvpCore = (() => {
     console.log(
       `[Core] The world's video player couldn't start ${link}${why ? ` (${why}${reason ? `: ${reason}` : ""})` : ""}, so it plays in the browser.`
     );
-    if (bilibili) {
+    if (detected && detected.type === "audiomack") {
+      core.notice("This Audiomack song didn't load. It may not be allowed in your country. Reload Screen tries it again.");
+    } else if (bilibili) {
       core.notice(
         "Bilibili's player didn't load as the screen, so it plays inside the player page instead, where its volume can't be turned down."
       );
@@ -3439,6 +3441,12 @@ var __fvpCore = (() => {
         eso: "ESO video",
         radio: "Radio station",
         bilibili: "Bilibili video",
+        beatsaver: "BeatSaver song",
+        soundcloud: "SoundCloud song",
+        audiomack: "Audiomack song",
+        mixcloud: "Mixcloud show",
+        audius: "Audius song",
+        jamendo: "Jamendo song",
         image: "Image"
       };
       return names[single.type] || "Video";

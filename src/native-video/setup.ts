@@ -9,7 +9,7 @@ import {
   WEBM_PREPARE_TIMEOUT_MS,
   YOUTUBE_PREPARE_TIMEOUT_MS
 } from './constants';
-import { bilibiliEmbed, PageVideo } from './page-video';
+import { audiomackEmbed, bilibiliEmbed, PageVideo } from './page-video';
 import type { NativeScreenState, TimerHandle } from './types';
 
 /**
@@ -213,7 +213,7 @@ export async function create(s: NativeScreenState): Promise<void> {
 }
 
 /**
- * A Bilibili video: Bilibili's embed page in a BS Browser where the browser screen would be, the
+ * A Bilibili video (or an Audiomack song, the same way): Bilibili's embed page in a BS Browser where the browser screen would be, the
  * same size (the player page's browser is gone meanwhile, so it's the only one). A script on the
  * page plays it (see PageVideo), so it syncs, pauses, seeks and takes the volume like a file on
  * the world's video player. Its picture is the browser's texture, for second screens and the
@@ -235,7 +235,8 @@ export async function createPage(s: NativeScreenState, go: BSGameObject): Promis
     core.forgetObjects([holder]);
     return;
   }
-  const url = bilibiliEmbed(s.bilibili!);
+  const audiomack = s.bilibili!.type === 'audiomack';
+  const url = audiomack ? audiomackEmbed(s.bilibili!) : bilibiliEmbed(s.bilibili!);
   const mips = core.params['mip-maps'];
   const component = await core.addComponent(
     holder,
@@ -252,7 +253,7 @@ export async function createPage(s: NativeScreenState, go: BSGameObject): Promis
   s.pageSize = [w, h];
   clearTimeout(s.setupTimer);
   if (s.destroyed || s.warned) return;
-  const pageVp = new PageVideo(holder, component, s.unityVolume(), !s.wantPaused && !s.held());
+  const pageVp = new PageVideo(holder, component, s.unityVolume(), !s.wantPaused && !s.held(), s.bilibili!.type);
   pageVp.onFresh = () => {
     if (!s.destroyed) s.requestSync(true);
   };
@@ -261,7 +262,7 @@ export async function createPage(s: NativeScreenState, go: BSGameObject): Promis
   s.startedAt = performance.now();
   s.startPolling();
   core.applyAudio(true);
-  console.log(`[NativeScreen] Playing ${s.link} as the screen's own page (Bilibili's player).`);
+  console.log(`[NativeScreen] Playing ${s.link} as the screen's own page (${audiomack ? 'Audiomack' : 'Bilibili'}'s player).`);
 }
 
 /**

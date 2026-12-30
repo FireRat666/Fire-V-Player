@@ -11,6 +11,8 @@ const { TtlCache } = require('./cache.js') as typeof import('./cache.js');
 import MediaSources = require('../public/media-sources.js');
 
 interface ArchiveMetaLike {
+  mediatype?: unknown;
+  creator?: unknown;
   collection?: unknown;
   subject?: unknown;
   title?: unknown;
@@ -38,6 +40,8 @@ interface ArchiveRawFile {
   original?: string;
   height?: unknown;
   title?: unknown;
+  artist?: unknown;
+  creator?: unknown;
   length?: unknown;
 }
 
@@ -55,6 +59,7 @@ interface ArchiveFileInfo {
 
 interface ArchiveItem {
   id: string;
+  audio?: boolean;
   title: string;
   mature: boolean;
   files: ArchiveFileInfo[];
@@ -77,6 +82,9 @@ const TIMEOUT_MS = 8000;
 const SEARCH_TTL_MS = 10 * 60 * 1000;
 const ITEM_TTL_MS = 60 * 60 * 1000;
 const SEARCH_ROWS = 30;
+/** Items a music search opens, and the most songs it lists from each. */
+const AUDIO_ITEMS = 12;
+const SONGS_PER_ITEM = 6;
 /** Most files a pasted Archive link lists (a whole TV season is one item). */
 const MAX_ITEM_FILES = 100;
 const cache = new TtlCache({ maxEntries: 300 });
@@ -178,6 +186,9 @@ const ADULT_TITLE_WORDS = /\b(naked|burlesque|bondage|spank(ing|ed)?|pin-?ups?|s
 /** A subject that is just one of these words. */
 const ADULT_SUBJECTS = /^\s*(adult|adults|mature|erotic|18\+|nsfw)\s*$/i;
 
+/** Whether an item is sound rather than film: music, or a recorded concert (etree). */
+const isAudio = (meta: ArchiveMetaLike | null | undefined): boolean => /^(audio|etree)$/.test(String(first(meta && meta.mediatype) || ''));
+
 /**
  * Whether an Archive item is for adults, from its metadata: anything outside the curated
  * collections (where anyone can upload anything), anything the Archive marks as adult, and
@@ -190,14 +201,16 @@ function isMatureMeta(meta: ArchiveMetaLike | null | undefined): boolean {
   if (!meta) return true;
   const toList = (value: unknown): string[] => (Array.isArray(value) ? value : (value ? [value] : [])).map(String);
   const collections = toList(meta.collection);
-  if (!collections.some(c => COLLECTIONS.includes(c))) return true;
+  // Sound has no curated collections to keep to, and song names use the words an adult film's title does.
+  const audio = isAudio(meta);
+  if (!audio && !collections.some(c => COLLECTIONS.includes(c))) return true;
   if (collections.some(c => ADULT_MARKS.has(c.toLowerCase()))) return true;
   // Entities decoded first (as the description's are below), so "stag&nbsp;film" reads as "stag film".
   const subjects = toList(meta.subject).map(decodeEntities).flatMap(s => s.split(/[;,]/));
   if (subjects.some(s => ADULT_SUBJECTS.test(s))) return true;
   // Runs of spaces count as one, so "stag  film" reads as "stag film".
   const named = toList(meta.title).map(decodeEntities).concat(subjects).join(' ').replace(/\s+/g, ' ');
-  if (ADULT_TITLE_WORDS.test(named)) return true;
+  if (!audio && ADULT_TITLE_WORDS.test(named)) return true;
   // Its HTML's entities decoded (&nbsp; between "stag" and "film" included), so its words match.
   const description = decodeEntities(toList(meta.description).join(' ').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ');
   const all = `${named} ${description}`;
@@ -227,8 +240,8 @@ function queryWords(term: unknown): string[] {
   return String(term || '').replace(/[^\p{L}\p{N}'\s-]/gu, ' ').split(/\s+/).map(w => w.replace(/^[-']+|[-']+$/g, '')).filter(Boolean).slice(0, 12);
 }
 
-async function advancedSearch(query: string): Promise<ArchiveSearchDoc[]> {
-  const params = new URLSearchParams({ q: query, rows: String(SEARCH_ROWS), output: 'json' });
+async function advancedSearch(query: string, rows = SEARCH_ROWS): Promise<ArchiveSearchDoc[]> {
+  const params = new URLSearchParams({ q: query, rows: String(rows), output: 'json' });
   for (const f of ['identifier', 'title', 'runtime', 'year', 'collection', 'subject', 'description']) params.append('fl[]', f);
   params.append('sort[]', 'downloads desc');
   const json = await fetchJson(`https://archive.org/advancedsearch.php?${params}`) as ArchiveSearchResponse | null;
@@ -294,10 +307,11 @@ async function getItem(id: string): Promise<ArchiveItem> {
     // several videos (a TV season) gives one entry each and an item with several copies of one
     // video (360p, 512kb, ...) gives its best copy.
     type ValidRawFile = ArchiveRawFile & { name: string };
+    const audio = isAudio(meta);
     const groups = new Map<string, ValidRawFile[]>();
     for (const f of json.files) {
-      if (!f || typeof f.name !== 'string' || !/\.(mp4|m4v)$/i.test(f.name) || String(f.private) === 'true') continue;
-      if (!/h\.?264|mpeg-?4/i.test(String(f.format || ''))) continue;
+      if (!f || typeof f.name !== 'string' || !(audio ? /\.(mp3|m4a|ogg)$/i : /\.(mp4|m4v)$/i).test(f.name) || String(f.private) === 'true') continue;
+      if (!audio && !/h\.?264|mpeg-?4/i.test(String(f.format || ''))) continue;
       const validFile = f as ValidRawFile;
       const key = validFile.source === 'derivative' && validFile.original ? validFile.original : validFile.name;
       if (!groups.has(key)) groups.set(key, []);
@@ -305,6 +319,8 @@ async function getItem(id: string): Promise<ArchiveItem> {
     }
     // h.264 derivatives (about 480p) play smoothly; 512kb ones are smaller; originals can be huge.
     const rank = (f: ValidRawFile): number => {
+      // Every browser plays MP3; the Archive's 64 kbps copies are last.
+      if (audio) return /64\s*kbps/i.test(String(f.format || '')) ? 2 : /\.mp3$/i.test(f.name) ? 0 : 1;
       const fmt = String(f.format || '');
       const height = Number(f.height) || 0;
       if (/^h\.264$/i.test(fmt)) return 0;
@@ -320,7 +336,7 @@ async function getItem(id: string): Promise<ArchiveItem> {
     files.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true, sensitivity: 'base' }));
     const describe = (f: ValidRawFile): ArchiveFileInfo => ({
       name: f.name,
-      title: cleanText(f.title) || (f.name.split('/').pop() || '').replace(/\.[a-z0-9]+$/i, '').replace(/_/g, ' '),
+      title: audio ? trackTitle(f, meta) : cleanText(f.title) || (f.name.split('/').pop() || '').replace(/\.[a-z0-9]+$/i, '').replace(/_/g, ' '),
       duration: parseSeconds(f.length) * 1000
     });
     const allRaw: ValidRawFile[] = ([] as ValidRawFile[]).concat(...groups.values());
@@ -328,6 +344,7 @@ async function getItem(id: string): Promise<ArchiveItem> {
       id,
       title: cleanText(meta.title) || id,
       mature: isMatureMeta(meta),
+      ...(audio ? { audio: true } : {}),
       // The best copy of each video (each group above picked its own best).
       files: files.slice(0, MAX_ITEM_FILES).map(describe),
       // Every copy, for a link straight to one of them.
@@ -336,10 +353,54 @@ async function getItem(id: string): Promise<ArchiveItem> {
   });
 }
 
+/** "Artist - Song" for a sound file: from its tags, or else its file name, or its item's name when that says nothing. */
+function trackTitle(f: ArchiveRawFile, meta: ArchiveMetaLike): string {
+  const song = cleanText(f.title);
+  const artist = cleanText(f.artist) || cleanText(f.creator) || cleanText(meta.creator);
+  if (song) return song.toLowerCase().includes(artist.toLowerCase()) ? song : `${artist} - ${song}`.slice(0, 200);
+  let name = (String(f.name).split('/').pop() || '').replace(/\.[a-z0-9]+$/i, '');
+  try {
+    name = decodeURIComponent(name);
+  } catch (e) {} // a "%" of its own
+  // A track number, or a karaoke disc's ("SF337-02 - "), isn't part of the name.
+  name = cleanText(name.replace(/_/g, ' ')).replace(/^(?:[A-Z]{2,6}\d{1,5}-\d{1,3}\s*-|\d{1,3}\s*[-.])\s*(?=\S)/, '');
+  return /\p{L}/u.test(name) ? name : cleanText(meta.title) || name;
+}
+
+/**
+ * Searches the Archive's music. An item is often a whole album or pack, so the songs in the first
+ * few items are listed on their own, those with the most of the search's words in their names first.
+ * Anyone can upload there, as with YouTube; podcasts are left out.
+ * @param {string} term
+ */
+async function searchAudio(term: unknown): Promise<ArchiveVideoResult[]> {
+  const words = queryWords(term);
+  if (!words.length) return [];
+  return cache.remember<ArchiveVideoResult[]>(`audio:${words.join(' ').toLowerCase()}`, SEARCH_TTL_MS, async () => {
+    const scope = 'mediatype:(audio OR etree) AND -collection:(podcasts OR librivoxaudio OR stream_only) AND -access-restricted-item:true';
+    let docs = await advancedSearch(`title:(${words.join(' AND ')}) AND ${scope}`, AUDIO_ITEMS);
+    if (!docs.length) docs = await advancedSearch(`(${words.join(' AND ')}) AND ${scope}`, AUDIO_ITEMS);
+    const items = await Promise.all(docs.map(d => getItem(String(d.identifier || '')).catch(() => null)));
+    const flat = (s: string): string => s.toLowerCase().replace(/['’]/g, '');
+    const missing = (title: string): number => words.filter(w => !flat(title).includes(flat(w))).length;
+    const found: Array<{ v: ArchiveVideoResult; n: number }> = [];
+    for (const it of items) {
+      if (!it || !it.files.length) continue;
+      const songs = it.files.map(f => ({ v: toVideo(it, f, it.files.length > 1), n: missing(`${it.files.length > 1 ? '' : it.title} ${f.title}`) }))
+        .sort((a, b) => a.n - b.n);
+      // An album with the song in it gives that song; one that only fits by its own name, its first few.
+      const best = songs[0].n;
+      found.push(...songs.filter(s => s.n === best).slice(0, SONGS_PER_ITEM));
+    }
+    return found.sort((a, b) => a.n - b.n).map(f => f.v);
+  });
+}
+
 /** A playlist item for one of an item's files. */
 function toVideo(item: ArchiveItem, file: ArchiveFileInfo, many: boolean): ArchiveVideoResult {
   return {
-    title: (many ? `${item.title} - ${file.title}` : item.title).slice(0, 200),
+    // A song goes by its own name (its lyrics are found by it), not its album's.
+    title: (item.audio && file.title ? file.title : many ? `${item.title} - ${file.title}` : item.title).slice(0, 200),
     thumbnail: thumbnailFor(item.id),
     duration: file.duration,
     link: downloadLink(item.id, file.name),
@@ -425,4 +486,4 @@ async function isMature(link: string): Promise<boolean> {
   return (await getItem(id)).mature;
 }
 
-export = { search, getItem, resolveLink, resolveLinkAll, parseSeconds, isMatureMeta, isMature, COLLECTIONS };
+export = { search, searchAudio, getItem, resolveLink, resolveLinkAll, parseSeconds, isMatureMeta, isMature, COLLECTIONS };

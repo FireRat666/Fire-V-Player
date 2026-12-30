@@ -36,9 +36,10 @@ export function wantsNativeScreen(core: CoreState, link: string): boolean {
   // A Bilibili video plays as the screen's own page (Bilibili's embed page, run by a script on
   // it: see native-video.js PageVideo), so its volume, pause and seek work. Only where the world
   // allows titles for adults (Bilibili has no ratings); elsewhere the player page says why not.
-  if (media && media.type === 'bilibili') {
+  // An Audiomack song plays the same way, in Audiomack's embed page.
+  if (media && (media.type === 'bilibili' || media.type === 'audiomack')) {
     return (
-      core.allowMature === true &&
+      (core.allowMature === true || media.type === 'audiomack') &&
       (typeof BS.Browser === 'function' || typeof BS.BanterBrowser === 'function') &&
       !(core.browserFiles && core.browserFiles.has(link))
     );
@@ -102,7 +103,9 @@ export function playFileInBrowser(core: CoreState, link: string, why?: string, r
   console.log(
     `[Core] The world's video player couldn't start ${link}${why ? ` (${why}${reason ? `: ${reason}` : ''})` : ''}, so it plays in the browser.`
   );
-  if (bilibili) {
+  if (detected && detected.type === 'audiomack') {
+    core.notice("This Audiomack song didn't load. It may not be allowed in your country. Reload Screen tries it again.");
+  } else if (bilibili) {
     core.notice(
       "Bilibili's player didn't load as the screen, so it plays inside the player page instead, where its volume can't be turned down."
     );

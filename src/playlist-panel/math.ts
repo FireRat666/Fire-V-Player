@@ -138,6 +138,11 @@ export function sourceName(link: string | null | undefined): string {
     tubi: 'Tubi',
     bilibili: 'Bilibili',
     beatsaver: 'BeatSaver',
+    soundcloud: 'SoundCloud',
+    audiomack: 'Audiomack',
+    mixcloud: 'Mixcloud',
+    audius: 'Audius',
+    jamendo: 'Jamendo',
     image: 'Image'
   };
   return names[m.type] || '';

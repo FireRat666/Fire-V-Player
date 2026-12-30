@@ -38,7 +38,7 @@ export type ViewId = 'main' | 'more' | 'info';
 export type ControlLevel = 'host' | 'everyone' | 'takeover';
 export type ThemeName = 'dark' | 'light';
 export type AccentName = 'teal' | 'violet' | 'amber' | 'rose' | 'red' | 'green' | 'blue';
-export type BrowseSiteKey = 'shoutcast' | 'internetradio' | 'tubi';
+export type BrowseSiteKey = 'shoutcast' | 'internetradio' | 'tubi' | 'soundcloud' | 'audiomack';
 export type BrowsePlace = 'right' | 'left' | 'front';
 export type SearchSourceKey =
   | 'youtube'
@@ -52,6 +52,12 @@ export type SearchSourceKey =
   | 'somafm'
   | 'internetradio'
   | 'beatsaver'
+  | 'soundcloud'
+  | 'audiomack'
+  | 'audius'
+  | 'archiveaudio'
+  | 'jamendo'
+  | 'mixcloud'
   | 'screen';
 
 export type PlacementId = 'home' | 'front' | 'singer' | 'moved' | string | null;
@@ -172,7 +178,7 @@ export interface PendingReplacement {
 export interface BrowseOffer {
   link: string;
   title: string;
-  kind: 'station' | 'series' | 'video';
+  kind: 'station' | 'series' | 'video' | 'song';
   check?: 'checking' | 'ok' | 'bad';
   error?: string;
   token?: string;

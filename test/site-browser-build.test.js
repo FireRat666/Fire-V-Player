@@ -9,6 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 const { TARGETS, buildTarget } = require('../scripts/build.js');
 
@@ -43,7 +44,7 @@ test('committed public/site-browser.js matches a fresh build of src/site-browser
 
 test('built site-browser.js keeps generated header, build mark first, exact globals, and reloadability', () => {
   const builtSrc = fs.readFileSync(BUILT_PATH, 'utf8');
-  const origSrc = fs.readFileSync(ORIG_PATH, 'utf8');
+  const origSrc = readSource(ORIG_PATH);
   assert.match(builtSrc, /^\/\/ Generated from src\/site-browser\//);
   assert.ok(builtSrc.includes('__FVP_BUILD__'));
 
@@ -88,7 +89,7 @@ test('built site-browser.js keeps generated header, build mark first, exact glob
 
 test('built FireSiteBrowser looks up BS at call time, matches members, and injects byte-identical PAGE_SCRIPT', async () => {
   const inspect = async file => {
-    const raw = fs.readFileSync(file, 'utf8');
+    const raw = readSource(file);
     const win = {};
     const sandbox = makeSandbox({ window: win });
     // Load WITHOUT BS defined.

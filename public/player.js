@@ -324,7 +324,9 @@ var __fvpPlayer = (() => {
 
   // src/lyrics/feed.ts
   var HAS_WORDS = /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
-  var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts"];
+  var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts", "mixcloud"];
+  var SONG_SITES = ["beatsaver", "soundcloud", "audiomack", "audius", "jamendo"];
+  var SOUND_FILE = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
   var NEXT_EARLY_MS = 6e3;
   var RETRY_MS = 15e3;
   var MAX_TRIES = 4;
@@ -333,7 +335,8 @@ var __fvpPlayer = (() => {
     const media = window.MediaSources ? window.MediaSources.detect(video.link) : null;
     const type = media ? media.type || "" : "";
     if (NOT_SONGS.includes(type)) return false;
-    return mode === "on" || type === "beatsaver" || karaoke && !HAS_WORDS.test(video.title);
+    const sound = type === "file" && SOUND_FILE.test(video.link.split(/[?#]/)[0]);
+    return mode === "on" || SONG_SITES.includes(type) || karaoke && (sound || !HAS_WORDS.test(video.title));
   }
   function lyricsAt(song, ms) {
     const lines = song.lines;
@@ -343,7 +346,7 @@ var __fvpPlayer = (() => {
     const after = lines[at + 1];
     const next = after && (current || after[0] - ms <= NEXT_EARLY_MS) ? after[2] : "";
     const name = song.track.toLowerCase().includes(song.artist.toLowerCase()) ? song.track : `${song.artist} - ${song.track}`;
-    const credit = at < 0 ? `♪ ${name} (lyrics from LRCLIB)` : "";
+    const credit = at < 0 ? `♪ ${name} (lyrics from ${song.from || "LRCLIB"})` : "";
     if (!current && !next && !credit) return null;
     let sung = -1;
     if (current && current[3]) {
@@ -384,7 +387,7 @@ var __fvpPlayer = (() => {
       }).then((got) => {
         if (this.key !== key) return;
         this.song = got && got.found && Array.isArray(got.lines) ? got : null;
-        console.log(this.song ? `[Lyrics] "${got.track}" by ${got.artist} from LRCLIB.` : `[Lyrics] None found for "${video.title}".`);
+        console.log(this.song ? `[Lyrics] "${got.track}" by ${got.artist} from ${got.from || "LRCLIB"}.` : `[Lyrics] None found for "${video.title}".`);
       }).catch((e) => {
         if (this.key !== key) return;
         console.warn("[Lyrics] Couldn't get the lyrics:", e.message);

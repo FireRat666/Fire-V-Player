@@ -15,12 +15,22 @@ import { openLink } from './elements';
 import type { BSBrowserMessageEvent, BSGameObject, BSVector3, SiteBrowserMessage, VideoItem } from './external';
 import { withTimeout } from './math';
 import { browseList } from './saved-lists';
+import { doSearch, setSearchText } from './search';
 import { loadSetting, saveSetting } from './storage';
 import type { BrowseOffer, BrowsePlace, BrowseSiteKey, PanelState } from './types';
 
+// What to do in each site's window.
+const BROWSE_OPENED: Record<BrowseSiteKey, string> = {
+  tubi: 'Tubi is open beside the panel. Open a movie or a series there to add it.',
+  internetradio: "internet-radio.com is open beside the panel. Press Play on a station there, or open a station's page, to add it.",
+  shoutcast: 'Shoutcast is open beside the panel. Press Play on a station there to add it.',
+  soundcloud: "SoundCloud is open beside the panel. Press a song's name there to open it, then pick it. Most official uploads there are cut short or copy-protected, so pick another.",
+  audiomack: "Audiomack is open beside the panel. Press a song's name there to open it, then pick it."
+};
+
 // Whether this client can open a site in a browser window (a BS Browser).
 export function canBrowse(panel: PanelState): boolean {
-  return !panel.karaoke && typeof BS !== 'undefined' && (typeof BS.Browser === 'function' || typeof BS.BanterBrowser === 'function');
+  return typeof BS !== 'undefined' && (typeof BS.Browser === 'function' || typeof BS.BanterBrowser === 'function');
 }
 
 // Opens the picked source's site (Shoutcast, internet-radio.com or Tubi) in a window beside the panel, or closes the
@@ -35,8 +45,19 @@ export async function toggleBrowse(panel: PanelState): Promise<void> {
     panel.setStatus('Pick Shoutcast, internet-radio.com or Tubi in the drop-down to browse its site.');
     return;
   }
+  await openBrowse(panel, site as BrowseSiteKey);
+}
+
+// Opens a site beside the panel, or its search for `query` (in the window that's open, if one is).
+export async function openBrowse(panel: PanelState, site: BrowseSiteKey, query?: string): Promise<void> {
   if (!canBrowse(panel)) {
     panel.setStatus("This app can't open a browser window here.");
+    return;
+  }
+  if (panel.siteBrowser) {
+    setBrowseOffer(panel, null);
+    panel.siteBrowser.open(site, query).catch(() => {});
+    panel.setStatus(BROWSE_OPENED[site], 8000);
     return;
   }
   if (typeof FireSiteBrowser === 'undefined') {
@@ -68,7 +89,7 @@ export async function toggleBrowse(panel: PanelState): Promise<void> {
     getVolume: () => (typeof panel.core.heardVolume === 'function' ? panel.core.heardVolume() : 100)
   }));
   try {
-    await browser.open(site as BrowseSiteKey);
+    await browser.open(site, query);
   } catch (e) {
     // The failed attempt's window goes, and only while it's still the open one does it say so:
     // a Close, or a newer Browse, since then has its own say.
@@ -83,14 +104,7 @@ export async function toggleBrowse(panel: PanelState): Promise<void> {
     return;
   }
   if (panel.siteBrowser !== browser || panel.destroyed) return;
-  panel.setStatus(
-    site === 'tubi'
-      ? 'Tubi is open beside the panel. Open a movie or a series there to add it.'
-      : site === 'internetradio'
-        ? "internet-radio.com is open beside the panel. Press Play on a station there, or open a station's page, to add it."
-        : 'Shoutcast is open beside the panel. Press Play on a station there to add it.',
-    8000
-  );
+  panel.setStatus(BROWSE_OPENED[site], 8000);
   panel.render();
 }
 
@@ -287,6 +301,21 @@ export function onBrowseMessage(panel: PanelState, msg: SiteBrowserMessage): voi
     askRadioCheck(panel, link);
     return;
   }
+  // A song's own page on SoundCloud or Audiomack offers the song: "Stream Song by Artist | Listen
+  // online for free on SoundCloud", "Song by Artist: Listen on Audiomack".
+  if (media && (media.type === 'soundcloud' || media.type === 'audiomack')) {
+    const link = media.type === 'soundcloud' ? `https://soundcloud.com/${media.id}` : `https://audiomack.com/${String(media.id).replace('/', '/song/')}`;
+    if (panel.browseOffer && panel.browseOffer.link === link) return;
+    const title =
+      String(msg.title || '')
+        .replace(/^Stream\s+/i, '')
+        .replace(/\s*\|\s*(Listen online|Audiomack|SoundCloud).*$/i, '')
+        .replace(/:\s*Listen on Audiomack.*$/i, '')
+        .trim()
+        .slice(0, 120) || panel.tr('Song');
+    setBrowseOffer(panel, { link, title, kind: 'song' });
+    return;
+  }
   if (!media || media.type !== 'tubi') {
     // Moving to another page leaves a Shoutcast station's offer up, but not a Tubi title's.
     if (panel.browseOffer && panel.browseOffer.kind !== 'station') setBrowseOffer(panel, null);
@@ -352,11 +381,11 @@ export function setBrowseOffer(panel: PanelState, offer: BrowseOffer | null): vo
             text: bad
               ? panel.tr('"{title}" can\'t play here.', { title: offer.title })
               : panel.tr(
-                  offer.kind === 'series' ? 'Add episodes of "{title}" to the playlist?' : 'Add "{title}" to the playlist?',
+                  offer.kind === 'series' ? 'Add episodes of "{title}" to the playlist?' : panel.karaoke ? 'Sing "{title}"?' : 'Add "{title}" to the playlist?',
                   { title: offer.title }
                 ),
-            now: ready && offer.kind !== 'series' && isHost(panel) ? panel.tr('Play Now') : '',
-            add: !ready || offer.kind === 'series' ? '' : panel.tr('Add to Playlist'),
+            now: ready && offer.kind !== 'series' && isHost(panel) && !panel.karaoke ? panel.tr('Play Now') : '',
+            add: !ready || offer.kind === 'series' ? '' : panel.tr(panel.karaoke ? 'Pick This Song' : 'Add to Playlist'),
             extra: offer.kind === 'series' ? panel.tr('Pick Episodes') : '',
             note,
             what: offer.kind,
@@ -377,6 +406,13 @@ export async function addBrowseOffer(panel: PanelState, now: boolean): Promise<v
   if (!o) return;
   if (o.kind === 'series') {
     showEpisodes(panel, o.link);
+    return;
+  }
+  // In karaoke the song becomes Search's result, with its Preview and Sing It buttons.
+  if (panel.karaoke) {
+    closeBrowse(panel);
+    setSearchText(panel, o.link);
+    doSearch(panel);
     return;
   }
   if (o.check === 'bad') {

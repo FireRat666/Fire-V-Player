@@ -13,6 +13,7 @@ const archive = require("./archive.js");
 const streaming = require("./streaming.js");
 const eso = require("./eso.js");
 const beatsaver = require("./beatsaver.js");
+const music = require("./music.js");
 const lyrics = require("./lyrics.js");
 const radio = require("./radio.js");
 const media = require("./media.js");
@@ -232,7 +233,7 @@ class App {
       }
       try {
         const kind = media.detect(link);
-        res.set("Cache-Control", "no-store").json(await (kind && kind.type === "radio" ? radio.streamFor(link) : kind && kind.type === "beatsaver" ? beatsaver.streamFor(link) : streaming.streamFor(link)));
+        res.set("Cache-Control", "no-store").json(await (kind && kind.type === "radio" ? radio.streamFor(link) : kind && kind.type === "beatsaver" ? beatsaver.streamFor(link) : kind && (kind.type === "audius" || kind.type === "jamendo") ? music.streamFor(link) : streaming.streamFor(link)));
       } catch (e) {
         res.status(422).json({ error: e.message || "Couldn't find that video's stream." });
       }
@@ -1123,11 +1124,12 @@ class App {
    * Transmits `SEARCH_RESULTS` back to the requesting WebSocket client.
    *
    * The SEARCH message's data is either a plain string (a YouTube search or a link) or
-   * `{ term: string, source: 'youtube' | 'archive' | 'tubi' | 'nasa' | 'eso' | 'esodome' | 'shoutcast' | 'radiobrowser' | 'somafm' | 'internetradio' | 'screen' | 'beatsaver', searchId?: string|number }`;
+   * `{ term: string, source: 'youtube' | 'archive' | 'tubi' | 'nasa' | 'eso' | 'esodome' | 'shoutcast' | 'radiobrowser' | 'somafm' | 'internetradio' | 'screen' | 'beatsaver' | 'archiveaudio' | 'audius' | 'jamendo' | 'mixcloud', searchId?: string|number }`;
    * 'screen' takes a screen.sdq.st room code (or its link) and gives that room's screen share.
    * 'archive' searches the Internet Archive's public-domain movies and TV, 'tubi' the titles in Tubi's
    * categories, 'nasa' NASA+ (see server/streaming.js), 'eso' ESO's videos and 'esodome' its fulldome ones (server/eso.js),
-   * 'beatsaver' the songs of BeatSaver's maps (server/beatsaver.js),
+   * 'beatsaver' the songs of BeatSaver's maps (server/beatsaver.js), 'archiveaudio' the Internet Archive's sound,
+   * 'audius', 'jamendo' and 'mixcloud' those sites (server/music.js),
    * and 'shoutcast', 'radiobrowser', 'somafm' and 'internetradio' radio stations in Shoutcast's, Radio Browser's and internet-radio.com's directories and SomaFM's channels (server/radio.js). A pasted link is looked up whichever source
    * is picked. A `searchId` comes back on the SEARCH_RESULTS reply (and on the search's ERROR), so
    * a client can tell which of its searches a reply answers. Every search gets one SEARCH_RESULTS.
@@ -1141,7 +1143,7 @@ class App {
     const queryObj = isObject ? data : null;
     const raw = String((queryObj ? queryObj.term : data) || "").trim();
     let term = raw.slice(0, 500);
-    const source = queryObj && typeof queryObj.source === "string" && ["archive", "tubi", "nasa", "eso", "esodome", "shoutcast", "radiobrowser", "somafm", "internetradio", "screen", "beatsaver"].includes(queryObj.source) ? queryObj.source : "youtube";
+    const source = queryObj && typeof queryObj.source === "string" && ["archive", "tubi", "nasa", "eso", "esodome", "shoutcast", "radiobrowser", "somafm", "internetradio", "screen", "beatsaver", "archiveaudio", "audius", "jamendo", "mixcloud"].includes(queryObj.source) ? queryObj.source : "youtube";
     if (source === "screen" && term && !/^(https?:\/\/|www\.)/i.test(term)) {
       term = `https://screen.sdq.st:8443/?room=${encodeURIComponent(term.slice(0, 100))}`;
     }
@@ -1227,6 +1229,19 @@ class App {
       } catch (error) {
         console.error(`Error searching ${name} for ${JSON.stringify(term)}:`, error.message);
         fail(`${name} search failed. Try again in a moment.`);
+      }
+      return;
+    }
+    if (source === "archiveaudio" || source === "audius" || source === "jamendo" || source === "mixcloud") {
+      const name = { archiveaudio: "Internet Archive", audius: "Audius", jamendo: "Jamendo", mixcloud: "Mixcloud" }[source];
+      try {
+        const songs = source === "archiveaudio" ? await archive.searchAudio(term) : await music.search(source, term);
+        console.log(`[SEARCH] ${source} ${JSON.stringify(term)}: ${songs.length} results in ${Date.now() - started}ms (socket type: ${ws.type || "N/A"}).`);
+        results(songs);
+      } catch (error) {
+        const why = error.message;
+        console.error(`Error searching ${name} for ${JSON.stringify(term)}:`, why);
+        fail(/JAMENDO_CLIENT_ID/.test(why) ? why : `${name} search failed. Try again in a moment.`);
       }
       return;
     }

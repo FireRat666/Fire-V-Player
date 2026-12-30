@@ -178,9 +178,9 @@ export class FireNativeScreen implements NativeScreenState, NativeScreenInstance
     // A YouTube video plays from the HLS playlists this viewer's own lookup gives (see create).
     this.youtubeId = typeof MediaSources !== 'undefined' ? MediaSources.youtubeId(link) || null : null;
     // A Bilibili video plays as the screen's own page instead: Bilibili's embed page in a BS
-    // Browser, run by a script on it (see PageVideo).
+    // Browser, run by a script on it (see PageVideo). So does an Audiomack song.
     const detected = typeof MediaSources !== 'undefined' ? MediaSources.detect(link) : null;
-    this.bilibili = detected && detected.type === 'bilibili' ? detected : null;
+    this.bilibili = detected && (detected.type === 'bilibili' || detected.type === 'audiomack') ? detected : null;
     this.destroyed = false;
     this.prepared = false;
     // The viewer's Auto Sync choice (off unless they turn it on, as on the browser screen). Off,

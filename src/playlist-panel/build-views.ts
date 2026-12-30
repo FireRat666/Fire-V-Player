@@ -564,7 +564,7 @@ export async function buildInternal(panel: PanelState): Promise<void> {
     panel.searchQuery = v;
   }, () => doSearch(panel), true);
   // What to search: YouTube, Internet Archive films and TV, Tubi, NASA+, ESO, Shoutcast radio, a
-  // screen share... In karaoke, YouTube or BeatSaver (see searchSources).
+  // screen share... In karaoke, the ones with songs (see searchSources).
   panel.sourceDropdown = kitDropdown(
     panel,
     panel.searchRow,
@@ -580,9 +580,7 @@ export async function buildInternal(panel: PanelState): Promise<void> {
   );
   fillLookChoices(panel);
   // Shoutcast's, internet-radio.com's or Tubi's own site in a browser window beside the panel (see toggleBrowse).
-  if (!panel.karaoke) {
-    panel.browseBtn = await button(panel, panel.searchRow, '@fvp:web Browse', () => { toggleBrowse(panel); }, { backgroundColor: '#00838f' });
-  }
+  panel.browseBtn = await button(panel, panel.searchRow, '@fvp:web Browse', () => { toggleBrowse(panel); }, { backgroundColor: '#00838f' });
   // Turns while a search is waiting for its results (see render).
   panel.searchSpinner = panel.ui.CreateKitSpinner(panel.searchRow);
   panel.searchSpinner.size = 'lg';
@@ -590,10 +588,8 @@ export async function buildInternal(panel: PanelState): Promise<void> {
   panel.searchSpinner.SetStyles({ display: 'none', flexShrink: 0, marginLeft: '4px', marginRight: '10px' });
   panel.searchGoBtn = await button(panel, panel.searchRow, '@search Search', () => doSearch(panel), { backgroundColor: '#1565c0' });
   // While Browse's window is open it takes Search's place: it moves the window round the panel.
-  if (!panel.karaoke) {
-    panel.moveBrowseBtn = await button(panel, panel.searchRow, '⇄ Move Browser', () => moveBrowse(panel), { backgroundColor: '#00838f' });
-    panel.display(panel.moveBrowseBtn, false);
-  }
+  panel.moveBrowseBtn = await button(panel, panel.searchRow, '⇄ Move Browser', () => moveBrowse(panel), { backgroundColor: '#00838f' });
+  panel.display(panel.moveBrowseBtn, false);
   // Typing a link on a headset is hard: get a code, and send the link from a phone instead.
   await button(panel, panel.searchRow, '☎ Phone', () => askPasteCode(panel), { backgroundColor: '#6a1b9a' });
   // Speak (speech to text, toggleSpeech) stays hidden until Altspace answers StartTTS/StopTTS:

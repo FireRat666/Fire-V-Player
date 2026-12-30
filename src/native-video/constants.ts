@@ -137,6 +137,59 @@ export const WARM_RUN_MS = 400;
 export const WARM_START_S = 0.1;
 
 /**
+ * Put on Audiomack's embed page (audiomack.com/embed/...) when it's the screen's page: the same
+ * messages as BILIBILI_SCRIPT. The page makes its sound element when its Play button is first
+ * pressed, off the page, so it's caught as it starts (play()); from then the element itself is
+ * played, paused, moved and turned down. Until the room should be playing, it's stopped again as
+ * soon as it has loaded.
+ */
+export const AUDIOMACK_SCRIPT = `(function () {
+  if (window.__fvpBili) return;
+  var want = { play: false, volume: 0, seek: 0, seekN: 0 }, seekN = 0, blocked = '', el = null, pressed = 0;
+  function send(o) {
+    o.from = 'fvp-bili';
+    try { if (window.O && typeof window.O.sendMessage === 'function') window.O.sendMessage('app', JSON.stringify(o)); } catch (e) {}
+  }
+  var play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function () {
+    if (/^audiomack-player/.test(this.id || '')) { el = this; this.volume = want.play ? want.volume : 0; }
+    var r = play.apply(this, arguments);
+    if (el === this && r && typeof r.then === 'function') r.then(function () { blocked = ''; }, function (e) { if (e && e.name === 'NotAllowedError') blocked = e.name; });
+    return r;
+  };
+  function apply() {
+    if (!el) {
+      var b = document.querySelector('[data-amlabs-play-button],button[aria-label^="Play"]');
+      if (b && Date.now() - pressed > 3000) { pressed = Date.now(); b.click(); }
+      return;
+    }
+    if (el.readyState < 1) { if (blocked) { try { el.play(); } catch (e) {} } return; }
+    if (want.seekN > seekN) { seekN = want.seekN; try { el.currentTime = want.seek; } catch (e) {} }
+    if (el.volume !== want.volume) { try { el.volume = want.volume; } catch (e) {} }
+    if (want.play && el.paused && !el.ended) { try { el.play(); } catch (e) {} }
+    else if (!want.play && !el.paused) el.pause();
+  }
+  function report() {
+    send({ type: 'state', ready: !!(el && el.readyState >= 2), t: el ? el.currentTime : 0, dur: el && isFinite(el.duration) ? el.duration : 0,
+      paused: !el || el.paused, ended: !!(el && el.ended), seekN: seekN, blocked: blocked });
+  }
+  function dress() {
+    if (!document.body) return false;
+    var cover = document.createElement('div');
+    cover.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483647;background:transparent';
+    ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'contextmenu', 'wheel'].forEach(function (n) {
+      cover.addEventListener(n, function (e) { e.preventDefault(); e.stopPropagation(); if (n === 'click') { pressed = 0; apply(); } }, true);
+    });
+    document.body.appendChild(cover);
+    return true;
+  }
+  window.__fvpBili = { set: function (w) { if (w && typeof w === 'object') want = w; apply(); report(); } };
+  var dressed = dress();
+  setInterval(function () { if (!dressed) dressed = dress(); apply(); report(); }, 500);
+  send({ type: 'hello' });
+})();`;
+
+/**
  * Put on Bilibili's embed page (player.bilibili.com/player.html) when it's the screen's page (see
  * PageVideo). It runs once per page (window.__fvpBili), so the injection can repeat. The page's
  * own player object (window.player) does the playing: what's wanted (play, volume, a seek) comes

@@ -97,7 +97,7 @@ export function makeSongCard(opts: MediaSourceOptions): HTMLElement {
     card.appendChild(img);
   }
   const title = document.createElement('div');
-  title.textContent = opts.title || 'BeatSaver song';
+  title.textContent = opts.title || 'Song';
   Object.assign(title.style, {
     font: 'bold 5vh sans-serif',
     marginTop: '2vh',

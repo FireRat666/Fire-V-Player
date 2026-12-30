@@ -294,6 +294,40 @@ export interface MediasoupClientGlobal {
   Device: new () => MediasoupDevice;
 }
 
+export interface SoundCloudWidget {
+  bind(event: 'ready' | 'play' | 'pause' | 'finish' | 'error', listener: () => void): void;
+  bind(event: 'playProgress', listener: (e: { currentPosition: number }) => void): void;
+  play(): void;
+  pause(): void;
+  seekTo(ms: number): void;
+  setVolume(volume: number): void;
+  getDuration(callback: (ms: number) => void): void;
+  getPosition(callback: (ms: number) => void): void;
+  isPaused(callback: (paused: boolean) => void): void;
+  getCurrentSound(callback: (sound: { policy?: string; media?: { transcodings?: Array<{ format?: { protocol?: string } }> } } | null) => void): void;
+}
+
+export interface MixcloudEvent<T extends unknown[] = []> {
+  on(listener: (...args: T) => void): void;
+}
+
+export interface MixcloudWidget {
+  ready: Promise<unknown>;
+  events: {
+    progress: MixcloudEvent<[position: number, duration: number]>;
+    play: MixcloudEvent;
+    pause: MixcloudEvent;
+    ended: MixcloudEvent;
+    error: MixcloudEvent;
+  };
+  play(): Promise<unknown>;
+  pause(): Promise<unknown>;
+  seek(seconds: number): Promise<boolean | void>;
+  getPosition(): Promise<number>;
+  getDuration(): Promise<number>;
+  setVolume?(volume: number): unknown;
+}
+
 declare global {
   const Hls: HlsConstructor;
   const mpegts: MpegTsGlobal;
@@ -307,6 +341,8 @@ declare global {
     dashjs?: DashJsGlobal;
     Twitch?: TwitchNamespace;
     Vimeo?: VimeoNamespace;
+    SC?: { Widget(frame: HTMLIFrameElement): SoundCloudWidget };
+    Mixcloud?: { PlayerWidget(frame: HTMLIFrameElement): MixcloudWidget };
     io?: SdqIoFn;
     mediasoupClient?: MediasoupClientGlobal;
   }

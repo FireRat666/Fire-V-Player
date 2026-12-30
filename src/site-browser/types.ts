@@ -13,6 +13,8 @@ export type { SiteBrowserMessage, SiteBrowserOffer };
 export interface SiteDef {
   url: string;
   name: string;
+  /** Its search page's address, which the words go on the end of. */
+  search?: string;
 }
 
 export interface SiteBrowserOptions {

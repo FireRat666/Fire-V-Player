@@ -19,13 +19,17 @@ interface Song {
   track: string;
   artist: string;
   lines: LyricLine[];
+  from?: string;
 }
 
 /** Titles that say the video has the words in it already. */
 const HAS_WORDS =
   /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
-/** What has no song to look up: calls, screens, pictures and streams. */
-const NOT_SONGS = ['sdq', 'vdoninja', 'image', 'radio', 'twitch', 'mpegts'];
+/** What has no song to look up: calls, screens, pictures, streams, and Mixcloud's hours of DJ sets. */
+const NOT_SONGS = ['sdq', 'vdoninja', 'image', 'radio', 'twitch', 'mpegts', 'mixcloud'];
+/** Sites of songs, which have no words in a picture. */
+const SONG_SITES = ['beatsaver', 'soundcloud', 'audiomack', 'audius', 'jamendo'];
+const SOUND_FILE = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
 /** How soon before a line it shows as the next one, after a gap. */
 const NEXT_EARLY_MS = 6000;
 const RETRY_MS = 15000;
@@ -33,7 +37,8 @@ const MAX_TRIES = 4;
 
 /**
  * Whether this viewer sees lyrics over a video. By itself ('auto'): in karaoke, unless the video's
- * title says its words are in the picture, and on a BeatSaver song, which has no picture, anywhere.
+ * title says its words are in the picture, and on a song from a music site or BeatSaver, which has no
+ * picture, anywhere. A sound file has none either, so its title doesn't matter in karaoke.
  * No mode (a core.js kept from an older build) shows none.
  */
 export function wantsLyrics(video: VideoItem | null | undefined, mode: LyricsMode | undefined, karaoke: boolean): boolean {
@@ -41,7 +46,8 @@ export function wantsLyrics(video: VideoItem | null | undefined, mode: LyricsMod
   const media = window.MediaSources ? window.MediaSources.detect(video.link) : null;
   const type = media ? media.type || '' : '';
   if (NOT_SONGS.includes(type)) return false;
-  return mode === 'on' || type === 'beatsaver' || (karaoke && !HAS_WORDS.test(video.title));
+  const sound = type === 'file' && SOUND_FILE.test(video.link.split(/[?#]/)[0]);
+  return mode === 'on' || SONG_SITES.includes(type) || (karaoke && (sound || !HAS_WORDS.test(video.title)));
 }
 
 /** What to show `ms` into a song's lyrics, or null for nothing. */
@@ -54,7 +60,7 @@ export function lyricsAt(song: Song, ms: number): LyricsNow | null {
   const next = after && (current || after[0] - ms <= NEXT_EARLY_MS) ? after[2] : '';
   // Some of LRCLIB's songs have the artist in their name as well.
   const name = song.track.toLowerCase().includes(song.artist.toLowerCase()) ? song.track : `${song.artist} - ${song.track}`;
-  const credit = at < 0 ? `♪ ${name} (lyrics from LRCLIB)` : '';
+  const credit = at < 0 ? `♪ ${name} (lyrics from ${song.from || 'LRCLIB'})` : '';
   if (!current && !next && !credit) return null;
   let sung = -1;
   if (current && current[3]) {
@@ -103,7 +109,7 @@ export class LyricsFeed {
       .then(got => {
         if (this.key !== key) return;
         this.song = got && got.found && Array.isArray(got.lines) ? got : null;
-        console.log(this.song ? `[Lyrics] "${got.track}" by ${got.artist} from LRCLIB.` : `[Lyrics] None found for "${video.title}".`);
+        console.log(this.song ? `[Lyrics] "${got.track}" by ${got.artist} from ${got.from || 'LRCLIB'}.` : `[Lyrics] None found for "${video.title}".`);
       })
       .catch((e: Error) => {
         if (this.key !== key) return;

@@ -569,6 +569,12 @@ export function listLabel(core: CoreState, id: string): string {
       eso: 'ESO video',
       radio: 'Radio station',
       bilibili: 'Bilibili video',
+      beatsaver: 'BeatSaver song',
+      soundcloud: 'SoundCloud song',
+      audiomack: 'Audiomack song',
+      mixcloud: 'Mixcloud show',
+      audius: 'Audius song',
+      jamendo: 'Jamendo song',
       image: 'Image'
     };
     return names[single.type] || 'Video';

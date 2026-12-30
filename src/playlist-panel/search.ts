@@ -1,12 +1,14 @@
 // Search execution, Tubi local search fallback, search helpers, and clearing results/history.
 
 import { send } from './actions';
+import { canBrowse, openBrowse } from './browse';
 import { resetScroll } from './build-views';
+import { SEARCH_SOURCES, SITE_SEARCHES } from './constants';
 import type { VideoItem } from './external';
 import { setDropdownValue } from './kit';
 import { askAboutList } from './saved-lists';
 import { cachedSearch, keptResults, markShown, saveRecent, searchKey, withoutMature } from './storage';
-import type { PanelState, SearchSourceKey } from './types';
+import type { BrowseSiteKey, PanelState, SearchSourceKey } from './types';
 
 export interface SearchRequestData {
   term: string;
@@ -103,6 +105,18 @@ export function doSearch(panel: PanelState): void {
     /^(https?|rtspt?):\/\//i.test(q) ||
     (!!panel.core.getId(q) && (!bareId || panel.searchSource === 'youtube')) ||
     panel.searchSource === 'screen';
+  // SoundCloud and Audiomack are searched on their own sites, beside the panel.
+  if (!isLink && (SITE_SEARCHES as readonly string[]).includes(panel.searchSource)) {
+    if (canBrowse(panel)) openBrowse(panel, panel.searchSource as BrowseSiteKey, q);
+    else {
+      panel.setStatus(
+        panel.tr('Search {site} on its own site, then paste the song\'s link here.', { site: SEARCH_SOURCES[panel.searchSource].label }),
+        8000
+      );
+      panel.render();
+    }
+    return;
+  }
   const key = searchKey(panel, q, panel.searchSource);
   const hit = !isLink ? cachedSearch(panel, key) : null;
   const kept = hit ? keptResults(panel, hit) : null;

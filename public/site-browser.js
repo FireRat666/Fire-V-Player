@@ -31,7 +31,9 @@ var FireSiteBrowser = (() => {
   var SITES = {
     shoutcast: { url: "https://directory.shoutcast.com/", name: "Shoutcast" },
     tubi: { url: "https://tubitv.com/", name: "Tubi" },
-    internetradio: { url: "https://www.internet-radio.com/", name: "internet-radio.com" }
+    internetradio: { url: "https://www.internet-radio.com/", name: "internet-radio.com" },
+    soundcloud: { url: "https://soundcloud.com/discover", name: "SoundCloud", search: "https://soundcloud.com/search/sounds?q=" },
+    audiomack: { url: "https://audiomack.com/", name: "Audiomack", search: "https://audiomack.com/search?q=" }
   };
   var PAGE_W = 1280;
   var PAGE_H = 800;
@@ -316,13 +318,13 @@ var FireSiteBrowser = (() => {
       };
       inject();
     }
-    /** Opens a site ('shoutcast', 'internetradio' or 'tubi') in the window. */
-    async open(site) {
+    /** Opens a site (a key of SITES) in the window, or its search for `query`. */
+    async open(site, query) {
       const s = SITES[site];
       if (!s) return;
       this.site = site;
       await this.ready;
-      if (this.component) this.component.url = s.url;
+      if (this.component) this.component.url = query && s.search ? s.search + encodeURIComponent(query) : s.url;
     }
     /** Shows the page's offer bar (see PAGE_SCRIPT), or hides it when `offer` is null. */
     offer(offer) {

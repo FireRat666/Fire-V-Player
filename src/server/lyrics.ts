@@ -6,6 +6,9 @@
  *
  * LRCLIB asks clients to name themselves, to send one request at a time and to wait when it says
  * to (429 and 503 with Retry-After), so every lookup goes through one queue here and is kept a while.
+ *
+ * A song LRCLIB has no timed words for is asked of lrcmux (https://lrcmux.dev), which looks through
+ * several other lyrics sites.
  * @module server/lyrics
  */
 
@@ -33,11 +36,22 @@ interface LyricsMatch {
   artist: string;
   duration: number;
   lines: LyricLine[];
+  /** Where the words are from. */
+  from: 'LRCLIB' | 'lrcmux';
+}
+
+interface LrcmuxAnswer {
+  track?: { title?: unknown; artist?: unknown; duration?: unknown } | null;
+  meta?: { instrumental?: unknown } | null;
+  lines?: Array<{ text?: unknown; start?: unknown; end?: unknown; words?: Array<{ text?: unknown; start?: unknown }> | null }> | null;
 }
 
 const API = 'https://lrclib.net/api/search';
-// A general name: which player this is, and whose, isn't told to other sites.
-const HEADERS = { 'user-agent': 'karaoke-player/1.0', accept: 'application/json' };
+// LRCLIB asks apps to say which they are, with a link.
+const HEADERS = { 'user-agent': 'Fire-V-Player (https://github.com/FireRat666/Fire-V-Player)', accept: 'application/json' };
+const LRCMUX = 'https://api.lrcmux.dev/get';
+// A general name: which player this is isn't told to other sites.
+const LRCMUX_HEADERS = { 'user-agent': 'karaoke-player/1.0', accept: 'application/json' };
 const TIMEOUT_MS = 10000;
 const FOUND_TTL_MS = 24 * 60 * 60 * 1000;
 /** Songs with no lyrics are asked for again sooner, as LRCLIB gets new ones all the time. */
@@ -167,11 +181,56 @@ function rank(records: unknown, title: string, length: number): LyricsMatch[] {
     const off = length > 0 && duration > 0 ? Math.abs(length - duration) : 20;
     const fit = off <= 2 ? 3 : off <= 5 ? 2 : off <= 15 ? 1 : off <= 45 ? 0 : -2;
     const score = named * 3 + coverage(plain(artist), inTitle) * 3 + fit + (best.some(l => l.length > 3) ? 0.5 : 0);
-    scored.push({ score, match: { id: r.id as number, track, artist, duration, lines: best } });
+    scored.push({ score, match: { id: r.id as number, track, artist, duration, lines: best, from: 'LRCLIB' } });
   }
   return scored.sort((a, b) => b.score - a.score).slice(0, MAX_MATCHES).map(s => s.match);
 }
 
+/** lrcmux's answer as lyrics, or null when it's another song or has no times. */
+function readLrcmux(answer: unknown, title: string, length: number): LyricsMatch | null {
+  const a = (answer || {}) as LrcmuxAnswer;
+  const rows = Array.isArray(a.lines) ? a.lines : [];
+  const track = String((a.track && a.track.title) || '');
+  const artist = String((a.track && a.track.artist) || '');
+  const duration = Number(a.track && a.track.duration) || 0;
+  if ((a.meta && a.meta.instrumental === true) || !rows.length) return null;
+  // It answers with its nearest song, which can be another one.
+  const inTitle = new Set(plain(title).split(' '));
+  if (coverage(plain(track), inTitle) < 0.6 || coverage(plain(artist), inTitle) < 0.5) return null;
+  if (length > 0 && duration > 0 && Math.abs(length - duration) > 45) return null;
+  const lines = rows.map((l, i): LyricLine | null => {
+    const start = Number(l && l.start);
+    const text = String((l && l.text) || '').trim();
+    if (!l || l.start == null || !Number.isFinite(start) || !text) return null;
+    const next = rows.slice(i + 1).find(n => n && n.start != null);
+    const end = Number(l.end) > start ? Number(l.end) : next ? Number(next.start) : start + LAST_LINE_MS;
+    const words = (l.words || []).map((w): LyricWord => [w.start == null ? NaN : Number(w.start), String(w.text || '')]);
+    const timed = words.length > 0 && words.every(w => Number.isFinite(w[0])) && plain(words.map(w => w[1]).join('')) === plain(text);
+    return timed ? [start, end, text, words] : [start, end, text];
+  }).filter((l): l is LyricLine => !!l);
+  // It has no numbers of its own for songs, and gives one match, so any that isn't LRCLIB's will do.
+  return lines.length ? { id: -1, track, artist, duration, lines, from: 'lrcmux' } : null;
+}
+
+/** The song from lrcmux, which needs its artist and name apart. Null when it has none, or doesn't answer. */
+async function askLrcmux(query: string, length: number): Promise<LyricsMatch | null> {
+  const [artist, ...rest] = query.split(/\s+[-–—]\s+/);
+  const title = rest.join(' ');
+  if (plain(artist).length < 1 || plain(title).length < 1 || Date.now() < lrcmuxPausedUntil) return null;
+  try {
+    const ask = new URLSearchParams({ artist, title, format: 'json', level: 'line', ...(length ? { duration: String(length) } : {}) });
+    const res = await fetch(`${LRCMUX}?${ask}`, { headers: LRCMUX_HEADERS, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (res.status === 429 || res.status === 503) {
+      lrcmuxPausedUntil = Date.now() + Math.min(600, Math.max(1, Number(res.headers.get('retry-after')) || 30)) * 1000;
+    }
+    return res.ok ? readLrcmux(await res.json(), query, length) : null;
+  } catch (e) {
+    console.warn("[Lyrics] lrcmux didn't answer:", (e as Error).message);
+    return null;
+  }
+}
+
+let lrcmuxPausedUntil = 0;
 let last: Promise<unknown> = Promise.resolve();
 let waiting = 0;
 let pausedUntil = 0;
@@ -198,7 +257,7 @@ function ask(query: string): Promise<unknown> {
 }
 
 /**
- * The timed lyrics that fit a song, best first, or [] when LRCLIB has none.
+ * The timed lyrics that fit a song, best first, or [] when there are none.
  * @param {string} title - The video's title.
  * @param {number} durationMs - Its length in ms, or 0 when it isn't known.
  * @returns {Promise<LyricsMatch[]>}
@@ -219,6 +278,10 @@ async function matches(title: string, durationMs: number): Promise<LyricsMatch[]
         found = rank(await ask(part), query, length);
         if (found.length) break;
       }
+    }
+    if (!found.length) {
+      const other = await askLrcmux(query, length);
+      if (other) found = [other];
     }
     return found;
   })();
@@ -242,4 +305,4 @@ async function find(title: string, durationMs: number, id?: number) {
   return list.length ? { found: true as const, ...list[at], index: at, count: list.length } : { found: false as const };
 }
 
-export = { find, matches, cleanTitle, parseLrc, parseLyricsfile, rank };
+export = { find, matches, cleanTitle, parseLrc, parseLyricsfile, rank, readLrcmux };

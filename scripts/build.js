@@ -339,6 +339,7 @@ const SERVER_TARGETS = [
   serverTarget("eso"),
   serverTarget("archive"),
   serverTarget("beatsaver"),
+  serverTarget("music"),
   serverTarget("lyrics"),
   serverTarget("streaming"),
   serverTarget("radio"),

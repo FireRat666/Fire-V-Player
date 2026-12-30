@@ -1,7 +1,7 @@
 // URL parsing, media source classification, display-name fallback, and YouTube ID extraction.
 
 import type { DetectedMedia } from '../shared';
-import { FILE_EXT, IMAGE_EXT, SOMAFM_PAGES, TWITCH_PAGES } from './constants';
+import { FILE_EXT, IMAGE_EXT, MUSIC_LISTS, MUSIC_PAGES, SOMAFM_PAGES, TWITCH_PAGES } from './constants';
 
 /**
  * Safely parses a string into an HTTP/HTTPS URL instance.
@@ -151,6 +151,28 @@ export function detect(link: string): DetectedMedia | null {
   if (host === 'beatsaver.com') {
     const id = /^(maps|beatmap)$/.test(parts[0] || '') && parts.length === 2 ? parts[1].toLowerCase() : '';
     return /^[0-9a-f]{1,8}$/.test(id) ? { type: 'beatsaver', id, stream: true } : null;
+  }
+  // Songs on music sites, by their pages. SoundCloud, Audiomack and Mixcloud play in their own
+  // players, and Audius's and Jamendo's sound is looked up by the server.
+  if (['soundcloud.com', 'm.soundcloud.com', 'audiomack.com', 'mixcloud.com', 'audius.co', 'jamendo.com'].includes(host)) {
+    const NAME = /^[\p{L}\p{N}._%~()'!*-]{1,200}$/u;
+    if (host === 'jamendo.com') {
+      return parts[0] === 'track' && /^\d{1,12}$/.test(parts[1] || '') ? { type: 'jamendo', id: parts[1], stream: true } : null;
+    }
+    // audiomack.com/<artist>/song/<song>, or its player's /embed/<artist>/song/<song>. An older
+    // form has "song" first.
+    let names = parts;
+    if (host === 'audiomack.com') {
+      const p = parts[0] === 'embed' ? parts.slice(1) : parts;
+      names = p.length !== 3 ? [] : p[1] === 'song' ? [p[0], p[2]] : p[0] === 'song' ? [p[1], p[2]] : [];
+    }
+    // A private SoundCloud song's link ends in its key (/s-...).
+    const secret = host.endsWith('soundcloud.com') && names.length === 3 && /^s-[A-Za-z0-9]{4,40}$/.test(names[2]);
+    if (!(names.length === 2 || secret) || !names.every(n => NAME.test(n))) return null;
+    if (MUSIC_PAGES.has(names[0].toLowerCase()) || MUSIC_LISTS.has(names[1].toLowerCase())) return null;
+    const id = names.join('/');
+    if (host === 'audius.co') return { type: 'audius', id, stream: true };
+    return { type: host === 'audiomack.com' ? 'audiomack' : host === 'mixcloud.com' ? 'mixcloud' : 'soundcloud', id };
   }
   // Library of Congress films: an item page (loc.gov/item/<id>/ or lccn.loc.gov/<id>), a film's
   // handle (hdl.loc.gov/loc.mbrsmi/<collection>.<number>) or resource page

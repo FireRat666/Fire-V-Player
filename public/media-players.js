@@ -62,16 +62,20 @@
     PAUSED: 2,
     BUFFERING: 3
   };
+  var SONG_TYPES = ["beatsaver", "audius", "jamendo"];
   var RATING_TIMEOUT_MS = 15e3;
   var MEDIA_SCRIPTS = {
     hls: "https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js",
     mpegts: "https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js",
     dash: "https://cdn.jsdelivr.net/npm/dashjs@4.7.4/dist/dash.all.min.js",
     twitch: "https://player.twitch.tv/js/embed/v1.js",
-    vimeo: "https://player.vimeo.com/api/player.js"
+    vimeo: "https://player.vimeo.com/api/player.js",
+    soundcloud: "https://w.soundcloud.com/player/api.js",
+    mixcloud: "https://widget.mixcloud.com/media/js/widgetApi.js"
   };
   var ROOM_GONE = /room does not exist/i;
   var SDQ_REJOIN_MS = 3e3;
+  var AUDIOMACK_MESSAGE = "Audiomack songs only play on the screen in a world, and this one didn't load there. Try another upload of it.";
 
   // src/media-players/bilibili-source.ts
   var BilibiliSource = class extends BaseMediaSource {
@@ -1285,7 +1289,7 @@
       card.appendChild(img);
     }
     const title = document.createElement("div");
-    title.textContent = opts.title || "BeatSaver song";
+    title.textContent = opts.title || "Song";
     Object.assign(title.style, {
       font: "bold 5vh sans-serif",
       marginTop: "2vh",
@@ -1482,7 +1486,7 @@
   var VideoElementSource = class extends BaseMediaSource {
     constructor(opts, media) {
       super(opts);
-      const hls = media.type === "hls" || !!media.stream && media.type !== "radio" && media.type !== "beatsaver";
+      const hls = media.type === "hls" || !!media.stream && media.type !== "radio" && !SONG_TYPES.includes(media.type);
       if (media.type === "radio") this.live = true;
       if (media.type === "mpegts" && media.live) this.live = true;
       const el = this.el = document.createElement("video");
@@ -1497,7 +1501,7 @@
         el.style.visibility = "hidden";
         this.radioCard = new RadioCard(opts, media, el);
       }
-      if (media.type === "beatsaver") {
+      if (SONG_TYPES.includes(media.type) || media.archive && /\.(mp3|m4a|ogg)$/i.test(String(media.file || ""))) {
         el.style.visibility = "hidden";
         this.songCard = makeSongCard(opts);
       }
@@ -1878,6 +1882,240 @@
     }
   };
 
+  // src/media-players/music-widgets.ts
+  var CLICK_AFTER_MS = 4e3;
+  var LOAD_TIMEOUT_MS = 25e3;
+  var MIXCLOUD_PLAYER = "https://player-widget.mixcloud.com";
+  var WidgetSource = class extends BaseMediaSource {
+    constructor(opts, src) {
+      super(opts);
+      this.t = opts.start || 0;
+      this.tAt = performance.now();
+      this.playing = false;
+      this.volume = Number(opts.volume);
+      this.muted = !!opts.muted;
+      const f = this.frame = document.createElement("iframe");
+      f.src = src;
+      f.allow = "autoplay; encrypted-media";
+      Object.assign(f.style, { position: "absolute", inset: "0", width: "100%", height: "100%", border: "0" });
+      opts.container.appendChild(f);
+      const cover = this.cover = document.createElement("div");
+      Object.assign(cover.style, { position: "absolute", inset: "0" });
+      cover.addEventListener("click", () => {
+        if (!this.wantPaused) this.start();
+      });
+      opts.container.appendChild(cover);
+    }
+    /** The site's player is there: it goes where it should be. */
+    begin() {
+      clearTimeout(this.loadTimer);
+      this.ready = true;
+      this.setVolume(this.volume);
+      if (this.t > 0) {
+        this.early = this.t;
+        this.goTo(this.t);
+      }
+      if (!this.wantPaused) this.start();
+      this.clickTimer = setInterval(() => {
+        if (!this.wantPaused && !this.playing && !this.ended && this.opts.requestClick) this.opts.requestClick();
+      }, CLICK_AFTER_MS);
+    }
+    waitForLoad(site) {
+      this.loadTimer = setTimeout(() => {
+        if (!this.destroyed && !this.ready) this.opts.onError(`${site}'s player didn't load.`);
+      }, LOAD_TIMEOUT_MS);
+    }
+    /** Where the site's player says it is. One that ignored a move made before it played is moved again, once. */
+    progress(seconds) {
+      const want = this.early;
+      this.early = void 0;
+      if (want !== void 0 && Math.abs(seconds - want) > 3) {
+        this.goTo(want);
+        return;
+      }
+      this.moved(seconds);
+    }
+    moved(seconds) {
+      this.t = seconds;
+      this.tAt = performance.now();
+    }
+    setState(playing, ended = false) {
+      if (this.playing && !playing) this.t = this.time();
+      this.playing = playing;
+      if (playing) this.played = true;
+      this.ended = ended;
+      this.tAt = performance.now();
+    }
+    heard() {
+      return this.muted ? 0 : Math.max(0, Math.min(100, this.volume || 0));
+    }
+    play() {
+      this.wantPaused = false;
+      if (this.ready) this.start();
+    }
+    pause() {
+      this.wantPaused = true;
+      if (this.ready) this.stop();
+    }
+    seek(t) {
+      this.moved(Math.max(0, Number(t) || 0));
+      this.ended = false;
+      if (this.early !== void 0 || !this.played) this.early = this.t;
+      if (this.ready) this.goTo(this.t);
+    }
+    time() {
+      return this.playing ? this.t + (performance.now() - this.tAt) / 1e3 : this.t;
+    }
+    state() {
+      if (!this.ready) return MEDIA_STATE.UNSTARTED;
+      if (this.ended) return MEDIA_STATE.ENDED;
+      return this.playing ? MEDIA_STATE.PLAYING : MEDIA_STATE.PAUSED;
+    }
+    setVolume(v) {
+      this.volume = Number(v);
+      if (this.ready) this.applyVolume();
+    }
+    setMuted(m) {
+      this.muted = !!m;
+      if (this.ready) this.applyVolume();
+    }
+    destroy() {
+      this.destroyed = true;
+      clearInterval(this.clickTimer);
+      clearTimeout(this.loadTimer);
+      this.frame.remove();
+      this.cover.remove();
+    }
+  };
+  async function canUnlock() {
+    const sound = [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }];
+    for (const [system, type] of [["com.widevine.alpha", "cenc"], ["com.apple.fps", "sinf"]]) {
+      try {
+        await navigator.requestMediaKeySystemAccess(system, [{ initDataTypes: [type], audioCapabilities: sound }]);
+        return true;
+      } catch (e) {
+      }
+    }
+    return false;
+  }
+  var SoundCloudSource = class extends WidgetSource {
+    constructor(opts, media) {
+      const link = encodeURIComponent(`https://soundcloud.com/${media.id}`);
+      super(opts, `https://w.soundcloud.com/player/?url=${link}&visual=true&auto_play=false&hide_related=true&show_comments=false&show_reposts=false`);
+      this.waitForLoad("SoundCloud");
+      loadMediaScript("soundcloud").then(() => {
+        if (this.destroyed) return;
+        const w = this.w = window.SC.Widget(this.frame);
+        w.bind("ready", () => {
+          if (this.destroyed || this.ready) return;
+          this.begin();
+          this.pollTimer = setInterval(() => this.poll(), 1e3);
+          w.getDuration((ms) => this.reportDuration(ms / 1e3));
+          w.getCurrentSound((sound) => {
+            if (this.destroyed || !sound) return;
+            if (sound.policy === "SNIP") opts.onError("SoundCloud only gives a 30 second preview of this song. Try another upload of it.", true);
+            else if (sound.policy === "BLOCK") opts.onError("SoundCloud doesn't allow this song in your country.");
+            const kinds = sound.media && sound.media.transcodings || [];
+            if (sound.policy !== "BLOCK" && kinds.length && kinds.every((k) => /encrypted/.test(String(k.format && k.format.protocol)))) {
+              canUnlock().then((can) => {
+                if (!can && !this.destroyed) opts.onError("SoundCloud copy-protects this song, so it can't play here. Try another upload of it, or Audiomack.");
+              });
+            }
+          });
+        });
+        w.bind("playProgress", (e) => this.progress(e.currentPosition / 1e3));
+        w.bind("play", () => this.setState(true));
+        w.bind("pause", () => this.setState(false));
+        w.bind("finish", () => this.setState(false, true));
+        w.bind("error", () => {
+          if (!this.destroyed) opts.onError("SoundCloud couldn't play this song. Its owner may not allow it on other sites.");
+        });
+      }).catch((err) => opts.onError(err.message));
+    }
+    /** Its events don't always come (the first song's, mostly), so it's asked as well. */
+    poll() {
+      this.w.isPaused((paused) => {
+        if (this.destroyed || paused !== this.playing) return;
+        this.setState(!paused, paused && this.ended);
+      });
+      this.w.getPosition((ms) => {
+        if (!this.destroyed && this.playing) this.progress(ms / 1e3);
+      });
+    }
+    start() {
+      this.w.play();
+    }
+    stop() {
+      this.w.pause();
+    }
+    goTo(seconds) {
+      this.w.seekTo(Math.round(seconds * 1e3));
+    }
+    applyVolume() {
+      this.w.setVolume(this.heard());
+    }
+    destroy() {
+      clearInterval(this.pollTimer);
+      super.destroy();
+    }
+  };
+  var MixcloudSource = class extends WidgetSource {
+    constructor(opts, media) {
+      super(opts, `${MIXCLOUD_PLAYER}/widget/iframe/?feed=${encodeURIComponent(`/${media.id}/`)}&hide_tracklist=1`);
+      this.waitForLoad("Mixcloud");
+      this.frame.addEventListener("load", () => {
+        this.loaded = true;
+      });
+      loadMediaScript("mixcloud").then(() => {
+        if (this.destroyed) return;
+        const w = this.w = window.Mixcloud.PlayerWidget(this.frame);
+        this.askTimer = setInterval(() => {
+          const frame = this.frame.contentWindow;
+          if (this.loaded && frame) frame.postMessage(JSON.stringify({ type: "getApi" }), MIXCLOUD_PLAYER);
+        }, 500);
+        return w.ready.then(async () => {
+          clearInterval(this.askTimer);
+          await new Promise((done) => setTimeout(done, 400));
+          if (this.destroyed) return;
+          w.events.progress.on((at) => {
+            if (this.playing) this.progress(at);
+          });
+          w.events.play.on(() => this.setState(true));
+          w.events.pause.on(() => this.setState(false));
+          w.events.ended.on(() => this.setState(false, true));
+          w.events.error.on(() => {
+            if (!this.destroyed) opts.onError("Mixcloud couldn't play this show.");
+          });
+          this.begin();
+          w.getDuration().then((d) => this.reportDuration(d)).catch(() => {
+          });
+        });
+      }).catch((err) => opts.onError(err.message));
+    }
+    start() {
+      this.w.play().catch(() => {
+      });
+    }
+    stop() {
+      this.w.pause().catch(() => {
+      });
+    }
+    // Mixcloud refuses some seeks (going back in a show, without its subscription).
+    goTo(seconds) {
+      this.w.seek(seconds).then((ok) => {
+        if (ok === false && this.w) return this.w.getPosition().then((at) => this.moved(at));
+      }).catch(() => {
+      });
+    }
+    applyVolume() {
+      if (typeof this.w.setVolume === "function") this.w.setVolume(this.heard() / 100);
+    }
+    destroy() {
+      clearInterval(this.askTimer);
+      super.destroy();
+    }
+  };
+
   // src/media-players/vimeo-source.ts
   var VimeoSource = class extends BaseMediaSource {
     constructor(opts, media) {
@@ -2075,7 +2313,12 @@
       else if (media.type === "vimeo") this.source = new VimeoSource(opts, media);
       else if (media.type === "vdoninja") this.source = new VdoNinjaSource(opts);
       else if (media.type === "sdq") this.source = new SdqSource(opts, media);
-      else if (media.type === "image") this.source = new ImageSource(opts);
+      else if (media.type === "soundcloud") this.source = new SoundCloudSource(opts, media);
+      else if (media.type === "mixcloud") this.source = new MixcloudSource(opts, media);
+      else if (media.type === "audiomack") {
+        this.source = new NoticeSource({ container: this.container }, AUDIOMACK_MESSAGE);
+        this.opts.onError(AUDIOMACK_MESSAGE, false, link);
+      } else if (media.type === "image") this.source = new ImageSource(opts);
       else if (media.type === "bilibili") {
         if (this.opts.allowMature && this.opts.allowMature()) this.source = new BilibiliSource(opts, media);
         else {

@@ -100,13 +100,13 @@ export class FireSiteBrowser implements FireSiteBrowserInstance {
     inject();
   }
 
-  /** Opens a site ('shoutcast', 'internetradio' or 'tubi') in the window. */
-  async open(site: string): Promise<void> {
+  /** Opens a site (a key of SITES) in the window, or its search for `query`. */
+  async open(site: string, query?: string): Promise<void> {
     const s = SITES[site];
     if (!s) return;
     this.site = site;
     await this.ready;
-    if (this.component) this.component.url = s.url;
+    if (this.component) this.component.url = query && s.search ? s.search + encodeURIComponent(query) : s.url;
   }
 
   /** Shows the page's offer bar (see PAGE_SCRIPT), or hides it when `offer` is null. */

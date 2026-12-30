@@ -19,6 +19,8 @@ import { TwitchSource } from './twitch-source';
 import type { BaseMediaSourceOptions, MediaSourceOptions, NowPlayingEntry } from './types';
 import { VdoNinjaSource } from './vdo-ninja-source';
 import { VideoElementSource } from './video-element-source';
+import { AUDIOMACK_MESSAGE } from './constants';
+import { MixcloudSource, SoundCloudSource } from './music-widgets';
 import { VimeoSource } from './vimeo-source';
 
 /**
@@ -105,7 +107,14 @@ export class MediaSwitch implements ActivePlayer {
     else if (media.type === 'vimeo') this.source = new VimeoSource(opts, media);
     else if (media.type === 'vdoninja') this.source = new VdoNinjaSource(opts);
     else if (media.type === 'sdq') this.source = new SdqSource(opts, media);
-    else if (media.type === 'image') this.source = new ImageSource(opts);
+    else if (media.type === 'soundcloud') this.source = new SoundCloudSource(opts, media);
+    else if (media.type === 'mixcloud') this.source = new MixcloudSource(opts, media);
+    else if (media.type === 'audiomack') {
+      // Its player takes no commands from a page around it: in a world it's the screen's own page
+      // instead (see native-video.js PageVideo).
+      this.source = new NoticeSource({ container: this.container }, AUDIOMACK_MESSAGE);
+      this.opts.onError(AUDIOMACK_MESSAGE, false, link);
+    } else if (media.type === 'image') this.source = new ImageSource(opts);
     else if (media.type === 'bilibili') {
       // Bilibili's videos have no rating, so they only play where the world allows titles for adults.
       if (this.opts.allowMature && this.opts.allowMature()) this.source = new BilibiliSource(opts, media);

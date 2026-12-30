@@ -2,7 +2,7 @@
 // with the same interface as Unity's BanterVideoPlayer (time, volume, PlayToggle, state reads).
 
 import type { BSBrowserComponent, BSBrowserMessageEvent, BSGameObject, DetectedMedia } from '../shared';
-import { BILIBILI_SCRIPT } from './constants';
+import { AUDIOMACK_SCRIPT, BILIBILI_SCRIPT } from './constants';
 import type { PageVideoLike, PageVideoReported, PageVideoWant, StatePropName, TimerHandle } from './types';
 
 interface BiliPageMessage {
@@ -24,13 +24,20 @@ export function bilibiliEmbed(media: DetectedMedia): string {
   return `https://player.bilibili.com/player.html?${key}&p=${media.part || 1}&autoplay=0&danmaku=0&high_quality=1`;
 }
 
+/** Audiomack's embed page for a song. */
+export function audiomackEmbed(media: DetectedMedia): string {
+  return `https://audiomack.com/embed/${String(media.id || '').replace('/', '/song/')}`;
+}
+
 /**
  * A web page's video as the world's video player would be (time, volume, PlayToggle, and the
  * state readState reads), for a video that plays as the screen's own page: a Bilibili video, in
- * Bilibili's embed page in a BS Browser, run by BILIBILI_SCRIPT. The page is sent what's wanted
+ * Bilibili's embed page in a BS Browser, run by BILIBILI_SCRIPT, or an Audiomack song in
+ * Audiomack's, run by AUDIOMACK_SCRIPT. The page is sent what's wanted
  * every couple of seconds as well as on each change, so a reloaded page catches up.
  */
 export class PageVideo implements PageVideoLike {
+  script: string;
   go: BSGameObject;
   component: BSBrowserComponent;
   want: PageVideoWant;
@@ -44,7 +51,8 @@ export class PageVideo implements PageVideoLike {
   destroyed?: boolean;
   onFresh?: () => void;
 
-  constructor(go: BSGameObject, component: BSBrowserComponent, volume: number, play: boolean) {
+  constructor(go: BSGameObject, component: BSBrowserComponent, volume: number, play: boolean, type = 'bilibili') {
+    this.script = type === 'audiomack' ? AUDIOMACK_SCRIPT : BILIBILI_SCRIPT;
     this.go = go;
     this.component = component;
     this.want = { play: !!play, volume: Number(volume) || 0, seek: 0, seekN: 0 };
@@ -133,7 +141,7 @@ export class PageVideo implements PageVideoLike {
   tick(): void {
     if (this.destroyed) return;
     const scripts: string[] = [];
-    if (!this.scriptIn) scripts.push(BILIBILI_SCRIPT);
+    if (!this.scriptIn) scripts.push(this.script);
     scripts.push(
       `window.__fvpBili?window.__fvpBili.set(${JSON.stringify(this.want)}):(window.O&&O.sendMessage&&O.sendMessage('app','{"from":"fvp-bili","type":"gone"}'))`
     );

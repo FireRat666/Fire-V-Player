@@ -351,6 +351,20 @@ function serverTarget(rel) {
   };
 }
 
+// Each entry compiles one TypeScript script source under src/scripts/ to a standalone CommonJS
+// file at the matching path under scripts/ (no bundling).
+const SCRIPT_TARGETS = [
+  scriptTarget('translate-i18n')
+];
+
+function scriptTarget(rel) {
+  return {
+    name: rel,
+    entry: `src/scripts/${rel}.ts`,
+    outFile: `scripts/${rel}.js`
+  };
+}
+
 function serverBannerFor(target) {
   return `// Generated from ${target.entry} by \`npm run build\`. Do not edit directly.`;
 }
@@ -367,10 +381,14 @@ async function buildServerTarget(target, opts) {
     sourcefile: target.entry,
     tsconfigRaw: { compilerOptions: { useDefineForClassFields: false } }
   });
-  const body = result.code.replace(/\r\n/g, '\n').trimEnd();
-  const output = `${serverBannerFor(target)}\n\n${body}\n`;
+  const rawBody = result.code.replace(/\r\n/g, '\n').trimEnd();
+  const shebangMatch = rawBody.match(/^(#![^\n]*)(?:\n|$)/);
+  const shebang = shebangMatch ? `${shebangMatch[1]}\n` : '';
+  const body = shebangMatch ? rawBody.slice(shebangMatch[0].length) : rawBody;
+  const output = `${shebang}${serverBannerFor(target)}\n\n${body}\n`;
   // Verify the compiled output parses as valid Node CommonJS (no top-level ESM import/export).
-  new vm.Script(`(function(exports, require, module, __filename, __dirname) {\n${output}\n})`, {
+  const checkable = shebang ? output.slice(shebang.length) : output;
+  new vm.Script(`(function(exports, require, module, __filename, __dirname) {\n${checkable}\n})`, {
     filename: target.outFile
   });
   if (write) {
@@ -382,20 +400,68 @@ async function buildServerTarget(target, opts) {
 }
 
 async function buildAllServer(opts) {
+  const write = !!(opts && opts.write);
   const outputs = {};
+  const pendingWrites = [];
   for (const target of SERVER_TARGETS) {
-    outputs[target.name] = await buildServerTarget(target, opts);
+    const output = await buildServerTarget(target, { write: false });
+    outputs[target.name] = output;
+    pendingWrites.push({ outFile: target.outFile, output });
+  }
+  if (write) {
+    for (const item of pendingWrites) {
+      const outPath = path.join(ROOT, item.outFile);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, item.output, 'utf8');
+    }
+  }
+  return outputs;
+}
+
+async function buildAllScripts(opts) {
+  const write = !!(opts && opts.write);
+  const outputs = {};
+  const pendingWrites = [];
+  for (const target of SCRIPT_TARGETS) {
+    const output = await buildServerTarget(target, { write: false });
+    outputs[target.name] = output;
+    pendingWrites.push({ outFile: target.outFile, output });
+  }
+  if (write) {
+    for (const item of pendingWrites) {
+      const outPath = path.join(ROOT, item.outFile);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, item.output, 'utf8');
+    }
   }
   return outputs;
 }
 
 async function buildAll(opts) {
+  const write = !!(opts && opts.write);
   const outputs = {};
+  const pendingWrites = [];
   for (const target of TARGETS) {
-    outputs[target.name] = await buildTarget(target, opts);
+    const output = await buildTarget(target, { write: false });
+    outputs[target.name] = output;
+    pendingWrites.push({ outFile: target.outFile, output });
   }
   for (const target of SERVER_TARGETS) {
-    outputs[`server/${target.name}`] = await buildServerTarget(target, opts);
+    const output = await buildServerTarget(target, { write: false });
+    outputs[`server/${target.name}`] = output;
+    pendingWrites.push({ outFile: target.outFile, output, mkdir: true });
+  }
+  for (const target of SCRIPT_TARGETS) {
+    const output = await buildServerTarget(target, { write: false });
+    outputs[`scripts/${target.name}`] = output;
+    pendingWrites.push({ outFile: target.outFile, output, mkdir: true });
+  }
+  if (write) {
+    for (const item of pendingWrites) {
+      const outPath = path.join(ROOT, item.outFile);
+      if (item.mkdir) fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, item.output, 'utf8');
+    }
   }
   return outputs;
 }
@@ -407,7 +473,10 @@ module.exports = {
   buildTarget,
   buildServerTarget,
   buildAll,
-  buildAllServer
+  buildAllServer,
+  SCRIPT_TARGETS,
+  scriptTarget,
+  buildAllScripts
 };
 
 if (require.main === module) {

@@ -334,7 +334,8 @@ const SERVER_TARGETS = [
   serverTarget('eso'),
   serverTarget('archive'),
   serverTarget('streaming'),
-  serverTarget('radio')
+  serverTarget('radio'),
+  serverTarget('media')
 ];
 
 function serverTarget(rel) {

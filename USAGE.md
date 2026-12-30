@@ -442,6 +442,17 @@ Without it, the server won't add them, and a player whose world doesn't allow th
 
 Files, streams and Twitch videos show no length until the first player loads them; after that the playlist moves on when they end. A file whose length can't be found still plays, syncs, pauses and seeks, and shows how far in it is; it stays on its last frame at the end until someone skips to the next track. The Captions button works for YouTube, Vimeo, and HLS and DASH streams that have captions (English when there's a choice). For YouTube, English is the default track when the video has one, and a viewer can pick another of its caption tracks in the panel's **Subtitles**. Twitch and files on the world's video player have none to show. The "unavailable in your region" check only applies to YouTube. Pages that need a login can't be played. Dailymotion isn't supported, because its player now needs a player ID from a Dailymotion account.
 
+### Source policy
+
+This is the project's rule for which sites the player can have an adapter for (its own search, links or player).
+
+- **What can be added:** a source is eligible if anyone can reach it publicly without credentials, and it has a stable public API or a player that can be embedded.
+- **Where its content comes from:** whether it's licensed, ripped, uploaded by users or subject to DMCA notices is the responsibility of the source and the world's owner, not the player.
+- **Who chooses:** the world's owner chooses which sources their world adds.
+- **What's already here:** adapters already in the player are grandfathered. That includes YouTube's search and its lookup for the world's video player (`youtube-native`), with its retry after YouTube's bot check (`youtube-po-token`). They stay whether or not they meet the first point.
+
+Decisions about new sources go by this policy.
+
 ### Switching mode in world
 
 At the bottom of the panel's **☰** (More) view, the **Space admins only** section has:

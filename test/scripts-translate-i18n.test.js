@@ -234,8 +234,9 @@ test('committed scripts/translate-i18n.js matches fresh build, keeps shebang fir
   assert.ok(!committed.includes('__esModule'), 'must not emit __esModule');
 
   // Verify strict mode is active at runtime and child_process is NOT required at load time.
+  const targetSrc = fs.readFileSync(BUILT_PATH, 'utf8');
   const required = [];
-  const patched = committed.replace(
+  const patched = targetSrc.replace(
     /main\(\)\.catch[\s\S]*$/,
     'module.exports = { isStrict: (function () { return this === undefined; })(), trKeys, literals, isWords, doubt, protect, restore };'
   );
@@ -505,9 +506,11 @@ test('parity: {words} placeholders (right, spaced, reordered, lost, doubled, nul
       if (s === 'Doubled [0] here') return 'Double [0] et [0]';
       if (s === 'Null [0] reply') return null;
       if (s === 'Loading...') return 'Chargement...';
+      if (s === 'Wait ...') return 'Attendre ...';
       if (s === 'Unchanged line') return 'unchanged line';
       if (s === 'Star ★ icon') return 'Etoile icone';
       if (s === 'Fixed doubtful') return 'Fixed doubtful';
+      if (s === 'Multi line\nfixed doubtful') return 'Multi line\nfixed doubtful';
       return `TR:${s}`;
     });
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -521,9 +524,11 @@ test('parity: {words} placeholders (right, spaced, reordered, lost, doubled, nul
       'tr("Doubled {name} here")',
       'tr("Null {name} reply")',
       'const a = "Loading...";',
+      'const a2 = "Wait ...";',
       'const b = "Unchanged line";',
       'const c = "Star ★ icon";',
-      'const d = "Fixed doubtful";'
+      'const d = "Fixed doubtful";',
+      'tr("Multi line\\nfixed doubtful")'
     ].join('\n');
 
     await compareSideBySide({
@@ -533,6 +538,7 @@ test('parity: {words} placeholders (right, spaced, reordered, lost, doubled, nul
         writeFixes(dir, {
           fr: {
             'Fixed doubtful': 'Ligne corrigee',
+            'Multi line\nfixed doubtful': 'Multiligne corrigee',
             'Stale fix key': 'Ancienne correction',
             'Unchanged line': ''
           }
@@ -549,16 +555,19 @@ test('parity: {words} placeholders (right, spaced, reordered, lost, doubled, nul
         assert.ok(!fr.includes('Doubled {name} here'));
         assert.ok(!fr.includes('Null {name} reply'));
         assert.ok(fr.includes('"Fixed doubtful": "Ligne corrigee"'));
+        assert.ok(fr.includes('"Multi line\\nfixed doubtful": "Multiligne corrigee"'));
         assert.ok(res.stderr.includes('lost a {word} in "Lost {name} here"'));
         assert.ok(res.stderr.includes('lost a {word} in "Doubled {name} here"'));
         assert.ok(res.stderr.includes('lost a {word} in "Null {name} reply"'));
         assert.ok(res.stderr.includes('the fix for "Stale fix key" isn\'t a panel string any more'));
         assert.ok(res.stdout.includes('Loading...'));
+        assert.ok(res.stdout.includes('fr: "Wait ..." -> "Attendre ..." (one word, translated with no context)'));
         assert.ok(res.stdout.includes('one word, translated with no context'));
         assert.ok(res.stdout.includes('came back unchanged'));
         assert.ok(res.stdout.includes('a symbol changed (★ -> none)'));
-        // Fixed doubtful must be suppressed from the check list.
+        // Fixed doubtful strings (including multiline) must be suppressed from the check list.
         assert.ok(!res.stdout.includes('fr: "Fixed doubtful"'));
+        assert.ok(!res.stdout.includes('fr: "Multi line\nfixed doubtful"'));
       }
     });
 

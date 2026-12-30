@@ -396,12 +396,24 @@ test('parity: buildAll with and without write, exact key order, and compile/writ
       writtenOut['scripts/build']
     );
 
-    // 3. buildAllServer({ write: false }) matches original.
+    // 3. buildAllServer and buildAllScripts respect write: false / write: true and write scripts/build.js last.
+    events.length = 0;
     const [origSrv, builtSrv] = await Promise.all([
       origLoaded.buildAllServer({ write: false }),
       builtLoaded.buildAllServer({ write: false })
     ]);
     assert.deepStrictEqual(builtSrv, origSrv, 'buildAllServer() mismatch');
+    assert.strictEqual(events.filter(e => e[0] === 'write').length, 0, 'buildAllServer({ write: false }) must not write');
+
+    events.length = 0;
+    const builtScriptsNoWrite = await builtLoaded.buildAllScripts({ write: false });
+    assert.deepStrictEqual(Object.keys(builtScriptsNoWrite), ['translate-i18n', 'build']);
+    assert.strictEqual(events.filter(e => e[0] === 'write').length, 0, 'buildAllScripts({ write: false }) must not write');
+
+    events.length = 0;
+    await builtLoaded.buildAllScripts({ write: true });
+    const scriptWrites = events.filter(e => e[0] === 'write').map(e => e[1]);
+    assert.deepStrictEqual(scriptWrites, ['scripts/translate-i18n.js', 'scripts/build.js']);
   } finally {
     fs.rmSync(origRepo, { recursive: true, force: true });
     fs.rmSync(builtRepo, { recursive: true, force: true });

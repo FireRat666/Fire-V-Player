@@ -1,7 +1,7 @@
 'use strict';
 // Live side-by-side integration tests starting BOTH servers (original fixtures and new builds)
-// on 127.0.0.1 on free ports with no database, sending the exact same HTTP requests and WebSocket
-// messages from multiple fake viewers, and comparing every reply.
+// on 127.0.0.1 on free ports with no database and a shared controlled clock, sending the exact
+// same HTTP requests and WebSocket messages from multiple fake viewers, and comparing every reply.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -10,9 +10,10 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { WebSocket } = require('ws');
 const Commands = require('../public/commands.js');
-const { ROOT, readServerSources, loadCjsModule } = require('./server-harness.js');
+const { ROOT, readServerSources, loadCjsModule, createFakeClock } = require('./server-harness.js');
 
 const ADMIN_PASS = 'live-test-admin-password-12345';
+const START_MS = 1_700_000_000_000;
 
 function makeExternalMocks() {
   const youtubeSearch = {
@@ -188,15 +189,18 @@ function makeExternalMocks() {
 
 /**
  * Boots either the original server stack (all 4 original fixtures) or the built server stack
- * on 127.0.0.1 on an OS-assigned free port with DATABASE_URL and NEW_DATABASE_URL unset.
+ * on 127.0.0.1 on an OS-assigned free port with DATABASE_URL and NEW_DATABASE_URL unset and
+ * a shared deterministic clock for all server modules (while Node's http/ws/express run real I/O).
  */
 async function startLiveServer(mode) {
   const isOrig = mode === 'orig';
+  const clock = createFakeClock(START_MS);
   const extMocks = makeExternalMocks();
   const quietConsole = { log() {}, warn() {}, error() {}, info() {}, debug() {} };
   const envCopy = { ...process.env };
   delete envCopy.DATABASE_URL;
   delete envCopy.NEW_DATABASE_URL;
+  delete envCopy.ADMIN_PASSWORD_HASH;
   envCopy.NODE_ENV = 'production';
   envCopy.ADMIN_PASSWORD = ADMIN_PASS;
   envCopy.PORT = '0';
@@ -206,7 +210,32 @@ async function startLiveServer(mode) {
     exit(code) { throw new Error(`unexpected process.exit(${code})`); }
   });
 
-  const baseGlobals = { console: quietConsole, process: fakeProcess };
+  const clockGlobals = {
+    console: quietConsole,
+    process: fakeProcess,
+    Date: clock.Date,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    setInterval: clock.setInterval,
+    clearInterval: clock.clearInterval
+  };
+
+  // Load companion server modules with the same controlled clock so expiresIn, addedAt,
+  // lastSeen, createdAt, and /yt-hls/keep expiry are 100% deterministic.
+  function loadServerSupport(rel) {
+    const filePath = path.join(ROOT, 'server', `${rel}.js`);
+    return loadCjsModule(fs.readFileSync(filePath, 'utf8'), {
+      filename: filePath,
+      globals: clockGlobals
+    }).exports;
+  }
+
+  const supportMocks = {
+    './blacklist.js': loadServerSupport('blacklist'),
+    './paste.js': loadServerSupport('paste'),
+    './logs.js': loadServerSupport('logs'),
+    './youtube/hls.js': loadServerSupport('youtube/hls')
+  };
 
   // Cache handler module instances per server so circular late requires share exact instances.
   const handlerCache = new Map();
@@ -216,7 +245,7 @@ async function startLiveServer(mode) {
     const src = isOrig ? orig : built;
     const mod = loadCjsModule(src, {
       filename: virtualFilename,
-      globals: baseGlobals,
+      globals: clockGlobals,
       onRequire(spec) {
         if (spec === './hostHandler.js') return loadHandler('hostHandler');
         if (spec === './karaokeHandler.js') return loadHandler('karaokeHandler');
@@ -250,12 +279,13 @@ async function startLiveServer(mode) {
 
   const appMod = loadCjsModule(appSource, {
     filename: appFilename,
-    globals: baseGlobals,
+    globals: clockGlobals,
     onRequire(spec) {
       if (spec === 'http') return wrappedHttp;
       if (spec === './handlers/hostHandler.js') return loadHandler('hostHandler');
       if (spec === './handlers/karaokeHandler.js') return loadHandler('karaokeHandler');
       if (spec === './handlers/playlistHandler.js') return loadHandler('playlistHandler');
+      if (Object.prototype.hasOwnProperty.call(supportMocks, spec)) return supportMocks[spec];
       if (Object.prototype.hasOwnProperty.call(extMocks, spec)) return extMocks[spec];
       return undefined;
     }
@@ -265,15 +295,7 @@ async function startLiveServer(mode) {
   const port = await listening;
 
   async function stop() {
-    clearInterval(app.mainLoop);
-    clearInterval(app.cleanupLoop);
-    if (app.pasteCodes && app.pasteCodes.sweeper) clearInterval(app.pasteCodes.sweeper);
-    if (app.sharedLogs && app.sharedLogs.sweeper) clearInterval(app.sharedLogs.sweeper);
-    for (const p of Object.values(app.videoPlayers || {})) {
-      if (p.takeoverTimeout) clearTimeout(p.takeoverTimeout);
-      if (p.deleteTimeout) clearTimeout(p.deleteTimeout);
-      if (p.saveStateTimeout) clearTimeout(p.saveStateTimeout);
-    }
+    clock.clearAll();
     if (app.wss) {
       for (const client of app.wss.clients) {
         try { client.terminate(); } catch {}
@@ -286,7 +308,7 @@ async function startLiveServer(mode) {
     }
   }
 
-  return { app, port, baseUrl: `http://127.0.0.1:${port}`, wsUrl: `ws://127.0.0.1:${port}`, stop };
+  return { app, clock, port, baseUrl: `http://127.0.0.1:${port}`, wsUrl: `ws://127.0.0.1:${port}`, stop };
 }
 
 function httpRequest(baseUrl, method, urlPath, { headers = {}, body } = {}) {
@@ -320,10 +342,26 @@ function httpRequest(baseUrl, method, urlPath, { headers = {}, body } = {}) {
   });
 }
 
+function waitUntil(cond, timeoutMs = 5000, label = 'condition') {
+  return new Promise((resolve, reject) => {
+    if (cond()) return resolve();
+    const deadline = Date.now() + timeoutMs;
+    const tick = setInterval(() => {
+      if (cond()) {
+        clearInterval(tick);
+        resolve();
+      } else if (Date.now() >= deadline) {
+        clearInterval(tick);
+        reject(new Error(`Timed out waiting for ${label}`));
+      }
+    }, 5);
+  });
+}
+
 class FakeViewer {
-  constructor(wsUrl, name) {
+  constructor(wsUrl, name, wsOpts) {
     this.name = name;
-    this.ws = new WebSocket(wsUrl);
+    this.ws = new WebSocket(wsUrl, wsOpts);
     this.messages = [];
     this._waiters = [];
     this.ready = new Promise((resolve, reject) => {
@@ -332,13 +370,18 @@ class FakeViewer {
     });
     this.ws.on('message', buf => {
       const parsed = JSON.parse(buf.toString('utf8'));
-      this.messages.push(parsed);
       const next = [];
+      let consumed = false;
       for (const w of this._waiters) {
-        if (w.pred(parsed)) w.resolve(parsed);
-        else next.push(w);
+        if (w.pred(parsed)) {
+          if (w.consume) consumed = true;
+          w.resolve(parsed);
+        } else {
+          next.push(w);
+        }
       }
       this._waiters = next;
+      if (!consumed) this.messages.push(parsed);
     });
   }
 
@@ -346,14 +389,26 @@ class FakeViewer {
     this.ws.send(JSON.stringify(obj));
   }
 
-  waitFor(pred, timeoutMs = 5000) {
+  waitFor(pred, timeoutMs = 5000, { consume = false } = {}) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`Timed out waiting for message on ${this.name}`)), timeoutMs);
       this._waiters.push({
         pred,
+        consume,
         resolve: msg => { clearTimeout(timer); resolve(msg); }
       });
     });
+  }
+
+  /**
+   * Sends a synchronous heartbeat barrier on this socket and consumes its reply, guaranteeing
+   * that earlier synchronous commands (such as SET_WS_TYPE or dropped/caught messages) on this
+   * socket have already been processed by the server.
+   */
+  async syncBarrier() {
+    const p = this.waitFor(m => m.path === Commands.HEARTBEAT, 5000, { consume: true });
+    this.send({ path: Commands.HEARTBEAT });
+    await p;
   }
 
   drainMessages() {
@@ -370,28 +425,18 @@ class FakeViewer {
 }
 
 /**
- * Strips only wall-clock / random fields while asserting their types & basic invariants,
- * so exact structural & payload parity can be checked across two live servers.
+ * Only random opaque IDs/codes (paste codes, saved list IDs) are replaced after checking their
+ * exact format. Every timestamp, duration, expiresIn, currentTime, and lastStartTime is kept
+ * exact because both servers share the same controlled clock.
  */
-function normalize(value, key = '') {
-  if (Array.isArray(value)) return value.map(v => normalize(v));
+function canonicalize(value) {
+  if (Array.isArray(value)) return value.map(canonicalize);
   if (value && typeof value === 'object') {
     const out = {};
     for (const k of Object.keys(value).sort()) {
-      out[k] = normalize(value[k], k);
+      out[k] = canonicalize(value[k]);
     }
     return out;
-  }
-  if (['lastStartTime', 'newLastStartTime', 'p', 'at', 'addedAt', 'lastSeen'].includes(key) && typeof value === 'number') {
-    assert.ok(Number.isFinite(value), `${key} must be finite`);
-    return '<TS>';
-  }
-  if (['currentTime', 'newCurrentTime', 'skipped'].includes(key) && typeof value === 'number') {
-    assert.ok(Number.isFinite(value), `${key} must be finite`);
-    // Preserve sign bucket (negative countdown, ~0, positive) so countdown vs active stays exact!
-    if (value < -0.5) return '<NEG_TIME>';
-    if (value > 0.5) return '<POS_TIME>';
-    return '<ZERO_TIME>';
   }
   return value;
 }
@@ -399,7 +444,6 @@ function normalize(value, key = '') {
 function normalizeMessages(msgs) {
   return msgs.map(m => {
     const copy = JSON.parse(JSON.stringify(m));
-    // Saved list IDs and paste codes are random per server: check format & replace with placeholder.
     if (copy.path === Commands.PASTE_CODE && copy.data) {
       assert.match(copy.data.code, /^[A-Z2-9]{6}$/);
       copy.data.code = '<PASTE_CODE>';
@@ -410,20 +454,23 @@ function normalizeMessages(msgs) {
         l.id = '<LIST_ID>';
       });
     }
-    return normalize(copy);
+    return canonicalize(copy);
   });
 }
 
+function waitAll(list, pred) {
+  return Promise.all(list.map(v => v.waitFor(pred)));
+}
+
 async function runFullLiveScenario(server) {
-  const { baseUrl, wsUrl } = server;
+  const { baseUrl, wsUrl, clock } = server;
   const viewers = [];
-  const connect = async (name) => {
-    const v = new FakeViewer(wsUrl, name);
+  const connect = async (name, wsOpts) => {
+    const v = new FakeViewer(wsUrl, name, wsOpts);
     viewers.push(v);
     await v.ready;
     return v;
   };
-  const pause = (ms = 30) => new Promise(r => setTimeout(r, ms));
   const record = {};
 
   try {
@@ -483,16 +530,19 @@ async function runFullLiveScenario(server) {
     const adminLogs = await httpRequest(baseUrl, 'GET', '/admin/api/logs', {
       headers: { Authorization: bearer }
     });
+    const adminLogsParsed = JSON.parse(adminLogs.text);
+    assert.strictEqual(adminLogsParsed.logs.length, 1);
+    assert.match(adminLogsParsed.logs[0].code, /^[A-Z2-9]{7}$/);
     record.httpAdminInitial = {
       unauthStatus: adminUnauth.status,
       authedStatus: adminAuthed.status,
-      authedBody: normalize(JSON.parse(adminAuthed.text)),
+      authedBody: canonicalize(JSON.parse(adminAuthed.text)),
       logsStatus: adminLogs.status,
-      logsCount: JSON.parse(adminLogs.text).logs.length
+      logsEntry: canonicalize({ ...adminLogsParsed.logs[0], code: '<LOG_CODE>' })
     };
 
     // ------------------------------------------------------------------
-    // 2. Multi-viewer WebSocket setup: joining, heartbeats, broken INSTANCE
+    // 2. Multi-viewer WebSocket setup: joining, heartbeats, broken INSTANCE, untrusted gate
     // ------------------------------------------------------------------
     const hostSpace = await connect('hostSpace');
     const hostUi = await connect('hostUi');
@@ -500,6 +550,8 @@ async function runFullLiveScenario(server) {
     const guest1Ui = await connect('guest1Ui');
     const guest2Space = await connect('guest2Space');
     const adminSpace = await connect('adminSpace');
+    const allSix = [hostSpace, hostUi, guest1Player, guest1Ui, guest2Space, adminSpace];
+    const drainAll = () => allSix.forEach(v => v.drainMessages());
 
     const room = 'live-room-parity-1';
     const uHost = { id: 'u-host', name: 'HostUser' };
@@ -510,21 +562,21 @@ async function runFullLiveScenario(server) {
     // Heartbeat works even before joining
     const hbWait = hostSpace.waitFor(m => m.path === Commands.HEARTBEAT);
     hostSpace.send({ path: Commands.HEARTBEAT });
-    record.heartbeat = normalize(await hbWait);
+    record.heartbeat = canonicalize(await hbWait);
 
     // Broken INSTANCE without u -> error
     const badInstWait = hostUi.waitFor(m => m.path === 'error');
     hostUi.send({ path: Commands.INSTANCE, data: room });
-    record.badInstance = normalize(await badInstWait);
+    record.badInstance = canonicalize(await badInstWait);
 
-    // Join all viewers cleanly (readyDelay: 0 so track start timestamps are immediate & deterministic)
+    // Join all viewers cleanly (readyDelay: 0) with deterministic syncBarrier after SET_WS_TYPE
     async function join(viewer, user, type, extra = {}) {
       const pUpdate = viewer.waitFor(m => m.path === Commands.PLAYBACK_UPDATE);
       const pBlocked = viewer.waitFor(m => m.path === Commands.SET_BLOCKED);
       viewer.send({ path: Commands.INSTANCE, data: room, u: user, readyDelay: 0, ...extra });
       await Promise.all([pUpdate, pBlocked]);
       viewer.send({ path: Commands.SET_WS_TYPE, data: type, u: user });
-      await pause(15);
+      await viewer.syncBarrier();
     }
 
     await join(hostSpace, uHost, 'space', { untrusted: true });
@@ -534,65 +586,71 @@ async function runFullLiveScenario(server) {
     await join(guest2Space, uG2, 'space');
     await join(adminSpace, uAdmin, 'space');
 
+    // Guest1 joined WITHOUT untrusted: true -> untrusted direct file link must be refused!
+    const untrustedRefused = guest1Ui.waitFor(
+      m => m.path === Commands.ERROR || m.path === Commands.TRACK_CHANGED || m.path === Commands.ITEM_APPENDED
+    );
+    guest1Ui.send({ path: Commands.ADD_TO_PLAYLIST, data: 'https://untrusted.example/clip.mp4' });
+    record.untrustedRefused = canonicalize(await untrustedRefused);
+
     record.joinTranscript = {
       hostSpace: normalizeMessages(hostSpace.drainMessages()),
       guest1Player: normalizeMessages(guest1Player.drainMessages()),
       guest2Space: normalizeMessages(guest2Space.drainMessages())
     };
-    hostUi.drainMessages();
-    guest1Ui.drainMessages();
-    adminSpace.drainMessages();
+    drainAll();
 
     // ------------------------------------------------------------------
     // 3. Queueing, locking, waiting/approving/rejecting, radio relay check, paste code, search, lists
     // ------------------------------------------------------------------
     // Host adds track 1 (empty -> TRACK_CHANGED) & Guest1 adds track 2 while unlocked (ITEM_APPENDED)
-    const t1 = guest1Player.waitFor(m => m.path === Commands.TRACK_CHANGED);
+    const t1 = waitAll(allSix, m => m.path === Commands.TRACK_CHANGED);
     hostUi.send({ path: Commands.ADD_TO_PLAYLIST, data: 'https://www.youtube.com/watch?v=vid00000001' });
     await t1;
 
-    const t2 = hostUi.waitFor(m => m.path === Commands.ITEM_APPENDED);
+    const t2 = waitAll(allSix, m => m.path === Commands.ITEM_APPENDED);
     guest1Ui.send({ path: Commands.ADD_TO_PLAYLIST, data: 'https://www.youtube.com/watch?v=vid00000002' });
     await t2;
 
-    // Host adds a radio station so /api/radio relay now sees it queued!
-    const tRadio = hostUi.waitFor(m => m.path === Commands.ITEM_APPENDED);
+    // Host (joined with untrusted: true) adds a radio station so /api/radio relay now sees it queued!
+    const tRadio = waitAll(allSix, m => m.path === Commands.ITEM_APPENDED);
     hostUi.send({ path: Commands.ADD_TO_PLAYLIST, data: { link: 'https://radio.example/live#radio', title: 'Live Radio', duration: 0 } });
     await tRadio;
     record.httpRadioQueued = await httpRequest(baseUrl, 'GET', '/api/radio?url=' + encodeURIComponent('https://radio.example/live#radio'));
 
-    // Host locks room with SET_CONTROL
-    const lockWait = guest1Ui.waitFor(m => m.path === Commands.CAN_TAKE_OVER_STATE_CHANGED);
+    // Host locks room with SET_CONTROL (broadcasts LOCK_STATE_CHANGED then CAN_TAKE_OVER_STATE_CHANGED)
+    const lockWait = waitAll(allSix, m => m.path === Commands.CAN_TAKE_OVER_STATE_CHANGED);
     hostUi.send({ path: Commands.SET_CONTROL, data: { locked: true, canTakeOver: true } });
     await lockWait;
 
-    // Guest1 adds track 3 while locked -> goes to waiting!
-    const waitAdded = hostUi.waitFor(m => m.path === Commands.WAITING_VIDEOS);
+    // Guest1 adds track 3 while locked -> goes to waiting (WAITING_VIDEOS broadcast + toast to Guest1)
+    const waitAdded = waitAll(allSix, m => m.path === Commands.WAITING_VIDEOS);
     const waitToast = guest1Ui.waitFor(m => m.path === Commands.ERROR);
     guest1Ui.send({ path: Commands.ADD_TO_PLAYLIST, data: 'https://www.youtube.com/watch?v=vid00000003' });
     await Promise.all([waitAdded, waitToast]);
 
-    // Host approves waiting track 3 -> ITEM_APPENDED + WAITING_VIDEOS
-    const appWait = guest1Ui.waitFor(m => m.path === Commands.ITEM_APPENDED);
+    // Host approves waiting track 3 -> ITEM_APPENDED then WAITING_VIDEOS to all
+    const appWait = waitAll(allSix, m => m.path === Commands.WAITING_VIDEOS);
     hostUi.send({ path: Commands.APPROVE_VIDEO, data: 'https://www.youtube.com/watch?v=vid00000003' });
     await appWait;
 
     // Guest2 suggests track 4 while locked, then rejects their own waiting video
-    const w4 = guest2Space.waitFor(m => m.path === Commands.WAITING_VIDEOS);
+    const w4 = waitAll(allSix, m => m.path === Commands.WAITING_VIDEOS);
+    const w4Toast = guest2Space.waitFor(m => m.path === Commands.ERROR);
     guest2Space.send({ path: Commands.ADD_TO_PLAYLIST, data: 'https://www.youtube.com/watch?v=vid00000004' });
-    await w4;
-    const w4Rej = hostUi.waitFor(m => m.path === Commands.WAITING_VIDEOS);
+    await Promise.all([w4, w4Toast]);
+    const w4Rej = waitAll(allSix, m => m.path === Commands.WAITING_VIDEOS);
     guest2Space.send({ path: Commands.REJECT_VIDEO, data: 'https://www.youtube.com/watch?v=vid00000004' });
     await w4Rej;
 
-    // Guest2 suggests track 5 while locked, then Host unlocks -> auto-approved!
-    const w5 = hostUi.waitFor(m => m.path === Commands.WAITING_VIDEOS);
+    // Guest2 suggests track 5 while locked, then Host unlocks -> approveAllVideos then LOCK_STATE_CHANGED
+    const w5 = waitAll(allSix, m => m.path === Commands.WAITING_VIDEOS);
+    const w5Toast = guest2Space.waitFor(m => m.path === Commands.ERROR);
     guest2Space.send({ path: Commands.ADD_TO_PLAYLIST, data: 'https://www.youtube.com/watch?v=vid00000005' });
-    await w5;
-    const unlockApprove = guest1Ui.waitFor(m => m.path === Commands.LOCK_STATE_CHANGED);
+    await Promise.all([w5, w5Toast]);
+    const unlockApprove = waitAll(allSix, m => m.path === Commands.LOCK_STATE_CHANGED);
     hostUi.send({ path: Commands.TOGGLE_LOCK, data: false });
     await unlockApprove;
-    await pause(25);
 
     // Search + Radio Check + List Preview + Save/Remove List + Paste Code
     const srchWait = guest1Ui.waitFor(m => m.path === Commands.SEARCH_RESULTS);
@@ -610,15 +668,16 @@ async function runFullLiveScenario(server) {
     guest1Ui.send({ path: Commands.LIST_PREVIEW, data: { id: 'PLgood000000000' } });
     await prevWait;
 
-    const saveListWait = hostUi.waitFor(m => m.path === Commands.LISTS_UPDATED);
+    const saveListWait = waitAll(allSix, m => m.path === Commands.LISTS_UPDATED);
+    const saveToast = guest1Ui.waitFor(m => m.path === Commands.ERROR);
     guest1Ui.send({ path: Commands.SAVE_LIST, data: { link: 'PLgood000000000' } });
-    const savedListMsg = await saveListWait;
-    const savedListId = savedListMsg.data.lists[0].id;
-    const rmListWait = hostUi.waitFor(m => m.path === Commands.LISTS_UPDATED);
+    const [savedMsgs] = await Promise.all([saveListWait, saveToast]);
+    const savedListId = savedMsgs[0].data.lists[0].id;
+    const rmListWait = waitAll(allSix, m => m.path === Commands.LISTS_UPDATED);
     guest1Ui.send({ path: Commands.REMOVE_LIST, data: { id: savedListId } });
     await rmListWait;
 
-    // Paste code via WS + POST /api/paste
+    // Paste code via WS + POST /api/paste (expiresIn is deterministic 600000 on controlled clock!)
     const pasteCodeWait = guest1Ui.waitFor(m => m.path === Commands.PASTE_CODE);
     guest1Ui.send({ path: Commands.PASTE_CODE_REQUEST });
     const pasteCodeMsg = await pasteCodeWait;
@@ -634,11 +693,12 @@ async function runFullLiveScenario(server) {
     await pasteRecvWait;
     record.httpPaste = { ok: pasteHttpOk, bad: pasteHttpBad };
 
-    // Playback controls: pause, seek, skip, sync
-    const pauseWait = guest1Player.waitFor(m => m.path === Commands.PAUSE_STATE_CHANGED);
+    // Playback controls: pause, seek, sync (advance controlled clock by 5s so elapsed time is exact 5s!)
+    clock.advance(5_000);
+    const pauseWait = waitAll(allSix, m => m.path === Commands.PAUSE_STATE_CHANGED);
     hostUi.send({ path: Commands.TOGGLE_PAUSE });
     await pauseWait;
-    const seekWait = guest1Player.waitFor(m => m.path === Commands.HOST_SEEK);
+    const seekWait = waitAll(allSix, m => m.path === Commands.HOST_SEEK);
     hostUi.send({ path: Commands.SET_TIME, data: 45 });
     await seekWait;
     const syncWait = guest1Player.waitFor(m => m.path === Commands.SYNC_TIME);
@@ -650,24 +710,22 @@ async function runFullLiveScenario(server) {
       guest1Ui: normalizeMessages(guest1Ui.drainMessages()),
       guest1Player: normalizeMessages(guest1Player.drainMessages())
     };
-    hostSpace.drainMessages();
-    guest2Space.drainMessages();
-    adminSpace.drainMessages();
+    drainAll();
 
     // ------------------------------------------------------------------
     // 4. Voting: enable, upvote/downvote, next voted track
     // ------------------------------------------------------------------
-    const voteOn = guest1Ui.waitFor(m => m.path === Commands.VOTING_STATE_CHANGED);
+    const voteOn = waitAll(allSix, m => m.path === Commands.VOTING_STATE_CHANGED);
     hostUi.send({ path: Commands.TOGGLE_VOTE });
     await voteOn;
 
-    const up1 = hostUi.waitFor(m => m.path === Commands.PLAYLIST_UPDATED);
+    const up1 = waitAll(allSix, m => m.path === Commands.PLAYLIST_UPDATED);
     guest1Ui.send({ path: Commands.UP_VOTE, data: 'https://www.youtube.com/watch?v=vid00000005' });
     await up1;
-    const dn1 = hostUi.waitFor(m => m.path === Commands.PLAYLIST_UPDATED);
+    const dn1 = waitAll(allSix, m => m.path === Commands.PLAYLIST_UPDATED);
     guest2Space.send({ path: Commands.DOWN_VOTE, data: 'https://www.youtube.com/watch?v=vid00000002' });
     await dn1;
-    const nextVoted = guest1Player.waitFor(m => m.path === Commands.TRACK_CHANGED);
+    const nextVoted = waitAll(allSix, m => m.path === Commands.TRACK_CHANGED);
     hostUi.send({
       path: Commands.SET_TRACK,
       data: { index: 1, next: true, current: 'https://www.youtube.com/watch?v=vid00000001' }
@@ -678,15 +736,12 @@ async function runFullLiveScenario(server) {
       hostUi: normalizeMessages(hostUi.drainMessages()),
       guest1Player: normalizeMessages(guest1Player.drainMessages())
     };
-    hostSpace.drainMessages();
-    guest1Ui.drainMessages();
-    guest2Space.drainMessages();
-    adminSpace.drainMessages();
+    drainAll();
 
     // ------------------------------------------------------------------
     // 5. Hosting, Take Over refusal, Admin Take Over, and Guest Take Over
     // ------------------------------------------------------------------
-    const noTo = guest1Ui.waitFor(m => m.path === Commands.CAN_TAKE_OVER_STATE_CHANGED);
+    const noTo = waitAll(allSix, m => m.path === Commands.CAN_TAKE_OVER_STATE_CHANGED);
     hostUi.send({ path: Commands.TOGGLE_CAN_TAKE_OVER, data: false });
     await noTo;
     const refusedTo = guest1Ui.waitFor(m => m.path === Commands.ERROR);
@@ -694,15 +749,15 @@ async function runFullLiveScenario(server) {
     await refusedTo;
 
     // Space admin takes over even with canTakeOver=false!
-    const admTo = hostUi.waitFor(m => m.path === Commands.PLAYBACK_UPDATE && m.data.type === 'host-changed');
+    const admTo = waitAll(allSix, m => m.path === Commands.PLAYBACK_UPDATE && m.data.type === 'host-changed');
     adminSpace.send({ path: Commands.ADMIN_TAKE_OVER });
     await admTo;
 
     // Admin re-enables take over, Guest1 takes over
-    const reTo = guest1Ui.waitFor(m => m.path === Commands.CAN_TAKE_OVER_STATE_CHANGED);
+    const reTo = waitAll(allSix, m => m.path === Commands.CAN_TAKE_OVER_STATE_CHANGED);
     adminSpace.send({ path: Commands.TOGGLE_CAN_TAKE_OVER, data: true });
     await reTo;
-    const g1To = hostUi.waitFor(m => m.path === Commands.PLAYBACK_UPDATE && m.data.type === 'host-changed');
+    const g1To = waitAll(allSix, m => m.path === Commands.PLAYBACK_UPDATE && m.data.type === 'host-changed');
     guest1Ui.send({ path: Commands.TAKE_OVER });
     await g1To;
 
@@ -710,70 +765,63 @@ async function runFullLiveScenario(server) {
       hostUi: normalizeMessages(hostUi.drainMessages()),
       guest1Ui: normalizeMessages(guest1Ui.drainMessages())
     };
-    hostSpace.drainMessages();
-    guest1Player.drainMessages();
-    guest2Space.drainMessages();
-    adminSpace.drainMessages();
+    drainAll();
 
     // ------------------------------------------------------------------
     // 6. Karaoke mode: switch, queue, lock approval, move, auto-advance, play, restart, stop, restore
     // ------------------------------------------------------------------
-    const kMode = guest1Ui.waitFor(m => m.path === Commands.PLAYBACK_UPDATE && m.data.video.isKaraoke === true);
+    const kMode = waitAll(allSix, m => m.path === Commands.PLAYBACK_UPDATE && m.data.video.isKaraoke === true);
     adminSpace.send({ path: Commands.SET_INSTANCE_MODE, data: 'karaoke', switch: true });
     await kMode;
 
-    const s1 = guest1Ui.waitFor(m => m.path === Commands.SINGER_ADDED);
+    const s1 = waitAll(allSix, m => m.path === Commands.SINGER_ADDED);
     guest1Ui.send({ path: Commands.ADD_TO_PLAYERS, data: { link: 'https://www.youtube.com/watch?v=kar00000001', title: 'Song 1', duration: 150000 } });
     await s1;
 
     // Guest1 (current host) locks karaoke -> Guest2's song waits for approval (a: false)
-    const kLock = guest2Space.waitFor(m => m.path === Commands.LOCK_STATE_CHANGED);
+    const kLock = waitAll(allSix, m => m.path === Commands.LOCK_STATE_CHANGED);
     guest1Ui.send({ path: Commands.TOGGLE_LOCK, data: true });
     await kLock;
 
-    const s2 = guest1Ui.waitFor(m => m.path === Commands.SINGER_ADDED);
+    const s2 = waitAll(allSix, m => m.path === Commands.SINGER_ADDED);
     guest2Space.send({ path: Commands.ADD_TO_PLAYERS, data: { link: 'https://www.youtube.com/watch?v=kar00000002', title: 'Song 2', duration: 140000 } });
     await s2;
 
-    const appr = guest2Space.waitFor(m => m.path === Commands.SINGER_LIST_UPDATED);
+    const appr = waitAll(allSix, m => m.path === Commands.SINGER_LIST_UPDATED);
     guest1Ui.send({ path: Commands.APPROVE_SINGER, data: uG2.id });
     await appr;
 
-    const moved = guest2Space.waitFor(m => m.path === Commands.SINGER_MOVED);
+    const moved = waitAll(allSix, m => m.path === Commands.SINGER_MOVED);
     guest1Ui.send({ path: Commands.MOVE_SINGER, data: { userId: uG2.id, direction: 'up' } });
     await moved;
 
-    const autoAdv = guest2Space.waitFor(m => m.path === Commands.AUTO_ADVANCE_STATE_CHANGED);
+    const autoAdv = waitAll(allSix, m => m.path === Commands.AUTO_ADVANCE_STATE_CHANGED);
     guest1Ui.send({ path: Commands.TOGGLE_AUTO_ADVANCE });
     await autoAdv;
 
-    const kPlay = guest1Player.waitFor(m => m.path === Commands.TRACK_CHANGED);
-    const kRem = guest2Space.waitFor(m => m.path === Commands.SINGER_REMOVED);
+    // playNextKaraokeSong broadcasts TRACK_CHANGED then SINGER_REMOVED to all sockets
+    const kPlay = waitAll(allSix, m => m.path === Commands.SINGER_REMOVED);
     guest1Ui.send({ path: Commands.PLAY_KARAOKE_TRACK, data: null });
-    await Promise.all([kPlay, kRem]);
+    await kPlay;
 
-    const kRestart = guest1Player.waitFor(m => m.path === Commands.TRACK_CHANGED);
+    const kRestart = waitAll(allSix, m => m.path === Commands.TRACK_CHANGED);
     guest2Space.send({ path: Commands.RESTART_SONG }); // singer restarts own song!
     await kRestart;
 
-    const kStop = guest1Ui.waitFor(m => m.path === Commands.PLAYBACK_UPDATE && m.data.type === 'stop');
+    const kStop = waitAll(allSix, m => m.path === Commands.PLAYBACK_UPDATE && m.data.type === 'stop');
     guest2Space.send({ path: Commands.STOP }); // singer stops own song!
     await kStop;
 
-    // Switch back to playlist mode -> restores saved playlist!
-    const pMode = guest1Ui.waitFor(m => m.path === Commands.PLAYBACK_UPDATE && m.data.video.isKaraoke === false);
+    // Switch back to playlist mode -> restores saved playlist (broadcasts PLAYBACK_UPDATE then TRACK_CHANGED!)
+    const pMode = waitAll(allSix, m => m.path === Commands.TRACK_CHANGED);
     adminSpace.send({ path: Commands.SET_INSTANCE_MODE, data: 'playlist', switch: true });
     await pMode;
-    await pause(25);
 
     record.karaokePhase = {
       guest1Ui: normalizeMessages(guest1Ui.drainMessages()),
       guest2Space: normalizeMessages(guest2Space.drainMessages())
     };
-    hostSpace.drainMessages();
-    hostUi.drainMessages();
-    guest1Player.drainMessages();
-    adminSpace.drainMessages();
+    drainAll();
 
     // ------------------------------------------------------------------
     // 7. Blocked users (live Admin HTTP block -> WS ignored -> unblock)
@@ -789,16 +837,15 @@ async function runFullLiveScenario(server) {
       headers: { Authorization: bearer }
     });
 
-    // Blocked user tries controls -> silently ignored!
+    // Blocked user tries controls (dropped synchronously at top of parseMessage), then asks for allowed state & heartbeat!
     guest2Space.send({ path: Commands.ADD_TO_PLAYLIST, data: 'https://www.youtube.com/watch?v=blocked0099' });
     guest2Space.send({ path: Commands.UP_VOTE, data: 'https://www.youtube.com/watch?v=vid00000005' });
-    await pause(40);
-    // Blocked user STILL gets heartbeat & REQUEST_STATE!
-    const g2Hb = guest2Space.waitFor(m => m.path === Commands.HEARTBEAT);
     const g2State = guest2Space.waitFor(m => m.path === Commands.PLAYBACK_UPDATE);
-    guest2Space.send({ path: Commands.HEARTBEAT });
     guest2Space.send({ path: Commands.REQUEST_STATE });
-    await Promise.all([g2Hb, g2State]);
+    await g2State;
+    const g2Hb = guest2Space.waitFor(m => m.path === Commands.HEARTBEAT);
+    guest2Space.send({ path: Commands.HEARTBEAT });
+    await g2Hb;
 
     const g2UnblockedWait = guest2Space.waitFor(m => m.path === Commands.SET_BLOCKED && m.data.blocked === false);
     const unblockRes = await httpRequest(baseUrl, 'DELETE', `/admin/api/blacklist/${encodeURIComponent(uG2.id)}`, {
@@ -809,27 +856,45 @@ async function runFullLiveScenario(server) {
     record.blockedPhase = {
       blockStatus: blockRes.status,
       recentStatus: recentRes.status,
-      recentBlockedFlag: JSON.parse(recentRes.text).recent.find(p => p.id === uG2.id).blocked,
+      recentBody: canonicalize(JSON.parse(recentRes.text)),
       unblockStatus: unblockRes.status,
       guest2Space: normalizeMessages(guest2Space.drainMessages()),
       playlistAfterBlockedAttempt: server.app.videoPlayers[room].playlist.map(v => v.link)
     };
-    hostUi.drainMessages();
-    guest1Ui.drainMessages();
+    drainAll();
 
     // ------------------------------------------------------------------
-    // 8. Broken / malformed JSON messages (server stays healthy & replies match!)
+    // 8. Broken / malformed JSON messages sent sequentially so reply order is 100% deterministic
     // ------------------------------------------------------------------
+    const b1 = guest1Ui.waitFor(m => m.path === Commands.ERROR);
     guest1Ui.send({ path: Commands.SET_CONTROL, data: 'not-an-object' });
+    await b1;
+
     guest1Ui.send({ path: Commands.SET_TIME, data: 'not-a-number' });
+    await guest1Ui.syncBarrier();
+
+    const b3 = guest1Ui.waitFor(m => m.path === Commands.OUT_OF_BOUNDS);
     guest1Ui.send({ path: Commands.SET_TRACK, data: 999 });
-    guest1Ui.send({ path: Commands.MOVE_PLAYLIST_ITEM, data: null }); // caught in ws.on('message') catch!
+    await b3;
+
+    // Caught in ws.on('message') try/catch (destructures null) -> stays alive
+    guest1Ui.send({ path: Commands.MOVE_PLAYLIST_ITEM, data: null });
+    await guest1Ui.syncBarrier();
+
+    const b5 = guest1Ui.waitFor(m => m.path === Commands.ERROR);
     guest1Ui.send({ path: Commands.FROM_PLAYLIST, data: { id: '' } });
+    await b5;
+
+    const b6 = guest1Ui.waitFor(m => m.path === Commands.LIST_PREVIEW_RESULT);
     guest1Ui.send({ path: Commands.LIST_PREVIEW, data: { id: 'not-a-list' } });
+    await b6;
+
+    const b7 = guest1Ui.waitFor(m => m.path === Commands.RADIO_CHECK_RESULT);
     guest1Ui.send({ path: Commands.RADIO_CHECK, data: { link: 'x'.repeat(1001) } });
+    await b7;
+
     guest1Ui.send({ path: 'completely-unknown-command', data: { foo: 'bar' } });
     guest1Ui.send({});
-    // Follow with a heartbeat to flush the queue and prove connection is still alive!
     const aliveHb = guest1Ui.waitFor(m => m.path === Commands.HEARTBEAT);
     guest1Ui.send({ path: Commands.HEARTBEAT });
     await aliveHb;
@@ -837,24 +902,58 @@ async function runFullLiveScenario(server) {
     record.brokenPhase = {
       guest1Ui: normalizeMessages(guest1Ui.drainMessages())
     };
+    drainAll();
 
     // ------------------------------------------------------------------
     // 9. Rooms closing: disconnect every viewer and verify user-left & empty room cleanup timer
     // ------------------------------------------------------------------
-    hostSpace.drainMessages();
-    const left1 = hostSpace.waitFor(m => m.path === Commands.PLAYBACK_UPDATE && m.data.type === 'user-left');
+    const remainingFive = [hostSpace, hostUi, guest1Player, guest1Ui, adminSpace];
+    const left1 = waitAll(remainingFive, m => m.path === Commands.PLAYBACK_UPDATE && m.data.type === 'user-left');
     await guest2Space.close();
     await left1;
     record.afterGuest2Left = normalizeMessages(hostSpace.drainMessages());
 
-    await Promise.all([hostSpace.close(), hostUi.close(), guest1Player.close(), guest1Ui.close(), adminSpace.close()]);
-    await pause(40);
+    await Promise.all(remainingFive.map(v => v.close()));
+    await waitUntil(() => {
+      const p = server.app.videoPlayers[room];
+      return p && p.sockets.length === 0;
+    }, 5000, 'all room sockets closed');
     const roomState = server.app.videoPlayers[room];
     record.afterAllClosed = {
       socketsRemaining: roomState ? roomState.sockets.length : -1,
-      hasEmptySince: !!(roomState && typeof roomState.emptySince === 'number'),
+      emptySince: roomState ? roomState.emptySince : null,
       hasDeleteTimeout: !!(roomState && roomState.deleteTimeout)
     };
+
+    // ------------------------------------------------------------------
+    // 10. Ping/pong heartbeat liveness: client that stops answering pings is terminated!
+    // ------------------------------------------------------------------
+    const aliveClient = await connect('aliveClient');
+    const silentClient = await connect('silentClient', { autoPong: false });
+    await waitUntil(() => server.app.wss.clients.size === 2, 5000, '2 ping-test clients connected');
+
+    // First 30s tick: marks both isAlive=false and sends ping. aliveClient answers pong; silentClient does not.
+    clock.advance(30_000);
+    await waitUntil(
+      () => [...server.app.wss.clients].filter(c => c.isAlive === true).length === 1,
+      5000,
+      'aliveClient pong received'
+    );
+
+    // Second 30s tick: silentClient (still isAlive === false) is terminated; aliveClient survives!
+    const silentClosed = new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('silentClient was not terminated on missed pong')), 3000);
+      silentClient.ws.once('close', code => { clearTimeout(t); resolve(code); });
+    });
+    clock.advance(30_000);
+    const silentCloseCode = await silentClosed;
+    await aliveClient.syncBarrier();
+    record.pingPong = {
+      silentTerminated: silentClient.ws.readyState === WebSocket.CLOSED,
+      silentCloseCode,
+      aliveStillOpen: aliveClient.ws.readyState === WebSocket.OPEN
+    };
+    await aliveClient.close();
   } finally {
     for (const v of viewers) {
       try { await v.close(); } catch {}
@@ -865,15 +964,6 @@ async function runFullLiveScenario(server) {
 }
 
 test('live side-by-side: original and built servers produce identical HTTP & WebSocket replies across all flows', async () => {
-  const prevAdminPass = process.env.ADMIN_PASSWORD;
-  const prevAdminHash = process.env.ADMIN_PASSWORD_HASH;
-  const prevDbUrl = process.env.DATABASE_URL;
-  const prevNewDbUrl = process.env.NEW_DATABASE_URL;
-  process.env.ADMIN_PASSWORD = ADMIN_PASS;
-  delete process.env.ADMIN_PASSWORD_HASH;
-  delete process.env.DATABASE_URL;
-  delete process.env.NEW_DATABASE_URL;
-
   let origServer = null;
   let builtServer = null;
   try {
@@ -896,19 +986,18 @@ test('live side-by-side: original and built servers produce identical HTTP & Web
     assert.strictEqual(builtOut.httpAdminInitial.unauthStatus, 401);
     assert.strictEqual(builtOut.httpAdminInitial.authedStatus, 200);
     assert.strictEqual(builtOut.httpAdminInitial.logsStatus, 200);
-    assert.strictEqual(builtOut.httpAdminInitial.logsCount, 1);
-    assert.strictEqual(builtOut.blockedPhase.recentBlockedFlag, true);
     assert.strictEqual(builtOut.httpPaste.ok.status, 200);
+    assert.deepStrictEqual(JSON.parse(builtOut.httpPaste.ok.text), { ok: true, expiresIn: 600000 });
     assert.strictEqual(builtOut.httpPaste.bad.status, 404);
+    assert.strictEqual(builtOut.untrustedRefused.path, Commands.ERROR);
+    assert.strictEqual(builtOut.blockedPhase.recentBody.recent.find(p => p.id === 'u-g2').blocked, true);
     assert.strictEqual(builtOut.afterAllClosed.socketsRemaining, 0);
-    assert.strictEqual(builtOut.afterAllClosed.hasEmptySince, true);
+    assert.strictEqual(builtOut.afterAllClosed.emptySince, START_MS + 5_000);
     assert.strictEqual(builtOut.afterAllClosed.hasDeleteTimeout, true);
+    assert.strictEqual(builtOut.pingPong.silentTerminated, true);
+    assert.strictEqual(builtOut.pingPong.aliveStillOpen, true);
   } finally {
     if (origServer) await origServer.stop();
     if (builtServer) await builtServer.stop();
-    if (prevAdminPass === undefined) delete process.env.ADMIN_PASSWORD; else process.env.ADMIN_PASSWORD = prevAdminPass;
-    if (prevAdminHash === undefined) delete process.env.ADMIN_PASSWORD_HASH; else process.env.ADMIN_PASSWORD_HASH = prevAdminHash;
-    if (prevDbUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = prevDbUrl;
-    if (prevNewDbUrl === undefined) delete process.env.NEW_DATABASE_URL; else process.env.NEW_DATABASE_URL = prevNewDbUrl;
   }
 });

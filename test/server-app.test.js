@@ -3,8 +3,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { SERVER_TARGETS, buildServerTarget } = require('../scripts/build.js');
 const {
+  ROOT,
   readServerSources,
   loadCjsModule,
   describeExports,
@@ -121,7 +124,9 @@ function createAppHarness(source, { clock, logCapture, dbConnected = false, mock
       nowPlayingKind(link) { return String(link || '').includes('#radio') ? 'icy' : null; },
       async nowPlaying(link) {
         calls.push(['radio.nowPlaying', link]);
-        if (link.includes('spoon')) return { text: 'Artist - Track', endsAt: (clock ? clock.now : Date.now()) + 40_000 };
+        if (link.includes('spoon-soon')) return { text: 'Ending Soon', endsAt: clock.now + 1_000 };
+        if (link.includes('spoon-far')) return { text: 'Long Track', endsAt: clock.now + 600_000 };
+        if (link.includes('spoon')) return { text: 'Artist - Track', endsAt: clock.now + 40_000 };
         if (link.includes('empty')) return { text: '' };
         return { text: 'Station Song' };
       },
@@ -191,9 +196,38 @@ function createAppHarness(source, { clock, logCapture, dbConnected = false, mock
   }
   if (logCapture) globals.console = logCapture.console;
 
+  const supportCache = new Map();
+  function loadSupport(rel) {
+    if (supportCache.has(rel)) return supportCache.get(rel);
+    const fp = path.join(ROOT, 'server', `${rel}.js`);
+    const m = loadCjsModule(fs.readFileSync(fp, 'utf8'), {
+      filename: fp,
+      globals,
+      onRequire(spec) {
+        if (spec === './hostHandler.js') return loadSupport('handlers/hostHandler');
+        if (spec === './karaokeHandler.js') return loadSupport('handlers/karaokeHandler');
+        if (spec === './playlistHandler.js') return loadSupport('handlers/playlistHandler');
+        if (Object.prototype.hasOwnProperty.call(defaultMocks, spec)) return defaultMocks[spec];
+        if (spec.startsWith('../') && Object.prototype.hasOwnProperty.call(defaultMocks, './' + spec.slice(3))) {
+          return defaultMocks['./' + spec.slice(3)];
+        }
+        return undefined;
+      }
+    });
+    supportCache.set(rel, m.exports);
+    return m.exports;
+  }
+
   const mod = loadCjsModule(source, {
     filename: virtualFilename,
-    mocks: { ...defaultMocks, ...mocks },
+    mocks: {
+      './blacklist.js': loadSupport('blacklist'),
+      './handlers/hostHandler.js': loadSupport('handlers/hostHandler'),
+      './handlers/karaokeHandler.js': loadSupport('handlers/karaokeHandler'),
+      './handlers/playlistHandler.js': loadSupport('handlers/playlistHandler'),
+      ...defaultMocks,
+      ...mocks
+    },
     globals
   });
   const app = mod.exports;
@@ -364,9 +398,10 @@ test('parity: DB persistence, cleanupInactiveInstances, and createVideoPlayer mi
     clock.advance(500);
     await app.savePlayerState('room1');
     clock.advance(1499);
+    await flush();
     const upsertsBefore1500 = dbOps.filter(x => x[0] === 'upsert').length;
     clock.advance(1);
-    await Promise.resolve();
+    await flush();
     await app.videoPlayers.room1.saving;
     const upsertsAt1500 = dbOps.filter(x => x[0] === 'upsert').length;
 
@@ -594,7 +629,7 @@ test('parity: setMediaDuration, setLivePosition, tickAllInstances, tickNowPlayin
     const startSec = 1_700_000_000;
     const clock = createFakeClock(startSec * 1000);
     const logs = createLogCapture();
-    const { app } = createAppHarness(source, { clock, logCapture: logs, dbConnected: false });
+    const { app, calls } = createAppHarness(source, { clock, logCapture: logs, dbConnected: false });
 
     const hostSpace = makeFakeWs('h-space', { i: 'r1', u: { id: 'h1', name: 'Host' }, type: 'space' });
     const hostPlayer = makeFakeWs('h-player', { i: 'r1', u: { id: 'h1', name: 'Host' }, type: 'player' });
@@ -618,23 +653,45 @@ test('parity: setMediaDuration, setLivePosition, tickAllInstances, tickNowPlayin
     const durAfterNativeShort = p.playlist[0].duration;
     const clampedTime = p.currentTime;
 
-    // 2. setLivePosition: unconfirmed live check (fail + 20s cooldown retry) vs confirmed live
+    // 2. setLivePosition: blacklist guard, 10-year cap, LIVE_CHECK_TRIES (3 not 4), 20s cooldown, confirmed live
     p.playlist = [
       { link: 'https://www.youtube.com/watch?v=liveNo00001', title: 'Maybe', duration: 0, user: hostSpace.u },
-      { link: 'https://www.youtube.com/watch?v=liveYes0001', title: 'Live', duration: 0, user: hostSpace.u }
+      { link: 'https://www.youtube.com/watch?v=liveYes0001', title: 'Live', duration: 0, user: hostSpace.u },
+      { link: 'https://www.youtube.com/watch?v=liveYes0001', title: 'LiveCap', duration: 0, user: hostSpace.u }
     ];
     p.currentTrack = 0;
     p.lastStartTime = startSec - 5;
-    await app.setLivePosition(hostPlayer, { link: 'https://www.youtube.com/watch?v=liveNo00001', position: 500 });
+    await app.setLivePosition(hostPlayer, { link: 'https://www.youtube.com/watch?v=liveNo00001', position: 500 }); // try 1
     clock.advance(5_000);
     await app.setLivePosition(hostPlayer, { link: 'https://www.youtube.com/watch?v=liveNo00001', position: 505 }); // inside 20s cooldown -> reuses check
     clock.advance(16_000);
-    await app.setLivePosition(hostPlayer, { link: 'https://www.youtube.com/watch?v=liveNo00001', position: 526 }); // 21s -> 2nd try
-    // Confirmed live track
+    await app.setLivePosition(hostPlayer, { link: 'https://www.youtube.com/watch?v=liveNo00001', position: 526 }); // 21s -> try 2
+    clock.advance(21_000);
+    await app.setLivePosition(hostPlayer, { link: 'https://www.youtube.com/watch?v=liveNo00001', position: 547 }); // 42s -> try 3
+    clock.advance(21_000);
+    await app.setLivePosition(hostPlayer, { link: 'https://www.youtube.com/watch?v=liveNo00001', position: 568 }); // 63s -> cap at 3, no 4th try!
+    const liveNoLookupCount = calls.filter(c => c[0] === 'videoById' && c[1] === 'liveNo00001').length;
+
+    // Blacklisted user cannot setLivePosition
     p.currentTrack = 1;
     p.lastStartTime = clock.now / 1000 - 10;
+    app.blacklist.blocked.set(hostPlayer.u.id, { id: hostPlayer.u.id, name: 'Host', reason: 'test', addedAt: clock.now });
+    await app.setLivePosition(hostPlayer, { link: 'https://www.youtube.com/watch?v=liveYes0001', position: 3600 });
+    const liveStartWhileBlocked = p.playlist[1].liveStart || null;
+    app.blacklist.blocked.delete(hostPlayer.u.id);
+
+    // 10-year upper bound: >= 10*365*24*3600 rejected (including 10y+1000s which < 11y), 10y-1 accepted!
+    const tenYears = 10 * 365 * 24 * 3600;
+    await app.setLivePosition(hostPlayer, { link: 'https://www.youtube.com/watch?v=liveYes0001', position: tenYears });
+    await app.setLivePosition(hostPlayer, { link: 'https://www.youtube.com/watch?v=liveYes0001', position: tenYears + 1000 });
+    const liveStartAfterOver10y = p.playlist[1].liveStart || null;
     await app.setLivePosition(hostPlayer, { link: 'https://www.youtube.com/watch?v=liveYes0001', position: 3600 });
     const liveTrackState = { live: p.playlist[1].live, liveStart: p.playlist[1].liveStart, currentTime: p.currentTime };
+    // Just inside 10-year bound accepted
+    p.currentTrack = 2;
+    p.lastStartTime = clock.now / 1000 - 10;
+    await app.setLivePosition(hostPlayer, { link: 'https://www.youtube.com/watch?v=liveYes0001', position: tenYears - 1 });
+    const liveStartAtJustUnder10y = !!p.playlist[2].liveStart;
 
     // 3. tickAllInstances: periodic 15s sync + playlist wrap-around + multi-track sleep catch-up + liveTrack jump
     p.playlist = [
@@ -656,17 +713,39 @@ test('parity: setMediaDuration, setLivePosition, tickAllInstances, tickNowPlayin
     await app.tickAllInstances();
     const voteLenAfter2 = p.playlist.length;
 
-    // 4. tickNowPlaying: polls radio.nowPlaying, respects endsAt clamping, dedupes per socket
+    // 4. tickNowPlaying: polls radio.nowPlaying, clamps endsAt to [NOW_PLAYING_MIN_S=10s, NOW_PLAYING_MAX_S=5m], dedupes per socket
     p.canVote = false;
     p.playlist = [{ link: 'https://spoon.example/live#radio', title: 'Spoon', duration: 0, user: hostSpace.u }];
     p.currentTrack = 0;
     p.lastStartTime = clock.now / 1000;
     app.tickNowPlaying(p);
-    await Promise.resolve();
-    await Promise.resolve();
+    await flush();
     app.tickNowPlaying(p); // sends NOW_PLAYING once
     app.tickNowPlaying(p); // deduped!
     const nowPlayingCount = hostSpace.sent.filter(m => m.path === 'now-playing').length;
+
+    // NOW_PLAYING_MIN_S = 10s clamp: endsAt = now + 1s -> next clamped to now + 10s; 9s does not re-poll, 10s does!
+    p.playlist = [{ link: 'https://spoon-soon.example/live#radio', title: 'Soon', duration: 0, user: hostSpace.u }];
+    p.nowPlaying = null;
+    const minPollsBefore = calls.filter(c => c[0] === 'radio.nowPlaying' && c[1].includes('spoon-soon')).length;
+    app.tickNowPlaying(p);
+    await flush();
+    const minNextDelta = p.nowPlaying.next - clock.now;
+    clock.advance(9_000);
+    app.tickNowPlaying(p);
+    await flush();
+    const minPollsAt9s = calls.filter(c => c[0] === 'radio.nowPlaying' && c[1].includes('spoon-soon')).length - minPollsBefore;
+    clock.advance(1_000);
+    app.tickNowPlaying(p);
+    await flush();
+    const minPollsAt10s = calls.filter(c => c[0] === 'radio.nowPlaying' && c[1].includes('spoon-soon')).length - minPollsBefore;
+
+    // NOW_PLAYING_MAX_S = 5m clamp: endsAt = now + 600s -> next clamped to now + 300s!
+    p.playlist = [{ link: 'https://spoon-far.example/live#radio', title: 'Far', duration: 0, user: hostSpace.u }];
+    p.nowPlaying = null;
+    app.tickNowPlaying(p);
+    await flush();
+    const maxNextDelta = p.nowPlaying.next - clock.now;
 
     // 5. handleVideoUnavailable & handleReplaceVideo (current track + non-current track)
     p.readyDelay = 5;
@@ -709,11 +788,19 @@ test('parity: setMediaDuration, setLivePosition, tickAllInstances, tickNowPlayin
       durAfterBrowserShort,
       durAfterNativeShort,
       clampedTime,
+      liveNoLookupCount,
+      liveStartWhileBlocked,
+      liveStartAfterOver10y,
       liveTrackState,
+      liveStartAtJustUnder10y,
       afterCatchup,
       voteLenAfter1,
       voteLenAfter2,
       nowPlayingCount,
+      minNextDelta,
+      minPollsAt9s,
+      minPollsAt10s,
+      maxNextDelta,
       karaokeAfterBlocked,
       karaokeAfterSwitch,
       afterRestore,
@@ -730,12 +817,20 @@ test('parity: setMediaDuration, setLivePosition, tickAllInstances, tickNowPlayin
   assert.strictEqual(b.durAfterBrowserShort, 0);
   assert.strictEqual(b.durAfterNativeShort, 500);
   assert.strictEqual(b.clampedTime, 0.5);
+  assert.strictEqual(b.liveNoLookupCount, 3);
+  assert.strictEqual(b.liveStartWhileBlocked, null);
+  assert.strictEqual(b.liveStartAfterOver10y, null);
   assert.strictEqual(b.liveTrackState.live, true);
+  assert.strictEqual(b.liveStartAtJustUnder10y, true);
   assert.strictEqual(b.afterCatchup.track, 0);
   assert.strictEqual(b.afterCatchup.time, 5);
   assert.strictEqual(b.voteLenAfter1, 1);
   assert.strictEqual(b.voteLenAfter2, 0);
   assert.strictEqual(b.nowPlayingCount, 1);
+  assert.strictEqual(b.minNextDelta, 10_000);
+  assert.strictEqual(b.minPollsAt9s, 1);
+  assert.strictEqual(b.minPollsAt10s, 2);
+  assert.strictEqual(b.maxNextDelta, 5 * 60 * 1000);
   assert.strictEqual(b.karaokeAfterBlocked, false);
   assert.strictEqual(b.karaokeAfterSwitch.isKaraoke, true);
   assert.strictEqual(b.karaokeAfterSwitch.savedLen, 2);

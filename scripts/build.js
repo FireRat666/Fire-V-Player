@@ -335,7 +335,8 @@ const SERVER_TARGETS = [
   serverTarget('archive'),
   serverTarget('streaming'),
   serverTarget('radio'),
-  serverTarget('media')
+  serverTarget('media'),
+  serverTarget('lists')
 ];
 
 function serverTarget(rel) {

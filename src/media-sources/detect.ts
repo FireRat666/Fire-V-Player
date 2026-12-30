@@ -153,12 +153,9 @@ export function detect(link: string): DetectedMedia | null {
     return /^[0-9a-f]{1,8}$/.test(id) ? { type: 'beatsaver', id, stream: true } : null;
   }
   // Songs on music sites, by their pages. SoundCloud, Audiomack and Mixcloud play in their own
-  // players, and Audius's and Jamendo's sound is looked up by the server.
-  if (['soundcloud.com', 'm.soundcloud.com', 'audiomack.com', 'mixcloud.com', 'audius.co', 'jamendo.com'].includes(host)) {
+  // players, and Audius's sound is looked up by the server.
+  if (['soundcloud.com', 'm.soundcloud.com', 'audiomack.com', 'mixcloud.com', 'audius.co'].includes(host)) {
     const NAME = /^[\p{L}\p{N}._%~()'!*-]{1,200}$/u;
-    if (host === 'jamendo.com') {
-      return parts[0] === 'track' && /^\d{1,12}$/.test(parts[1] || '') ? { type: 'jamendo', id: parts[1], stream: true } : null;
-    }
     // audiomack.com/<artist>/song/<song>, or its player's /embed/<artist>/song/<song>. An older
     // form has "song" first.
     let names = parts;

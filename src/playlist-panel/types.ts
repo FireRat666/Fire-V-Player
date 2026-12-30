@@ -56,7 +56,6 @@ export type SearchSourceKey =
   | 'audiomack'
   | 'audius'
   | 'archiveaudio'
-  | 'jamendo'
   | 'mixcloud'
   | 'screen';
 

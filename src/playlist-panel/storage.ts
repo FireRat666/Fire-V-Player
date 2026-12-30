@@ -27,7 +27,7 @@ export function withoutMature<T extends { mature?: boolean } | null | undefined>
 // The sources this world can use: a screen share needs links from other sites (untrusted-links).
 // Karaoke has the ones with songs.
 export function searchSources(panel: PanelState): SearchSourceKey[] {
-  if (panel.karaoke) return ['youtube', 'soundcloud', 'audiomack', 'audius', 'archiveaudio', 'beatsaver', 'jamendo'];
+  if (panel.karaoke) return ['youtube', 'soundcloud', 'audiomack', 'audius', 'archiveaudio', 'beatsaver'];
   return (Object.keys(SEARCH_SOURCES) as SearchSourceKey[]).filter(k => k !== 'screen' || panel.core.allowUntrusted === true);
 }
 

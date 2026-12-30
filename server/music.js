@@ -4,7 +4,6 @@ const MediaSources = require("../public/media-sources.js");
 const { TtlCache } = require("./cache.js");
 const NAMES = {
   audius: "Audius",
-  jamendo: "Jamendo",
   mixcloud: "Mixcloud",
   soundcloud: "SoundCloud",
   audiomack: "Audiomack"
@@ -16,7 +15,6 @@ const TIMEOUT_MS = 8e3;
 const SEARCH_TTL_MS = 10 * 60 * 1e3;
 const ITEM_TTL_MS = 60 * 60 * 1e3;
 const MAX_RESULTS = 40;
-const NO_KEY = "Jamendo isn't set up on this server: its owner needs to add a free Jamendo key (JAMENDO_CLIENT_ID).";
 const cache = new TtlCache({ maxEntries: 500 });
 const text = (v, max = 200) => String(v || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 const picture = (v) => /^https:\/\/\S+$/.test(String(v || "")) ? String(v) : "";
@@ -49,27 +47,11 @@ function audiusItem(t) {
   const by = t.user && t.user.name;
   return item("audius", `https://audius.co${path}`, songTitle(t.title, by), by, picture(t.artwork && t.artwork["480x480"]), ms(t.duration));
 }
-function jamendoItem(t) {
-  const id = String(t && t.id || "");
-  if (!t || !/^\d{1,12}$/.test(id) || !picture(t.audio)) return null;
-  return item("jamendo", `https://www.jamendo.com/track/${id}`, songTitle(t.name, t.artist_name), t.artist_name, picture(t.image), ms(t.duration));
-}
 function mixcloudItem(s) {
   const key = String(s && s.key || "");
   if (!s || !/^\/[^/\s]+\/[^/\s]+\/$/.test(key)) return null;
   const by = s.user && s.user.name;
   return item("mixcloud", `https://www.mixcloud.com${key}`, text(s.name), by, picture(s.pictures && s.pictures.large), ms(s.audio_length));
-}
-async function jamendo(params) {
-  const key = String(process.env.JAMENDO_CLIENT_ID || "").trim();
-  if (!key) throw new Error(NO_KEY);
-  const query = new URLSearchParams({ client_id: key, format: "json", type: "single albumtrack", audioformat: "mp32", imagesize: "300", ...params });
-  const body = await fetchJson("jamendo", `https://api.jamendo.com/v3.0/tracks/?${query}`, "That Jamendo song isn't there.");
-  if (!body || !body.headers || body.headers.status !== "success") {
-    const code = Number(body && body.headers && body.headers.code) || 0;
-    throw new Error(code === 5 ? "Jamendo didn't accept this server's key (JAMENDO_CLIENT_ID)." : "Jamendo couldn't answer. Try again in a moment.");
-  }
-  return Array.isArray(body.results) ? body.results : [];
 }
 function search(site, term) {
   const q = String(term || "").trim().slice(0, 200);
@@ -79,11 +61,9 @@ function search(site, term) {
     if (site === "audius") {
       const body = await fetchJson(site, `${AUDIUS}/tracks/search?query=${encodeURIComponent(q)}&limit=${MAX_RESULTS}&app_name=${APP}`, none);
       found = (Array.isArray(body.data) ? body.data : []).map(audiusItem);
-    } else if (site === "mixcloud") {
+    } else {
       const body = await fetchJson(site, `https://api.mixcloud.com/search/?q=${encodeURIComponent(q)}&type=cloudcast&limit=${MAX_RESULTS}`, none);
       found = (Array.isArray(body.data) ? body.data : []).map(mixcloudItem);
-    } else {
-      found = (await jamendo({ search: q, limit: String(MAX_RESULTS) })).map(jamendoItem);
     }
     return found.filter((v) => !!v);
   });
@@ -100,13 +80,6 @@ function audiusTrack(id) {
     const body = await fetchJson("audius", `${AUDIUS}/resolve?url=${url}&app_name=${APP}`, gone);
     const track = Array.isArray(body.data) ? body.data[0] : body.data;
     if (!track || !track.id) throw new Error(gone);
-    return track;
-  });
-}
-function jamendoTrack(id) {
-  return cache.remember(`jamendo|${id}`, ITEM_TTL_MS, async () => {
-    const track = (await jamendo({ id }))[0];
-    if (!track) throw new Error("That Jamendo song isn't there.");
     return track;
   });
 }
@@ -130,7 +103,7 @@ async function resolveLink(link) {
   if (site === "soundcloud" || site === "audiomack") {
     return cache.remember(`${site}|${id}`, ITEM_TTL_MS, () => embedItem(site, id));
   }
-  const found = site === "audius" ? audiusItem(await audiusTrack(id)) : site === "jamendo" ? jamendoItem(await jamendoTrack(id)) : mixcloudItem(await cache.remember(
+  const found = site === "audius" ? audiusItem(await audiusTrack(id)) : mixcloudItem(await cache.remember(
     `mixcloud|${id}`,
     ITEM_TTL_MS,
     () => fetchJson("mixcloud", `https://api.mixcloud.com/${id}/`, "That Mixcloud show isn't there.")
@@ -144,7 +117,7 @@ async function streamFor(link) {
   if (site === "audius") {
     const track = await audiusTrack(id);
     if (audiusItem(track)) url = `${AUDIUS}/tracks/${encodeURIComponent(String(track.id))}/stream?app_name=${APP}`;
-  } else if (site === "jamendo") url = picture((await jamendoTrack(id)).audio);
+  }
   if (!url) throw new Error(`That ${NAMES[site]} song can't be played here.`);
   return { url, live: false, audio: true };
 }

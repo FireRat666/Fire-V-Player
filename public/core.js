@@ -3446,7 +3446,6 @@ var __fvpCore = (() => {
         audiomack: "Audiomack song",
         mixcloud: "Mixcloud show",
         audius: "Audius song",
-        jamendo: "Jamendo song",
         image: "Image"
       };
       return names[single.type] || "Video";

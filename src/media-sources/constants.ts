@@ -43,16 +43,16 @@ export const TWITCH_PAGES = new Set([
  * and SomaFM's channels, internet-radio.com's, rcast.net's and OndaCast's stations and Radio Monte Carlo's; other radio links aren't. Bilibili's
  * videos play in its own embed player, but have no ratings, so they only play where the world
  * allows titles for adults (see needsRating). BeatSaver's songs come from its own maps, by id, and
- * its moderators remove maps that break its rules. SoundCloud, Audiomack, Mixcloud, Audius and Jamendo
+ * its moderators remove maps that break its rules. SoundCloud, Audiomack, Mixcloud and Audius
  * are music sites that run their own moderation, played by their pages' links.
  */
 export const TRUSTED = new Set([
   'youtube', 'twitch', 'twitchclip', 'vimeo', 'archive', 'loc', 'tubi', 'nasa', 'eso', 'bilibili', 'beatsaver',
-  'soundcloud', 'audiomack', 'mixcloud', 'audius', 'jamendo'
+  'soundcloud', 'audiomack', 'mixcloud', 'audius'
 ]);
 
 /** Rejection message displayed when untrusted direct media links are queued in restricted rooms. */
-export const UNTRUSTED_MESSAGE = 'This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Jamendo and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.';
+export const UNTRUSTED_MESSAGE = 'This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.';
 
 /**
  * The US film and TV ratings that play without the mature-links setting: up to PG-13 and TV-14.

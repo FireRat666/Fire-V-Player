@@ -142,7 +142,6 @@ export function sourceName(link: string | null | undefined): string {
     audiomack: 'Audiomack',
     mixcloud: 'Mixcloud',
     audius: 'Audius',
-    jamendo: 'Jamendo',
     image: 'Image'
   };
   return names[m.type] || '';

@@ -14,7 +14,6 @@ function fresh(name) {
 const realFetch = global.fetch;
 test.afterEach(() => {
   global.fetch = realFetch;
-  delete process.env.JAMENDO_CLIENT_ID;
 });
 
 /** Answers fetch with `answer(url)`: an object, or a number for a failing status. */
@@ -40,21 +39,6 @@ test('Audius: search leaves out what cannot play, and a song streams from Audius
   assert.equal(asked.length, 1); // kept
   assert.equal(asked[0].headers['user-agent'], 'karaoke-player/1.0'); // which player this is isn't told
   assert.deepEqual(await music.streamFor(found[0].link), { url: 'https://api.audius.co/v1/tracks/a1/stream?app_name=karaoke-player', live: false, audio: true });
-});
-
-test('Jamendo needs its key, which stays out of what people see', async () => {
-  const music = fresh('music');
-  const asked = fakeFetch(() => ({ headers: { status: 'success', code: 0 }, results: [{ id: '12', name: 'Tune', artist_name: 'Band', duration: 100, audio: 'https://x.test/a.mp3', image: '' }] }));
-  await assert.rejects(music.search('jamendo', 'tune'), /JAMENDO_CLIENT_ID/);
-  assert.equal(asked.length, 0);
-  process.env.JAMENDO_CLIENT_ID = 'secretkey';
-  const found = await music.search('jamendo', 'tune'); // a failure isn't kept
-  assert.equal(asked[0].url.searchParams.get('client_id'), 'secretkey');
-  assert.deepEqual([found[0].title, found[0].link], ['Band - Tune', 'https://www.jamendo.com/track/12']);
-  assert.equal((await music.streamFor(found[0].link)).url, 'https://x.test/a.mp3');
-  assert.ok(!JSON.stringify(found).includes('secretkey'));
-  fakeFetch(() => ({ headers: { status: 'failed', code: 5, error_message: 'secretkey' }, results: [] }));
-  await assert.rejects(music.search('jamendo', 'other'), e => /didn't accept/.test(e.message) && !/secretkey/.test(e.message));
 });
 
 test('Mixcloud, SoundCloud and Audiomack links get their titles from the site', async () => {

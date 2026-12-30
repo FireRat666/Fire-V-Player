@@ -23,8 +23,7 @@ test('songs are told from the sites\' other pages', () => {
     ['https://audiomack.com/embed/a/song/b', 'audiomack', 'a/b'],
     ['https://audiomack.com/song/a/b', 'audiomack', 'a/b'],
     ['https://www.mixcloud.com/dj/a-show/', 'mixcloud', 'dj/a-show'],
-    ['https://audius.co/dj/a-song-1', 'audius', 'dj/a-song-1'],
-    ['https://www.jamendo.com/track/123/a-song', 'jamendo', '123']
+    ['https://audius.co/dj/a-song-1', 'audius', 'dj/a-song-1']
   ]) {
     const m = MediaSources.detect(link);
     assert.deepEqual([m && m.type, m && m.id], [type, id], link);
@@ -34,10 +33,10 @@ test('songs are told from the sites\' other pages', () => {
     'https://soundcloud.com/billieeilish', 'https://soundcloud.com/billieeilish/sets/album', 'https://soundcloud.com/search/sounds?q=x',
     'https://soundcloud.com/billieeilish/likes', 'https://soundcloud.com/a/b/c', 'https://audiomack.com/a/album/b', 'https://audiomack.com/a',
     'https://audiomack.com/search?q=x', 'https://www.mixcloud.com/dj/', 'https://www.mixcloud.com/discover/house/', 'https://audius.co/dj/playlist/x',
-    'https://www.jamendo.com/album/1', 'https://soundcloud.com.evil.test/a/b'
+    'https://soundcloud.com.evil.test/a/b'
   ]) {
     const m = MediaSources.detect(link);
-    assert.ok(!m || !['soundcloud', 'audiomack', 'mixcloud', 'audius', 'jamendo'].includes(m.type), link);
+    assert.ok(!m || !['soundcloud', 'audiomack', 'mixcloud', 'audius'].includes(m.type), link);
   }
 });
 

@@ -62,7 +62,7 @@
     PAUSED: 2,
     BUFFERING: 3
   };
-  var SONG_TYPES = ["beatsaver", "audius", "jamendo"];
+  var SONG_TYPES = ["beatsaver", "audius"];
   var RATING_TIMEOUT_MS = 15e3;
   var MEDIA_SCRIPTS = {
     hls: "https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js",

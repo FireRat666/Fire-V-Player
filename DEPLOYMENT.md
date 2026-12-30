@@ -175,15 +175,6 @@ YouTube can sometimes block requests from servers, which may cause video search 
 4.  In the "Headers" section, find the `cookie` request header and copy its entire value.
 5.  Set this value for the `YOUTUBE_COOKIE_STRING` environment variable in Render.
 
-#### Jamendo search
-
-The **Jamendo** search source needs a key of your own, which is free:
-
-1.  Make an account on [Jamendo's developer site](https://devportal.jamendo.com/) and add an application there.
-2.  Set its **client ID** as the `JAMENDO_CLIENT_ID` environment variable. Its client secret isn't needed.
-
-Without it, everything else works, and a Jamendo search says what's missing. The free key is for non-commercial use.
-
 #### Internet radio relay
 
 Most radio stations (Shoutcast's among them) stream over plain `http://`, which the player page, served over `https://`, can't load. The server checks whether a station also answers over `https://` and plays that when it does. A station that only streams over http says it can't play, unless you turn on the relay, which sends such a station's sound through the server (`/api/radio`). It is **off unless you set it**, as each listener of a relayed station uses the station's bitrate of the server's data transfer (128 kbps is about 58 MB an hour per listener). It's a server setting only: nothing in a world's snippet or the panel can turn it on. It goes by the type a station's answer declares, not by what's in it: it only passes on audio types, and the MPEG-TS and generic binary types some stations send sound as (which aren't checked for having no picture), and refuses any other declared type. It only relays stations in a room's playlist. A station that streams only over http as HLS (an `application/vnd.apple.mpegurl` playlist) still can't play with the relay on, as the relay doesn't pass playlists on.

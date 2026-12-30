@@ -146,10 +146,9 @@ var MediaSources = (() => {
     "soundcloud",
     "audiomack",
     "mixcloud",
-    "audius",
-    "jamendo"
+    "audius"
   ]);
-  var UNTRUSTED_MESSAGE = "This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Jamendo and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.";
+  var UNTRUSTED_MESSAGE = "This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.";
   var SUITABLE_RATINGS = /* @__PURE__ */ new Set([
     "G",
     "PG",
@@ -276,11 +275,8 @@ var MediaSources = (() => {
       const id = /^(maps|beatmap)$/.test(parts[0] || "") && parts.length === 2 ? parts[1].toLowerCase() : "";
       return /^[0-9a-f]{1,8}$/.test(id) ? { type: "beatsaver", id, stream: true } : null;
     }
-    if (["soundcloud.com", "m.soundcloud.com", "audiomack.com", "mixcloud.com", "audius.co", "jamendo.com"].includes(host)) {
+    if (["soundcloud.com", "m.soundcloud.com", "audiomack.com", "mixcloud.com", "audius.co"].includes(host)) {
       const NAME = /^[\p{L}\p{N}._%~()'!*-]{1,200}$/u;
-      if (host === "jamendo.com") {
-        return parts[0] === "track" && /^\d{1,12}$/.test(parts[1] || "") ? { type: "jamendo", id: parts[1], stream: true } : null;
-      }
       let names = parts;
       if (host === "audiomack.com") {
         const p = parts[0] === "embed" ? parts.slice(1) : parts;

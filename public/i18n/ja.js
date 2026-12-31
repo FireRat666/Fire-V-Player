@@ -115,6 +115,7 @@ FVP_STRINGS["ja"] = {
   "Move Browser": "ブラウザを移動",
   "Move this panel by clicking the bar under it, then clicking again to put it down, or by grabbing the ball under the bar. Scroll down for more.": "下のバーをクリックするとこのパネルを持ち上げ、もう一度クリックすると置きます。バーの下のボールをつかんでも移動できます。下にスクロールするとさらに表示されます。",
   "Move up or down the list": "リスト内で上下に移動",
+  "Music": "音楽",
   "Mute or unmute, for you": "ミュート・ミュート解除（自分だけ）",
   "Next": "次へ",
   "Next video (host)": "次の動画（ホスト）",

@@ -1,6 +1,6 @@
 // The button beside the search box that shows which site is searched, and the grid of sites it opens.
 
-import { SEARCH_SOURCES, SOURCE_COLUMNS, THUMB_VISIT } from './constants';
+import { SEARCH_SOURCES, SOURCE_COLUMNS, SOURCE_GROUPS, THUMB_VISIT } from './constants';
 import { button, changed, div, label } from './elements';
 import type { PanelElement } from './external';
 import { searchSources } from './storage';
@@ -62,8 +62,19 @@ export async function toggleSourceGrid(panel: PanelState): Promise<void> {
 
 async function buildSourceGrid(panel: PanelState): Promise<void> {
   const grid = await div(panel, panel.mainView, { display: 'none', flexDirection: 'column', flexShrink: 0, marginTop: '8px' });
-  const keys = searchSources(panel);
   const tiles: Partial<Record<SearchSourceKey, PanelElement>> = {};
+  for (const group of SOURCE_GROUPS) {
+    const keys = searchSources(panel).filter(k => SEARCH_SOURCES[k].group === group);
+    if (!keys.length) continue;
+    await label(panel, grid, group, { fontSize: '18px', fontWeight: 'bold', color: '#80deea', flexShrink: 0, marginTop: '2px', marginBottom: '2px', marginLeft: '8px' });
+    await buildSourceTiles(panel, grid, keys, tiles);
+  }
+  panel.sourceTiles = tiles;
+  panel.sourceGrid = grid;
+}
+
+// One section's tiles, SOURCE_COLUMNS to a line.
+async function buildSourceTiles(panel: PanelState, grid: PanelElement, keys: SearchSourceKey[], tiles: Partial<Record<SearchSourceKey, PanelElement>>): Promise<void> {
   for (let at = 0; at < keys.length; at += SOURCE_COLUMNS) {
     const line = await div(panel, grid, { display: 'flex', flexDirection: 'row', flexShrink: 0 });
     for (let k = at; k < at + SOURCE_COLUMNS; k++) {
@@ -83,7 +94,7 @@ async function buildSourceGrid(panel: PanelState): Promise<void> {
         flexShrink: 1,
         flexBasis: '0px',
         minWidth: '0px',
-        height: '114px',
+        height: '92px',
         backgroundColor: 'rgb(50, 50, 56)',
         borderRadius: '16px',
         borderWidth: '3px',
@@ -91,14 +102,12 @@ async function buildSourceGrid(panel: PanelState): Promise<void> {
         paddingLeft: '4px',
         paddingRight: '4px'
       });
-      await div(panel, tile, { width: '60px', height: '60px', flexShrink: 0, backgroundImage: sourceIcon(panel, key) });
-      const name = await label(panel, tile, '', { fontSize: '17px', marginTop: '6px', whiteSpace: 'nowrap', textAlign: 'center' });
+      await div(panel, tile, { width: '48px', height: '48px', flexShrink: 0, backgroundImage: sourceIcon(panel, key) });
+      const name = await label(panel, tile, '', { fontSize: '17px', marginTop: '4px', whiteSpace: 'nowrap', textAlign: 'center' });
       panel.setText(name, SEARCH_SOURCES[key].label, true); // a site's name, the same in every language
       tiles[key] = tile;
     }
   }
-  panel.sourceTiles = tiles;
-  panel.sourceGrid = grid;
 }
 
 // Picks the site Search looks on (and Browse opens), and closes the grid.

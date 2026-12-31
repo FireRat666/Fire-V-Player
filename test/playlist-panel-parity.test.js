@@ -1107,6 +1107,12 @@ test('the button beside the search box opens a grid of the sites, and one is pic
     env.click(panel.sourceBtn);
     await env.flushMicrotasks(10);
     assert.equal(Object.keys(panel.sourceTiles).length, count);
+    // In sections, each by name after YouTube.
+    const names = el => env.elements.filter(e => e.__parentId === el.__id);
+    const heads = names(panel.sourceGrid).filter(e => e.__kind === 'Label').map(e => e.text);
+    assert.deepEqual(cloneData(heads), opts.karaoke ? ['Video', 'Music'] : ['Video', 'Music', 'Radio']);
+    const radio = ['internetradio', 'ondacast', 'radiobrowser', 'rcast', 'shoutcast', 'somafm'];
+    if (!opts.karaoke) assert.deepEqual(cloneData(Object.keys(panel.sourceTiles).slice(-6)), radio);
     assert.deepEqual([shown(panel.sourceGrid), shown(panel.scroller), shown(panel.searchToolsRow)], [true, false, false]);
     env.click(panel.sourceTiles.audius);
     assert.equal(panel.searchSource, 'audius');

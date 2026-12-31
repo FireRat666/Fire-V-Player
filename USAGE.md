@@ -338,7 +338,7 @@ A list gives at most 300 videos (500 for a YouTube playlist), from at most 300 l
 
 Search (and add by link) takes more than YouTube links. Paste one and it shows as a single result to add or play.
 
-The button beside the search box shows the site being searched. Press it for a grid of all the sites, each with its icon, and press one to pick it:
+The button beside the search box shows the site being searched. Press it for a grid of all the sites, in **Video**, **Music** and **Radio** sections, each site with its icon, and press one to pick it:
 
 - **Video**: **YouTube**, **Twitch**, **Vimeo**, **Tubi**, **Archive Films** (the Internet Archive's public-domain films and TV), **Library of Congress** (its films), **NASA+**, **ESO** (all of ESO's videos), **ESO Fulldome** (only its fulldome videos, for planetarium domes), and **Bilibili** where the world allows titles for adults (see [Titles for adults](#titles-for-adults)).
 - **Music** (see [Music sites](#music-sites)): **SoundCloud**, **Audiomack**, **Audius**, **Archive Music**, **BeatSaver**, **Mixcloud** and **Hayasaka**.

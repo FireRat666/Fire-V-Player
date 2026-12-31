@@ -122,34 +122,35 @@ var __fvpPlaylistPanel = (() => {
   ];
   var SITE_SEARCHES = ["soundcloud", "audiomack", "twitch", "vimeo", "loc", "bilibili", "rcast", "ondacast"];
   var SEARCH_SOURCES = {
-    youtube: { label: "YouTube" },
-    twitch: { label: "Twitch" },
-    vimeo: { label: "Vimeo" },
-    tubi: { label: "Tubi" },
-    archive: { label: "Archive Films" },
-    loc: { label: "Library of Congress" },
-    nasa: { label: "NASA+" },
-    eso: { label: "ESO" },
-    esodome: { label: "ESO Fulldome", icon: "eso" },
+    youtube: { label: "YouTube", group: "Video" },
+    archive: { label: "Archive Films", group: "Video" },
     // Only where titles for adults are allowed, as its videos have no ratings (see searchSources).
-    bilibili: { label: "Bilibili" },
+    bilibili: { label: "Bilibili", group: "Video" },
+    eso: { label: "ESO", group: "Video" },
+    esodome: { label: "ESO Fulldome", icon: "eso", group: "Video" },
+    loc: { label: "Library of Congress", group: "Video" },
+    nasa: { label: "NASA+", group: "Video" },
     // A room on screen.sdq.st, by its code or a link to it. Only with untrusted-links, as screen
     // shares can't play without it (see searchSources).
-    screen: { label: "Screen Share" },
-    soundcloud: { label: "SoundCloud" },
-    audiomack: { label: "Audiomack" },
-    audius: { label: "Audius" },
-    archiveaudio: { label: "Archive Music", icon: "archive" },
-    beatsaver: { label: "BeatSaver" },
-    mixcloud: { label: "Mixcloud" },
-    hayasaka: { label: "Hayasaka" },
-    shoutcast: { label: "Shoutcast" },
-    radiobrowser: { label: "Radio Browser" },
-    somafm: { label: "SomaFM" },
-    internetradio: { label: "internet-radio.com" },
-    rcast: { label: "Rcast" },
-    ondacast: { label: "OndaCast" }
+    screen: { label: "Screen Share", group: "Video" },
+    tubi: { label: "Tubi", group: "Video" },
+    twitch: { label: "Twitch", group: "Video" },
+    vimeo: { label: "Vimeo", group: "Video" },
+    archiveaudio: { label: "Archive Music", icon: "archive", group: "Music" },
+    audiomack: { label: "Audiomack", group: "Music" },
+    audius: { label: "Audius", group: "Music" },
+    beatsaver: { label: "BeatSaver", group: "Music" },
+    hayasaka: { label: "Hayasaka", group: "Music" },
+    mixcloud: { label: "Mixcloud", group: "Music" },
+    soundcloud: { label: "SoundCloud", group: "Music" },
+    internetradio: { label: "internet-radio.com", group: "Radio" },
+    ondacast: { label: "OndaCast", group: "Radio" },
+    radiobrowser: { label: "Radio Browser", group: "Radio" },
+    rcast: { label: "Rcast", group: "Radio" },
+    shoutcast: { label: "Shoutcast", group: "Radio" },
+    somafm: { label: "SomaFM", group: "Radio" }
   };
+  var SOURCE_GROUPS = ["Video", "Music", "Radio"];
   var SOURCE_COLUMNS = 6;
   var SCREEN_SHARE_PUBLISH = "https://screen.sdq.st:8443/publish.html?room=YOURNAME&fps=30&width=1920&height=1080";
   var SCREEN_SHARE_WATCH = "https://screen.sdq.st:8443/?room=YOURNAME";
@@ -541,7 +542,7 @@ var __fvpPlaylistPanel = (() => {
     return panel.core.allowMature === true ? items : items.filter((item) => !(item && item.mature === true));
   }
   function searchSources(panel) {
-    if (panel.karaoke) return ["youtube", "soundcloud", "audiomack", "audius", "archiveaudio", "beatsaver", "hayasaka"];
+    if (panel.karaoke) return ["youtube", "archiveaudio", "audiomack", "audius", "beatsaver", "hayasaka", "soundcloud"];
     return Object.keys(SEARCH_SOURCES).filter((k) => (k !== "screen" || panel.core.allowUntrusted === true) && (k !== "bilibili" || panel.core.allowMature === true));
   }
   function loadRecent(panel) {
@@ -2500,8 +2501,17 @@ var __fvpPlaylistPanel = (() => {
   }
   async function buildSourceGrid(panel) {
     const grid = await div(panel, panel.mainView, { display: "none", flexDirection: "column", flexShrink: 0, marginTop: "8px" });
-    const keys = searchSources(panel);
     const tiles = {};
+    for (const group of SOURCE_GROUPS) {
+      const keys = searchSources(panel).filter((k) => SEARCH_SOURCES[k].group === group);
+      if (!keys.length) continue;
+      await label(panel, grid, group, { fontSize: "18px", fontWeight: "bold", color: "#80deea", flexShrink: 0, marginTop: "2px", marginBottom: "2px", marginLeft: "8px" });
+      await buildSourceTiles(panel, grid, keys, tiles);
+    }
+    panel.sourceTiles = tiles;
+    panel.sourceGrid = grid;
+  }
+  async function buildSourceTiles(panel, grid, keys, tiles) {
     for (let at = 0; at < keys.length; at += SOURCE_COLUMNS) {
       const line = await div(panel, grid, { display: "flex", flexDirection: "row", flexShrink: 0 });
       for (let k = at; k < at + SOURCE_COLUMNS; k++) {
@@ -2520,7 +2530,7 @@ var __fvpPlaylistPanel = (() => {
           flexShrink: 1,
           flexBasis: "0px",
           minWidth: "0px",
-          height: "114px",
+          height: "92px",
           backgroundColor: "rgb(50, 50, 56)",
           borderRadius: "16px",
           borderWidth: "3px",
@@ -2528,14 +2538,12 @@ var __fvpPlaylistPanel = (() => {
           paddingLeft: "4px",
           paddingRight: "4px"
         });
-        await div(panel, tile, { width: "60px", height: "60px", flexShrink: 0, backgroundImage: sourceIcon(panel, key) });
-        const name = await label(panel, tile, "", { fontSize: "17px", marginTop: "6px", whiteSpace: "nowrap", textAlign: "center" });
+        await div(panel, tile, { width: "48px", height: "48px", flexShrink: 0, backgroundImage: sourceIcon(panel, key) });
+        const name = await label(panel, tile, "", { fontSize: "17px", marginTop: "4px", whiteSpace: "nowrap", textAlign: "center" });
         panel.setText(name, SEARCH_SOURCES[key].label, true);
         tiles[key] = tile;
       }
     }
-    panel.sourceTiles = tiles;
-    panel.sourceGrid = grid;
   }
   function pickSource(panel, key) {
     panel.searchSource = key;

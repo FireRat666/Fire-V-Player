@@ -115,6 +115,7 @@ FVP_STRINGS["fr"] = {
   "Move Browser": "Déplacer le navigateur",
   "Move this panel by clicking the bar under it, then clicking again to put it down, or by grabbing the ball under the bar. Scroll down for more.": "Pour déplacer ce panneau, cliquez sur la barre en dessous pour le prendre, puis cliquez à nouveau pour le poser, ou saisissez la boule sous la barre. Faites défiler pour plus.",
   "Move up or down the list": "En haut ou en bas de la liste",
+  "Music": "Musique",
   "Mute or unmute, for you": "Mute ou unmute, pour vous",
   "Next": "Suivant",
   "Next video (host)": "Vidéo suivante (hôte)",

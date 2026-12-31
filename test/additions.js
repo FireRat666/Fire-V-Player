@@ -52,6 +52,7 @@ var newWords = panel => {
   panel.tr('Pick Songs');
   panel.tr('Video');
   panel.tr('JioSaavn');
+  panel.tr('Music');
   panel.tr('Looking for lyrics...');
   panel.tr('No timed lyrics were found for this song.');
   panel.tr('Pick the lyrics everyone sees.');

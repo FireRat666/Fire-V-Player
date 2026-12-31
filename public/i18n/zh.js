@@ -115,6 +115,7 @@ FVP_STRINGS["zh"] = {
   "Move Browser": "移动浏览器",
   "Move this panel by clicking the bar under it, then clicking again to put it down, or by grabbing the ball under the bar. Scroll down for more.": "点击下方的横条即可拿起面板，再次点击即可放下；也可以抓住横条下方的小球来移动。向下滚动查看更多。",
   "Move up or down the list": "在列表中上移或下移",
+  "Music": "音乐",
   "Mute or unmute, for you": "静音或取消静音（仅对你）",
   "Next": "下一个",
   "Next video (host)": "下一个视频（主持人）",

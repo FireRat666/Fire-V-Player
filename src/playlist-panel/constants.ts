@@ -85,38 +85,42 @@ export interface SearchSourceInfo {
   label: string;
   /** Its picture in public/assets/source-icons, when that isn't the source's own key. */
   icon?: string;
+  /** Its section in the grid. */
+  group: 'Video' | 'Music' | 'Radio';
 }
 
 // What Search can search, in the order its grid shows them: video, music, then radio.
 export const SEARCH_SOURCES: Record<SearchSourceKey, SearchSourceInfo> = {
-  youtube: { label: 'YouTube' },
-  twitch: { label: 'Twitch' },
-  vimeo: { label: 'Vimeo' },
-  tubi: { label: 'Tubi' },
-  archive: { label: 'Archive Films' },
-  loc: { label: 'Library of Congress' },
-  nasa: { label: 'NASA+' },
-  eso: { label: 'ESO' },
-  esodome: { label: 'ESO Fulldome', icon: 'eso' },
+  youtube: { label: 'YouTube', group: 'Video' },
+  archive: { label: 'Archive Films', group: 'Video' },
   // Only where titles for adults are allowed, as its videos have no ratings (see searchSources).
-  bilibili: { label: 'Bilibili' },
+  bilibili: { label: 'Bilibili', group: 'Video' },
+  eso: { label: 'ESO', group: 'Video' },
+  esodome: { label: 'ESO Fulldome', icon: 'eso', group: 'Video' },
+  loc: { label: 'Library of Congress', group: 'Video' },
+  nasa: { label: 'NASA+', group: 'Video' },
   // A room on screen.sdq.st, by its code or a link to it. Only with untrusted-links, as screen
   // shares can't play without it (see searchSources).
-  screen: { label: 'Screen Share' },
-  soundcloud: { label: 'SoundCloud' },
-  audiomack: { label: 'Audiomack' },
-  audius: { label: 'Audius' },
-  archiveaudio: { label: 'Archive Music', icon: 'archive' },
-  beatsaver: { label: 'BeatSaver' },
-  mixcloud: { label: 'Mixcloud' },
-  hayasaka: { label: 'Hayasaka' },
-  shoutcast: { label: 'Shoutcast' },
-  radiobrowser: { label: 'Radio Browser' },
-  somafm: { label: 'SomaFM' },
-  internetradio: { label: 'internet-radio.com' },
-  rcast: { label: 'Rcast' },
-  ondacast: { label: 'OndaCast' }
+  screen: { label: 'Screen Share', group: 'Video' },
+  tubi: { label: 'Tubi', group: 'Video' },
+  twitch: { label: 'Twitch', group: 'Video' },
+  vimeo: { label: 'Vimeo', group: 'Video' },
+  archiveaudio: { label: 'Archive Music', icon: 'archive', group: 'Music' },
+  audiomack: { label: 'Audiomack', group: 'Music' },
+  audius: { label: 'Audius', group: 'Music' },
+  beatsaver: { label: 'BeatSaver', group: 'Music' },
+  hayasaka: { label: 'Hayasaka', group: 'Music' },
+  mixcloud: { label: 'Mixcloud', group: 'Music' },
+  soundcloud: { label: 'SoundCloud', group: 'Music' },
+  internetradio: { label: 'internet-radio.com', group: 'Radio' },
+  ondacast: { label: 'OndaCast', group: 'Radio' },
+  radiobrowser: { label: 'Radio Browser', group: 'Radio' },
+  rcast: { label: 'Rcast', group: 'Radio' },
+  shoutcast: { label: 'Shoutcast', group: 'Radio' },
+  somafm: { label: 'SomaFM', group: 'Radio' }
 };
+/** The grid's sections, in order. In each, the sites are by name, with YouTube (the usual one) first. */
+export const SOURCE_GROUPS = ['Video', 'Music', 'Radio'] as const;
 // How many sites are side by side in the grid: all of them fit without scrolling.
 export const SOURCE_COLUMNS = 6;
 // How to share a screen with screen.sdq.st, shown on Search while Screen Share is picked and there

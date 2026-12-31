@@ -19,7 +19,8 @@ export async function setVote(app: PlaylistAppLike, ws: PlaylistSocket, link: un
 
   if (player && videoObject && player.canVote) {
     // Prevent voting on the currently playing track
-    if (player.playlist[player.currentTrack].link === link) {
+    const playing = player.playlist[player.currentTrack];
+    if (playing && playing.link === link) {
       return;
     }
     // Remove any previous vote from this user for this video

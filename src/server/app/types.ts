@@ -13,6 +13,8 @@ export interface AppSocket extends WebSocket {
   allowUntrusted?: boolean;
   allowMature?: boolean;
   is_video_player?: boolean;
+  /** Its room is still loading: its other messages wait for this (see parseMessage). */
+  joining?: Promise<void> | null;
   user_video?: AppSocket;
   nowPlayingSent?: string;
   pasteCode?: string | null;

@@ -22,12 +22,15 @@ export async function movePlaylistItem(app: PlaylistAppLike, ws: PlaylistSocket,
       const oldIndex = playlist.findIndex(d => d.link === url);
 
       if (oldIndex > -1) {
-        const currentTrackLink = playlist[player.currentTrack].link;
+        const newIndex = Math.floor(Number(index));
+        if (!(newIndex >= 0 && newIndex < playlist.length)) return;
+        // None when the playing video was the last one and was just removed (see shufflePlaylist).
+        const current = playlist[player.currentTrack];
         const [itemToMove] = playlist.splice(oldIndex, 1);
-        playlist.splice(index as number, 0, itemToMove);
-        player.currentTrack = playlist.findIndex(v => v.link === currentTrackLink);
+        playlist.splice(newIndex, 0, itemToMove);
+        if (current) player.currentTrack = playlist.indexOf(current);
         player.sockets.forEach(socket => {
-          app.send(socket, Commands.ITEM_MOVED, { oldIndex, newIndex: index, newCurrentTrack: player.currentTrack });
+          app.send(socket, Commands.ITEM_MOVED, { oldIndex, newIndex, newCurrentTrack: player.currentTrack });
         });
         await app.savePlayerState(ws.i);
       } else {

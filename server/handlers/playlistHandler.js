@@ -552,12 +552,14 @@ async function movePlaylistItem(app, ws, { url, index }) {
       const playlist = player.playlist;
       const oldIndex = playlist.findIndex((d) => d.link === url);
       if (oldIndex > -1) {
-        const currentTrackLink = playlist[player.currentTrack].link;
+        const newIndex = Math.floor(Number(index));
+        if (!(newIndex >= 0 && newIndex < playlist.length)) return;
+        const current = playlist[player.currentTrack];
         const [itemToMove] = playlist.splice(oldIndex, 1);
-        playlist.splice(index, 0, itemToMove);
-        player.currentTrack = playlist.findIndex((v) => v.link === currentTrackLink);
+        playlist.splice(newIndex, 0, itemToMove);
+        if (current) player.currentTrack = playlist.indexOf(current);
         player.sockets.forEach((socket) => {
-          app.send(socket, Commands.ITEM_MOVED, { oldIndex, newIndex: index, newCurrentTrack: player.currentTrack });
+          app.send(socket, Commands.ITEM_MOVED, { oldIndex, newIndex, newCurrentTrack: player.currentTrack });
         });
         await app.savePlayerState(ws.i);
       } else {
@@ -684,7 +686,8 @@ async function setVote(app, ws, link, isDown) {
   const player = app.videoPlayers[ws.i];
   const videoObject = player ? player.playlist.find((v) => v.link === link) : null;
   if (player && videoObject && player.canVote) {
-    if (player.playlist[player.currentTrack].link === link) {
+    const playing = player.playlist[player.currentTrack];
+    if (playing && playing.link === link) {
       return;
     }
     player.votes = player.votes.filter((d) => !(d.u.id === ws.u.id && d.video.link === link));

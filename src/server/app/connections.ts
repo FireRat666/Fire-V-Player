@@ -20,10 +20,23 @@ export function attachWebsocketListeners(app: App): void {
     ws.on('pong', () => {
       ws.isAlive = true;
     });
+    // A broken frame, or a connection that drops: ws closes it itself (handleClose follows). With
+    // nothing listening, the error would stop the whole server.
+    ws.on('error', (e) => {
+      console.log(`Connection error from ${App.who(ws.u || null)}:`, errorForLog(e));
+    });
     ws.on('message', async (message) => {
-      const msg = JSON.parse(String(message)) as IncomingWsMessage;
+      // Anyone can send anything here. What isn't a message is ignored: an error outside the try
+      // below would be an unhandled rejection, which stops the whole server.
+      let msg: IncomingWsMessage;
+      try {
+        msg = JSON.parse(String(message)) as IncomingWsMessage;
+      } catch (e) {
+        return;
+      }
+      if (!msg || typeof msg !== 'object' || typeof msg.path !== 'string') return;
       // Answered straight away and not logged: a page asks every 20 s (core.js setupWebsocket).
-      if (msg && msg.path === Commands.HEARTBEAT) return app.send(ws, Commands.HEARTBEAT);
+      if (msg.path === Commands.HEARTBEAT) return app.send(ws, Commands.HEARTBEAT);
       if (msg.path !== 'spatial' && msg.path !== 'playback-update') {
         // "instance" is the first message on a connection: it carries who and which room, so
         // the socket doesn't know them yet.
@@ -32,16 +45,10 @@ export function attachWebsocketListeners(app: App): void {
         console.log(`[CMD] ${msg.path} from ${App.who(who)} for instance ${roomForLog(where)}`);
       }
       try {
-        // Using Buffer.from to handle different message types gracefully.
-        const messageString = Buffer.from(message).toString();
-        if (messageString !== "keepalive") {
-          await app.parseMessage(JSON.parse(messageString) as IncomingWsMessage, ws);
-        } else {
-          console.log(messageString);
-        }
+        await app.parseMessage(msg, ws);
       } catch (e) {
         // Not the message itself: it may carry a private instance's key, people's ids and links.
-        console.log(`Parse error in ${typeof msg.path === 'string' ? msg.path.slice(0, 40) : 'a message'} from ${App.who(ws.u || null)} for instance ${roomForLog(ws.i || 'unset')}:`, errorForLog(e));
+        console.log(`Parse error in ${msg.path.slice(0, 40)} from ${App.who(ws.u || null)} for instance ${roomForLog(ws.i || 'unset')}:`, errorForLog(e));
       }
     });
     ws.on('close', (code, reason) => {

@@ -64,6 +64,8 @@ import { search } from './search.js';
  */
 export class App {
   videoPlayers: Record<string, RoomPlayerState>;
+  /** Rooms being loaded from the database (see createVideoPlayer). */
+  roomLoads?: Map<string, Promise<void>>;
   mainLoop: ReturnType<typeof setInterval> | null;
   cleanupLoop: ReturnType<typeof setInterval> | null;
   dbConnected: boolean;

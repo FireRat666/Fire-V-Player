@@ -149,23 +149,27 @@ function attachWebsocketListeners(app2) {
     ws.on("pong", () => {
       ws.isAlive = true;
     });
+    ws.on("error", (e) => {
+      console.log(`Connection error from ${App.who(ws.u || null)}:`, errorForLog(e));
+    });
     ws.on("message", async (message) => {
-      const msg = JSON.parse(String(message));
-      if (msg && msg.path === Commands.HEARTBEAT) return app2.send(ws, Commands.HEARTBEAT);
+      let msg;
+      try {
+        msg = JSON.parse(String(message));
+      } catch (e) {
+        return;
+      }
+      if (!msg || typeof msg !== "object" || typeof msg.path !== "string") return;
+      if (msg.path === Commands.HEARTBEAT) return app2.send(ws, Commands.HEARTBEAT);
       if (msg.path !== "spatial" && msg.path !== "playback-update") {
         const who = ws.u || msg.path === "instance" && msg.u || null;
         const where = ws.i || msg.path === "instance" && msg.data || "unset";
         console.log(`[CMD] ${msg.path} from ${App.who(who)} for instance ${roomForLog(where)}`);
       }
       try {
-        const messageString = Buffer.from(message).toString();
-        if (messageString !== "keepalive") {
-          await app2.parseMessage(JSON.parse(messageString), ws);
-        } else {
-          console.log(messageString);
-        }
+        await app2.parseMessage(msg, ws);
       } catch (e) {
-        console.log(`Parse error in ${typeof msg.path === "string" ? msg.path.slice(0, 40) : "a message"} from ${App.who(ws.u || null)} for instance ${roomForLog(ws.i || "unset")}:`, errorForLog(e));
+        console.log(`Parse error in ${msg.path.slice(0, 40)} from ${App.who(ws.u || null)} for instance ${roomForLog(ws.i || "unset")}:`, errorForLog(e));
       }
     });
     ws.on("close", (code, reason) => {
@@ -313,16 +317,28 @@ async function parseMessage(app2, msg, ws) {
     console.log(`[BLACKLIST] Ignored ${msg.path} from ${ws.u ? ws.u.name : "unknown"} (${ws.u ? ws.u.id : "N/A"}).`);
     return;
   }
+  if (ws.joining && msg.path !== Commands.INSTANCE) await ws.joining;
   switch (msg.path) {
     case Commands.INSTANCE:
-      if (msg.u) {
+      if (msg.u && !Object.prototype.hasOwnProperty.call(Object.prototype, String(msg.data))) {
         const instanceId = msg.data;
         ws.u = msg.u;
         ws.i = instanceId;
         ws.allowUntrusted = msg.untrusted === true;
         ws.allowMature = msg.mature === true || ws.allowUntrusted;
         const resetAfter = msg.resetAfter === void 0 ? void 0 : App.resetAfterMs(msg.resetAfter);
-        await app2.createVideoPlayer(instanceId, msg.u, ws, typeof msg.legacy === "string" ? msg.legacy : null, resetAfter);
+        const joining = app2.createVideoPlayer(instanceId, msg.u, ws, typeof msg.legacy === "string" ? msg.legacy : null, resetAfter);
+        const joined = ws.joining = joining.catch(() => {
+        });
+        try {
+          await joining;
+        } finally {
+          if (ws.joining === joined) ws.joining = null;
+        }
+        if (ws.readyState === 3) {
+          app2.handleClose(ws, 1006, "");
+          break;
+        }
         const readyDelay = App.readyDelay(msg.readyDelay);
         if (readyDelay !== null && app2.videoPlayers[instanceId]) app2.videoPlayers[instanceId].readyDelay = readyDelay;
         app2.blacklist.seen(msg.u, instanceId);
@@ -381,7 +397,7 @@ async function parseMessage(app2, msg, ws) {
       await playlistHandler.removePlaylistItem(app2, ws, msg.data);
       break;
     case Commands.SEARCH:
-      app2.search(msg.data, ws);
+      await app2.search(msg.data, ws);
       break;
     case Commands.RADIO_CHECK: {
       const radioData = msg.data;
@@ -528,7 +544,14 @@ async function parseMessage(app2, msg, ws) {
 
 // src/server/app/rooms.ts
 async function createVideoPlayer(app2, instanceId, user, ws, legacyId, resetAfter) {
+  const loads = app2.roomLoads || (app2.roomLoads = /* @__PURE__ */ new Map());
+  while (!app2.videoPlayers[instanceId] && loads.has(instanceId)) await loads.get(instanceId);
   if (!app2.videoPlayers[instanceId]) {
+    let loaded = () => {
+    };
+    if (app2.dbConnected) loads.set(instanceId, new Promise((resolve) => {
+      loaded = resolve;
+    }));
     let existingState = null;
     let copiedFrom = null;
     let keptLists = null;
@@ -628,6 +651,8 @@ async function createVideoPlayer(app2, instanceId, user, ws, legacyId, resetAfte
         app2.videoPlayers[instanceId].waiting = [];
       }
     }
+    loads.delete(instanceId);
+    loaded();
     const player = app2.videoPlayers[instanceId];
     player.emptySince = null;
     if (resetAfter !== void 0) player.resetAfterMs = resetAfter;
@@ -1267,91 +1292,99 @@ ${np.text}`;
 // src/server/app/ticker.ts
 async function tickAllInstances(app2) {
   for (const instanceId in app2.videoPlayers) {
-    const player = app2.videoPlayers[instanceId];
-    if (player.playlist.length) {
-      const now = (/* @__PURE__ */ new Date()).getTime() / 1e3;
-      if (!player.paused) {
-        player.currentTime = now - player.lastStartTime;
-      }
-      if (player.readyGate) app2.releaseIfReady(instanceId);
-      const track = player.playlist[player.currentTrack];
-      if (track !== player.liveTrack) {
-        const changed = player.liveTrack !== void 0;
-        const seeked = player.seekedTrack === track;
-        player.liveTrack = track;
-        player.seekedTrack = null;
-        if (changed && !seeked && track && track.live && track.liveStart && !player.paused) {
-          player.lastStartTime = track.liveStart;
-          player.currentTime = now - track.liveStart;
-          player.sockets.forEach((socket) => {
-            app2.send(socket, Commands.LIVE_POSITION, {
-              link: track.link,
-              liveStart: track.liveStart,
-              paused: false,
-              newLastStartTime: player.lastStartTime,
-              newCurrentTime: player.currentTime
-            });
-          });
-        }
-      }
-      const SYNC_INTERVAL_SECONDS = 15;
-      if (!player.lastSyncTime || now - player.lastSyncTime > SYNC_INTERVAL_SECONDS) {
-        player.lastSyncTime = now;
+    try {
+      await tickInstance(app2, instanceId);
+    } catch (err) {
+      console.error(`[ERROR] Tick failed for ${roomForLog(instanceId)}:`, err);
+    }
+  }
+}
+async function tickInstance(app2, instanceId) {
+  const player = app2.videoPlayers[instanceId];
+  if (!player) return;
+  if (player.playlist.length) {
+    const now = (/* @__PURE__ */ new Date()).getTime() / 1e3;
+    if (!player.paused) {
+      player.currentTime = now - player.lastStartTime;
+    }
+    if (player.readyGate) app2.releaseIfReady(instanceId);
+    const track = player.playlist[player.currentTrack];
+    if (track !== player.liveTrack) {
+      const changed = player.liveTrack !== void 0;
+      const seeked = player.seekedTrack === track;
+      player.liveTrack = track;
+      player.seekedTrack = null;
+      if (changed && !seeked && track && track.live && track.liveStart && !player.paused) {
+        player.lastStartTime = track.liveStart;
+        player.currentTime = now - track.liveStart;
         player.sockets.forEach((socket) => {
-          if (socket.type === "player") {
-            app2.syncWsTime(socket, instanceId);
-          }
+          app2.send(socket, Commands.LIVE_POSITION, {
+            link: track.link,
+            liveStart: track.liveStart,
+            paused: false,
+            newLastStartTime: player.lastStartTime,
+            newCurrentTime: player.currentTime
+          });
         });
       }
-      while (!player.paused) {
-        if (!player.playlist.length) break;
-        const current = player.playlist[player.currentTrack];
-        const trackDuration = (current ? current.duration || 0 : 0) / 1e3;
-        if (current && trackDuration > 0 && player.currentTime > trackDuration) {
-          if (player.isKaraoke) {
-            if (player.autoAdvance && player.singers.some(karaokeHandler.isApproved)) {
-              await karaokeHandler.playNextKaraokeSong(app2, instanceId);
-            } else {
-              await hostHandler.internalStop(app2, instanceId);
-            }
-            break;
+    }
+    const SYNC_INTERVAL_SECONDS = 15;
+    if (!player.lastSyncTime || now - player.lastSyncTime > SYNC_INTERVAL_SECONDS) {
+      player.lastSyncTime = now;
+      player.sockets.forEach((socket) => {
+        if (socket.type === "player") {
+          app2.syncWsTime(socket, instanceId);
+        }
+      });
+    }
+    while (!player.paused) {
+      if (!player.playlist.length) break;
+      const current = player.playlist[player.currentTrack];
+      const trackDuration = (current ? current.duration || 0 : 0) / 1e3;
+      if (current && trackDuration > 0 && player.currentTime > trackDuration) {
+        if (player.isKaraoke) {
+          if (player.autoAdvance && player.singers.some(karaokeHandler.isApproved)) {
+            await karaokeHandler.playNextKaraokeSong(app2, instanceId);
           } else {
-            if (player.canVote) {
-              const finishedTrackIndex = player.currentTrack;
-              player.playlist.splice(finishedTrackIndex, 1);
-              if (player.playlist.length === 0) {
-                await hostHandler.internalStop(app2, instanceId);
-              } else {
-                player.currentTrack = 0;
-                player.lastStartTime = (/* @__PURE__ */ new Date()).getTime() / 1e3;
-                player.currentTime = 0;
-                app2.holdForReady(player);
-                player.sockets.forEach((socket) => {
-                  app2.send(socket, Commands.TRACK_CHANGED, { newTrackIndex: player.currentTrack, track: player.playlist[player.currentTrack], paused: player.paused, newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime, playlist: player.playlist });
-                });
-                await app2.savePlayerState(instanceId);
-              }
+            await hostHandler.internalStop(app2, instanceId);
+          }
+          break;
+        } else {
+          if (player.canVote) {
+            const finishedTrackIndex = player.currentTrack;
+            player.playlist.splice(finishedTrackIndex, 1);
+            if (player.playlist.length === 0) {
+              await hostHandler.internalStop(app2, instanceId);
             } else {
-              player.currentTime -= trackDuration;
-              player.lastStartTime += trackDuration;
-              player.currentTrack = (player.currentTrack + 1) % player.playlist.length;
-              app2.resetBrowserIfNeedBe(player, player.currentTrack);
-              if (player.currentTime < 1) app2.holdForReady(player);
+              player.currentTrack = 0;
+              player.lastStartTime = (/* @__PURE__ */ new Date()).getTime() / 1e3;
+              player.currentTime = 0;
+              app2.holdForReady(player);
               player.sockets.forEach((socket) => {
-                app2.send(socket, Commands.TRACK_CHANGED, { newTrackIndex: player.currentTrack, track: player.playlist[player.currentTrack], paused: player.paused, newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime });
+                app2.send(socket, Commands.TRACK_CHANGED, { newTrackIndex: player.currentTrack, track: player.playlist[player.currentTrack], paused: player.paused, newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime, playlist: player.playlist });
               });
               await app2.savePlayerState(instanceId);
             }
+          } else {
+            player.currentTime -= trackDuration;
+            player.lastStartTime += trackDuration;
+            player.currentTrack = (player.currentTrack + 1) % player.playlist.length;
+            app2.resetBrowserIfNeedBe(player, player.currentTrack);
+            if (player.currentTime < 1) app2.holdForReady(player);
+            player.sockets.forEach((socket) => {
+              app2.send(socket, Commands.TRACK_CHANGED, { newTrackIndex: player.currentTrack, track: player.playlist[player.currentTrack], paused: player.paused, newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime });
+            });
+            await app2.savePlayerState(instanceId);
           }
-        } else {
-          break;
         }
+      } else {
+        break;
       }
-    } else {
-      player.currentTime = player.currentTrack = 0;
     }
-    app2.tickNowPlaying(player);
+  } else {
+    player.currentTime = player.currentTrack = 0;
   }
+  app2.tickNowPlaying(player);
 }
 
 // src/server/app/song-lyrics.ts

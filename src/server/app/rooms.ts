@@ -35,7 +35,14 @@ export async function createVideoPlayer(
   legacyId?: string | null,
   resetAfter?: number | null
 ): Promise<void> {
+  // Someone else's join is loading the room: it's joined once it's there. Two loading it at once
+  // (everyone reconnecting after a restart) would each make it, the second in place of the first,
+  // whose viewer would then be in no room.
+  const loads = app.roomLoads || (app.roomLoads = new Map<string, Promise<void>>());
+  while (!app.videoPlayers[instanceId] && loads.has(instanceId)) await loads.get(instanceId);
   if (!app.videoPlayers[instanceId]) {
+    let loaded = (): void => {};
+    if (app.dbConnected) loads.set(instanceId, new Promise<void>(resolve => { loaded = resolve; }));
     let existingState: SavedPlayerData | null = null;
     let copiedFrom: string | null = null;
     let keptLists: RoomSavedList[] | null = null; // a reset room's saved lists (see playlist-reset-after below)
@@ -164,6 +171,8 @@ export async function createVideoPlayer(
       }
     }
 
+    loads.delete(instanceId);
+    loaded();
     const player = app.videoPlayers[instanceId];
     player.emptySince = null;
     if (resetAfter !== undefined) player.resetAfterMs = resetAfter;

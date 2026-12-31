@@ -23,9 +23,13 @@ export async function parseMessage(app: App, msg: IncomingWsMessage, ws: AppSock
     console.log(`[BLACKLIST] Ignored ${msg.path} from ${ws.u ? ws.u.name : 'unknown'} (${ws.u ? ws.u.id : 'N/A'}).`);
     return;
   }
+  // A page sends its first messages together. While its room loads from the database, the rest
+  // wait: the host's "space" would otherwise find no room, and the host count as away.
+  if (ws.joining && msg.path !== Commands.INSTANCE) await ws.joining;
   switch (msg.path) {
     case Commands.INSTANCE:
-      if (msg.u) {
+      // Not a name every object already has ("__proto__"): the rooms are kept by name in one.
+      if (msg.u && !Object.prototype.hasOwnProperty.call(Object.prototype, String(msg.data))) {
         const instanceId = msg.data as string;
         ws.u = msg.u;
         ws.i = instanceId;
@@ -39,7 +43,19 @@ export async function parseMessage(app: App, msg: IncomingWsMessage, ws: AppSock
         // And the snippet's playlist-reset-after (only the space page sends it; undefined from
         // the others, which leave the room's saved one).
         const resetAfter = msg.resetAfter === undefined ? undefined : App.resetAfterMs(msg.resetAfter);
-        await app.createVideoPlayer(instanceId, msg.u, ws, typeof msg.legacy === 'string' ? msg.legacy : null, resetAfter);
+        const joining = app.createVideoPlayer(instanceId, msg.u, ws, typeof msg.legacy === 'string' ? msg.legacy : null, resetAfter);
+        const joined = ws.joining = joining.catch(() => {});
+        try {
+          await joining;
+        } finally {
+          if (ws.joining === joined) ws.joining = null;
+        }
+        // It closed while the room loaded, before it was in the room: taken out again now, or
+        // the room would never count as empty.
+        if (ws.readyState === 3) {
+          app.handleClose(ws, 1006, '');
+          break;
+        }
         // The snippet's ready-delay, from the space page (see holdForReady). The latest one to
         // join sets it; a world's copies of the snippet normally agree.
         const readyDelay = App.readyDelay(msg.readyDelay);
@@ -106,7 +122,7 @@ export async function parseMessage(app: App, msg: IncomingWsMessage, ws: AppSock
       await playlistHandler.removePlaylistItem(app, ws, msg.data);
       break;
     case Commands.SEARCH:
-      app.search(msg.data, ws);
+      await app.search(msg.data, ws);
       break;
     case Commands.RADIO_CHECK: {
       // Whether a station Browse found can play here: what /api/stream would give (kept a while).

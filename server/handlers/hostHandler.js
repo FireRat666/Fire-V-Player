@@ -1,9 +1,10 @@
 // Generated from src/server/handlers/hostHandler.ts by `npm run build`. Do not edit directly.
 
-const Commands = require("../../public/commands.js");
-const { roomForLog } = require("../room-log.js");
-const SkipJumpTimePlaylist = 5;
-const SkipJumpTimeKaraoke = 0.25;
+// src/server/handlers/hostHandler/deps.ts
+var Commands = require("../../public/commands.js");
+var { roomForLog } = require("../room-log.js");
+
+// src/server/handlers/hostHandler/control.ts
 async function toggleLock(app, ws, locked) {
   app.onlyIfHost(ws, async () => {
     const player = app.videoPlayers[ws.i];
@@ -95,59 +96,27 @@ async function adminTakeOver(app, ws) {
   app.updateClients(ws.i, "host-changed");
   await app.savePlayerState(ws.i);
 }
-function trackEnd(player, now) {
-  const track = player.playlist[player.currentTrack] || {};
-  if (track.live && track.liveStart) return Math.max(0, now - track.liveStart);
-  return (track.duration || 0) / 1e3;
-}
-const LIVE_WINDOW_S = 12 * 3600;
-function trackStart(player, now) {
-  const track = player.playlist[player.currentTrack] || {};
-  if (track.live && track.liveStart) return Math.max(0, trackEnd(player, now) - LIVE_WINDOW_S);
-  return 0;
-}
-async function hostSkip(app, ws, isForward) {
-  app.onlyIfHost(ws, async () => {
-    const player = app.videoPlayers[ws.i];
-    if (!player || !player.playlist.length) return;
-    const skipAmount = player.isKaraoke ? SkipJumpTimeKaraoke : SkipJumpTimePlaylist;
-    const now = (/* @__PURE__ */ new Date()).getTime() / 1e3;
-    const delta = isForward ? skipAmount : -skipAmount;
-    const oldTime = player.paused ? player.currentTime || 0 : now - player.lastStartTime;
-    let newCurrentTime;
-    const end = trackEnd(player, now);
-    const track = player.playlist[player.currentTrack] || {};
-    const start = track.live && track.liveStart ? trackStart(player, now) : oldTime < 0 ? -Infinity : 0;
-    if (player.paused) {
-      newCurrentTime = Math.max(start, (player.currentTime || 0) + delta);
-      if (end > 0) newCurrentTime = Math.min(newCurrentTime, end);
-      player.lastStartTime = now - newCurrentTime;
-    } else {
-      player.lastStartTime -= delta;
-      newCurrentTime = now - player.lastStartTime;
-      if (track.live && end > 0 && newCurrentTime > end) {
-        newCurrentTime = end;
-        player.lastStartTime = now - end;
+async function toggleVote(app, ws) {
+  if (app.videoPlayers[ws.i]) {
+    app.onlyIfHost(ws, async () => {
+      const player = app.videoPlayers[ws.i];
+      player.canVote = !player.canVote;
+      if (player.canVote) {
+        player.votes = [];
+        app.updateVotes(ws.i);
+        player.sockets.forEach((socket) => {
+          app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: player.playlist, currentTrack: player.currentTrack });
+        });
       }
-      if (newCurrentTime < start) {
-        newCurrentTime = start;
-        player.lastStartTime = now - start;
-      }
-    }
-    player.currentTime = newCurrentTime;
-    player.seekedTrack = player.playlist[player.currentTrack];
-    player.sockets.forEach((socket) => {
-      app.send(socket, Commands.HOST_SEEK, {
-        newCurrentTime,
-        newLastStartTime: player.lastStartTime,
-        paused: !!player.paused,
-        skipped: newCurrentTime - oldTime
-        // for the toast: how far it really moved
+      player.sockets.forEach((socket) => {
+        app.send(socket, Commands.VOTING_STATE_CHANGED, { canVote: player.canVote });
       });
+      await app.savePlayerState(ws.i);
     });
-    await app.savePlayerState(ws.i);
-  });
+  }
 }
+
+// src/server/handlers/hostHandler/tracks.ts
 async function internalStop(app, instanceId) {
   const player = app.videoPlayers[instanceId];
   if (!player) return;
@@ -229,6 +198,63 @@ async function skipVotedTrack(app, instanceId) {
   });
   await app.savePlayerState(instanceId);
 }
+
+// src/server/handlers/hostHandler/position.ts
+var SkipJumpTimePlaylist = 5;
+var SkipJumpTimeKaraoke = 0.25;
+function trackEnd(player, now) {
+  const track = player.playlist[player.currentTrack] || {};
+  if (track.live && track.liveStart) return Math.max(0, now - track.liveStart);
+  return (track.duration || 0) / 1e3;
+}
+var LIVE_WINDOW_S = 12 * 3600;
+function trackStart(player, now) {
+  const track = player.playlist[player.currentTrack] || {};
+  if (track.live && track.liveStart) return Math.max(0, trackEnd(player, now) - LIVE_WINDOW_S);
+  return 0;
+}
+async function hostSkip(app, ws, isForward) {
+  app.onlyIfHost(ws, async () => {
+    const player = app.videoPlayers[ws.i];
+    if (!player || !player.playlist.length) return;
+    const skipAmount = player.isKaraoke ? SkipJumpTimeKaraoke : SkipJumpTimePlaylist;
+    const now = (/* @__PURE__ */ new Date()).getTime() / 1e3;
+    const delta = isForward ? skipAmount : -skipAmount;
+    const oldTime = player.paused ? player.currentTime || 0 : now - player.lastStartTime;
+    let newCurrentTime;
+    const end = trackEnd(player, now);
+    const track = player.playlist[player.currentTrack] || {};
+    const start = track.live && track.liveStart ? trackStart(player, now) : oldTime < 0 ? -Infinity : 0;
+    if (player.paused) {
+      newCurrentTime = Math.max(start, (player.currentTime || 0) + delta);
+      if (end > 0) newCurrentTime = Math.min(newCurrentTime, end);
+      player.lastStartTime = now - newCurrentTime;
+    } else {
+      player.lastStartTime -= delta;
+      newCurrentTime = now - player.lastStartTime;
+      if (track.live && end > 0 && newCurrentTime > end) {
+        newCurrentTime = end;
+        player.lastStartTime = now - end;
+      }
+      if (newCurrentTime < start) {
+        newCurrentTime = start;
+        player.lastStartTime = now - start;
+      }
+    }
+    player.currentTime = newCurrentTime;
+    player.seekedTrack = player.playlist[player.currentTrack];
+    player.sockets.forEach((socket) => {
+      app.send(socket, Commands.HOST_SEEK, {
+        newCurrentTime,
+        newLastStartTime: player.lastStartTime,
+        paused: !!player.paused,
+        skipped: newCurrentTime - oldTime
+        // for the toast: how far it really moved
+      });
+    });
+    await app.savePlayerState(ws.i);
+  });
+}
 async function setVideoTime(app, ws, time) {
   const player = app.videoPlayers[ws.i];
   if (!player) return;
@@ -256,25 +282,6 @@ async function setVideoTime(app, ws, time) {
     });
     await app.savePlayerState(ws.i);
   });
-}
-async function toggleVote(app, ws) {
-  if (app.videoPlayers[ws.i]) {
-    app.onlyIfHost(ws, async () => {
-      const player = app.videoPlayers[ws.i];
-      player.canVote = !player.canVote;
-      if (player.canVote) {
-        player.votes = [];
-        app.updateVotes(ws.i);
-        player.sockets.forEach((socket) => {
-          app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: player.playlist, currentTrack: player.currentTrack });
-        });
-      }
-      player.sockets.forEach((socket) => {
-        app.send(socket, Commands.VOTING_STATE_CHANGED, { canVote: player.canVote });
-      });
-      await app.savePlayerState(ws.i);
-    });
-  }
 }
 async function togglePause(app, ws) {
   console.log(`[PAUSE] Toggle request from ${ws.u ? ws.u.name : "unknown"} (${ws.u ? ws.u.id : "N/A"}) for instance ${roomForLog(ws.i)}`);
@@ -305,6 +312,8 @@ async function togglePause(app, ws) {
     await app.savePlayerState(ws.i);
   });
 }
+
+// src/server/handlers/hostHandler.ts
 module.exports = {
   toggleLock,
   toggleCanTakeOver,

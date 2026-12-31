@@ -1,30 +1,15 @@
 // Generated from src/server/lists.ts by `npm run build`. Do not edit directly.
 
-const dns = require("dns");
-const net = require("net");
-const http = require("http");
-const https = require("https");
-const zlib = require("zlib");
-const { Readable } = require("stream");
-const MediaSources = require("../public/media-sources.js");
-const media = require("./media.js");
-const streaming = require("./streaming.js");
-const archive = require("./archive.js");
-const radio = require("./radio.js");
-const loc = require("./loc.js");
-const eso = require("./eso.js");
-const { getInnertube } = require("./youtube/youtubeiService.js");
-const Scraper = require("./youtube/scraper.js");
-const scraper = new Scraper();
-const MAX_ITEMS = 300;
-const MAX_LIST_BYTES = 256 * 1024;
-const CONCURRENCY = 4;
-const LIST_TTL = 5 * 60 * 1e3;
-const PARTIAL_LIST_TTL = 60 * 1e3;
-const VIDEO_TTL = 6 * 60 * 60 * 1e3;
-const FETCH_TIMEOUT_MS = 1e4;
-const USER_AGENT = "Mozilla/5.0 (compatible; Fire-V-Player)";
-class TtlCache {
+// src/server/lists/common.ts
+var MAX_ITEMS = 300;
+var MAX_LIST_BYTES = 256 * 1024;
+var CONCURRENCY = 4;
+var LIST_TTL = 5 * 60 * 1e3;
+var PARTIAL_LIST_TTL = 60 * 1e3;
+var VIDEO_TTL = 6 * 60 * 60 * 1e3;
+var FETCH_TIMEOUT_MS = 1e4;
+var USER_AGENT = "Mozilla/5.0 (compatible; Fire-V-Player)";
+var TtlCache = class {
   constructor(max) {
     this.max = max;
     this.map = /* @__PURE__ */ new Map();
@@ -51,11 +36,38 @@ class TtlCache {
     const hit = this.map.get(key);
     if (hit && (value === void 0 || hit.value === value)) hit.expires = Math.min(hit.expires, Date.now() + ttl);
   }
+};
+var listCache = new TtlCache(100);
+var videoCache = new TtlCache(3e3);
+var ListError = class extends Error {
+};
+function decodeEntities(text) {
+  return String(text || "").replace(/&#(\d+);/g, (m, n) => Number(n) > 0 && Number(n) <= 1114111 ? String.fromCodePoint(Number(n)) : m).replace(/&#x([0-9a-f]+);/gi, (m, n) => parseInt(n, 16) > 0 && parseInt(n, 16) <= 1114111 ? String.fromCodePoint(parseInt(n, 16)) : m).replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
-const listCache = new TtlCache(100);
-const videoCache = new TtlCache(3e3);
-class ListError extends Error {
+var clean = (s, max = 200) => String(s || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+var stripExtension = (name) => String(name || "").replace(/\.[a-z0-9]{2,5}$/i, "");
+function errorMessage(err) {
+  return err instanceof ListError ? err.message : "Could not load that playlist.";
 }
+
+// src/server/lists/deps.ts
+var dns = require("dns");
+var net = require("net");
+var http = require("http");
+var https = require("https");
+var zlib = require("zlib");
+var { Readable } = require("stream");
+var MediaSources = require("../public/media-sources.js");
+var media = require("./media.js");
+var streaming = require("./streaming.js");
+var archive = require("./archive.js");
+var radio = require("./radio.js");
+var loc = require("./loc.js");
+var eso = require("./eso.js");
+var { getInnertube } = require("./youtube/youtubeiService.js");
+var Scraper = require("./youtube/scraper.js");
+
+// src/server/lists/links.ts
 function parseLinkList(text) {
   const entries = [];
   let title = "";
@@ -79,22 +91,6 @@ function parseLinkList(text) {
   }
   return { title, entries };
 }
-function decodeEntities(text) {
-  return String(text || "").replace(/&#(\d+);/g, (m, n) => Number(n) > 0 && Number(n) <= 1114111 ? String.fromCodePoint(Number(n)) : m).replace(/&#x([0-9a-f]+);/gi, (m, n) => parseInt(n, 16) > 0 && parseInt(n, 16) <= 1114111 ? String.fromCodePoint(parseInt(n, 16)) : m).replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
-}
-function parseDriveFolderPage(html) {
-  const title = decodeEntities((/<title>([^<]*)<\/title>/i.exec(String(html || "")) || [])[1] || "").trim();
-  const files = [];
-  for (const part of String(html || "").split('<div class="flip-entry" id="entry-').slice(1)) {
-    const id = part.slice(0, part.indexOf('"'));
-    const name = decodeEntities((/<div class="flip-entry-title">([^<]*)</.exec(part) || [])[1] || "").trim();
-    const mimeType = (/\/type\/([a-z]+\/[a-z0-9.+-]+)"/i.exec(part) || [])[1] || (/aria-label="Folder"/.test(part) ? "application/vnd.google-apps.folder" : "");
-    if (id && name) files.push({ id, name, mimeType });
-  }
-  return { title, files };
-}
-const clean = (s, max = 200) => String(s || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
-const stripExtension = (name) => String(name || "").replace(/\.[a-z0-9]{2,5}$/i, "");
 function youtubePlaylistId(input) {
   const s = String(input || "").trim();
   if (/^(PL|OLAK5uy_|UU|FL|LL)[A-Za-z0-9_-]{10,}$/.test(s)) return s;
@@ -159,6 +155,16 @@ function listSource(input) {
 function isListSource(input) {
   return !!listSource(input);
 }
+function isSingleLink(src) {
+  const s = String(src || "").trim();
+  if (!MediaSources.parseUrl(s) || youtubePlaylistId(s) || isListSource(s)) return false;
+  return !!youtubeVideoId(s) || !!MediaSources.detect(s);
+}
+function isPlaylistSource(src) {
+  return !!youtubePlaylistId(src) || isListSource(src) || isSingleLink(src);
+}
+
+// src/server/lists/public-fetch.ts
 function ipv6Words(ip) {
   let s = String(ip).toLowerCase().split("%")[0];
   const tail = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(s);
@@ -362,13 +368,16 @@ async function fetchJson(url) {
   }
   return res.json();
 }
+
+// src/server/lists/youtube.ts
+var scraper = new Scraper();
 function youtubeVideo(id) {
   return videoCache.remember(id, VIDEO_TTL, async () => {
     const v = await scraper.getVideoByUrl(`https://www.youtube.com/watch?v=${id}`);
     return { title: clean(v.title) || "YouTube video", thumbnail: v.thumbnail || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, duration: Number(v.duration) || 0, link: `https://www.youtube.com/watch?v=${id}` };
   });
 }
-const ytText = (t) => {
+var ytText = (t) => {
   if (t == null) return "";
   if (typeof t === "string") return t;
   const obj = t;
@@ -438,7 +447,20 @@ function youtubePlaylist(playlistId, max) {
     return { title, items, truncated: videos.length > max };
   });
 }
-const ARCHIVE_EXT = /\.(mp4|m4v|webm|ogv|mp3|ogg|m4a|flac|wav|opus)$/i;
+
+// src/server/lists/folders.ts
+function parseDriveFolderPage(html) {
+  const title = decodeEntities((/<title>([^<]*)<\/title>/i.exec(String(html || "")) || [])[1] || "").trim();
+  const files = [];
+  for (const part of String(html || "").split('<div class="flip-entry" id="entry-').slice(1)) {
+    const id = part.slice(0, part.indexOf('"'));
+    const name = decodeEntities((/<div class="flip-entry-title">([^<]*)</.exec(part) || [])[1] || "").trim();
+    const mimeType = (/\/type\/([a-z]+\/[a-z0-9.+-]+)"/i.exec(part) || [])[1] || (/aria-label="Folder"/.test(part) ? "application/vnd.google-apps.folder" : "");
+    if (id && name) files.push({ id, name, mimeType });
+  }
+  return { title, files };
+}
+var ARCHIVE_EXT = /\.(mp4|m4v|webm|ogv|mp3|ogg|m4a|flac|wav|opus)$/i;
 function archiveItem(id, max) {
   return listCache.remember(`ia:${max}:${id}`, LIST_TTL, async () => {
     if (!/^[A-Za-z0-9._-]{1,100}$/.test(id)) throw new ListError("That is not an archive.org item.");
@@ -484,6 +506,8 @@ async function driveFolder(id, max) {
   }
   return { title: clean(listing.title) || "Google Drive folder", items, truncated: videos.length > max };
 }
+
+// src/server/lists/load.ts
 async function resolveEntry(entry, limit, state = {}) {
   const input = entry.input;
   if (!input || input.length > 2048) return [];
@@ -603,11 +627,6 @@ function loadAny(src, youtubeMax = 500) {
   if (isSingleLink(s)) return loadSingle(s);
   return loadList(s);
 }
-function isSingleLink(src) {
-  const s = String(src || "").trim();
-  if (!MediaSources.parseUrl(s) || youtubePlaylistId(s) || isListSource(s)) return false;
-  return !!youtubeVideoId(s) || !!MediaSources.detect(s);
-}
 function loadSingle(src, limit = MAX_ITEMS) {
   return listCache.remember(`single:${src}`, LIST_TTL, async () => {
     const { items } = await resolveEntries([{ input: src }], limit);
@@ -615,12 +634,8 @@ function loadSingle(src, limit = MAX_ITEMS) {
     return { title: clean(items.length === 1 ? items[0].title : src, 120) || "Video", items, truncated: false, dropped: 0 };
   });
 }
-function isPlaylistSource(src) {
-  return !!youtubePlaylistId(src) || isListSource(src) || isSingleLink(src);
-}
-function errorMessage(err) {
-  return err instanceof ListError ? err.message : "Could not load that playlist.";
-}
+
+// src/server/lists.ts
 module.exports = {
   parseLinkList,
   parseDriveFolderPage,

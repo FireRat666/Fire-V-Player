@@ -83,7 +83,7 @@ export async function create(s: NativeScreenState): Promise<void> {
   }
   // YouTube: this viewer's own streams first. Each viewer looks a video up for themselves, as
   // YouTube ties the addresses to whoever asked; the room shares only the link and the time.
-  let url = s.link;
+  let url = s.karaokeUrl || s.link;
   if (s.youtubeId) {
     s.maxHeight = core.youtubeMaxHeight();
     // One deadline for the lookup and the loading: past it the browser plays it, and a lookup

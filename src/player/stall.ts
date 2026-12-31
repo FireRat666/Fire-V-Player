@@ -54,12 +54,14 @@ export function checkStall(p: PlayerState, spaceFrame: SpaceFrame | null): void 
     // A new link may ask for a clickable screen again (one asked for before may have come too
     // late, after the room moved on, and been dropped, see core.js NEEDS_CLICK).
     if (video && s.link !== video.link) s.askedClick = null;
+    if (!video || video.link !== s.link) p.stalledRebuild = undefined;
     s.link = video ? video.link : undefined;
     return;
   }
   // Only playing counts as moving: a sync seeking a stuck player changes its time too.
   if (state === YT.PlayerState.PLAYING && s.lastTime !== null && t > s.lastTime) {
     if (s.stage) p.worldLog('[PLAYER] YouTube is playing again.');
+    p.stalledRebuild = undefined;
     s.playedLink = video.link;
     s.lastTime = t;
     s.lastProgress = now;
@@ -86,6 +88,13 @@ export function checkStall(p: PlayerState, spaceFrame: SpaceFrame | null): void 
     );
     p.sendBrowserMessage({ path: Commands.NEEDS_CLICK, data: { link: video.link } });
   }
+  // A replacement embed that also won't move can use a local karaoke copy.
+  // Keep normal recovery running while the world checks availability.
+  if (p.core.isKaraoke && p.stalledRebuild === video.link && stalled > STALL_REBUILD_MS &&
+      p.backupRequested !== video.link && !p.isLiveTrack(video)) {
+    p.backupRequested = video.link;
+    p.sendBrowserMessage({ path: Commands.BROWSER_YOUTUBE_STUCK, data: { link: video.link } });
+  }
   if (s.stage === 0 && stalled > STALL_RELOAD_MS && !neverStarted) {
     s.stage = 1;
     s.lastProgress = now;
@@ -105,8 +114,9 @@ export function checkStall(p: PlayerState, spaceFrame: SpaceFrame | null): void 
       true,
       neverStarted ? "YouTube didn't start, restarting the player..." : 'YouTube still stopped, restarting the player...'
     );
-    // The world's video player may take it back (sent above), which replaces this page; until
-    // it does, a new YouTube player tries here.
+    // The stall stage resets while the new iframe loads. Remember which song
+    // needed a replacement until it makes progress or the room changes tracks.
+    if (p.core.isKaraoke) p.stalledRebuild = video.link;
     p.rebuildYouTube();
   } else if (s.stage === 2 && stalled > STALL_RETRY_MS) {
     s.stage = 0;

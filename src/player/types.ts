@@ -239,6 +239,8 @@ export interface PlayerState extends BasePlayerInstance {
   currentVideo?: VideoItem | null;
   previewVideo?: VideoItem | null;
   lastUrl?: string | null;
+  stalledRebuild?: string;
+  backupRequested?: string;
   unplayableLink?: string;
   failure?: PlayerFailure | null;
   nowPlaying?: NowPlayingInfo | null;

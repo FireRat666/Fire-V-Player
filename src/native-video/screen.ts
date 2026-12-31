@@ -50,6 +50,7 @@ export class FireNativeScreen implements NativeScreenState, NativeScreenInstance
   localStart: number;
   startPending: boolean;
   audioOnce: string | null;
+  karaokeUrl?: string;
   youtubeId: string | null;
   bilibili: DetectedMedia | null;
   destroyed: boolean;
@@ -176,7 +177,11 @@ export class FireNativeScreen implements NativeScreenState, NativeScreenInstance
     // One more go with the sound before (retryEarlierSound): what this screen's lookups ask for.
     this.audioOnce = opts && typeof opts.audioOnce === 'string' ? opts.audioOnce : null;
     // A YouTube video plays from the HLS playlists this viewer's own lookup gives (see create).
-    this.youtubeId = typeof MediaSources !== 'undefined' ? MediaSources.youtubeId(link) || null : null;
+    if (opts?.karaokeUrl) {
+      this.karaokeUrl = opts.karaokeUrl;
+      this.durationReported = true; // a mirror's duration must never change the room's track
+    }
+    this.youtubeId = !this.karaokeUrl && typeof MediaSources !== 'undefined' ? MediaSources.youtubeId(link) || null : null;
     // A Bilibili video plays as the screen's own page instead: Bilibili's embed page in a BS
     // Browser, run by a script on it (see PageVideo). So does an Audiomack song.
     const detected = typeof MediaSources !== 'undefined' ? MediaSources.detect(link) : null;

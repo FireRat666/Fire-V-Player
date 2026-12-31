@@ -159,6 +159,7 @@ export interface NativeScreenState {
   localStart: number;
   startPending: boolean;
   audioOnce: string | null;
+  karaokeUrl?: string;
   youtubeId: string | null;
   bilibili: DetectedMedia | null;
   destroyed: boolean;

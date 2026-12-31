@@ -309,7 +309,7 @@ export function isPreview(s: NativeScreenState): boolean {
 
 /** Reports media duration to server via MEDIA_DURATION command. */
 export function reportDuration(s: NativeScreenState): void {
-  if (s.isPreview()) return;
+  if (s.karaokeUrl || s.isPreview()) return;
   const d = s.duration();
   if (!d) return;
   s.durationReported = true;

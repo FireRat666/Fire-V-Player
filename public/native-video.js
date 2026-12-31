@@ -892,7 +892,7 @@ ${title}`
     return s.isDefault || !!(s.core.previewVideo && s.core.previewVideo.link === s.link);
   }
   function reportDuration(s) {
-    if (s.isPreview()) return;
+    if (s.karaokeUrl || s.isPreview()) return;
     const d = s.duration();
     if (!d) return;
     s.durationReported = true;
@@ -1189,7 +1189,7 @@ ${title}`
       await s.createPage(go);
       return;
     }
-    let url = s.link;
+    let url = s.karaokeUrl || s.link;
     if (s.youtubeId) {
       s.maxHeight = core.youtubeMaxHeight();
       let late;
@@ -1938,7 +1938,11 @@ ${title}`
       this.localStart = opts && Number(opts.localStart) > 0 ? Number(opts.localStart) : 0;
       this.startPending = !!opts && (this.isDefault ? opts.start != null && Number.isFinite(Number(opts.start)) : opts.localStart != null && Number.isFinite(Number(opts.localStart)));
       this.audioOnce = opts && typeof opts.audioOnce === "string" ? opts.audioOnce : null;
-      this.youtubeId = typeof MediaSources !== "undefined" ? MediaSources.youtubeId(link) || null : null;
+      if (opts == null ? void 0 : opts.karaokeUrl) {
+        this.karaokeUrl = opts.karaokeUrl;
+        this.durationReported = true;
+      }
+      this.youtubeId = !this.karaokeUrl && typeof MediaSources !== "undefined" ? MediaSources.youtubeId(link) || null : null;
       const detected = typeof MediaSources !== "undefined" ? MediaSources.detect(link) : null;
       this.bilibili = detected && (detected.type === "bilibili" || detected.type === "audiomack" || detected.type === "amhook") ? detected : null;
       this.destroyed = false;

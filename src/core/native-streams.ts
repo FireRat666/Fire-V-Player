@@ -1,5 +1,6 @@
 // YouTube and Tubi on the world's video player: finding their streams, and what to do when they fail.
 
+import { checkKaraokeBackup } from './karaoke-backup';
 import type { TubiResolver } from '../shared';
 import {
   NATIVE_PASSING_FAILURES,
@@ -207,6 +208,7 @@ export function browserYouTubeStuck(
   // (the server ignores it if it's left the playlist). One the world's player already plays isn't.
   if (link !== core.screenLink()) return report();
   if (core.nativeScreen) return;
+  if (checkKaraokeBackup(core, link, { embed, unavailable, title })) return;
   core.nativeRetried = core.nativeRetried || new Set();
   if (core.nativeRetried.has(link)) return report();
   const why = core.browserFiles && core.browserFiles.get(link);

@@ -1765,11 +1765,13 @@ var __fvpPlayer = (() => {
       s.lastProgress = now;
       s.stage = 0;
       if (video && s.link !== video.link) s.askedClick = null;
+      if (!video || video.link !== s.link) p.stalledRebuild = void 0;
       s.link = video ? video.link : void 0;
       return;
     }
     if (state === YT.PlayerState.PLAYING && s.lastTime !== null && t > s.lastTime) {
       if (s.stage) p.worldLog("[PLAYER] YouTube is playing again.");
+      p.stalledRebuild = void 0;
       s.playedLink = video.link;
       s.lastTime = t;
       s.lastProgress = now;
@@ -1791,6 +1793,10 @@ var __fvpPlayer = (() => {
       );
       p.sendBrowserMessage({ path: Commands.NEEDS_CLICK, data: { link: video.link } });
     }
+    if (p.core.isKaraoke && p.stalledRebuild === video.link && stalled > STALL_REBUILD_MS && p.backupRequested !== video.link && !p.isLiveTrack(video)) {
+      p.backupRequested = video.link;
+      p.sendBrowserMessage({ path: Commands.BROWSER_YOUTUBE_STUCK, data: { link: video.link } });
+    }
     if (s.stage === 0 && stalled > STALL_RELOAD_MS && !neverStarted) {
       s.stage = 1;
       s.lastProgress = now;
@@ -1810,6 +1816,7 @@ var __fvpPlayer = (() => {
         true,
         neverStarted ? "YouTube didn't start, restarting the player..." : "YouTube still stopped, restarting the player..."
       );
+      if (p.core.isKaraoke) p.stalledRebuild = video.link;
       p.rebuildYouTube();
     } else if (s.stage === 2 && stalled > STALL_RETRY_MS) {
       s.stage = 0;
@@ -1920,6 +1927,11 @@ var __fvpPlayer = (() => {
       p.applyCaptions();
       p.startPlaying();
       const video = p.currentVideo;
+      if (p.backupRequested) {
+        const link = p.backupRequested;
+        p.backupRequested = void 0;
+        p.sendBrowserMessage({ path: Commands.BROWSER_YOUTUBE_STUCK, data: { link, recovered: true } });
+      }
       if (video && !video.duration && !p.isLiveTrack(video)) {
         let length = 0;
         try {
@@ -1943,6 +1955,7 @@ var __fvpPlayer = (() => {
     }
   }
   function onYouTubeError(p, spaceFrame, event) {
+    var _a;
     if (p.previewVideo) {
       const msg = "Can't play this video here (blocked on embedded players). Try another version.";
       p.core.showToast(msg, 6e3);
@@ -1952,13 +1965,24 @@ var __fvpPlayer = (() => {
     if (p.readyToPlay) {
       const currentVideo = p.currentVideo || (p.playerData && p.playerData.playlist && p.playerData.currentTrack !== void 0 ? p.playerData.playlist[p.playerData.currentTrack] : void 0);
       const youtube = !p.player.isYouTube || p.player.isYouTube();
+      if (p.core.isKaraoke && currentVideo && event.target) {
+        if (p.yt && event.target !== p.yt) return;
+        try {
+          const failedId = (_a = event.target.getVideoData()) == null ? void 0 : _a.video_id;
+          if (failedId && failedId !== p.core.getId(currentVideo.link)) return;
+        } catch (e) {
+        }
+      }
       const unavailable = (event.data === 150 || event.data === 101) && youtube && !!currentVideo;
       if (YT_PERMANENT_ERRORS.includes(event.data) && currentVideo) p.unplayableLink = currentVideo.link;
       const world = !!(spaceFrame || window.O && typeof window.O.sendMessage === "function" || window.bantermessage);
-      if ([101, 150, 153].includes(event.data) && currentVideo && youtube && world) {
+      const embed = [101, 150, 153].includes(event.data);
+      const karaokeError = p.core.isKaraoke && (event.data === 5 || event.data === 100);
+      if ((embed || karaokeError) && currentVideo && youtube && world) {
+        if (p.core.isKaraoke) p.backupRequested = currentVideo.link;
         p.sendBrowserMessage({
           path: Commands.BROWSER_YOUTUBE_STUCK,
-          data: { link: currentVideo.link, embed: true, unavailable, title: currentVideo.title }
+          data: { link: currentVideo.link, embed, unavailable, title: currentVideo.title }
         });
       } else if (unavailable && currentVideo) {
         p.core.showToast(`Video unavailable in your region: ${currentVideo.title}`);

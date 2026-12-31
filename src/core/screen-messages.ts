@@ -1,6 +1,7 @@
 // Messages, clicks and addresses to and from the screen's page.
 
 import type { BSBrowserMessageEvent, OutgoingMessage, ServerMessage } from '../shared';
+import { clearKaraokeBackup } from './karaoke-backup';
 import { NOTICE_MS } from './constants';
 import type { BrowserAction, CoreState } from './types';
 import { volumeShare } from './world';
@@ -127,6 +128,11 @@ export function recieveBrowserMessage(core: CoreState, msg: ServerMessage): void
         break;
       }
       case Commands.BROWSER_YOUTUBE_STUCK:
+        if (data && data.recovered === true) {
+          const backup = core.karaokeBackup;
+          if (backup && backup.link === data.link && backup.cancel) clearKaraokeBackup(core);
+          break;
+        }
         core.browserYouTubeStuck(data ? String(data.link || '') : '', {
           embed: !!(data && data.embed === true),
           unavailable: !!(data && data.unavailable === true),

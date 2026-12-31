@@ -106,6 +106,7 @@ export interface YouTubeResolverApi {
 }
 
 export interface NativeScreenOptions {
+  karaokeUrl?: string;
   isDefault?: boolean;
   start?: string | number | null;
   localStart?: number;

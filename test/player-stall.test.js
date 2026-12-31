@@ -53,3 +53,18 @@ test('a new load of the same link is a fresh try: it never started on this load'
   p.restartLoading();
   assert.equal(p.stall.playedLink, null);
 });
+
+test('karaoke asks for a local backup only after the replacement embed stalls too', () => {
+  const { p, did } = page({ played: false });
+  p.core.isKaraoke = true;
+  p.checkStall();
+  p.pendingYt = {};
+  p.checkStall();
+  p.pendingYt = null;
+  p.checkStall();
+  assert.deepEqual(did, ['new player']);
+  p.stall.lastProgress = Date.now() - 16000;
+  p.checkStall();
+  p.checkStall();
+  assert.equal(did.filter(event => event === 'stuck').length, 1);
+});

@@ -243,6 +243,7 @@ export interface CoreState {
 
   // Native video / YouTube / Tubi
   nativeScreen?: NativeScreenInstance | null;
+  karaokeBackup?: import('./karaoke-backup').KaraokeBackup;
   browserFiles?: Map<string, string>;
   lastRoomLink?: string;
   previewVideo?: VideoItem | null;

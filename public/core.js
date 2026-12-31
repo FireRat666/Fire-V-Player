@@ -2410,6 +2410,7 @@ var __fvpCore = (() => {
 
   // src/core/native-choice.ts
   function wantsNativeScreen(core, link) {
+    var _a;
     if (!link || !window.isBanter || typeof FireNativeScreen === "undefined" || !window.MediaSources) return false;
     if (!core.inWorld()) return false;
     const media = MediaSources.detect(link);
@@ -2417,7 +2418,10 @@ var __fvpCore = (() => {
       return (media.type !== "bilibili" || core.allowMature === true) && (typeof BS.Browser === "function" || typeof BS.BanterBrowser === "function") && !(core.browserFiles && core.browserFiles.has(link));
     }
     if (!(BS.VideoPlayer || BS.BanterVideoPlayer)) return false;
-    if (media && media.type === "youtube") return core.wantsNativeYouTube(link);
+    if (media && media.type === "youtube") {
+      if (((_a = core.karaokeBackup) == null ? void 0 : _a.link) === link && core.karaokeBackup.url) return true;
+      return core.wantsNativeYouTube(link);
+    }
     if (!media || media.type !== "file" || core.allowUntrusted !== true) return false;
     if (media.archive && core.allowMature !== true) return false;
     const u = MediaSources.parseUrl ? MediaSources.parseUrl(media.url || link) : null;
@@ -2428,7 +2432,14 @@ var __fvpCore = (() => {
     return !(core.browserFiles && core.browserFiles.has(link));
   }
   function playFileInBrowser(core, link, why, reason) {
+    var _a;
     if (!link) return;
+    if (((_a = core.karaokeBackup) == null ? void 0 : _a.link) === link && core.karaokeBackup.url) {
+      core.karaokeBackup.url = void 0;
+      core.notice("The karaoke copy couldn't play. Returning to YouTube on your screen.");
+      if (core.screenLink() === link) core.updateScreen();
+      return;
+    }
     (core.browserFiles = core.browserFiles || /* @__PURE__ */ new Map()).set(link, why || "");
     const youtube = !!(window.MediaSources && MediaSources.youtubeId(link));
     const failed = why !== void 0 && NATIVE_PASSING_FAILURES.includes(why);
@@ -2556,6 +2567,69 @@ var __fvpCore = (() => {
     } else if (core.nativeScreen) {
       core.nativeScreen.resync();
     }
+  }
+
+  // src/core/karaoke-backup.ts
+  function clearKaraokeBackup(core) {
+    var _a, _b;
+    (_b = (_a = core.karaokeBackup) == null ? void 0 : _a.cancel) == null ? void 0 : _b.call(_a);
+    core.karaokeBackup = void 0;
+  }
+  function checkKaraokeBackup(core, link, options) {
+    var _a, _b, _c, _d, _e, _f, _g;
+    const why = (_a = core.browserFiles) == null ? void 0 : _a.get(link);
+    if (!core.isKaraoke || core.previewVideo || !((_b = core.browserFiles) == null ? void 0 : _b.has(link)) || why === "live" || why === "shorts") return false;
+    const track = (_e = (_c = core.player) == null ? void 0 : _c.playlist) == null ? void 0 : _e[(_d = core.player.currentTrack) != null ? _d : 0];
+    if (!track || track.link !== link || track.live || typeof document === "undefined") return false;
+    const id = MediaSources.youtubeId(link);
+    if (!id || !/^[\w-]{11}$/.test(id) || /^\/shorts\//i.test(((_f = MediaSources.parseUrl(link)) == null ? void 0 : _f.pathname) || "")) return false;
+    if (((_g = core.karaokeBackup) == null ? void 0 : _g.link) === link) return !!core.karaokeBackup.cancel || !!core.karaokeBackup.url;
+    const backup = { link };
+    core.karaokeBackup = backup;
+    const browser = core.browser;
+    const navigation = browser == null ? void 0 : browser.navigation;
+    const urls = [
+      `https://fsn1.your-objectstorage.com/ksync/videos/${id}.mp4`,
+      `https://ksync.arcanescripts.com/video/redir-id/${id}`,
+      `https://videos.karaokecentral.com/${id}.mp4`
+    ];
+    const probes = [];
+    let pending = urls.length;
+    const timer = setTimeout(() => finish(), 4500);
+    backup.cancel = () => {
+      clearTimeout(timer);
+      backup.cancel = void 0;
+      for (const video of probes) {
+        video.onloadedmetadata = video.onerror = null;
+        video.removeAttribute("src");
+        video.load();
+      }
+    };
+    function finish(url) {
+      if (!backup.cancel) return;
+      backup.cancel();
+      if (core.destroyed || core.blocked || !core.screenReady || core.browser !== browser || (browser == null ? void 0 : browser.navigation) !== navigation || core.nativeScreen || !core.isKaraoke || core.previewVideo || core.screenLink() !== link) return;
+      if (!url) {
+        core.browserYouTubeStuck(link, options);
+        return;
+      }
+      backup.url = url;
+      core.notice("YouTube couldn't play this song. Trying a karaoke copy on your screen only.");
+      core.updateScreen();
+    }
+    for (const url of urls) {
+      const video = document.createElement("video");
+      probes.push(video);
+      video.preload = "metadata";
+      video.muted = true;
+      video.onerror = video.onloadedmetadata = () => {
+        video.onerror = video.onloadedmetadata = null;
+        if (!video.error && video.videoWidth > 0 && Number.isFinite(video.duration) && video.duration > 0) finish(url);
+        else if (--pending === 0) finish();
+      };
+      video.src = url;
+    }
+    return true;
   }
 
   // src/core/native-streams.ts
@@ -2693,6 +2767,7 @@ var __fvpCore = (() => {
     };
     if (link !== core.screenLink()) return report();
     if (core.nativeScreen) return;
+    if (checkKaraokeBackup(core, link, { embed, unavailable, title })) return;
     core.nativeRetried = core.nativeRetried || /* @__PURE__ */ new Set();
     if (core.nativeRetried.has(link)) return report();
     const why = core.browserFiles && core.browserFiles.get(link);
@@ -3053,6 +3128,11 @@ var __fvpCore = (() => {
           break;
         }
         case Commands.BROWSER_YOUTUBE_STUCK:
+          if (data && data.recovered === true) {
+            const backup = core.karaokeBackup;
+            if (backup && backup.link === data.link && backup.cancel) clearKaraokeBackup(core);
+            break;
+          }
           core.browserYouTubeStuck(data ? String(data.link || "") : "", {
             embed: !!(data && data.embed === true),
             unavailable: !!(data && data.unavailable === true),
@@ -3580,7 +3660,7 @@ var __fvpCore = (() => {
 
   // src/core/native-update.ts
   function rebuildNativeScreen(core, audioOnce, observed) {
-    var _a;
+    var _a, _b;
     if (!core.nativeScreen || !core.screenReady) return;
     const old = core.nativeScreen;
     const link = old.link;
@@ -3608,17 +3688,22 @@ var __fvpCore = (() => {
     const opts = old.isDefault ? { isDefault: true, start } : localStart != null ? { localStart } : {};
     if (audioOnce === void 0) audioOnce = carried.audioOnce;
     if (typeof audioOnce === "string") opts.audioOnce = audioOnce;
+    if (((_b = core.karaokeBackup) == null ? void 0 : _b.link) === link && core.karaokeBackup.url) opts.karaokeUrl = core.karaokeBackup.url;
     core.nativeScreen = new FireNativeScreen(core, link, opts);
     if (offset != null && !old.isDefault) core.nativeScreen.localOffset = offset;
     core.audioBusyUntil = Date.now() + 2e4;
     core.syncSecondScreens();
   }
   function updateScreen(core, json) {
+    var _a;
     if (!core.screenReady) return;
     const room = core.currentLink();
     const isDefault = !room && !!core.defaultLink();
     const link = room || core.defaultLink();
     const path = json && json.path;
+    if (core.karaokeBackup && (core.karaokeBackup.link !== link || !core.isKaraoke || core.previewVideo || isDefault)) {
+      clearKaraokeBackup(core);
+    }
     if (!core.previewVideo && link !== core.lastRoomLink) {
       core.lastRoomLink = link;
       core.forgetNativeFailures();
@@ -3660,7 +3745,8 @@ var __fvpCore = (() => {
         link,
         Object.assign(
           isDefault ? { isDefault: true, start: core.params.start } : {},
-          audioOnce != null ? { audioOnce } : {}
+          audioOnce != null ? { audioOnce } : {},
+          ((_a = core.karaokeBackup) == null ? void 0 : _a.url) ? { karaokeUrl: core.karaokeBackup.url } : {}
         )
       );
       if (isDefault) core.askDefaultPlaylist();
@@ -3720,6 +3806,7 @@ var __fvpCore = (() => {
     core.lastScreenReload = now;
     console.log("[Core] Reloading this viewer's screen.");
     const link = core.screenLink();
+    clearKaraokeBackup(core);
     core.nativeAnotherGo(link);
     const old = core.nativeScreen;
     const carried = old ? core.handOver(old, link) : {};

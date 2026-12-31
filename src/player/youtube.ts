@@ -131,6 +131,11 @@ export function onYouTubeState(p: PlayerState, event: YTEvent<number>): void {
     p.applyCaptions(); // each new video loads with the player's caption default
     p.startPlaying();
     const video = p.currentVideo;
+    if (p.backupRequested) {
+      const link = p.backupRequested;
+      p.backupRequested = undefined;
+      p.sendBrowserMessage({ path: Commands.BROWSER_YOUTUBE_STUCK, data: { link, recovered: true } });
+    }
     // A video added without its length (YouTube refused the server's lookup): YouTube's player
     // knows it, and the server takes it from the screen, so the track ends (see setMediaDuration).
     if (video && !video.duration && !p.isLiveTrack(video)) {
@@ -180,6 +185,14 @@ export function onYouTubeError(p: PlayerState, spaceFrame: SpaceFrame | null, ev
         ? p.playerData.playlist[p.playerData.currentTrack]
         : undefined);
     const youtube = !p.player!.isYouTube || p.player!.isYouTube();
+    // A late error from the previous iframe or track must not replace a healthy song.
+    if (p.core.isKaraoke && currentVideo && event.target) {
+      if (p.yt && event.target !== p.yt) return;
+      try {
+        const failedId = event.target.getVideoData()?.video_id;
+        if (failedId && failedId !== p.core.getId(currentVideo.link)) return;
+      } catch { /* A refused video can have no data. */ }
+    }
     // Error 150: The video owner has not made this video available in your country.
     // Error 101 is a variation of this.
     const unavailable = (event.data === 150 || event.data === 101) && youtube && !!currentVideo;
@@ -189,10 +202,13 @@ export function onYouTubeError(p: PlayerState, spaceFrame: SpaceFrame | null, ev
     // back (core.js browserYouTubeStuck). The world says it's
     // unavailable only if it doesn't; with no world to ask, this page says so.
     const world = !!(spaceFrame || (window.O && typeof window.O.sendMessage === 'function') || window.bantermessage);
-    if ([101, 150, 153].includes(event.data) && currentVideo && youtube && world) {
+    const embed = [101, 150, 153].includes(event.data);
+    const karaokeError = p.core.isKaraoke && (event.data === 5 || event.data === 100);
+    if ((embed || karaokeError) && currentVideo && youtube && world) {
+      if (p.core.isKaraoke) p.backupRequested = currentVideo.link;
       p.sendBrowserMessage({
         path: Commands.BROWSER_YOUTUBE_STUCK,
-        data: { link: currentVideo.link, embed: true, unavailable, title: currentVideo.title }
+        data: { link: currentVideo.link, embed, unavailable, title: currentVideo.title }
       });
     } else if (unavailable && currentVideo) {
       p.core.showToast(`Video unavailable in your region: ${currentVideo.title}`);

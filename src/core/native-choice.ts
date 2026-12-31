@@ -24,7 +24,10 @@ export function wantsNativeScreen(core: CoreState, link: string): boolean {
     );
   }
   if (!(BS.VideoPlayer || BS.BanterVideoPlayer)) return false;
-  if (media && media.type === 'youtube') return core.wantsNativeYouTube(link);
+  if (media && media.type === 'youtube') {
+    if (core.karaokeBackup?.link === link && core.karaokeBackup.url) return true;
+    return core.wantsNativeYouTube(link);
+  }
   // Files come from anywhere, so only where the world's owner allows them (as in the browser).
   if (!media || media.type !== 'file' || core.allowUntrusted !== true) return false;
   // An Archive file plays in the browser where the world doesn't allow titles for adults, as
@@ -53,6 +56,13 @@ export function wantsNativeScreen(core: CoreState, link: string): boolean {
 // `reason`: the SDK's own words for why its player stopped, when it gave any (native-video.js sdkFailure).
 export function playFileInBrowser(core: CoreState, link: string, why?: string, reason?: string): void {
   if (!link) return;
+  // A bad mirror doesn't count as another YouTube failure or start a mirror loop.
+  if (core.karaokeBackup?.link === link && core.karaokeBackup.url) {
+    core.karaokeBackup.url = undefined;
+    core.notice("The karaoke copy couldn't play. Returning to YouTube on your screen.");
+    if (core.screenLink() === link) core.updateScreen();
+    return;
+  }
   // Why, too: Reload Screen tries the world's player again after a passing failure (see reloadScreen).
   (core.browserFiles = core.browserFiles || new Map()).set(link, why || '');
   const youtube = !!(window.MediaSources && MediaSources.youtubeId(link));

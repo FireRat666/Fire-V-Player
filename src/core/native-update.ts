@@ -1,5 +1,6 @@
 // Putting up the screen the current track needs, and making it again.
 
+import { clearKaraokeBackup } from './karaoke-backup';
 import type { ServerMessage } from '../shared';
 import { COUNTDOWN_SAME_MS } from './constants';
 import type { NativeScreenInstance, NativeScreenOptions } from './external';
@@ -56,6 +57,7 @@ export function rebuildNativeScreen(core: CoreState, audioOnce?: string | null, 
       : {};
   if (audioOnce === undefined) audioOnce = carried.audioOnce;
   if (typeof audioOnce === 'string') opts.audioOnce = audioOnce;
+  if (core.karaokeBackup?.link === link && core.karaokeBackup.url) opts.karaokeUrl = core.karaokeBackup.url;
   core.nativeScreen = new FireNativeScreen!(core, link, opts);
   if (offset != null && !old.isDefault) core.nativeScreen.localOffset = offset;
   core.audioBusyUntil = Date.now() + 20000;
@@ -71,6 +73,9 @@ export function updateScreen(core: CoreState, json?: ServerMessage): void {
   const isDefault = !room && !!core.defaultLink();
   const link = room || core.defaultLink();
   const path = json && json.path;
+  if (core.karaokeBackup && (core.karaokeBackup.link !== link || !core.isKaraoke || core.previewVideo || isDefault)) {
+    clearKaraokeBackup(core);
+  }
   // The next video tries the world's player first again. Not a preview, nor the same video after one.
   if (!core.previewVideo && link !== core.lastRoomLink) {
     core.lastRoomLink = link;
@@ -137,7 +142,8 @@ export function updateScreen(core: CoreState, json?: ServerMessage): void {
       link,
       Object.assign(
         isDefault ? { isDefault: true, start: core.params.start } : {},
-        audioOnce != null ? { audioOnce } : {}
+        audioOnce != null ? { audioOnce } : {},
+        core.karaokeBackup?.url ? { karaokeUrl: core.karaokeBackup.url } : {}
       )
     );
     if (isDefault) core.askDefaultPlaylist();
@@ -238,6 +244,7 @@ export function reloadScreen(core: CoreState): void {
   // A link that went to the browser only because it was slow or its setup failed gets the
   // world's player again; one it can't play (a Short, a live stream, a format) stays in the browser.
   const link = core.screenLink();
+  clearKaraokeBackup(core);
   core.nativeAnotherGo(link);
   // What's still on its way goes on to the reloaded screen (see handOver).
   const old = core.nativeScreen;

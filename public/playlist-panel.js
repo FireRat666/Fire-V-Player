@@ -4269,18 +4269,14 @@ var __fvpPlaylistPanel = (() => {
     }
   }
 
-  // src/playlist-panel/build-views.ts
-  function build(panel) {
-    if (!panel.buildPromise) {
-      panel.buildPromise = buildInternal(panel).catch((e) => {
-        if (panel.destroyed) return;
-        console.error("[PlaylistPanel] Failed to build the in-world playlist panel:", e);
-        panel.failed = true;
-      });
-    }
-    return panel.buildPromise;
+  // src/playlist-panel/build-common.ts
+  var GREY = "#455a64";
+  function checkAlive(panel) {
+    if (panel.destroyed) throw new Error("Panel destroyed during build");
   }
-  async function buildInternal(panel) {
+
+  // src/playlist-panel/build-objects.ts
+  async function buildObjects(panel) {
     const p = panel.core.params;
     const screenPos = vec3(p.position, [0, 0, 0]);
     const screenRot = vec3(p.rotation, [0, 0, 0]);
@@ -4378,26 +4374,10 @@ var __fvpPlaylistPanel = (() => {
         console.warn("[PlaylistPanel] Staying in English:", e);
       }
     }
-    const rootEl = await div(panel, void 0, {
-      display: "flex",
-      flexDirection: "column",
-      width: "100%",
-      height: "100%",
-      backgroundColor: "rgba(18, 18, 24, 0.96)",
-      borderRadius: "24px",
-      borderWidth: "3px",
-      borderColor: "#555555",
-      paddingLeft: "18px",
-      paddingRight: "18px",
-      paddingTop: "14px",
-      paddingBottom: "14px"
-    });
-    if (rootEl.AddClass) rootEl.AddClass("alt");
-    panel.themeRoot = rootEl;
-    const kitClass = (ACCENTS[panel.accent] || ACCENTS.teal).kit;
-    if (kitClass && rootEl.AddClass) rootEl.AddClass(kitClass);
-    const row = (parent, styles) => div(panel, parent, Object.assign({ display: "flex", flexDirection: "row", alignItems: "center", flexShrink: 0 }, styles || {}));
-    const GREY = "#455a64";
+  }
+
+  // src/playlist-panel/build-header.ts
+  async function buildHeader(panel, rootEl, row) {
     const header = await row(rootEl);
     panel.titleLabel = await label(panel, header, panel.karaoke ? "Fire-V-Player Karaoke" : "Fire-V-Player", {
       fontSize: "26px",
@@ -4446,6 +4426,92 @@ var __fvpPlaylistPanel = (() => {
     await button(panel, header, "✕", () => {
       close(panel);
     }, Object.assign({}, headIcon, { marginLeft: "14px", kitVariant: "ghost" }));
+  }
+
+  // src/playlist-panel/build-now-playing.ts
+  function addProgressSeek(panel, el) {
+    if (typeof el.OnMouseDown !== "function") return;
+    const canSeek = () => {
+      const p = panel.core.player;
+      return !panel.core.blocked && isHost(panel) && !!p && !!p.playlist && p.playlist.length > 0 && trackLength(panel) > 0;
+    };
+    const song = () => {
+      const p = panel.core.player;
+      const v = p && p.playlist && typeof p.currentTrack === "number" ? p.playlist[p.currentTrack] : void 0;
+      return v ? `${panel.trackPlays || 0}|${p.currentTrack}|${v.link}` : null;
+    };
+    const stillOn = () => canSeek() && song() === panel.dragSong;
+    const cancel = () => {
+      panel.dragSeek = null;
+      updateTime(panel);
+    };
+    const at = (e) => {
+      const x = e && Number.isFinite(e.clientX) ? e.clientX : 0;
+      const f = Math.min(1, Math.max(0, x / progressWidth(panel)));
+      const range = liveRange(panel);
+      if (range) return range.start + f * (range.end - range.start);
+      const d = trackLength(panel);
+      return Math.min(f * d, Math.max(0, d - 1));
+    };
+    const show = (t) => {
+      const range = liveRange(panel);
+      if (range) {
+        setTimeText(panel, panel.core.liveTimeText(t, range, (s) => timeCode(s)));
+        panel.setStyle(panel.progInner, "width", `${livePercent(t, range)}%`);
+        return;
+      }
+      const d = trackLength(panel);
+      setTimeText(panel, `${timeCode(t)} / ${timeCode(d)}`);
+      panel.setStyle(panel.progInner, "width", `${Math.round(t / d * 200) / 2}%`);
+    };
+    const finish = () => {
+      if (panel.dragSeek == null) return;
+      const t = panel.dragSeek;
+      if (!stillOn()) {
+        cancel();
+        return;
+      }
+      panel.dragSeek = null;
+      const range = liveRange(panel);
+      if (range && panel.core.atLivePoint(t, range)) {
+        goLive(panel);
+        return;
+      }
+      send(panel, Commands.SET_TIME, t);
+      panel.setStatus(range ? `Going to ${timeCode(range.end - t)} before live` : `Seeking to ${timeCode(t)}`);
+    };
+    el.OnMouseDown((e) => {
+      if (e && e.button) return;
+      if (!canSeek()) {
+        if (!panel.core.blocked && !isHost(panel)) panel.setStatus("Only the host can seek.");
+        return;
+      }
+      panel.dragSong = song();
+      panel.dragSeek = at(e);
+      show(panel.dragSeek);
+    });
+    if (el.OnMouseMove) {
+      el.OnMouseMove((e) => {
+        if (panel.dragSeek == null) return;
+        if (!stillOn()) {
+          cancel();
+          return;
+        }
+        panel.dragSeek = at(e);
+        show(panel.dragSeek);
+      });
+    }
+    if (el.OnMouseUp) {
+      el.OnMouseUp((e) => {
+        if (panel.dragSeek != null && stillOn()) panel.dragSeek = at(e);
+        finish();
+      });
+    }
+    if (el.OnMouseLeave) {
+      el.OnMouseLeave(() => finish());
+    }
+  }
+  async function buildNowPlaying(panel, rootEl, row) {
     const nowCard = panel.nowCard = await div(panel, rootEl, {
       display: "flex",
       flexDirection: "column",
@@ -4541,6 +4607,10 @@ var __fvpPlaylistPanel = (() => {
       panel.core.mute();
       panel.renderSoon();
     }, vol);
+  }
+
+  // src/playlist-panel/build-prompts.ts
+  async function buildPrompts(panel, rootEl, row) {
     panel.noticeRow = await row(rootEl, {
       marginTop: "6px",
       backgroundColor: "#4e342e",
@@ -4661,33 +4731,10 @@ var __fvpPlaylistPanel = (() => {
       { backgroundColor: "#6a1b9a" }
     );
     await button(panel, panel.browseOfferRow, "✕", () => setBrowseOffer(panel, null), { backgroundColor: GREY });
-    panel.mainView = await div(panel, rootEl, { display: "flex", flexDirection: "column", flexGrow: 1, flexShrink: 1, overflow: "hidden" });
-    const tabs = await row(panel.mainView, { marginTop: "6px" });
-    panel.kitTabs = panel.ui.CreateKitTabs(tabs);
-    panel.kitTabs.variant = "underline";
-    panel.kitTabs.SetStyles({ flexShrink: 0, marginRight: "8px" });
-    panel.kitTabs.OnChange((e) => {
-      if (!e || panel.core.blocked) return;
-      const v = String(e.value);
-      if (v === "search") openSearch(panel);
-      else if (v === "playlist" || v === "lists") setTab(panel, v);
-    });
-    applyTabsLook(panel);
-    await div(panel, tabs, { flexGrow: 1 });
-    await buildPageNav(panel, tabs);
-    panel.searchFound = loadSetting("fvpSearchFound", ["1"], "") === "1";
-    panel.searchNudgeRow = await row(panel.mainView, { display: "none", marginTop: "2px" });
-    panel.searchNudgeBtn = await button(panel, panel.searchNudgeRow, "", () => openSearch(panel), {
-      plain: true,
-      backgroundColor: SEARCH_NUDGE_PINKS[0],
-      color: "#ffffff",
-      fontSize: "22px",
-      fontWeight: "bold",
-      borderRadius: "22px",
-      borderWidth: "3px",
-      borderColor: SEARCH_NUDGE_GLOWS[0],
-      marginLeft: "2px"
-    });
+  }
+
+  // src/playlist-panel/build-search.ts
+  async function buildSearch(panel, row) {
     panel.searchRow = await row(panel.mainView, { marginTop: "4px" });
     const searchHint = panel.karaoke ? "Search for a song to sing, or paste a video link" : "Search YouTube, or paste a YouTube / Twitch / Vimeo / video link";
     panel.searchField = await textField(panel, panel.searchRow, searchHint, (v) => {
@@ -4710,6 +4757,8 @@ var __fvpPlaylistPanel = (() => {
       panel.speakBtn = await button(panel, panel.searchRow, "Speak", () => toggleSpeech(panel), { backgroundColor: "#ad1457" });
     }
     if (panel.searchQuery) setSearchText(panel, panel.searchQuery);
+  }
+  async function buildPhoneCard(panel, row) {
     panel.phoneCard = await div(panel, panel.mainView, {
       display: "none",
       flexDirection: "row",
@@ -4751,6 +4800,8 @@ var __fvpPlaylistPanel = (() => {
     const phoneFoot = await row(phoneText, { marginTop: "10px" });
     panel.phoneExpiryLabel = await label(panel, phoneFoot, "", { fontSize: "22px", color: "#bbbbbb", marginRight: "16px" });
     await button(panel, phoneFoot, "✓ Done", () => hidePasteCode(panel), { backgroundColor: "#455a64" });
+  }
+  async function buildSearchTools(panel, row) {
     panel.searchToolsRow = await row(panel.mainView, { flexWrap: "wrap", overflow: "hidden" });
     if (panel.karaoke) {
       const options = Array.isArray(panel.core.karaokeSearchOptions) ? panel.core.karaokeSearchOptions : ["karaoke", "lyrics", "zoom karaoke", "edkara", "silence"];
@@ -4787,6 +4838,151 @@ var __fvpPlaylistPanel = (() => {
     for (const chip of [...panel.recentBtns, panel.clearRecentBtn, panel.clearResultsBtn]) {
       chip.SetStyles({ marginTop: "2px", marginBottom: "2px" });
     }
+  }
+
+  // src/playlist-panel/build-list.ts
+  async function buildPageNav(panel, parent) {
+    const pageBtn = { marginLeft: "2px", marginRight: "2px", round: true, kitSize: "md", kitVariant: "outline" };
+    panel.nowBtn = panel.karaoke ? null : await button(
+      panel,
+      parent,
+      "◉ Now",
+      () => showCurrent(panel),
+      Object.assign({}, pageBtn, { round: false, kitVariant: "secondary", kitIconSize: "md", marginRight: "6px" })
+    );
+    panel.firstPageBtn = await button(panel, parent, "⇤", () => changePage(panel, -Infinity), pageBtn);
+    panel.prevPageBtn = await button(panel, parent, "‹", () => changePage(panel, -1), pageBtn);
+    panel.pageLabel = await label(panel, parent, "1 / 1", { fontSize: "19px", width: "104px", textAlign: "center", flexShrink: 0 });
+    panel.nextPageBtn = await button(panel, parent, "›", () => changePage(panel, 1), pageBtn);
+    panel.lastPageBtn = await button(panel, parent, "⇥", () => changePage(panel, Infinity), pageBtn);
+  }
+  async function makeRow(panel, parent) {
+    const w = await div(panel, parent, {
+      display: "flex",
+      flexDirection: "row",
+      alignItems: "center",
+      flexShrink: 0,
+      paddingLeft: "8px",
+      paddingRight: "6px",
+      paddingTop: "5px",
+      paddingBottom: "5px",
+      marginBottom: "4px",
+      borderRadius: "12px"
+    });
+    w.fvpKitRow = true;
+    w.fvpNoTheme = true;
+    const thumb = await div(panel, w, {
+      width: "112px",
+      height: "63px",
+      flexShrink: 0,
+      borderRadius: "8px",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center"
+    });
+    thumb.SetStyles({ backgroundColor: "rgb(0, 0, 0)" });
+    const thumbIcon = panel.ui.CreateKitIcon(thumb);
+    thumbIcon.size = "lg";
+    thumbIcon.tone = "muted";
+    thumbIcon.SetStyles({ display: "none" });
+    const info = await div(panel, w, {
+      display: "flex",
+      flexDirection: "column",
+      flexGrow: 1,
+      flexShrink: 1,
+      minWidth: "0px",
+      marginLeft: "14px",
+      marginRight: "6px",
+      overflow: "hidden"
+    });
+    const cut = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
+    const title = await label(panel, info, "", Object.assign({ fontSize: "20px" }, cut));
+    const line = await div(panel, info, { display: "flex", flexDirection: "row", alignItems: "center", marginTop: "3px" });
+    const sub = await label(panel, line, "", Object.assign({ fontSize: "17px", color: "#aaaaaa", flexGrow: 1, flexShrink: 1, minWidth: "0px" }, cut));
+    const meta = await label(panel, line, "", { fontSize: "19px", color: "#cccccc", flexShrink: 0, marginLeft: "12px", whiteSpace: "nowrap" });
+    const votes = panel.ui.CreateKitCountPill(w);
+    votes.icon = "thumb-up";
+    votes.size = "md";
+    votes.interactive = false;
+    votes.SetStyles({ flexShrink: 0, marginLeft: "6px", marginRight: "6px", display: "none" });
+    const slot = { row: w, thumb, thumbIcon, title, sub, meta, votes, buttons: [], actions: [] };
+    for (let b = 0; b < 4; b++) {
+      const idx = b;
+      const btn = await button(
+        panel,
+        w,
+        "",
+        () => {
+          const fn = slot.actions[idx];
+          if (fn) fn();
+        },
+        { kitSize: "md", marginLeft: "3px", marginRight: "3px" }
+      );
+      slot.buttons.push(btn);
+    }
+    panel.display(w, false);
+    return slot;
+  }
+  function setRowLines(panel, slot, parts, dur) {
+    panel.setText(slot.sub, parts.filter(Boolean).join("  -  "), true);
+    panel.setText(slot.meta, dur || "", true);
+  }
+  async function growRows(panel) {
+    if (panel.growing || !panel.rows || !panel.listCol) return;
+    panel.growing = true;
+    try {
+      while (!panel.destroyed && panel.rows.length < LIST_WINDOW) {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        if (panel.destroyed) return;
+        for (let k = 0; k < ROW_CHUNK && panel.rows.length < LIST_WINDOW; k++) {
+          panel.rows.push(await makeRow(panel, panel.listCol));
+        }
+        panel.renderSoon();
+      }
+    } catch (e) {
+      if (!panel.destroyed) console.warn(`[PlaylistPanel] Stopped adding list rows at ${panel.rows.length}:`, e);
+    } finally {
+      panel.growing = false;
+    }
+  }
+  function resetScroll(panel) {
+    if (!panel.listCol) return;
+    panel.display(panel.listCol, false);
+    if (panel.scrollTimer) clearTimeout(panel.scrollTimer);
+    panel.scrollTimer = setTimeout(() => {
+      panel.scrollTimer = null;
+      if (!panel.destroyed && panel.listCol) panel.display(panel.listCol, true);
+    }, 150);
+  }
+  async function buildTabs(panel, row) {
+    const tabs = await row(panel.mainView, { marginTop: "6px" });
+    panel.kitTabs = panel.ui.CreateKitTabs(tabs);
+    panel.kitTabs.variant = "underline";
+    panel.kitTabs.SetStyles({ flexShrink: 0, marginRight: "8px" });
+    panel.kitTabs.OnChange((e) => {
+      if (!e || panel.core.blocked) return;
+      const v = String(e.value);
+      if (v === "search") openSearch(panel);
+      else if (v === "playlist" || v === "lists") setTab(panel, v);
+    });
+    applyTabsLook(panel);
+    await div(panel, tabs, { flexGrow: 1 });
+    await buildPageNav(panel, tabs);
+    panel.searchFound = loadSetting("fvpSearchFound", ["1"], "") === "1";
+    panel.searchNudgeRow = await row(panel.mainView, { display: "none", marginTop: "2px" });
+    panel.searchNudgeBtn = await button(panel, panel.searchNudgeRow, "", () => openSearch(panel), {
+      plain: true,
+      backgroundColor: SEARCH_NUDGE_PINKS[0],
+      color: "#ffffff",
+      fontSize: "22px",
+      fontWeight: "bold",
+      borderRadius: "22px",
+      borderWidth: "3px",
+      borderColor: SEARCH_NUDGE_GLOWS[0],
+      marginLeft: "2px"
+    });
+  }
+  async function buildList(panel) {
     const made = await kitScrollColumn(panel, panel.mainView, { marginTop: "6px" });
     const list = panel.listCol = made.col;
     panel.scroller = made.scroller;
@@ -4816,14 +5012,10 @@ var __fvpPlaylistPanel = (() => {
     await label(panel, panel.madeWithRow, "by FireRat", madeWith);
     panel.rows = [];
     for (let k = 0; k < FIRST_ROWS; k++) panel.rows.push(await makeRow(panel, list));
-    panel.lyricsView = await div(panel, rootEl, {
-      display: "none",
-      flexDirection: "column",
-      flexGrow: 1,
-      flexShrink: 1,
-      overflow: "hidden",
-      marginTop: "6px"
-    });
+  }
+
+  // src/playlist-panel/build-info.ts
+  async function buildInfo(panel, rootEl, row) {
     panel.infoView = await div(panel, rootEl, {
       display: "none",
       flexDirection: "column",
@@ -5030,54 +5222,9 @@ var __fvpPlaylistPanel = (() => {
     panel.logLabel = await colText(logScroll.col, "", { fontSize: "16px", color: "#cccccc", marginTop: "0px" });
     checkAlive(panel);
     if (typeof FireLog !== "undefined") panel.stopLogListen = FireLog.listen(() => showLogSoon(panel));
-    await buildKitMore(panel, rootEl, row);
-    const footer = await row(rootEl, { marginTop: "4px" });
-    panel.statusLabel = await label(panel, footer, "", {
-      fontSize: "20px",
-      color: "#ffcc66",
-      flexGrow: 1,
-      whiteSpace: "nowrap",
-      overflow: "hidden",
-      textOverflow: "ellipsis"
-    });
-    checkAlive(panel);
-    try {
-      await buildDragBar(panel);
-    } catch (e) {
-      if (panel.destroyed) throw e;
-      console.warn("[PlaylistPanel] Could not make the drag bar:", e);
-    }
-    checkAlive(panel);
-    try {
-      await addGrabHandle(panel);
-    } catch (e) {
-      if (panel.destroyed) throw e;
-      console.warn("[PlaylistPanel] Could not make the panel grabbable, so it stays where it opens:", e);
-      panel.body = null;
-    }
-    checkAlive(panel);
-    panel.built = true;
-    if (!panel.visible) showContents(panel, false);
-    panel.render();
-    console.log("[PlaylistPanel] Ready.");
-    growRows(panel);
-    warnMixedFiles(panel);
   }
-  async function buildPageNav(panel, parent) {
-    const pageBtn = { marginLeft: "2px", marginRight: "2px", round: true, kitSize: "md", kitVariant: "outline" };
-    panel.nowBtn = panel.karaoke ? null : await button(
-      panel,
-      parent,
-      "◉ Now",
-      () => showCurrent(panel),
-      Object.assign({}, pageBtn, { round: false, kitVariant: "secondary", kitIconSize: "md", marginRight: "6px" })
-    );
-    panel.firstPageBtn = await button(panel, parent, "⇤", () => changePage(panel, -Infinity), pageBtn);
-    panel.prevPageBtn = await button(panel, parent, "‹", () => changePage(panel, -1), pageBtn);
-    panel.pageLabel = await label(panel, parent, "1 / 1", { fontSize: "19px", width: "104px", textAlign: "center", flexShrink: 0 });
-    panel.nextPageBtn = await button(panel, parent, "›", () => changePage(panel, 1), pageBtn);
-    panel.lastPageBtn = await button(panel, parent, "⇥", () => changePage(panel, Infinity), pageBtn);
-  }
+
+  // src/playlist-panel/build-settings.ts
   async function buildKitMore(panel, rootEl, row) {
     panel.moreView = await div(panel, rootEl, {
       display: "none",
@@ -5348,188 +5495,89 @@ var __fvpPlaylistPanel = (() => {
       "These only work for space admins (the world owner and community moderators). The mode switches everyone in the space. Admin Take Over is under Who controls the player, beside the host."
     );
   }
-  async function makeRow(panel, parent) {
-    const w = await div(panel, parent, {
+
+  // src/playlist-panel/build-views.ts
+  function build(panel) {
+    if (!panel.buildPromise) {
+      panel.buildPromise = buildInternal(panel).catch((e) => {
+        if (panel.destroyed) return;
+        console.error("[PlaylistPanel] Failed to build the in-world playlist panel:", e);
+        panel.failed = true;
+      });
+    }
+    return panel.buildPromise;
+  }
+  async function buildInternal(panel) {
+    await buildObjects(panel);
+    const rootEl = await div(panel, void 0, {
       display: "flex",
-      flexDirection: "row",
-      alignItems: "center",
-      flexShrink: 0,
-      paddingLeft: "8px",
-      paddingRight: "6px",
-      paddingTop: "5px",
-      paddingBottom: "5px",
-      marginBottom: "4px",
-      borderRadius: "12px"
+      flexDirection: "column",
+      width: "100%",
+      height: "100%",
+      backgroundColor: "rgba(18, 18, 24, 0.96)",
+      borderRadius: "24px",
+      borderWidth: "3px",
+      borderColor: "#555555",
+      paddingLeft: "18px",
+      paddingRight: "18px",
+      paddingTop: "14px",
+      paddingBottom: "14px"
     });
-    w.fvpKitRow = true;
-    w.fvpNoTheme = true;
-    const thumb = await div(panel, w, {
-      width: "112px",
-      height: "63px",
-      flexShrink: 0,
-      borderRadius: "8px",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center"
-    });
-    thumb.SetStyles({ backgroundColor: "rgb(0, 0, 0)" });
-    const thumbIcon = panel.ui.CreateKitIcon(thumb);
-    thumbIcon.size = "lg";
-    thumbIcon.tone = "muted";
-    thumbIcon.SetStyles({ display: "none" });
-    const info = await div(panel, w, {
-      display: "flex",
+    if (rootEl.AddClass) rootEl.AddClass("alt");
+    panel.themeRoot = rootEl;
+    const kitClass = (ACCENTS[panel.accent] || ACCENTS.teal).kit;
+    if (kitClass && rootEl.AddClass) rootEl.AddClass(kitClass);
+    const row = (parent, styles) => div(panel, parent, Object.assign({ display: "flex", flexDirection: "row", alignItems: "center", flexShrink: 0 }, styles || {}));
+    await buildHeader(panel, rootEl, row);
+    await buildNowPlaying(panel, rootEl, row);
+    await buildPrompts(panel, rootEl, row);
+    panel.mainView = await div(panel, rootEl, { display: "flex", flexDirection: "column", flexGrow: 1, flexShrink: 1, overflow: "hidden" });
+    await buildTabs(panel, row);
+    await buildSearch(panel, row);
+    await buildPhoneCard(panel, row);
+    await buildSearchTools(panel, row);
+    await buildList(panel);
+    panel.lyricsView = await div(panel, rootEl, {
+      display: "none",
       flexDirection: "column",
       flexGrow: 1,
       flexShrink: 1,
-      minWidth: "0px",
-      marginLeft: "14px",
-      marginRight: "6px",
-      overflow: "hidden"
+      overflow: "hidden",
+      marginTop: "6px"
     });
-    const cut = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
-    const title = await label(panel, info, "", Object.assign({ fontSize: "20px" }, cut));
-    const line = await div(panel, info, { display: "flex", flexDirection: "row", alignItems: "center", marginTop: "3px" });
-    const sub = await label(panel, line, "", Object.assign({ fontSize: "17px", color: "#aaaaaa", flexGrow: 1, flexShrink: 1, minWidth: "0px" }, cut));
-    const meta = await label(panel, line, "", { fontSize: "19px", color: "#cccccc", flexShrink: 0, marginLeft: "12px", whiteSpace: "nowrap" });
-    const votes = panel.ui.CreateKitCountPill(w);
-    votes.icon = "thumb-up";
-    votes.size = "md";
-    votes.interactive = false;
-    votes.SetStyles({ flexShrink: 0, marginLeft: "6px", marginRight: "6px", display: "none" });
-    const slot = { row: w, thumb, thumbIcon, title, sub, meta, votes, buttons: [], actions: [] };
-    for (let b = 0; b < 4; b++) {
-      const idx = b;
-      const btn = await button(
-        panel,
-        w,
-        "",
-        () => {
-          const fn = slot.actions[idx];
-          if (fn) fn();
-        },
-        { kitSize: "md", marginLeft: "3px", marginRight: "3px" }
-      );
-      slot.buttons.push(btn);
-    }
-    panel.display(w, false);
-    return slot;
-  }
-  function setRowLines(panel, slot, parts, dur) {
-    panel.setText(slot.sub, parts.filter(Boolean).join("  -  "), true);
-    panel.setText(slot.meta, dur || "", true);
-  }
-  async function growRows(panel) {
-    if (panel.growing || !panel.rows || !panel.listCol) return;
-    panel.growing = true;
+    await buildInfo(panel, rootEl, row);
+    await buildKitMore(panel, rootEl, row);
+    const footer = await row(rootEl, { marginTop: "4px" });
+    panel.statusLabel = await label(panel, footer, "", {
+      fontSize: "20px",
+      color: "#ffcc66",
+      flexGrow: 1,
+      whiteSpace: "nowrap",
+      overflow: "hidden",
+      textOverflow: "ellipsis"
+    });
+    checkAlive(panel);
     try {
-      while (!panel.destroyed && panel.rows.length < LIST_WINDOW) {
-        await new Promise((resolve) => setTimeout(resolve, 60));
-        if (panel.destroyed) return;
-        for (let k = 0; k < ROW_CHUNK && panel.rows.length < LIST_WINDOW; k++) {
-          panel.rows.push(await makeRow(panel, panel.listCol));
-        }
-        panel.renderSoon();
-      }
+      await buildDragBar(panel);
     } catch (e) {
-      if (!panel.destroyed) console.warn(`[PlaylistPanel] Stopped adding list rows at ${panel.rows.length}:`, e);
-    } finally {
-      panel.growing = false;
+      if (panel.destroyed) throw e;
+      console.warn("[PlaylistPanel] Could not make the drag bar:", e);
     }
-  }
-  function resetScroll(panel) {
-    if (!panel.listCol) return;
-    panel.display(panel.listCol, false);
-    if (panel.scrollTimer) clearTimeout(panel.scrollTimer);
-    panel.scrollTimer = setTimeout(() => {
-      panel.scrollTimer = null;
-      if (!panel.destroyed && panel.listCol) panel.display(panel.listCol, true);
-    }, 150);
-  }
-  function addProgressSeek(panel, el) {
-    if (typeof el.OnMouseDown !== "function") return;
-    const canSeek = () => {
-      const p = panel.core.player;
-      return !panel.core.blocked && isHost(panel) && !!p && !!p.playlist && p.playlist.length > 0 && trackLength(panel) > 0;
-    };
-    const song = () => {
-      const p = panel.core.player;
-      const v = p && p.playlist && typeof p.currentTrack === "number" ? p.playlist[p.currentTrack] : void 0;
-      return v ? `${panel.trackPlays || 0}|${p.currentTrack}|${v.link}` : null;
-    };
-    const stillOn = () => canSeek() && song() === panel.dragSong;
-    const cancel = () => {
-      panel.dragSeek = null;
-      updateTime(panel);
-    };
-    const at = (e) => {
-      const x = e && Number.isFinite(e.clientX) ? e.clientX : 0;
-      const f = Math.min(1, Math.max(0, x / progressWidth(panel)));
-      const range = liveRange(panel);
-      if (range) return range.start + f * (range.end - range.start);
-      const d = trackLength(panel);
-      return Math.min(f * d, Math.max(0, d - 1));
-    };
-    const show = (t) => {
-      const range = liveRange(panel);
-      if (range) {
-        setTimeText(panel, panel.core.liveTimeText(t, range, (s) => timeCode(s)));
-        panel.setStyle(panel.progInner, "width", `${livePercent(t, range)}%`);
-        return;
-      }
-      const d = trackLength(panel);
-      setTimeText(panel, `${timeCode(t)} / ${timeCode(d)}`);
-      panel.setStyle(panel.progInner, "width", `${Math.round(t / d * 200) / 2}%`);
-    };
-    const finish = () => {
-      if (panel.dragSeek == null) return;
-      const t = panel.dragSeek;
-      if (!stillOn()) {
-        cancel();
-        return;
-      }
-      panel.dragSeek = null;
-      const range = liveRange(panel);
-      if (range && panel.core.atLivePoint(t, range)) {
-        goLive(panel);
-        return;
-      }
-      send(panel, Commands.SET_TIME, t);
-      panel.setStatus(range ? `Going to ${timeCode(range.end - t)} before live` : `Seeking to ${timeCode(t)}`);
-    };
-    el.OnMouseDown((e) => {
-      if (e && e.button) return;
-      if (!canSeek()) {
-        if (!panel.core.blocked && !isHost(panel)) panel.setStatus("Only the host can seek.");
-        return;
-      }
-      panel.dragSong = song();
-      panel.dragSeek = at(e);
-      show(panel.dragSeek);
-    });
-    if (el.OnMouseMove) {
-      el.OnMouseMove((e) => {
-        if (panel.dragSeek == null) return;
-        if (!stillOn()) {
-          cancel();
-          return;
-        }
-        panel.dragSeek = at(e);
-        show(panel.dragSeek);
-      });
+    checkAlive(panel);
+    try {
+      await addGrabHandle(panel);
+    } catch (e) {
+      if (panel.destroyed) throw e;
+      console.warn("[PlaylistPanel] Could not make the panel grabbable, so it stays where it opens:", e);
+      panel.body = null;
     }
-    if (el.OnMouseUp) {
-      el.OnMouseUp((e) => {
-        if (panel.dragSeek != null && stillOn()) panel.dragSeek = at(e);
-        finish();
-      });
-    }
-    if (el.OnMouseLeave) {
-      el.OnMouseLeave(() => finish());
-    }
-  }
-  function checkAlive(panel) {
-    if (panel.destroyed) throw new Error("Panel destroyed during build");
+    checkAlive(panel);
+    panel.built = true;
+    if (!panel.visible) showContents(panel, false);
+    panel.render();
+    console.log("[PlaylistPanel] Ready.");
+    growRows(panel);
+    warnMixedFiles(panel);
   }
   function destroy(panel) {
     if (panel.destroyed) return;

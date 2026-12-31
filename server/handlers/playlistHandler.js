@@ -1,15 +1,14 @@
 // Generated from src/server/handlers/playlistHandler.ts by `npm run build`. Do not edit directly.
 
-const Commands = require("../../public/commands.js");
-const { roomForLog } = require("../room-log.js");
-const { videoById } = require("../youtube/search.js");
-const media = require("../media.js");
-const lists = require("../lists.js");
-const { REFUSED_NOTE } = require("../radio.js");
-const MAX_PLAYLIST_IMPORT = 500;
-const MAX_SAVED_LISTS = 50;
-const MAX_WAITING_PER_USER = 3;
-const MAX_WAITING = 30;
+// src/server/handlers/playlistHandler/deps.ts
+var Commands = require("../../public/commands.js");
+var { roomForLog } = require("../room-log.js");
+var { videoById } = require("../youtube/search.js");
+var media = require("../media.js");
+var lists = require("../lists.js");
+var { REFUSED_NOTE } = require("../radio.js");
+
+// src/server/handlers/playlistHandler/resolve.ts
 async function resolveVideoData(app, ws, v) {
   const raw = v;
   const said = raw && typeof raw === "object" && typeof raw.mature === "boolean" ? raw.mature : void 0;
@@ -71,247 +70,9 @@ async function resolveVideoLink(app, ws, v) {
   }
   return v;
 }
-function inOrder(ws, job) {
-  const run = (ws.addTail || Promise.resolve()).then(job);
-  ws.addTail = run.catch(() => {
-  });
-  return run;
-}
-function addToPlaylist(app, ws, v, skipUpdate, isYoutubeWebsite) {
-  const room = ws.i;
-  const asked = app.videoPlayers[room];
-  const gen = asked && asked.gen;
-  return inOrder(ws, () => ws.i === room && app.videoPlayers[room] === asked && (!asked || asked.gen === gen) ? addNow(app, ws, v, skipUpdate, isYoutubeWebsite, room) : void 0);
-}
-async function addNow(app, ws, v, skipUpdate, isYoutubeWebsite, room = ws.i) {
-  const player = app.videoPlayers[room];
-  if (player) {
-    if (player.locked && !player.isKaraoke && ws.u && ws.u.id && player.host && player.host.id !== ws.u.id) {
-      await suggestVideo(app, ws, v, isYoutubeWebsite, room);
-      return;
-    }
-    await app.onlyIfHost(ws, async () => {
-      const karaoke = !!player.isKaraoke;
-      const gen = player.gen;
-      let resolvedV;
-      try {
-        resolvedV = await resolveVideoData(app, ws, v);
-      } catch (err) {
-        app.send(ws, Commands.ERROR, { message: `Failed to resolve video: ${err.message}` });
-        return;
-      }
-      if (app._isDuplicateVideo(player, resolvedV.link)) {
-        app.send(ws, Commands.ERROR, { message: "This video is already in the playlist." });
-        return;
-      }
-      if (ws.i !== room || app.videoPlayers[room] !== player || player.gen !== gen) return;
-      if (!!player.isKaraoke !== karaoke) {
-        app.send(ws, Commands.ERROR, { message: "The player switched mode meanwhile. Add the video again." });
-        return;
-      }
-      if (player.playlist.length >= MAX_PLAYLIST_IMPORT) {
-        app.send(ws, Commands.ERROR, { message: `The playlist is full (${MAX_PLAYLIST_IMPORT}).` });
-        return;
-      }
-      if (player.locked && !(player.host && player.host.id === ws.u.id)) {
-        app.send(ws, Commands.ERROR, { message: "The player was locked meanwhile. Add the video again to ask the host." });
-        return;
-      }
-      appendVideo(app, room, app._createVideoObject(resolvedV, ws.u, "scraper", isYoutubeWebsite), skipUpdate);
-      noteRefused(app, ws, resolvedV);
-      dropWaiting(app, room, resolvedV.link);
-      await app.savePlayerState(room);
-    }, player.locked);
-  }
-}
-function appendVideo(app, instanceId, video, skipUpdate) {
-  const player = app.videoPlayers[instanceId];
-  const wasEmpty = !player.playlist.length;
-  if (wasEmpty) {
-    player.currentTrack = 0;
-    player.currentTime = 0;
-    player.lastStartTime = (/* @__PURE__ */ new Date()).getTime() / 1e3;
-  }
-  player.playlist.push(video);
-  if (skipUpdate) return;
-  if (wasEmpty) {
-    app.holdForReady(player);
-    player.sockets.forEach((socket) => app.send(socket, Commands.TRACK_CHANGED, {
-      newTrackIndex: player.currentTrack,
-      track: video,
-      paused: player.paused,
-      newLastStartTime: player.lastStartTime,
-      newCurrentTime: player.currentTime,
-      playlist: player.playlist
-    }));
-  } else {
-    player.sockets.forEach((socket) => app.send(socket, Commands.ITEM_APPENDED, { video }));
-  }
-}
-function waitingFor(player) {
-  return (Array.isArray(player.waiting) ? player.waiting : []).map((w) => ({
-    v: w.video,
-    id: w.user && w.user.id,
-    name: w.user && w.user.name,
-    p: w.timestamp
-  }));
-}
-function waitingIndex(app, player, link) {
-  if (!Array.isArray(player.waiting)) return -1;
-  return player.waiting.findIndex((w) => w.video && app._isDuplicateVideo({ playlist: [w.video] }, link));
-}
-function dropWaiting(app, instanceId, link) {
-  const player = app.videoPlayers[instanceId];
-  const k = player ? waitingIndex(app, player, link) : -1;
-  if (k < 0) return;
-  player.waiting.splice(k, 1);
-  broadcastWaiting(app, instanceId);
-}
-function broadcastWaiting(app, instanceId) {
-  const player = app.videoPlayers[instanceId];
-  if (!player) return;
-  const waiting = waitingFor(player);
-  player.sockets.forEach((socket) => app.send(socket, Commands.WAITING_VIDEOS, { waiting }));
-}
-async function suggestVideo(app, ws, v, isYoutubeWebsite, room = ws.i) {
-  const player = app.videoPlayers[room];
-  if (!player) return;
-  if (!Array.isArray(player.waiting)) player.waiting = [];
-  const full = () => {
-    if (player.waiting.filter((w) => w.user && w.user.id === ws.u.id).length >= MAX_WAITING_PER_USER) {
-      app.send(ws, Commands.ERROR, { message: `You have ${MAX_WAITING_PER_USER} videos waiting for the host already.` });
-      return true;
-    }
-    if (player.waiting.length >= MAX_WAITING) {
-      app.send(ws, Commands.ERROR, { message: "Too many videos are waiting for the host. Try again later." });
-      return true;
-    }
-    return false;
-  };
-  if (full()) return;
-  const gen = player.gen;
-  let resolvedV;
-  try {
-    resolvedV = await resolveVideoData(app, ws, v);
-  } catch (err) {
-    app.send(ws, Commands.ERROR, { message: `Failed to resolve video: ${err.message}` });
-    return;
-  }
-  if (ws.i !== room || app.videoPlayers[room] !== player || player.gen !== gen) return;
-  if (app._isDuplicateVideo(player, resolvedV.link)) {
-    app.send(ws, Commands.ERROR, { message: "This video is already in the playlist." });
-    return;
-  }
-  if (waitingIndex(app, player, resolvedV.link) >= 0) {
-    app.send(ws, Commands.ERROR, { message: "This video is already waiting for the host." });
-    return;
-  }
-  if (player.isKaraoke) {
-    app.send(ws, Commands.ERROR, { message: "The player switched to karaoke. Search for the song again to join the queue." });
-    return;
-  }
-  if (!player.locked || player.host && player.host.id === ws.u.id) {
-    if (player.playlist.length >= MAX_PLAYLIST_IMPORT) {
-      app.send(ws, Commands.ERROR, { message: `The playlist is full (${MAX_PLAYLIST_IMPORT}).` });
-      return;
-    }
-    appendVideo(app, room, app._createVideoObject(resolvedV, ws.u, "scraper", isYoutubeWebsite));
-    noteRefused(app, ws, resolvedV);
-    await app.savePlayerState(room);
-    return;
-  }
-  if (full()) return;
-  const user = { id: ws.u.id, name: ws.u.name };
-  const title = typeof resolvedV.title === "string" ? resolvedV.title : "";
-  player.waiting.push({ video: app._createVideoObject({ ...resolvedV, title }, user, "scraper", isYoutubeWebsite), user, timestamp: Date.now() });
-  console.log(`${ws.u.name} asked to add "${title}" in ${roomForLog(room)}; it waits for the host.`);
-  broadcastWaiting(app, room);
-  app.send(ws, Commands.ERROR, { message: `"${title || "The video"}" waits for the host to approve it.${resolvedV.refused ? ` ${REFUSED_NOTE}` : ""}` });
-  await app.savePlayerState(room);
-}
-function addApproved(app, instanceId, video) {
-  const player = app.videoPlayers[instanceId];
-  if (player.isKaraoke) {
-    if (!player.savedPlaylist || !Array.isArray(player.savedPlaylist.playlist)) player.savedPlaylist = { playlist: [], currentTrack: 0 };
-    const saved = player.savedPlaylist.playlist;
-    if (!app._isDuplicateVideo({ playlist: saved }, video.link)) saved.push(video);
-  } else if (!app._isDuplicateVideo(player, video.link)) {
-    appendVideo(app, instanceId, video);
-  }
-}
-async function approveVideo(app, ws, link) {
-  app.onlyIfHost(ws, async () => {
-    const player = app.videoPlayers[ws.i];
-    const k = Array.isArray(player.waiting) ? player.waiting.findIndex((w2) => w2.video.link === link) : -1;
-    if (k < 0) return;
-    const [w] = player.waiting.splice(k, 1);
-    addApproved(app, ws.i, w.video);
-    broadcastWaiting(app, ws.i);
-    await app.savePlayerState(ws.i);
-  });
-}
-async function rejectVideo(app, ws, link) {
-  const player = app.videoPlayers[ws.i];
-  if (!player || !ws.u || !Array.isArray(player.waiting)) return;
-  const k = player.waiting.findIndex((w2) => w2.video.link === link);
-  if (k < 0) return;
-  const w = player.waiting[k];
-  const mine = w.user && w.user.id === ws.u.id;
-  if (!mine && !(player.host && player.host.id === ws.u.id)) {
-    app.send(ws, Commands.ERROR);
-    return;
-  }
-  player.waiting.splice(k, 1);
-  broadcastWaiting(app, ws.i);
-  await app.savePlayerState(ws.i);
-}
-function approveAllVideos(app, instanceId) {
-  const player = app.videoPlayers[instanceId];
-  if (!player || !Array.isArray(player.waiting) || !player.waiting.length) return false;
-  const waiting = player.waiting;
-  player.waiting = [];
-  waiting.forEach((w) => addApproved(app, instanceId, w.video));
-  broadcastWaiting(app, instanceId);
-  return true;
-}
-async function movePlaylistItem(app, ws, { url, index }) {
-  if (app.videoPlayers[ws.i]) {
-    app.onlyIfHost(ws, async () => {
-      const player = app.videoPlayers[ws.i];
-      const playlist = player.playlist;
-      const oldIndex = playlist.findIndex((d) => d.link === url);
-      if (oldIndex > -1) {
-        const currentTrackLink = playlist[player.currentTrack].link;
-        const [itemToMove] = playlist.splice(oldIndex, 1);
-        playlist.splice(index, 0, itemToMove);
-        player.currentTrack = playlist.findIndex((v) => v.link === currentTrackLink);
-        player.sockets.forEach((socket) => {
-          app.send(socket, Commands.ITEM_MOVED, { oldIndex, newIndex: index, newCurrentTrack: player.currentTrack });
-        });
-        await app.savePlayerState(ws.i);
-      } else {
-        app.send(ws, Commands.DOES_NOT_EXIST);
-      }
-    });
-  }
-}
-async function removePlaylistItem(app, ws, index) {
-  if (app.videoPlayers[ws.i]) {
-    app.onlyIfHost(ws, async () => {
-      const player = app.videoPlayers[ws.i];
-      const idx = index;
-      if (idx < 0 || idx >= player.playlist.length) return;
-      player.playlist.splice(idx, 1);
-      if (idx < player.currentTrack) {
-        player.currentTrack--;
-      }
-      player.sockets.forEach((socket) => {
-        app.send(socket, Commands.ITEM_REMOVED, { index: idx, newCurrentTrack: player.currentTrack });
-      });
-      await app.savePlayerState(ws.i);
-    });
-  }
-}
+
+// src/server/handlers/playlistHandler/load-list.ts
+var MAX_PLAYLIST_IMPORT = 500;
 async function loadPlaylistSource(ws, id) {
   const list = await lists.loadAny(id, MAX_PLAYLIST_IMPORT);
   const links = list.items.filter((item) => String(item.link || "").length <= media.MAX_LINK_LENGTH && (!media.detect(item.link) || media.allowedFor(ws, item.link)));
@@ -483,96 +244,213 @@ async function previewList(app, ws, data) {
     ws.listPreviews--;
   }
 }
-function broadcastLists(app, player) {
-  player.sockets.forEach((socket) => app.send(socket, Commands.LISTS_UPDATED, { lists: player.lists }));
+
+// src/server/handlers/playlistHandler/waiting.ts
+var MAX_WAITING_PER_USER = 3;
+var MAX_WAITING = 30;
+function waitingFor(player) {
+  return (Array.isArray(player.waiting) ? player.waiting : []).map((w) => ({
+    v: w.video,
+    id: w.user && w.user.id,
+    name: w.user && w.user.name,
+    p: w.timestamp
+  }));
 }
-async function saveList(app, ws, data) {
-  const req = data;
-  const link = req && typeof req.link === "string" ? req.link.trim().slice(0, 2e3) : "";
-  const player = app.videoPlayers[ws.i];
+function waitingIndex(app, player, link) {
+  if (!Array.isArray(player.waiting)) return -1;
+  return player.waiting.findIndex((w) => w.video && app._isDuplicateVideo({ playlist: [w.video] }, link));
+}
+function dropWaiting(app, instanceId, link) {
+  const player = app.videoPlayers[instanceId];
+  const k = player ? waitingIndex(app, player, link) : -1;
+  if (k < 0) return;
+  player.waiting.splice(k, 1);
+  broadcastWaiting(app, instanceId);
+}
+function broadcastWaiting(app, instanceId) {
+  const player = app.videoPlayers[instanceId];
   if (!player) return;
-  if (!link || !lists.isPlaylistSource(link)) {
-    app.send(ws, Commands.ERROR, { message: "That is not a YouTube playlist or a list of links." });
+  const waiting = waitingFor(player);
+  player.sockets.forEach((socket) => app.send(socket, Commands.WAITING_VIDEOS, { waiting }));
+}
+async function suggestVideo(app, ws, v, isYoutubeWebsite, room = ws.i) {
+  const player = app.videoPlayers[room];
+  if (!player) return;
+  if (!Array.isArray(player.waiting)) player.waiting = [];
+  const full = () => {
+    if (player.waiting.filter((w) => w.user && w.user.id === ws.u.id).length >= MAX_WAITING_PER_USER) {
+      app.send(ws, Commands.ERROR, { message: `You have ${MAX_WAITING_PER_USER} videos waiting for the host already.` });
+      return true;
+    }
+    if (player.waiting.length >= MAX_WAITING) {
+      app.send(ws, Commands.ERROR, { message: "Too many videos are waiting for the host. Try again later." });
+      return true;
+    }
+    return false;
+  };
+  if (full()) return;
+  const gen = player.gen;
+  let resolvedV;
+  try {
+    resolvedV = await resolveVideoData(app, ws, v);
+  } catch (err) {
+    app.send(ws, Commands.ERROR, { message: `Failed to resolve video: ${err.message}` });
     return;
   }
-  app.onlyIfHost(ws, async () => {
-    let list;
-    try {
-      list = await loadPlaylistSource(ws, link);
-    } catch (error) {
-      app.send(ws, Commands.ERROR, { message: lists.errorMessage(error) });
+  if (ws.i !== room || app.videoPlayers[room] !== player || player.gen !== gen) return;
+  if (app._isDuplicateVideo(player, resolvedV.link)) {
+    app.send(ws, Commands.ERROR, { message: "This video is already in the playlist." });
+    return;
+  }
+  if (waitingIndex(app, player, resolvedV.link) >= 0) {
+    app.send(ws, Commands.ERROR, { message: "This video is already waiting for the host." });
+    return;
+  }
+  if (player.isKaraoke) {
+    app.send(ws, Commands.ERROR, { message: "The player switched to karaoke. Search for the song again to join the queue." });
+    return;
+  }
+  if (!player.locked || player.host && player.host.id === ws.u.id) {
+    if (player.playlist.length >= MAX_PLAYLIST_IMPORT) {
+      app.send(ws, Commands.ERROR, { message: `The playlist is full (${MAX_PLAYLIST_IMPORT}).` });
       return;
     }
-    if (!list.items.length) {
-      app.send(ws, Commands.ERROR, { message: `Nothing in "${list.title}" can be played here.` });
-      return;
-    }
-    player.lists = (player.lists || []).filter((l) => l.link !== link);
-    player.lists.unshift({
-      id: Math.random().toString(36).slice(2, 10),
-      link,
-      title: String(list.title || "Playlist").slice(0, 120),
-      count: list.items.length,
-      by: ws.u && ws.u.id ? { id: ws.u.id, name: String(ws.u.name || "").slice(0, 60) } : null,
-      at: Date.now()
-    });
-    player.lists = player.lists.slice(0, MAX_SAVED_LISTS);
-    broadcastLists(app, player);
-    app.send(ws, Commands.ERROR, { message: `Saved "${player.lists[0].title}" to Lists for everyone here.` });
-    await app.savePlayerState(ws.i);
-  }, player.locked, true);
+    appendVideo(app, room, app._createVideoObject(resolvedV, ws.u, "scraper", isYoutubeWebsite));
+    noteRefused(app, ws, resolvedV);
+    await app.savePlayerState(room);
+    return;
+  }
+  if (full()) return;
+  const user = { id: ws.u.id, name: ws.u.name };
+  const title = typeof resolvedV.title === "string" ? resolvedV.title : "";
+  player.waiting.push({ video: app._createVideoObject({ ...resolvedV, title }, user, "scraper", isYoutubeWebsite), user, timestamp: Date.now() });
+  console.log(`${ws.u.name} asked to add "${title}" in ${roomForLog(room)}; it waits for the host.`);
+  broadcastWaiting(app, room);
+  app.send(ws, Commands.ERROR, { message: `"${title || "The video"}" waits for the host to approve it.${resolvedV.refused ? ` ${REFUSED_NOTE}` : ""}` });
+  await app.savePlayerState(room);
 }
-async function removeList(app, ws, data) {
-  const req = data;
-  const id = req && typeof req.id === "string" ? req.id : "";
-  const player = app.videoPlayers[ws.i];
-  if (!player || !id) return;
-  app.onlyIfHost(ws, async () => {
-    const before = (player.lists || []).length;
-    player.lists = (player.lists || []).filter((l) => l.id !== id);
-    if (player.lists.length === before) return;
-    broadcastLists(app, player);
-    await app.savePlayerState(ws.i);
-  }, player.locked, true);
-}
-async function clearPlaylist(app, ws, skipUpdate) {
-  if (app.videoPlayers[ws.i]) {
-    app.onlyIfHost(ws, async () => {
-      console.log("clearPlaylist", roomForLog(ws.i), ws.u);
-      app.resetPlaylist(ws);
-      if (!skipUpdate) {
-        app.videoPlayers[ws.i].sockets.forEach((socket) => {
-          app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: [], currentTrack: 0 });
-        });
-      }
-      await app.savePlayerState(ws.i);
-    });
+function addApproved(app, instanceId, video) {
+  const player = app.videoPlayers[instanceId];
+  if (player.isKaraoke) {
+    if (!player.savedPlaylist || !Array.isArray(player.savedPlaylist.playlist)) player.savedPlaylist = { playlist: [], currentTrack: 0 };
+    const saved = player.savedPlaylist.playlist;
+    if (!app._isDuplicateVideo({ playlist: saved }, video.link)) saved.push(video);
+  } else if (!app._isDuplicateVideo(player, video.link)) {
+    appendVideo(app, instanceId, video);
   }
 }
-async function shufflePlaylist(app, ws) {
-  if (app.videoPlayers[ws.i]) {
-    return app.onlyIfHost(ws, async () => {
-      const player = app.videoPlayers[ws.i];
-      const playlist = player.playlist;
-      if (playlist.length < 3) {
-        app.send(ws, Commands.ERROR, { message: "Shuffling needs at least 2 videos besides the one playing." });
+async function approveVideo(app, ws, link) {
+  app.onlyIfHost(ws, async () => {
+    const player = app.videoPlayers[ws.i];
+    const k = Array.isArray(player.waiting) ? player.waiting.findIndex((w2) => w2.video.link === link) : -1;
+    if (k < 0) return;
+    const [w] = player.waiting.splice(k, 1);
+    addApproved(app, ws.i, w.video);
+    broadcastWaiting(app, ws.i);
+    await app.savePlayerState(ws.i);
+  });
+}
+async function rejectVideo(app, ws, link) {
+  const player = app.videoPlayers[ws.i];
+  if (!player || !ws.u || !Array.isArray(player.waiting)) return;
+  const k = player.waiting.findIndex((w2) => w2.video.link === link);
+  if (k < 0) return;
+  const w = player.waiting[k];
+  const mine = w.user && w.user.id === ws.u.id;
+  if (!mine && !(player.host && player.host.id === ws.u.id)) {
+    app.send(ws, Commands.ERROR);
+    return;
+  }
+  player.waiting.splice(k, 1);
+  broadcastWaiting(app, ws.i);
+  await app.savePlayerState(ws.i);
+}
+function approveAllVideos(app, instanceId) {
+  const player = app.videoPlayers[instanceId];
+  if (!player || !Array.isArray(player.waiting) || !player.waiting.length) return false;
+  const waiting = player.waiting;
+  player.waiting = [];
+  waiting.forEach((w) => addApproved(app, instanceId, w.video));
+  broadcastWaiting(app, instanceId);
+  return true;
+}
+
+// src/server/handlers/playlistHandler/add.ts
+function inOrder(ws, job) {
+  const run = (ws.addTail || Promise.resolve()).then(job);
+  ws.addTail = run.catch(() => {
+  });
+  return run;
+}
+function addToPlaylist(app, ws, v, skipUpdate, isYoutubeWebsite) {
+  const room = ws.i;
+  const asked = app.videoPlayers[room];
+  const gen = asked && asked.gen;
+  return inOrder(ws, () => ws.i === room && app.videoPlayers[room] === asked && (!asked || asked.gen === gen) ? addNow(app, ws, v, skipUpdate, isYoutubeWebsite, room) : void 0);
+}
+async function addNow(app, ws, v, skipUpdate, isYoutubeWebsite, room = ws.i) {
+  const player = app.videoPlayers[room];
+  if (player) {
+    if (player.locked && !player.isKaraoke && ws.u && ws.u.id && player.host && player.host.id !== ws.u.id) {
+      await suggestVideo(app, ws, v, isYoutubeWebsite, room);
+      return;
+    }
+    await app.onlyIfHost(ws, async () => {
+      const karaoke = !!player.isKaraoke;
+      const gen = player.gen;
+      let resolvedV;
+      try {
+        resolvedV = await resolveVideoData(app, ws, v);
+      } catch (err) {
+        app.send(ws, Commands.ERROR, { message: `Failed to resolve video: ${err.message}` });
         return;
       }
-      const playing = playlist.splice(player.currentTrack, 1);
-      const before = [...playlist.slice(player.currentTrack), ...playlist.slice(0, player.currentTrack)];
-      for (let i = playlist.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [playlist[i], playlist[j]] = [playlist[j], playlist[i]];
+      if (app._isDuplicateVideo(player, resolvedV.link)) {
+        app.send(ws, Commands.ERROR, { message: "This video is already in the playlist." });
+        return;
       }
-      if (playlist.every((v, i) => v === before[i])) playlist.push(playlist.shift());
-      playlist.unshift(...playing);
-      if (playing.length) player.currentTrack = 0;
-      app.updateVotes(ws.i);
-      player.sockets.forEach((socket) => {
-        app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: player.playlist, currentTrack: player.currentTrack });
-      });
-      await app.savePlayerState(ws.i);
-    });
+      if (ws.i !== room || app.videoPlayers[room] !== player || player.gen !== gen) return;
+      if (!!player.isKaraoke !== karaoke) {
+        app.send(ws, Commands.ERROR, { message: "The player switched mode meanwhile. Add the video again." });
+        return;
+      }
+      if (player.playlist.length >= MAX_PLAYLIST_IMPORT) {
+        app.send(ws, Commands.ERROR, { message: `The playlist is full (${MAX_PLAYLIST_IMPORT}).` });
+        return;
+      }
+      if (player.locked && !(player.host && player.host.id === ws.u.id)) {
+        app.send(ws, Commands.ERROR, { message: "The player was locked meanwhile. Add the video again to ask the host." });
+        return;
+      }
+      appendVideo(app, room, app._createVideoObject(resolvedV, ws.u, "scraper", isYoutubeWebsite), skipUpdate);
+      noteRefused(app, ws, resolvedV);
+      dropWaiting(app, room, resolvedV.link);
+      await app.savePlayerState(room);
+    }, player.locked);
+  }
+}
+function appendVideo(app, instanceId, video, skipUpdate) {
+  const player = app.videoPlayers[instanceId];
+  const wasEmpty = !player.playlist.length;
+  if (wasEmpty) {
+    player.currentTrack = 0;
+    player.currentTime = 0;
+    player.lastStartTime = (/* @__PURE__ */ new Date()).getTime() / 1e3;
+  }
+  player.playlist.push(video);
+  if (skipUpdate) return;
+  if (wasEmpty) {
+    app.holdForReady(player);
+    player.sockets.forEach((socket) => app.send(socket, Commands.TRACK_CHANGED, {
+      newTrackIndex: player.currentTrack,
+      track: video,
+      paused: player.paused,
+      newLastStartTime: player.lastStartTime,
+      newCurrentTime: player.currentTime,
+      playlist: player.playlist
+    }));
+  } else {
+    player.sockets.forEach((socket) => app.send(socket, Commands.ITEM_APPENDED, { video }));
   }
 }
 function isSameSong(app, requested, queued) {
@@ -665,6 +543,143 @@ async function addAndPlayNext(app, ws, v) {
     });
   }
 }
+
+// src/server/handlers/playlistHandler/order.ts
+async function movePlaylistItem(app, ws, { url, index }) {
+  if (app.videoPlayers[ws.i]) {
+    app.onlyIfHost(ws, async () => {
+      const player = app.videoPlayers[ws.i];
+      const playlist = player.playlist;
+      const oldIndex = playlist.findIndex((d) => d.link === url);
+      if (oldIndex > -1) {
+        const currentTrackLink = playlist[player.currentTrack].link;
+        const [itemToMove] = playlist.splice(oldIndex, 1);
+        playlist.splice(index, 0, itemToMove);
+        player.currentTrack = playlist.findIndex((v) => v.link === currentTrackLink);
+        player.sockets.forEach((socket) => {
+          app.send(socket, Commands.ITEM_MOVED, { oldIndex, newIndex: index, newCurrentTrack: player.currentTrack });
+        });
+        await app.savePlayerState(ws.i);
+      } else {
+        app.send(ws, Commands.DOES_NOT_EXIST);
+      }
+    });
+  }
+}
+async function removePlaylistItem(app, ws, index) {
+  if (app.videoPlayers[ws.i]) {
+    app.onlyIfHost(ws, async () => {
+      const player = app.videoPlayers[ws.i];
+      const idx = index;
+      if (idx < 0 || idx >= player.playlist.length) return;
+      player.playlist.splice(idx, 1);
+      if (idx < player.currentTrack) {
+        player.currentTrack--;
+      }
+      player.sockets.forEach((socket) => {
+        app.send(socket, Commands.ITEM_REMOVED, { index: idx, newCurrentTrack: player.currentTrack });
+      });
+      await app.savePlayerState(ws.i);
+    });
+  }
+}
+async function clearPlaylist(app, ws, skipUpdate) {
+  if (app.videoPlayers[ws.i]) {
+    app.onlyIfHost(ws, async () => {
+      console.log("clearPlaylist", roomForLog(ws.i), ws.u);
+      app.resetPlaylist(ws);
+      if (!skipUpdate) {
+        app.videoPlayers[ws.i].sockets.forEach((socket) => {
+          app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: [], currentTrack: 0 });
+        });
+      }
+      await app.savePlayerState(ws.i);
+    });
+  }
+}
+async function shufflePlaylist(app, ws) {
+  if (app.videoPlayers[ws.i]) {
+    return app.onlyIfHost(ws, async () => {
+      const player = app.videoPlayers[ws.i];
+      const playlist = player.playlist;
+      if (playlist.length < 3) {
+        app.send(ws, Commands.ERROR, { message: "Shuffling needs at least 2 videos besides the one playing." });
+        return;
+      }
+      const playing = playlist.splice(player.currentTrack, 1);
+      const before = [...playlist.slice(player.currentTrack), ...playlist.slice(0, player.currentTrack)];
+      for (let i = playlist.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [playlist[i], playlist[j]] = [playlist[j], playlist[i]];
+      }
+      if (playlist.every((v, i) => v === before[i])) playlist.push(playlist.shift());
+      playlist.unshift(...playing);
+      if (playing.length) player.currentTrack = 0;
+      app.updateVotes(ws.i);
+      player.sockets.forEach((socket) => {
+        app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: player.playlist, currentTrack: player.currentTrack });
+      });
+      await app.savePlayerState(ws.i);
+    });
+  }
+}
+
+// src/server/handlers/playlistHandler/saved-lists.ts
+var MAX_SAVED_LISTS = 50;
+function broadcastLists(app, player) {
+  player.sockets.forEach((socket) => app.send(socket, Commands.LISTS_UPDATED, { lists: player.lists }));
+}
+async function saveList(app, ws, data) {
+  const req = data;
+  const link = req && typeof req.link === "string" ? req.link.trim().slice(0, 2e3) : "";
+  const player = app.videoPlayers[ws.i];
+  if (!player) return;
+  if (!link || !lists.isPlaylistSource(link)) {
+    app.send(ws, Commands.ERROR, { message: "That is not a YouTube playlist or a list of links." });
+    return;
+  }
+  app.onlyIfHost(ws, async () => {
+    let list;
+    try {
+      list = await loadPlaylistSource(ws, link);
+    } catch (error) {
+      app.send(ws, Commands.ERROR, { message: lists.errorMessage(error) });
+      return;
+    }
+    if (!list.items.length) {
+      app.send(ws, Commands.ERROR, { message: `Nothing in "${list.title}" can be played here.` });
+      return;
+    }
+    player.lists = (player.lists || []).filter((l) => l.link !== link);
+    player.lists.unshift({
+      id: Math.random().toString(36).slice(2, 10),
+      link,
+      title: String(list.title || "Playlist").slice(0, 120),
+      count: list.items.length,
+      by: ws.u && ws.u.id ? { id: ws.u.id, name: String(ws.u.name || "").slice(0, 60) } : null,
+      at: Date.now()
+    });
+    player.lists = player.lists.slice(0, MAX_SAVED_LISTS);
+    broadcastLists(app, player);
+    app.send(ws, Commands.ERROR, { message: `Saved "${player.lists[0].title}" to Lists for everyone here.` });
+    await app.savePlayerState(ws.i);
+  }, player.locked, true);
+}
+async function removeList(app, ws, data) {
+  const req = data;
+  const id = req && typeof req.id === "string" ? req.id : "";
+  const player = app.videoPlayers[ws.i];
+  if (!player || !id) return;
+  app.onlyIfHost(ws, async () => {
+    const before = (player.lists || []).length;
+    player.lists = (player.lists || []).filter((l) => l.id !== id);
+    if (player.lists.length === before) return;
+    broadcastLists(app, player);
+    await app.savePlayerState(ws.i);
+  }, player.locked, true);
+}
+
+// src/server/handlers/playlistHandler/votes.ts
 async function setVote(app, ws, link, isDown) {
   const player = app.videoPlayers[ws.i];
   const videoObject = player ? player.playlist.find((v) => v.link === link) : null;
@@ -696,6 +711,8 @@ function updateVotes(app, instanceId) {
     }
   }
 }
+
+// src/server/handlers/playlistHandler.ts
 module.exports = {
   addToPlaylist,
   approveVideo,

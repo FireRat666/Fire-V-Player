@@ -1,0 +1,131 @@
+// Moving, removing, clearing and shuffling the playlist's videos.
+
+import { Commands, roomForLog } from './deps.js';
+import type { PlaylistSocket, PlaylistAppLike, MovePlaylistItemData } from './types.js';
+
+/**
+ * Reorders a playlist item to a new position.
+ * Preserves the currently playing track's identity across the move.
+ *
+ * @param {Object} app - Express application and state controller.
+ * @param {Object} ws - Client WebSocket requesting the move.
+ * @param {Object} params - Movement parameters.
+ * @param {string} params.url - URL link of the item to move.
+ * @param {number} params.index - Destination index in the playlist.
+ * @returns {Promise<void>}
+ */
+export async function movePlaylistItem(app: PlaylistAppLike, ws: PlaylistSocket, { url, index }: MovePlaylistItemData): Promise<void> {
+  if (app.videoPlayers[ws.i]) {
+    app.onlyIfHost(ws, async () => {
+      const player = app.videoPlayers[ws.i]!;
+      const playlist = player.playlist;
+      const oldIndex = playlist.findIndex(d => d.link === url);
+
+      if (oldIndex > -1) {
+        const currentTrackLink = playlist[player.currentTrack].link;
+        const [itemToMove] = playlist.splice(oldIndex, 1);
+        playlist.splice(index as number, 0, itemToMove);
+        player.currentTrack = playlist.findIndex(v => v.link === currentTrackLink);
+        player.sockets.forEach(socket => {
+          app.send(socket, Commands.ITEM_MOVED, { oldIndex, newIndex: index, newCurrentTrack: player.currentTrack });
+        });
+        await app.savePlayerState(ws.i);
+      } else {
+        app.send(ws, Commands.DOES_NOT_EXIST);
+      }
+    }); // the host's, even under Everyone (anyone may add, only the host changes the playlist)
+  }
+}
+
+/**
+ * Removes an item from the playlist at the specified index.
+ * Adjusts `currentTrack` if the removed track came before it.
+ *
+ * @param {Object} app - Express application and state controller.
+ * @param {Object} ws - Client WebSocket requesting removal.
+ * @param {number} index - Index of the item to remove.
+ * @returns {Promise<void>}
+ */
+export async function removePlaylistItem(app: PlaylistAppLike, ws: PlaylistSocket, index: unknown): Promise<void> {
+  if (app.videoPlayers[ws.i]) {
+    app.onlyIfHost(ws, async () => {
+      const player = app.videoPlayers[ws.i]!;
+      const idx = index as number;
+      if (idx < 0 || idx >= player.playlist.length) return;
+
+      player.playlist.splice(idx, 1);
+
+      if (idx < player.currentTrack) {
+        player.currentTrack--;
+      }
+      player.sockets.forEach(socket => {
+        app.send(socket, Commands.ITEM_REMOVED, { index: idx, newCurrentTrack: player.currentTrack });
+      });
+      await app.savePlayerState(ws.i);
+    }); // the host's, even under Everyone (anyone may add, only the host changes the playlist)
+  }
+}
+
+/**
+ * Clears all items from the current instance's playlist.
+ *
+ * @param {Object} app - Express application and state controller.
+ * @param {Object} ws - Client WebSocket requesting the clear.
+ * @param {boolean} [skipUpdate] - If true, skips broadcasting the PLAYLIST_UPDATED command.
+ * @returns {Promise<void>}
+ */
+export async function clearPlaylist(app: PlaylistAppLike, ws: PlaylistSocket, skipUpdate?: unknown): Promise<void> {
+  if (app.videoPlayers[ws.i]) {
+    app.onlyIfHost(ws, async () => {
+      console.log("clearPlaylist", roomForLog(ws.i), ws.u);
+      app.resetPlaylist(ws);
+      if (!skipUpdate) {
+        app.videoPlayers[ws.i]!.sockets.forEach(socket => {
+          app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: [], currentTrack: 0 });
+        });
+      }
+      await app.savePlayerState(ws.i);
+    }); // the host's, even under Everyone
+  }
+}
+
+/**
+ * Puts the playlist in a random order. The playing video keeps playing and goes to the top, so
+ * every other video comes after it. With voting on, votes still decide the order, and only videos
+ * with the same number of votes are shuffled among themselves.
+ *
+ * @param {Object} app - Express application and state controller.
+ * @param {Object} ws - Client WebSocket requesting the shuffle.
+ * @returns {Promise<void>}
+ */
+export async function shufflePlaylist(app: PlaylistAppLike, ws: PlaylistSocket): Promise<void> {
+  if (app.videoPlayers[ws.i]) {
+    return app.onlyIfHost(ws, async () => {
+      const player = app.videoPlayers[ws.i]!;
+      const playlist = player.playlist;
+      if (playlist.length < 3) {
+        app.send(ws, Commands.ERROR, { message: 'Shuffling needs at least 2 videos besides the one playing.' });
+        return;
+      }
+      // Nothing in it when the playing video was the last one and was just removed. The room then
+      // stays past the end of the list, as it was: another video made current here would take on
+      // the removed one's time, with no screen told to load it.
+      const playing = playlist.splice(player.currentTrack, 1);
+      // The order they would have played in: the ones after it, then round to the start.
+      const before = [...playlist.slice(player.currentTrack), ...playlist.slice(0, player.currentTrack)];
+      for (let i = playlist.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [playlist[i], playlist[j]] = [playlist[j], playlist[i]];
+      }
+      // A short playlist often comes out in the order it had, as if the button did nothing.
+      if (playlist.every((v, i) => v === before[i])) playlist.push(playlist.shift()!);
+      playlist.unshift(...playing);
+      if (playing.length) player.currentTrack = 0;
+      app.updateVotes(ws.i);
+      player.sockets.forEach(socket => {
+        app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: player.playlist, currentTrack: player.currentTrack });
+      });
+      await app.savePlayerState(ws.i);
+    }); // the host's, even under Everyone
+  }
+}

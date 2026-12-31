@@ -2398,6 +2398,319 @@ var __fvpCore = (() => {
     core.showToast(karaoke ? "Switched to Karaoke mode" : "Switched to Playlist mode");
   }
 
+  // src/core/native-choice.ts
+  function wantsNativeScreen(core, link) {
+    if (!link || !window.isBanter || typeof FireNativeScreen === "undefined" || !window.MediaSources) return false;
+    if (!core.inWorld()) return false;
+    const media = MediaSources.detect(link);
+    if (media && (media.type === "bilibili" || media.type === "audiomack")) {
+      return (core.allowMature === true || media.type === "audiomack") && (typeof BS.Browser === "function" || typeof BS.BanterBrowser === "function") && !(core.browserFiles && core.browserFiles.has(link));
+    }
+    if (!(BS.VideoPlayer || BS.BanterVideoPlayer)) return false;
+    if (media && media.type === "youtube") return core.wantsNativeYouTube(link);
+    if (!media || media.type !== "file" || core.allowUntrusted !== true) return false;
+    if (media.archive && core.allowMature !== true) return false;
+    const u = MediaSources.parseUrl ? MediaSources.parseUrl(media.url || link) : null;
+    if (u && /\.(ogg|oga|opus|mp3|m4a|aac|wav|flac)$/i.test(u.pathname)) return false;
+    if (u && /\.webm$/i.test(u.pathname) && (/[._-](vp9|av1)[._-]/i.test(u.pathname) || /(^|\.)wikimedia\.org$/i.test(u.hostname))) {
+      return false;
+    }
+    return !(core.browserFiles && core.browserFiles.has(link));
+  }
+  function playFileInBrowser(core, link, why, reason) {
+    if (!link) return;
+    (core.browserFiles = core.browserFiles || /* @__PURE__ */ new Map()).set(link, why || "");
+    const youtube = !!(window.MediaSources && MediaSources.youtubeId(link));
+    const failed = why !== void 0 && NATIVE_PASSING_FAILURES.includes(why);
+    if (youtube && failed) {
+      core.youtubeRefusals = (core.youtubeRefusals || 0) + 1;
+      if (NATIVE_HARD_FAILURES.includes(why)) core.youtubeHardFailures = (core.youtubeHardFailures || 0) + 1;
+      core.youtubeQualityCap = null;
+      if ((core.youtubeRefusals >= 2 || (core.youtubeHardFailures || 0) >= 2) && !core.youtubeNativeOff) {
+        core.youtubeNativeOff = true;
+        console.log("[Core] The world's video player failed YouTube twice, so YouTube plays in the browser for the rest of the visit.");
+      }
+    }
+    const detected = window.MediaSources ? MediaSources.detect(link) : null;
+    const bilibili = !!(detected && detected.type === "bilibili");
+    console.log(
+      `[Core] The world's video player couldn't start ${link}${why ? ` (${why}${reason ? `: ${reason}` : ""})` : ""}, so it plays in the browser.`
+    );
+    if (detected && detected.type === "audiomack") {
+      core.notice("This Audiomack song didn't load. It may not be allowed in your country. Reload Screen tries it again.");
+    } else if (bilibili) {
+      core.notice(
+        "Bilibili's player didn't load as the screen, so it plays inside the player page instead, where its volume can't be turned down."
+      );
+    } else if (youtube) {
+      const off = core.youtubeNativeOff && failed ? " YouTube plays in the browser for the rest of your visit." : "";
+      if (isYouTubeBotCheck(why)) core.notice(`${YOUTUBE_BOT_NOTICE} It plays in the browser instead.`);
+      else if (why === "ip mismatch") {
+        core.notice(
+          `YouTube refused the world's video player: your connection mixes IPv4 and IPv6 (often a VPN). It plays in the browser.${off}`
+        );
+      } else if (why === "player failed") {
+        core.notice(`The world's video player stopped${reason ? ` (${reason})` : ""}, so it plays in the browser.${off}`);
+      } else if (why === "cut off") {
+        core.notice(`YouTube stopped sending the video to the world's video player, so it plays in the browser.${off}`);
+      } else if (why === "not loaded in time") {
+        core.notice(`The world's video player didn't start this video in time, so it plays in the browser.${off}`);
+      } else if (why === "kept stalling") {
+        core.notice(`The video kept stalling on the world's video player, so it plays in the browser.${off}`);
+      } else if (why === "never started") {
+        core.notice(`The video didn't start on the world's video player, so it plays in the browser.${off}`);
+      } else if (why !== "live" && why !== "shorts") {
+        core.notice(`This video can't play on the world's video player, so it plays in the browser.${off}`);
+      }
+    } else {
+      core.notice(`The world's video player can't play this file${reason ? ` (${reason})` : ""}, so it plays in the browser instead.`);
+    }
+    if (core.screenLink() === link) core.updateScreen();
+  }
+  function wantsNativeYouTube(core, link) {
+    if (String(core.params["youtube-native"]).toLowerCase() !== "true") return false;
+    if (typeof FireYouTubeResolver === "undefined" || !MediaSources.youtubeId(link)) return false;
+    const u = MediaSources.parseUrl ? MediaSources.parseUrl(link) : null;
+    if (u && /^\/shorts\//i.test(u.pathname)) return false;
+    if (typeof BS.Browser !== "function" && typeof BS.BanterBrowser !== "function") return false;
+    if (core.ytResolver && core.ytResolver.failed && !core.ytResolver.isReady) return false;
+    if (core.youtubeNativeOff) return false;
+    return !(core.browserFiles && core.browserFiles.has(link));
+  }
+  function needsClickableScreen(core, link) {
+    const media = link && window.MediaSources ? MediaSources.detect(link) : null;
+    if (media && media.type === "youtube" && core.youtubeNeedsClick) return true;
+    return !!media && (media.type === "twitch" || media.type === "twitchclip");
+  }
+  function currentLink(core) {
+    if (core.previewVideo && core.previewVideo.link) return core.previewVideo.link;
+    const p = core.player;
+    const track = p && Array.isArray(p.playlist) && p.playlist.length && p.currentTrack !== void 0 ? p.playlist[p.currentTrack] : null;
+    return track && track.link ? track.link : "";
+  }
+  function defaultLink(core) {
+    const p = core.player;
+    if (core.previewVideo || !p || !Array.isArray(p.playlist) || p.playlist.length) return "";
+    let raw = "";
+    let id = "";
+    try {
+      raw = decodeURIComponent(String(core.params.youtube || "")).trim();
+      id = core.getId(raw) || "";
+    } catch (e) {
+      id = "";
+    }
+    if (!id) return "";
+    const u = window.MediaSources && MediaSources.parseUrl ? MediaSources.parseUrl(raw) : null;
+    return u && /^\/shorts\//i.test(u.pathname) ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`;
+  }
+  function askDefaultPlaylist(core) {
+    if (core.isKaraoke || !core.params.playlist) return;
+    core.sendMessage({ path: Commands.FROM_PLAYLIST, data: { id: core.params.playlist, fromPlayer: true } });
+  }
+  function screenLink(core) {
+    return core.currentLink() || core.defaultLink();
+  }
+  function startPreview(core, video) {
+    if (core.blocked || !video || !video.link) return;
+    const hadBrowser = core.browser;
+    const sameNative = core.nativeScreen && core.nativeScreen.link === video.link;
+    core.previewVideo = video;
+    core.previewResume = null;
+    core.updateScreen();
+    if (!core.nativeScreen && core.browser && core.browser === hadBrowser) {
+      Promise.resolve(core.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data: video })).catch(() => {
+      });
+    } else if (sameNative && core.nativeScreen) {
+      core.nativeScreen.previewed = true;
+      core.nativeScreen.clearHold();
+      core.nativeScreen.wantPaused = false;
+      core.nativeScreen.seek(0);
+      core.nativeScreen.applyPaused();
+    }
+  }
+  function stopPreview(core) {
+    if (!core.previewVideo) return;
+    const hadBrowser = core.browser;
+    const link = core.previewVideo.link;
+    if (link && core.browserFiles && NATIVE_PASSING_FAILURES.includes(core.browserFiles.get(link) || "")) {
+      core.browserFiles.delete(link);
+    }
+    core.previewVideo = null;
+    core.previewResume = null;
+    core.updateScreen();
+    if (!core.nativeScreen && core.browser && core.browser === hadBrowser) {
+      Promise.resolve(core.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data: null })).catch(() => {
+      });
+    } else if (core.nativeScreen) {
+      core.nativeScreen.resync();
+    }
+  }
+
+  // src/core/native-streams.ts
+  function youtubeResolver(core) {
+    if (!core.ytResolver) core.ytResolver = new FireYouTubeResolver(core);
+    return core.ytResolver;
+  }
+  async function tubiResolver(core) {
+    if (core.destroyed || !window.isBanter) return null;
+    const getCtor = () => typeof FireTubiResolver === "undefined" ? void 0 : FireTubiResolver;
+    let Ctor = getCtor();
+    if (!Ctor) {
+      if (!core.tubiScript) {
+        const attempt = core.tubiScript = Promise.resolve(core.setupScript(null, "tubi-native"));
+        const forget = () => {
+          if (core.tubiScript === attempt && !getCtor()) core.tubiScript = null;
+        };
+        attempt.then(forget, forget);
+      }
+      const current = core.tubiScript;
+      let timer;
+      const late = await Promise.race([
+        current.then(
+          () => false,
+          () => false
+        ),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(true), TUBI_SCRIPT_MS);
+        })
+      ]);
+      clearTimeout(timer);
+      Ctor = getCtor();
+      if (late && core.tubiScript === current && !Ctor) core.tubiScript = null;
+      if (core.destroyed || !Ctor || !Ctor.possible()) return null;
+    }
+    if (!Ctor.possible()) return null;
+    if (!core.tubiLookup) core.tubiLookup = new Ctor(core);
+    if (core.tubiLookup.failed && !core.tubiLookup.isReady) {
+      const old = core.tubiLookup;
+      if ((core.tubiRestarts || 0) >= TUBI_RESTARTS || Date.now() - (old.failedAt || 0) < TUBI_RESTART_MS) return null;
+      core.tubiRestarts = (core.tubiRestarts || 0) + 1;
+      old.destroy();
+      core.tubiLookup = new Ctor(core);
+    }
+    return core.tubiLookup;
+  }
+  async function answerTubiStream(core, data) {
+    const n = data && data.n;
+    const link = String(data && data.link || "").slice(0, 300);
+    const asker = core.browser;
+    const navigation = asker && asker.navigation;
+    let answer = { ok: false, reason: "No Tubi lookup on this device." };
+    try {
+      const tubi = await core.tubiResolver();
+      if (tubi) {
+        const found = await tubi.stream(link);
+        answer = found.ok ? { ok: true, url: found.url, mature: found.mature !== false } : __spreadValues({}, found);
+      }
+    } catch (e) {
+      const err = e;
+      answer = { ok: false, reason: String(err && err.message || e) };
+    }
+    if (core.destroyed || !asker || asker !== core.browser || asker.removed || asker.navigation !== navigation) return;
+    Promise.resolve(
+      core.sendBrowserMessage({ path: Commands.TUBI_STREAM_RESULT, data: Object.assign({ n }, answer) }, true)
+    ).catch(() => {
+    });
+  }
+  function youtubeMaxHeight(core) {
+    const w = core.screenResolution();
+    const fromWidth = w >= 1600 ? 1080 : w >= 1100 ? 720 : w >= 740 ? 480 : w >= 520 ? 360 : 240;
+    return Math.min(fromWidth, core.youtubeQualityCap || Infinity);
+  }
+  function dropYouTubeQuality(core, height) {
+    if ((core.youtubeRefusals || 0) >= 1) return false;
+    const ladder = [1080, 720, 480, 360];
+    const next = ladder.find((q) => q < (Number(height) || core.youtubeMaxHeight()));
+    if (!next) return false;
+    core.youtubeQualityCap = next;
+    console.log(`[Core] YouTube kept stalling at ${height}p, so it drops to ${next}p for this viewer.`);
+    core.notice(`The video kept stalling, so it drops to ${next}p.`);
+    core.rebuildNativeScreen(void 0, true);
+    return true;
+  }
+  function youtubeNativePlayed(core) {
+    if (core.youtubeRefusals) console.log("[Core] YouTube is playing smoothly on the world's video player again.");
+    core.youtubeRefusals = 0;
+  }
+  function forgetNativeFailures(core) {
+    for (const [link, why] of [...core.browserFiles || []]) {
+      if (!NATIVE_PASSING_FAILURES.includes(why)) continue;
+      core.browserFiles.delete(link);
+      const ytId = window.MediaSources ? MediaSources.youtubeId(link) : null;
+      if (ytId && core.ytResolver && typeof core.ytResolver.forget === "function") core.ytResolver.forget(ytId);
+    }
+  }
+  function nativeAnotherGo(core, link) {
+    if (core.browserFiles && NATIVE_PASSING_FAILURES.includes(core.browserFiles.get(link) || "")) {
+      core.browserFiles.delete(link);
+    }
+    if (core.youtubeNativeOff) {
+      core.youtubeNativeOff = false;
+      core.youtubeRefusals = 1;
+      core.youtubeHardFailures = Math.min(core.youtubeHardFailures || 0, 1);
+    }
+    const ytId = link && window.MediaSources ? MediaSources.youtubeId(link) : null;
+    if (ytId && core.ytResolver && typeof core.ytResolver.forget === "function") core.ytResolver.forget(ytId);
+    if (core.ytResolver && core.ytResolver.failed && !core.ytResolver.isReady) {
+      core.ytResolver.destroy();
+      core.ytResolver = null;
+    }
+  }
+  function youtubeGetsClickableScreen(core) {
+    core.youtubeNeedsClick = true;
+    console.log(
+      "[Core] YouTube didn't start on the space-page screen, which can't be clicked, so YouTube gets a screen that can for the rest of the visit."
+    );
+    core.notice("YouTube didn't start. If it asks you to confirm you're not a bot, you can click the screen now.");
+    core.updateScreen();
+  }
+  function browserYouTubeStuck(core, link, { embed = false, unavailable = false, title = "" } = {}) {
+    if (!link || !(window.MediaSources && MediaSources.youtubeId(link))) return;
+    const report = () => {
+      if (!unavailable) return;
+      const bot = isYouTubeBotCheck(core.browserFiles && core.browserFiles.get(link));
+      const text = bot ? `${YOUTUBE_BOT_NOTICE} ${YOUTUBE_BOT_HELP}` : `Video unavailable in your region: ${title || link}`;
+      if (bot) core.notice(text, NOTICE_MS * 2);
+      else core.showToast(text);
+      if (core.browser) {
+        Promise.resolve(core.sendBrowserMessage({ path: Commands.SCREEN_NOTICE, data: { text } }, true)).catch(() => {
+        });
+      }
+      (core.unsentUnavailable = core.unsentUnavailable || /* @__PURE__ */ new Set()).add(link);
+      core.sendUnavailable();
+    };
+    if (link !== core.screenLink()) return report();
+    if (core.nativeScreen) return;
+    core.nativeRetried = core.nativeRetried || /* @__PURE__ */ new Set();
+    if (core.nativeRetried.has(link)) return report();
+    const why = core.browserFiles && core.browserFiles.get(link);
+    const anotherGo = embed && why !== "live" && why !== "shorts";
+    if (!anotherGo) return report();
+    const before = { off: core.youtubeNativeOff, refusals: core.youtubeRefusals, hard: core.youtubeHardFailures };
+    core.nativeAnotherGo(link);
+    if (core.browserFiles) core.browserFiles.delete(link);
+    if (!core.wantsNativeScreen(link)) {
+      core.youtubeNativeOff = before.off;
+      core.youtubeRefusals = before.refusals;
+      core.youtubeHardFailures = before.hard;
+      if (why !== void 0) (core.browserFiles = core.browserFiles || /* @__PURE__ */ new Map()).set(link, why);
+      return report();
+    }
+    core.nativeRetried.add(link);
+    console.log(
+      `[Core] YouTube's own player isn't allowed to play ${link} in the browser, so the world's video player tries it again.`
+    );
+    core.notice("YouTube doesn't allow this video in the browser, so the world's video player tries it again.");
+    core.updateScreen();
+  }
+  function sendUnavailable(core) {
+    if (!core.roomJoined) return;
+    for (const link of [...core.unsentUnavailable || []]) {
+      if (!core.sendMessage({ path: Commands.VIDEO_UNAVAILABLE, data: { link } })) return;
+      core.unsentUnavailable.delete(link);
+    }
+  }
+
   // src/core/screen-browser.ts
   async function setupBrowserElement(core, url) {
     core.initialUrl = url;
@@ -3253,170 +3566,7 @@ var __fvpCore = (() => {
     console.log(`[Core] Screen page is now ${w} x ${h}.`);
   }
 
-  // src/core/native.ts
-  function wantsNativeScreen(core, link) {
-    if (!link || !window.isBanter || typeof FireNativeScreen === "undefined" || !window.MediaSources) return false;
-    if (!core.inWorld()) return false;
-    const media = MediaSources.detect(link);
-    if (media && (media.type === "bilibili" || media.type === "audiomack")) {
-      return (core.allowMature === true || media.type === "audiomack") && (typeof BS.Browser === "function" || typeof BS.BanterBrowser === "function") && !(core.browserFiles && core.browserFiles.has(link));
-    }
-    if (!(BS.VideoPlayer || BS.BanterVideoPlayer)) return false;
-    if (media && media.type === "youtube") return core.wantsNativeYouTube(link);
-    if (!media || media.type !== "file" || core.allowUntrusted !== true) return false;
-    if (media.archive && core.allowMature !== true) return false;
-    const u = MediaSources.parseUrl ? MediaSources.parseUrl(media.url || link) : null;
-    if (u && /\.(ogg|oga|opus|mp3|m4a|aac|wav|flac)$/i.test(u.pathname)) return false;
-    if (u && /\.webm$/i.test(u.pathname) && (/[._-](vp9|av1)[._-]/i.test(u.pathname) || /(^|\.)wikimedia\.org$/i.test(u.hostname))) {
-      return false;
-    }
-    return !(core.browserFiles && core.browserFiles.has(link));
-  }
-  function playFileInBrowser(core, link, why, reason) {
-    if (!link) return;
-    (core.browserFiles = core.browserFiles || /* @__PURE__ */ new Map()).set(link, why || "");
-    const youtube = !!(window.MediaSources && MediaSources.youtubeId(link));
-    const failed = why !== void 0 && NATIVE_PASSING_FAILURES.includes(why);
-    if (youtube && failed) {
-      core.youtubeRefusals = (core.youtubeRefusals || 0) + 1;
-      if (NATIVE_HARD_FAILURES.includes(why)) core.youtubeHardFailures = (core.youtubeHardFailures || 0) + 1;
-      core.youtubeQualityCap = null;
-      if ((core.youtubeRefusals >= 2 || (core.youtubeHardFailures || 0) >= 2) && !core.youtubeNativeOff) {
-        core.youtubeNativeOff = true;
-        console.log("[Core] The world's video player failed YouTube twice, so YouTube plays in the browser for the rest of the visit.");
-      }
-    }
-    const detected = window.MediaSources ? MediaSources.detect(link) : null;
-    const bilibili = !!(detected && detected.type === "bilibili");
-    console.log(
-      `[Core] The world's video player couldn't start ${link}${why ? ` (${why}${reason ? `: ${reason}` : ""})` : ""}, so it plays in the browser.`
-    );
-    if (detected && detected.type === "audiomack") {
-      core.notice("This Audiomack song didn't load. It may not be allowed in your country. Reload Screen tries it again.");
-    } else if (bilibili) {
-      core.notice(
-        "Bilibili's player didn't load as the screen, so it plays inside the player page instead, where its volume can't be turned down."
-      );
-    } else if (youtube) {
-      const off = core.youtubeNativeOff && failed ? " YouTube plays in the browser for the rest of your visit." : "";
-      if (isYouTubeBotCheck(why)) core.notice(`${YOUTUBE_BOT_NOTICE} It plays in the browser instead.`);
-      else if (why === "ip mismatch") {
-        core.notice(
-          `YouTube refused the world's video player: your connection mixes IPv4 and IPv6 (often a VPN). It plays in the browser.${off}`
-        );
-      } else if (why === "player failed") {
-        core.notice(`The world's video player stopped${reason ? ` (${reason})` : ""}, so it plays in the browser.${off}`);
-      } else if (why === "cut off") {
-        core.notice(`YouTube stopped sending the video to the world's video player, so it plays in the browser.${off}`);
-      } else if (why === "not loaded in time") {
-        core.notice(`The world's video player didn't start this video in time, so it plays in the browser.${off}`);
-      } else if (why === "kept stalling") {
-        core.notice(`The video kept stalling on the world's video player, so it plays in the browser.${off}`);
-      } else if (why === "never started") {
-        core.notice(`The video didn't start on the world's video player, so it plays in the browser.${off}`);
-      } else if (why !== "live" && why !== "shorts") {
-        core.notice(`This video can't play on the world's video player, so it plays in the browser.${off}`);
-      }
-    } else {
-      core.notice(`The world's video player can't play this file${reason ? ` (${reason})` : ""}, so it plays in the browser instead.`);
-    }
-    if (core.screenLink() === link) core.updateScreen();
-  }
-  function wantsNativeYouTube(core, link) {
-    if (String(core.params["youtube-native"]).toLowerCase() !== "true") return false;
-    if (typeof FireYouTubeResolver === "undefined" || !MediaSources.youtubeId(link)) return false;
-    const u = MediaSources.parseUrl ? MediaSources.parseUrl(link) : null;
-    if (u && /^\/shorts\//i.test(u.pathname)) return false;
-    if (typeof BS.Browser !== "function" && typeof BS.BanterBrowser !== "function") return false;
-    if (core.ytResolver && core.ytResolver.failed && !core.ytResolver.isReady) return false;
-    if (core.youtubeNativeOff) return false;
-    return !(core.browserFiles && core.browserFiles.has(link));
-  }
-  function youtubeResolver(core) {
-    if (!core.ytResolver) core.ytResolver = new FireYouTubeResolver(core);
-    return core.ytResolver;
-  }
-  async function tubiResolver(core) {
-    if (core.destroyed || !window.isBanter) return null;
-    const getCtor = () => typeof FireTubiResolver === "undefined" ? void 0 : FireTubiResolver;
-    let Ctor = getCtor();
-    if (!Ctor) {
-      if (!core.tubiScript) {
-        const attempt = core.tubiScript = Promise.resolve(core.setupScript(null, "tubi-native"));
-        const forget = () => {
-          if (core.tubiScript === attempt && !getCtor()) core.tubiScript = null;
-        };
-        attempt.then(forget, forget);
-      }
-      const current = core.tubiScript;
-      let timer;
-      const late = await Promise.race([
-        current.then(
-          () => false,
-          () => false
-        ),
-        new Promise((resolve) => {
-          timer = setTimeout(() => resolve(true), TUBI_SCRIPT_MS);
-        })
-      ]);
-      clearTimeout(timer);
-      Ctor = getCtor();
-      if (late && core.tubiScript === current && !Ctor) core.tubiScript = null;
-      if (core.destroyed || !Ctor || !Ctor.possible()) return null;
-    }
-    if (!Ctor.possible()) return null;
-    if (!core.tubiLookup) core.tubiLookup = new Ctor(core);
-    if (core.tubiLookup.failed && !core.tubiLookup.isReady) {
-      const old = core.tubiLookup;
-      if ((core.tubiRestarts || 0) >= TUBI_RESTARTS || Date.now() - (old.failedAt || 0) < TUBI_RESTART_MS) return null;
-      core.tubiRestarts = (core.tubiRestarts || 0) + 1;
-      old.destroy();
-      core.tubiLookup = new Ctor(core);
-    }
-    return core.tubiLookup;
-  }
-  async function answerTubiStream(core, data) {
-    const n = data && data.n;
-    const link = String(data && data.link || "").slice(0, 300);
-    const asker = core.browser;
-    const navigation = asker && asker.navigation;
-    let answer = { ok: false, reason: "No Tubi lookup on this device." };
-    try {
-      const tubi = await core.tubiResolver();
-      if (tubi) {
-        const found = await tubi.stream(link);
-        answer = found.ok ? { ok: true, url: found.url, mature: found.mature !== false } : __spreadValues({}, found);
-      }
-    } catch (e) {
-      const err = e;
-      answer = { ok: false, reason: String(err && err.message || e) };
-    }
-    if (core.destroyed || !asker || asker !== core.browser || asker.removed || asker.navigation !== navigation) return;
-    Promise.resolve(
-      core.sendBrowserMessage({ path: Commands.TUBI_STREAM_RESULT, data: Object.assign({ n }, answer) }, true)
-    ).catch(() => {
-    });
-  }
-  function youtubeMaxHeight(core) {
-    const w = core.screenResolution();
-    const fromWidth = w >= 1600 ? 1080 : w >= 1100 ? 720 : w >= 740 ? 480 : w >= 520 ? 360 : 240;
-    return Math.min(fromWidth, core.youtubeQualityCap || Infinity);
-  }
-  function dropYouTubeQuality(core, height) {
-    if ((core.youtubeRefusals || 0) >= 1) return false;
-    const ladder = [1080, 720, 480, 360];
-    const next = ladder.find((q) => q < (Number(height) || core.youtubeMaxHeight()));
-    if (!next) return false;
-    core.youtubeQualityCap = next;
-    console.log(`[Core] YouTube kept stalling at ${height}p, so it drops to ${next}p for this viewer.`);
-    core.notice(`The video kept stalling, so it drops to ${next}p.`);
-    core.rebuildNativeScreen(void 0, true);
-    return true;
-  }
-  function youtubeNativePlayed(core) {
-    if (core.youtubeRefusals) console.log("[Core] YouTube is playing smoothly on the world's video player again.");
-    core.youtubeRefusals = 0;
-  }
+  // src/core/native-update.ts
   function rebuildNativeScreen(core, audioOnce, observed) {
     var _a;
     if (!core.nativeScreen || !core.screenReady) return;
@@ -3450,74 +3600,6 @@ var __fvpCore = (() => {
     if (offset != null && !old.isDefault) core.nativeScreen.localOffset = offset;
     core.audioBusyUntil = Date.now() + 2e4;
     core.syncSecondScreens();
-  }
-  function needsClickableScreen(core, link) {
-    const media = link && window.MediaSources ? MediaSources.detect(link) : null;
-    if (media && media.type === "youtube" && core.youtubeNeedsClick) return true;
-    return !!media && (media.type === "twitch" || media.type === "twitchclip");
-  }
-  function currentLink(core) {
-    if (core.previewVideo && core.previewVideo.link) return core.previewVideo.link;
-    const p = core.player;
-    const track = p && Array.isArray(p.playlist) && p.playlist.length && p.currentTrack !== void 0 ? p.playlist[p.currentTrack] : null;
-    return track && track.link ? track.link : "";
-  }
-  function defaultLink(core) {
-    const p = core.player;
-    if (core.previewVideo || !p || !Array.isArray(p.playlist) || p.playlist.length) return "";
-    let raw = "";
-    let id = "";
-    try {
-      raw = decodeURIComponent(String(core.params.youtube || "")).trim();
-      id = core.getId(raw) || "";
-    } catch (e) {
-      id = "";
-    }
-    if (!id) return "";
-    const u = window.MediaSources && MediaSources.parseUrl ? MediaSources.parseUrl(raw) : null;
-    return u && /^\/shorts\//i.test(u.pathname) ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`;
-  }
-  function askDefaultPlaylist(core) {
-    if (core.isKaraoke || !core.params.playlist) return;
-    core.sendMessage({ path: Commands.FROM_PLAYLIST, data: { id: core.params.playlist, fromPlayer: true } });
-  }
-  function screenLink(core) {
-    return core.currentLink() || core.defaultLink();
-  }
-  function startPreview(core, video) {
-    if (core.blocked || !video || !video.link) return;
-    const hadBrowser = core.browser;
-    const sameNative = core.nativeScreen && core.nativeScreen.link === video.link;
-    core.previewVideo = video;
-    core.previewResume = null;
-    core.updateScreen();
-    if (!core.nativeScreen && core.browser && core.browser === hadBrowser) {
-      Promise.resolve(core.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data: video })).catch(() => {
-      });
-    } else if (sameNative && core.nativeScreen) {
-      core.nativeScreen.previewed = true;
-      core.nativeScreen.clearHold();
-      core.nativeScreen.wantPaused = false;
-      core.nativeScreen.seek(0);
-      core.nativeScreen.applyPaused();
-    }
-  }
-  function stopPreview(core) {
-    if (!core.previewVideo) return;
-    const hadBrowser = core.browser;
-    const link = core.previewVideo.link;
-    if (link && core.browserFiles && NATIVE_PASSING_FAILURES.includes(core.browserFiles.get(link) || "")) {
-      core.browserFiles.delete(link);
-    }
-    core.previewVideo = null;
-    core.previewResume = null;
-    core.updateScreen();
-    if (!core.nativeScreen && core.browser && core.browser === hadBrowser) {
-      Promise.resolve(core.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data: null })).catch(() => {
-      });
-    } else if (core.nativeScreen) {
-      core.nativeScreen.resync();
-    }
   }
   function updateScreen(core, json) {
     if (!core.screenReady) return;
@@ -3641,6 +3723,8 @@ var __fvpCore = (() => {
     }
     core.showToast("Reloading the video for you");
   }
+
+  // src/core/native-tracks.ts
   function youtubeTrackChoice(core, id) {
     return Object.assign({}, core.ytTrackChoices && core.ytTrackChoices.get(id));
   }
@@ -3830,84 +3914,6 @@ var __fvpCore = (() => {
       console.log(`[Core] ${id}: this viewer's captions are now ${trackId} (${r.cues.length} lines).`);
       if (core.playlistPanel) core.playlistPanel.renderSoon();
     });
-  }
-  function forgetNativeFailures(core) {
-    for (const [link, why] of [...core.browserFiles || []]) {
-      if (!NATIVE_PASSING_FAILURES.includes(why)) continue;
-      core.browserFiles.delete(link);
-      const ytId = window.MediaSources ? MediaSources.youtubeId(link) : null;
-      if (ytId && core.ytResolver && typeof core.ytResolver.forget === "function") core.ytResolver.forget(ytId);
-    }
-  }
-  function nativeAnotherGo(core, link) {
-    if (core.browserFiles && NATIVE_PASSING_FAILURES.includes(core.browserFiles.get(link) || "")) {
-      core.browserFiles.delete(link);
-    }
-    if (core.youtubeNativeOff) {
-      core.youtubeNativeOff = false;
-      core.youtubeRefusals = 1;
-      core.youtubeHardFailures = Math.min(core.youtubeHardFailures || 0, 1);
-    }
-    const ytId = link && window.MediaSources ? MediaSources.youtubeId(link) : null;
-    if (ytId && core.ytResolver && typeof core.ytResolver.forget === "function") core.ytResolver.forget(ytId);
-    if (core.ytResolver && core.ytResolver.failed && !core.ytResolver.isReady) {
-      core.ytResolver.destroy();
-      core.ytResolver = null;
-    }
-  }
-  function youtubeGetsClickableScreen(core) {
-    core.youtubeNeedsClick = true;
-    console.log(
-      "[Core] YouTube didn't start on the space-page screen, which can't be clicked, so YouTube gets a screen that can for the rest of the visit."
-    );
-    core.notice("YouTube didn't start. If it asks you to confirm you're not a bot, you can click the screen now.");
-    core.updateScreen();
-  }
-  function browserYouTubeStuck(core, link, { embed = false, unavailable = false, title = "" } = {}) {
-    if (!link || !(window.MediaSources && MediaSources.youtubeId(link))) return;
-    const report = () => {
-      if (!unavailable) return;
-      const bot = isYouTubeBotCheck(core.browserFiles && core.browserFiles.get(link));
-      const text = bot ? `${YOUTUBE_BOT_NOTICE} ${YOUTUBE_BOT_HELP}` : `Video unavailable in your region: ${title || link}`;
-      if (bot) core.notice(text, NOTICE_MS * 2);
-      else core.showToast(text);
-      if (core.browser) {
-        Promise.resolve(core.sendBrowserMessage({ path: Commands.SCREEN_NOTICE, data: { text } }, true)).catch(() => {
-        });
-      }
-      (core.unsentUnavailable = core.unsentUnavailable || /* @__PURE__ */ new Set()).add(link);
-      core.sendUnavailable();
-    };
-    if (link !== core.screenLink()) return report();
-    if (core.nativeScreen) return;
-    core.nativeRetried = core.nativeRetried || /* @__PURE__ */ new Set();
-    if (core.nativeRetried.has(link)) return report();
-    const why = core.browserFiles && core.browserFiles.get(link);
-    const anotherGo = embed && why !== "live" && why !== "shorts";
-    if (!anotherGo) return report();
-    const before = { off: core.youtubeNativeOff, refusals: core.youtubeRefusals, hard: core.youtubeHardFailures };
-    core.nativeAnotherGo(link);
-    if (core.browserFiles) core.browserFiles.delete(link);
-    if (!core.wantsNativeScreen(link)) {
-      core.youtubeNativeOff = before.off;
-      core.youtubeRefusals = before.refusals;
-      core.youtubeHardFailures = before.hard;
-      if (why !== void 0) (core.browserFiles = core.browserFiles || /* @__PURE__ */ new Map()).set(link, why);
-      return report();
-    }
-    core.nativeRetried.add(link);
-    console.log(
-      `[Core] YouTube's own player isn't allowed to play ${link} in the browser, so the world's video player tries it again.`
-    );
-    core.notice("YouTube doesn't allow this video in the browser, so the world's video player tries it again.");
-    core.updateScreen();
-  }
-  function sendUnavailable(core) {
-    if (!core.roomJoined) return;
-    for (const link of [...core.unsentUnavailable || []]) {
-      if (!core.sendMessage({ path: Commands.VIDEO_UNAVAILABLE, data: { link } })) return;
-      core.unsentUnavailable.delete(link);
-    }
   }
   function loadCaptionsPref(core) {
     try {

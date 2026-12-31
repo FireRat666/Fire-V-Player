@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 const { SCRIPT_TARGETS, buildServerTarget } = require('../scripts/build.js');
 
@@ -166,7 +167,7 @@ function normalizeText(text, rootDir) {
 }
 
 async function compareSideBySide({ setup, argv = [], env = {}, server = null, check }) {
-  const origSrc = fs.readFileSync(ORIG_PATH, 'utf8');
+  const origSrc = readSource(ORIG_PATH);
   const builtSrc = fs.readFileSync(BUILT_PATH, 'utf8');
   const origProj = makeTempProject(origSrc, setup);
   const builtProj = makeTempProject(builtSrc, setup);
@@ -775,7 +776,7 @@ test('parity: LIBRETRANSLATE_DOCKER with fake docker binary on PATH (list and si
   fs.writeFileSync(dockerShim, `#!/bin/sh\nexec "${process.execPath}" "${helperJs}" "$@"\n`, { mode: 0o755 });
 
   try {
-    const origSrc = fs.readFileSync(ORIG_PATH, 'utf8');
+    const origSrc = readSource(ORIG_PATH);
     const builtSrc = fs.readFileSync(BUILT_PATH, 'utf8');
 
     for (const single of [false, true]) {

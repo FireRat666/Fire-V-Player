@@ -75,7 +75,7 @@ export const HAND_PLACE_PREF_KEY = 'fire-v-player-hand-place';
 export const HAND_COLLAPSED_PREF_KEY = 'fire-v-player-hand-collapsed';
 // The quick options under karaoke's search (karaoke-search-options): words to add to the search,
 // and "silence", a search for a silent track (see PlaylistPanel.searchOption).
-export const DEFAULT_KARAOKE_SEARCH_OPTIONS: readonly string[] = ['karaoke', 'lyrics', 'zoom karaoke', 'silence'];
+export const DEFAULT_KARAOKE_SEARCH_OPTIONS: readonly string[] = ['karaoke', 'lyrics', 'zoom karaoke', 'edkara', 'silence'];
 // How far each press of a volume button moves the volume, pressed again and again quickly the
 // same way (see volumeStep): the first press, the second, the third, and every one after that.
 export const VOLUME_STEPS_UP: readonly number[] = [1, 3, 5, 10];

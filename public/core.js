@@ -238,7 +238,7 @@ var __fvpCore = (() => {
   var AUDIO_CHECK_MS = 1500;
   var HAND_PLACE_PREF_KEY = "fire-v-player-hand-place";
   var HAND_COLLAPSED_PREF_KEY = "fire-v-player-hand-collapsed";
-  var DEFAULT_KARAOKE_SEARCH_OPTIONS = ["karaoke", "lyrics", "zoom karaoke", "silence"];
+  var DEFAULT_KARAOKE_SEARCH_OPTIONS = ["karaoke", "lyrics", "zoom karaoke", "edkara", "silence"];
   var VOLUME_STEPS_UP = [1, 3, 5, 10];
   var VOLUME_STEPS_DOWN = [3, 5, 10];
   var VOLUME_STREAK_MS = 700;

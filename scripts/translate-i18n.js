@@ -63,6 +63,7 @@ const KEEP = /* @__PURE__ */ new Set([
   "No UI Kit in this app, using the plain look",
   "(scrolling list)",
   "zoom karaoke",
+  "edkara",
   "Enter"
 ]);
 const SKIP = /^(Adding|Creating|Making|Moving|Naming) the |_|\w\/\w/;

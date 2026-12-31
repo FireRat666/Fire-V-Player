@@ -666,7 +666,7 @@ export async function buildInternal(panel: PanelState): Promise<void> {
   if (panel.karaoke) {
     const options = Array.isArray(panel.core.karaokeSearchOptions)
       ? panel.core.karaokeSearchOptions
-      : ['karaoke', 'lyrics', 'zoom karaoke', 'silence'];
+      : ['karaoke', 'lyrics', 'zoom karaoke', 'edkara', 'silence'];
     panel.searchOptionChips = options.map(option => kitChip(panel, panel.searchToolsRow!, option, () => searchOption(panel, option), 'add', 'add'));
   }
   panel.recentLabel = await label(panel, panel.searchToolsRow, 'Recent:', {

@@ -1219,6 +1219,18 @@ test('the singer picks the lyrics from a list, which follows the song', async ()
   assert.deepEqual([panel.view, shown(panel.lyricsView), shown(panel.mainView)], ['main', false, true]);
 });
 
+test('a karaoke channel among the quick options takes the place of another, and keeps the song', async () => {
+  const env = createEnv(BUILT_SRC, { karaoke: true });
+  const { panel } = env;
+  await panel.build();
+  await panel.open();
+  panel.openSearch();
+  panel.searchQuery = 'Zombie';
+  const after = ['zoom karaoke', 'edkara', 'edkara', 'lyrics', 'zoom karaoke'].map(o => { panel.searchOption(o); return panel.searchQuery; });
+  assert.deepEqual(after, ['Zombie zoom karaoke', 'Zombie edkara', 'Zombie edkara', 'Zombie edkara lyrics', 'Zombie lyrics zoom karaoke']);
+  panel.destroy();
+});
+
 test('SoundCloud and Audiomack are searched on their own sites, and offer the song that is open', async () => {
   for (const karaoke of [false, true]) {
     const env = createEnv(BUILT_SRC, { karaoke });

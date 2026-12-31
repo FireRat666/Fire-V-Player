@@ -927,7 +927,7 @@ test('parity: reading and defaulting settings, rooms, extra button rows, saved l
     assert.strictEqual(env.core.params.instance, 'global-party');
     assert.strictEqual(env.core.params['legacy-instance'], '');
     assert.deepStrictEqual(cleanVal(env.core.parseSearchOptions('none')), []);
-    assert.deepStrictEqual(cleanVal(env.core.parseSearchOptions('')), ['karaoke', 'lyrics', 'zoom karaoke', 'silence']);
+    assert.deepStrictEqual(cleanVal(env.core.parseSearchOptions('')), ['karaoke', 'lyrics', 'zoom karaoke', 'edkara', 'silence']);
   });
 
   // 2) Own player page (?instance= in address), localhost placement-id, invalid playlist param

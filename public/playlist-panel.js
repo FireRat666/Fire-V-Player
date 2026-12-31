@@ -1595,10 +1595,14 @@ var __fvpPlaylistPanel = (() => {
     }
     addSearchWord(panel, option);
   }
+  var KARAOKE_CHANNELS = ["zoom karaoke", "edkara"];
   function addSearchWord(panel, word) {
-    const q = (panel.searchQuery || "").trim();
+    let q = (panel.searchQuery || "").trim();
     const escaped = String(word).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     if (new RegExp(`(^|\\s)${escaped}(\\s|$)`, "i").test(q)) return;
+    if (KARAOKE_CHANNELS.includes(String(word).toLowerCase())) {
+      for (const other of KARAOKE_CHANNELS) q = q.replace(new RegExp(`(^|\\s)${other}(?=\\s|$)`, "gi"), "").trim();
+    }
     setSearchText(panel, q ? `${q} ${word}` : word);
     if (panel.searchField && typeof panel.searchField.Focus === "function") {
       try {
@@ -4708,7 +4712,7 @@ var __fvpPlaylistPanel = (() => {
     await button(panel, phoneFoot, "✓ Done", () => hidePasteCode(panel), { backgroundColor: "#455a64" });
     panel.searchToolsRow = await row(panel.mainView, { flexWrap: "wrap", overflow: "hidden" });
     if (panel.karaoke) {
-      const options = Array.isArray(panel.core.karaokeSearchOptions) ? panel.core.karaokeSearchOptions : ["karaoke", "lyrics", "zoom karaoke", "silence"];
+      const options = Array.isArray(panel.core.karaokeSearchOptions) ? panel.core.karaokeSearchOptions : ["karaoke", "lyrics", "zoom karaoke", "edkara", "silence"];
       panel.searchOptionChips = options.map((option) => kitChip(panel, panel.searchToolsRow, option, () => searchOption(panel, option), "add", "add"));
     }
     panel.recentLabel = await label(panel, panel.searchToolsRow, "Recent:", {

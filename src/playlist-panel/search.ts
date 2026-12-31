@@ -36,12 +36,19 @@ export function searchOption(panel: PanelState, option: string): void {
   addSearchWord(panel, option);
 }
 
+// Karaoke channels among the quick options: a search is for one of them, so picking one takes the
+// place of another.
+const KARAOKE_CHANNELS = ['zoom karaoke', 'edkara'];
+
 // Karaoke's helper words: adds one to the end of the search, once.
 export function addSearchWord(panel: PanelState, word: string): void {
-  const q = (panel.searchQuery || '').trim();
+  let q = (panel.searchQuery || '').trim();
   // The words may be the space owner's (karaoke-search-options), so taken as plain text.
   const escaped = String(word).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (new RegExp(`(^|\\s)${escaped}(\\s|$)`, 'i').test(q)) return;
+  if (KARAOKE_CHANNELS.includes(String(word).toLowerCase())) {
+    for (const other of KARAOKE_CHANNELS) q = q.replace(new RegExp(`(^|\\s)${other}(?=\\s|$)`, 'gi'), '').trim();
+  }
   setSearchText(panel, q ? `${q} ${word}` : word);
   if (panel.searchField && typeof panel.searchField.Focus === 'function') {
     try {

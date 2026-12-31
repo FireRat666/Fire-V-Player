@@ -28,10 +28,11 @@ const ADDED = {
     ['Library of Congress, ESO and radio directory', 'Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn) and radio directory']
   ],
   // Only the names: what they do is new.
-  'core.orig.txt': [['\n  setCaptions(on) {', '\n  setLyrics() {}\n  setCaptions(on) {']],
+  'core.orig.txt': [["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"], ['\n  setCaptions(on) {', '\n  setLyrics() {}\n  setCaptions(on) {']],
   'player.orig.txt': [['\n    hideCountdown() {', '\n    updateLyrics() {}\n    hideCountdown() {']],
   'media-players.orig.txt': [['\n  loadStream(opts, el) {', '\n  loadBeatSaver() {}\n  loadStream(opts, el) {']],
   'playlist-panel.orig.txt': [
+    ["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"],
     ["  archive: { label: 'Archive Films'", `  soundcloud: { label: 'SoundCloud' }, audiomack: { label: 'Audiomack' }, audius: { label: 'Audius' }, archiveaudio: { label: 'Archive Music' },
   beatsaver: { label: 'BeatSaver' }, mixcloud: { label: 'Mixcloud' }, hayasaka: { label: 'Hayasaka' }, twitch: { label: 'Twitch' }, vimeo: { label: 'Vimeo' },
   loc: { label: 'Library of Congress' }, bilibili: { label: 'Bilibili' }, rcast: { label: 'Rcast' }, ondacast: { label: 'OndaCast' },
@@ -187,6 +188,7 @@ var newWords = panel => {
   'native-video.orig.txt': [
     ['      this.want = { play: !!play, volume', "      this.script = '';\n      this.want = { play: !!play, volume"]
   ],
+  'scripts/translate-i18n.orig.txt': [["'zoom karaoke', 'Enter'", "'zoom karaoke', 'edkara', 'Enter'"]],
   'scripts/build.orig.txt': [
     ["  serverTarget('archive'),\n", "  serverTarget('archive'),\n  serverTarget('beatsaver'),\n  serverTarget('music'),\n  serverTarget('lyrics'),\n  serverTarget('lyrics-memory'),\n"],
     ["  serverTarget('models/blockedUser'),\n", "  serverTarget('models/blockedUser'),\n  serverTarget('models/lyricsFix'),\n"]

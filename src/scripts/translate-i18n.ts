@@ -81,7 +81,7 @@ const KEEP = new Set<string>(['Fire-V-Player', 'Fire-V-Player Karaoke', 'YouTube
   'Dropbox', 'Twitch', 'Vimeo', 'VDO.Ninja', 'Google Drive', 'Bilibili',
   // Not shown in the panel: log lines, timeout names, words added to a search, a key name.
   'Panel destroyed during build', 'Loading the panel language', 'This app has no UI Kit', 'Using the UI Kit', 'No UI Kit in this app, using the plain look',
-  '(scrolling list)', 'zoom karaoke', 'Enter']);
+  '(scrolling list)', 'zoom karaoke', 'edkara', 'Enter']);
 // Not shown either: what a Unity call that timed out was doing, object and shader names.
 const SKIP = /^(Adding|Creating|Making|Moving|Naming) the |_|\w\/\w/;
 

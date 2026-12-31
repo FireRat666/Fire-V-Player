@@ -2584,22 +2584,7 @@ var __fvpPlaylistPanel = (() => {
     }
   }
 
-  // src/playlist-panel/render.ts
-  function isWaitingItem(item) {
-    return "waiting" in item && item.waiting === true;
-  }
-  function renderSoon(panel) {
-    if (panel.renderTimer) return;
-    panel.renderTimer = setTimeout(() => {
-      panel.renderTimer = null;
-      try {
-        panel.render();
-      } catch (e) {
-        const err = e instanceof Error && e.stack ? e.stack : e;
-        console.warn("[PlaylistPanel] Redraw failed:", err);
-      }
-    }, 100);
-  }
+  // src/playlist-panel/render-now-playing.ts
   function setTimeText(panel, text) {
     panel.setText(panel.timeLabel, text);
     const width = Math.min(380, Math.max(TIME_WIDTH, Math.ceil(text.length * 11)));
@@ -2650,14 +2635,7 @@ var __fvpPlaylistPanel = (() => {
     const f = span > 0 ? (Math.min(range.end, Math.max(range.start, t)) - range.start) / span : 1;
     return Math.round(f * 200) / 2;
   }
-  function render(panel) {
-    if (!panel.built || !panel.visible) return;
-    const player = panel.core.player || {};
-    const playlist = player.playlist || [];
-    const host = isHost(panel);
-    if (panel.browseOffer && panel.siteBrowser && panel.browseOfferHost !== host) setBrowseOffer(panel, panel.browseOffer);
-    const hasPlaylist = playlist.length > 0;
-    const level = controlLevel(player);
+  function renderHeader(panel, player, host, level) {
     const hostName = player.host ? host ? panel.tr("You") : player.host.name || panel.tr("Someone") : "";
     panel.setText(panel.hostChip, player.host ? `@${level === "host" ? "lock" : "lock-open"} ${hostName}` : `@lock ${panel.tr("Connecting...")}`, true);
     if (panel.hostChip) {
@@ -2673,7 +2651,8 @@ var __fvpPlaylistPanel = (() => {
     panel.setStyle(panel.versionLabel, "fontWeight", pageName ? "bold" : "normal");
     panel.setStyle(panel.versionLabel, "color", pageName ? "#80deea" : "#888888");
     panel.setText(panel.infoVersionLabel, version ? panel.tr("Version {version}", { version }) : "");
-    const current = typeof player.currentTrack === "number" ? playlist[player.currentTrack] : void 0;
+  }
+  function renderNowPlaying(panel, player, playlist, current, host, hasPlaylist) {
     const idle = panel.tr(player.host ? panel.karaoke ? "Nobody is singing" : "Nothing playing" : "Connecting...");
     let nowText = current ? current.title || "" : idle;
     if (current && panel.karaoke) {
@@ -2709,46 +2688,14 @@ var __fvpPlaylistPanel = (() => {
       }
     }
     panel.setStyle(panel.muteBtn, "backgroundColor", muted ? "#c62828" : "#455a64");
-    const more = panel.view === "more";
-    const info = panel.view === "info";
-    const picking = panel.view === "lyrics";
-    panel.display(panel.mainView, !more && !info && !picking);
-    panel.display(panel.moreView, more);
-    panel.display(panel.infoView, info);
-    panel.display(panel.lyricsView, picking);
-    showLyricsList(panel, current);
-    panel.display(panel.backBtn, more || info || picking);
-    panel.display(panel.moreBtn, !more);
-    panel.display(panel.infoBtn, !info);
-    const r = panel.pendingReplacement;
-    panel.display(panel.noticeRow, !!r);
-    if (r) {
-      panel.setText(
-        panel.noticeLabel,
-        panel.tr(`Someone can't play "{original}". Replace it with "{alternative}"?`, {
-          original: r.original.title || "",
-          alternative: r.alternative.title || ""
-        })
-      );
-    }
-    panel.display(panel.replaceConfirmBtn, host);
-    if (panel.previewRow) {
-      const pv = panel.core.previewVideo;
-      panel.display(panel.previewRow, !!pv);
-      if (pv) {
-        panel.setText(panel.previewLabel, panel.tr("Previewing on your screen: {title}", { title: pv.title || pv.link }), true);
-        panel.display(panel.previewSingBtn, !isInQueue(panel));
-      }
-    }
-    const shift = Number(current && current.lyrics && current.lyrics.offset) || 0;
-    const shiftText = panel.tr("Lyrics timing: {seconds}s", { seconds: `${shift > 0 ? "+" : ""}${shift}` });
-    panel.setText(panel.lyricsShiftLabel, shiftText, true);
-    panel.setText(panel.lyricsBarLabel, `♪ ${shiftText}`, true);
-    panel.display(panel.lyricsBar, panel.karaoke && canSetLyrics(panel) && wantsLyrics(current, panel.core.lyrics, true));
+  }
+
+  // src/playlist-panel/render-more.ts
+  function renderMore(panel, player, host, hasPlaylist, level) {
     setOnOff(panel, panel.autoSyncBtn, panel.autoSync);
     setOnOff(panel, panel.captionsBtn, panel.core.captions !== false);
     setDropdownValue(panel, panel.lyricsDropdown, panel.core.lyrics || "auto");
-    const named = (list2) => list2.map((t) => [t.id, list2.filter((x) => x.name === t.name).length > 1 ? `${t.name} (${t.id})` : t.name, true]);
+    const named = (list) => list.map((t) => [t.id, list.filter((x) => x.name === t.name).length > 1 ? `${t.name} (${t.id})` : t.name, true]);
     const yt = youtubeTracks(panel);
     panel.ytChoicesFor = ytVideoNow(panel);
     const sounds = yt && yt.audioTracks || [];
@@ -2829,14 +2776,10 @@ var __fvpPlaylistPanel = (() => {
       panel.display(panel.shuffleBtn, host && hasPlaylist);
       panel.display(panel.loadDefaultBtn, host && !hasPlaylist && !!panel.core.params.playlist);
     }
-    if (panel.karaoke && panel.tab === "lists") panel.tab = "playlist";
-    const onSearch = panel.tab === "search";
-    const onLists = panel.tab === "lists";
-    const searching = onSearch && !more;
-    panel.display(panel.nowCard, !searching);
-    panel.display(panel.controlsRow, !searching);
-    showSearchSource(panel);
-    panel.display(panel.searchSpinner, onSearch && !!panel.searchTimer);
+  }
+
+  // src/playlist-panel/render-prompts.ts
+  function renderPrompts(panel, host, onSearch) {
     const bo = panel.browseOffer;
     panel.display(panel.browseOfferRow, !!bo);
     if (bo) {
@@ -2865,14 +2808,14 @@ var __fvpPlaylistPanel = (() => {
     if (pl) {
       const data = panel.listData.get(pl.id);
       const name = data && data.state === "ready" && data.title || (typeof panel.core.listLabel === "function" ? panel.core.listLabel(pl.id) : "playlist");
-      const size2 = data && data.state === "ready" ? ` (${panel.tr("{count} videos", { count: data.items.length })})` : data && data.state === "loading" ? ` (${panel.tr("loading...")})` : "";
+      const size = data && data.state === "ready" ? ` (${panel.tr("{count} videos", { count: data.items.length })})` : data && data.state === "loading" ? ` (${panel.tr("loading...")})` : "";
       const can = host ? "" : canAdd(panel) ? " Only the host can replace the playlist." : " The player is locked: you can save it for yourself.";
       const failed = !!data && data.state === "error";
       panel.setText(
         panel.listPromptLabel,
         failed ? panel.tr("That link isn't a playlist or video this player can use: {error}", { error: data.error }) : panel.tr(
           "That's a playlist: {name}{size}. Replace the playlist, add it all to the end, or save it to Lists (for everyone here, or just for you)?",
-          { name, size: size2 }
+          { name, size }
         ) + (can ? " " + panel.tr(can.trim()) : "")
       );
       const device = !!(data && data.state === "ready" && data.device) || readingHere(panel, pl.id);
@@ -2882,130 +2825,9 @@ var __fvpPlaylistPanel = (() => {
       panel.display(panel.promptSaveBtn, !failed);
       panel.display(panel.promptVideoBtn, pl.video && (canAdd(panel) || addWaits(panel)));
     }
-    const list = listItems(panel);
-    const waitingCount = panel.karaoke ? 0 : list.length - playlist.length;
-    const firstCount = `(${panel.karaoke ? list.length : playlist.length}${waitingCount ? `+${waitingCount}` : ""})`;
-    {
-      const lists = panel.karaoke ? null : getLists(panel);
-      const clean = (t) => String(t).replace(/[;:]/g, " ");
-      const up = (t) => clean(t).toLocaleUpperCase();
-      const choices = [`playlist:${up(`${panel.tr(panel.karaoke ? "Singers" : "Playlist")} ${firstCount}`)}`];
-      if (lists) choices.push(`lists:${up(`${panel.tr("Lists")}${lists.length ? ` (${lists.length})` : ""}`)}`);
-      const searchName = up(panel.tr(panel.karaoke ? "Search Songs" : "Search"));
-      choices.push(`search:${searchName}`);
-      panel.setText(
-        panel.searchNudgeBtn,
-        `${panel.tr(panel.karaoke ? "Press {search} above to find a song" : "Press {search} above to find a video", { search: searchName })}`,
-        true
-      );
-      const joined = choices.join(";");
-      if (panel.kitTabs && panel.kitTabsChoices !== joined) {
-        panel.kitTabsChoices = joined;
-        panel.kitTabs.choices = joined;
-      }
-      const v = onSearch ? "search" : onLists ? "lists" : "playlist";
-      if (panel.kitTabs && changed(panel, panel.kitTabs, "value", v)) panel.kitTabs.value = v;
-    }
-    if (panel.nowBtn) {
-      panel.display(panel.nowBtn, !!(!onSearch && hasPlaylist && (panel.tab !== "playlist" || list.length > pageSize())));
-    }
-    panel.display(panel.searchRow, onSearch);
-    const nudge = !panel.searchFound && !onSearch;
-    panel.display(panel.searchNudgeRow, nudge);
-    pulseSearchNudge(panel, nudge && panel.view === "main");
-    panel.display(panel.phoneCard, onSearch && !!panel.pasteCode);
-    panel.display(panel.searchToolsRow, onSearch);
-    const recent = panel.recentSearches;
-    (panel.recentBtns || []).forEach((btn, k) => {
-      panel.display(btn, k < recent.length);
-      if (k < recent.length) panel.setText(btn, recent[k], true);
-    });
-    panel.display(panel.recentLabel, recent.length > 0);
-    panel.display(panel.clearRecentBtn, recent.length > 0);
-    panel.display(panel.clearResultsBtn, onSearch && (panel.searchResults.length > 0 || panel.searchHidden > 0 || !!panel.searchTimer));
-    const listItemsForTab = onLists ? listEntries(panel) : onSearch ? panel.searchResults : list;
-    const size = pageSize();
-    const pages = Math.max(1, Math.ceil(listItemsForTab.length / size));
-    const start = Math.min(tabStart(panel), maxStart(listItemsForTab.length));
-    setTabStart(panel, start);
-    panel.setText(
-      panel.pageLabel,
-      listItemsForTab.length ? `${start + 1}-${Math.min(listItemsForTab.length, start + size)} / ${listItemsForTab.length}` : "0 / 0"
-    );
-    panel.display(panel.pageLabel, listItemsForTab.length > 0);
-    panel.display(panel.prevPageBtn, pages > 1);
-    panel.display(panel.nextPageBtn, pages > 1);
-    panel.display(panel.firstPageBtn, pages > 2);
-    panel.display(panel.lastPageBtn, pages > 2);
-    const allowAdd = canAdd(panel);
-    const inPlaylist = onLists || onSearch ? new Set(playlist.map((v) => v.link)) : null;
-    panel.waitingLinks = new Set(list.filter(isWaitingItem).map((v) => v.v && v.v.link));
-    const rows = panel.rows || [];
-    for (let k = 0; k < rows.length; k++) {
-      const slot = rows[k];
-      const i = start + k;
-      const v = k < size ? listItemsForTab[i] : null;
-      panel.display(slot.row, !!v);
-      if (!v) continue;
-      const isWait = !onLists && !onSearch && isWaitingItem(v);
-      if (slot.votes && (onLists || onSearch || panel.karaoke || isWait)) panel.display(slot.votes, false);
-      slot.isList = onLists && v.kind === "list";
-      if (onLists) {
-        const entry = v;
-        if (entry.kind === "list") fillListRow(panel, slot, entry.list, host, allowAdd);
-        else fillListItemRow(panel, slot, entry, host, allowAdd, inPlaylist);
-      } else if (onSearch) {
-        fillSearchRow(panel, slot, v, host, inPlaylist);
-      } else if (panel.karaoke) {
-        fillSingerRow(panel, slot, v, i, listItemsForTab, host);
-      } else if (isWait) {
-        fillWaitingRow(panel, slot, v, host);
-      } else {
-        fillPlaylistRow(panel, slot, v, i, player, host);
-      }
-    }
-    let empty = "";
-    let literal = false;
-    if (!listItemsForTab.length && onSearch && !panel.karaoke && panel.searchSource === "screen") {
-      const name = { name: "YOURNAME" };
-      empty = [
-        panel.tr("To share your PC's screen, open this page on the PC, with {name} changed to a name of your own (it can be anything):", name),
-        SCREEN_SHARE_PUBLISH,
-        panel.tr("Then search here for that name, or paste this link with {name} changed to the same name:", name),
-        SCREEN_SHARE_WATCH
-      ].join("\n\n");
-      literal = true;
-    } else if (!listItemsForTab.length) {
-      if (onLists) {
-        empty = "No saved lists. Paste a YouTube playlist or a list of links into + Search & Add (or More > + Add by link) and choose ★ Save for Everyone or ☆ Save for Me.";
-      } else if (onSearch) {
-        empty = panel.karaoke ? "Search for a song above, or paste a link." : "Search YouTube above, or paste a YouTube, Twitch, Vimeo or video link.";
-      } else if (panel.karaoke) {
-        empty = host ? "No singers yet. Use Search to pick a song and join the queue." : "No singers yet. Use Search to pick a song and join the queue. Whoever runs the karaoke should take over the player first: press the host name at the top, then Take Over.";
-      } else {
-        empty = "The playlist is empty. Use Search to add videos.";
-      }
-    }
-    panel.setText(panel.emptyLabel, empty, literal);
-    panel.display(panel.emptyLabel, !!empty);
-    if (empty && panel.emptyLabel) {
-      const icon = onLists ? "bookmark" : literal ? "videocam" : onSearch ? "search" : panel.karaoke ? "mic" : "videocam";
-      if (changed(panel, panel.emptyLabel, "icon", icon)) panel.emptyLabel.icon = icon;
-    }
-    panel.display(panel.madeWithRow, onSearch && !listItemsForTab.length);
-    const hidden = onSearch ? panel.searchHidden || 0 : 0;
-    if (hidden) {
-      panel.setText(
-        panel.hiddenNote,
-        panel.tr(
-          hidden === 1 ? "{count} result hidden: it is for adults, and this world does not allow those." : "{count} results hidden: they are for adults, and this world does not allow those.",
-          { count: hidden }
-        )
-      );
-    }
-    panel.display(panel.hiddenNote, hidden > 0);
-    showSourceGrid(panel, onSearch);
   }
+
+  // src/playlist-panel/render-rows.ts
   function thumbUrl(panel, url, link2) {
     const fromThumb = /^https?:\/\/i\d*\.ytimg\.com\/vi(?:_webp)?\/([a-zA-Z0-9_-]{11})\//.exec(String(url || ""));
     const id = fromThumb && fromThumb[1] || (link2 && panel.core.getId ? panel.core.getId(link2) : null);
@@ -3325,6 +3147,215 @@ var __fvpPlaylistPanel = (() => {
       });
     }
     setButtons(panel, slot, defs);
+  }
+
+  // src/playlist-panel/render-list.ts
+  function isWaitingItem(item) {
+    return "waiting" in item && item.waiting === true;
+  }
+  function renderTabs(panel, playlist, list, hasPlaylist, onSearch, onLists) {
+    const waitingCount = panel.karaoke ? 0 : list.length - playlist.length;
+    const firstCount = `(${panel.karaoke ? list.length : playlist.length}${waitingCount ? `+${waitingCount}` : ""})`;
+    {
+      const lists = panel.karaoke ? null : getLists(panel);
+      const clean = (t) => String(t).replace(/[;:]/g, " ");
+      const up = (t) => clean(t).toLocaleUpperCase();
+      const choices = [`playlist:${up(`${panel.tr(panel.karaoke ? "Singers" : "Playlist")} ${firstCount}`)}`];
+      if (lists) choices.push(`lists:${up(`${panel.tr("Lists")}${lists.length ? ` (${lists.length})` : ""}`)}`);
+      const searchName = up(panel.tr(panel.karaoke ? "Search Songs" : "Search"));
+      choices.push(`search:${searchName}`);
+      panel.setText(
+        panel.searchNudgeBtn,
+        `${panel.tr(panel.karaoke ? "Press {search} above to find a song" : "Press {search} above to find a video", { search: searchName })}`,
+        true
+      );
+      const joined = choices.join(";");
+      if (panel.kitTabs && panel.kitTabsChoices !== joined) {
+        panel.kitTabsChoices = joined;
+        panel.kitTabs.choices = joined;
+      }
+      const v = onSearch ? "search" : onLists ? "lists" : "playlist";
+      if (panel.kitTabs && changed(panel, panel.kitTabs, "value", v)) panel.kitTabs.value = v;
+    }
+    if (panel.nowBtn) {
+      panel.display(panel.nowBtn, !!(!onSearch && hasPlaylist && (panel.tab !== "playlist" || list.length > pageSize())));
+    }
+    panel.display(panel.searchRow, onSearch);
+    const nudge = !panel.searchFound && !onSearch;
+    panel.display(panel.searchNudgeRow, nudge);
+    pulseSearchNudge(panel, nudge && panel.view === "main");
+    panel.display(panel.phoneCard, onSearch && !!panel.pasteCode);
+    panel.display(panel.searchToolsRow, onSearch);
+    const recent = panel.recentSearches;
+    (panel.recentBtns || []).forEach((btn, k) => {
+      panel.display(btn, k < recent.length);
+      if (k < recent.length) panel.setText(btn, recent[k], true);
+    });
+    panel.display(panel.recentLabel, recent.length > 0);
+    panel.display(panel.clearRecentBtn, recent.length > 0);
+    panel.display(panel.clearResultsBtn, onSearch && (panel.searchResults.length > 0 || panel.searchHidden > 0 || !!panel.searchTimer));
+  }
+  function renderRows(panel, player, playlist, list, listItemsForTab, host, onSearch, onLists) {
+    const size = pageSize();
+    const pages = Math.max(1, Math.ceil(listItemsForTab.length / size));
+    const start = Math.min(tabStart(panel), maxStart(listItemsForTab.length));
+    setTabStart(panel, start);
+    panel.setText(
+      panel.pageLabel,
+      listItemsForTab.length ? `${start + 1}-${Math.min(listItemsForTab.length, start + size)} / ${listItemsForTab.length}` : "0 / 0"
+    );
+    panel.display(panel.pageLabel, listItemsForTab.length > 0);
+    panel.display(panel.prevPageBtn, pages > 1);
+    panel.display(panel.nextPageBtn, pages > 1);
+    panel.display(panel.firstPageBtn, pages > 2);
+    panel.display(panel.lastPageBtn, pages > 2);
+    const allowAdd = canAdd(panel);
+    const inPlaylist = onLists || onSearch ? new Set(playlist.map((v) => v.link)) : null;
+    panel.waitingLinks = new Set(list.filter(isWaitingItem).map((v) => v.v && v.v.link));
+    const rows = panel.rows || [];
+    for (let k = 0; k < rows.length; k++) {
+      const slot = rows[k];
+      const i = start + k;
+      const v = k < size ? listItemsForTab[i] : null;
+      panel.display(slot.row, !!v);
+      if (!v) continue;
+      const isWait = !onLists && !onSearch && isWaitingItem(v);
+      if (slot.votes && (onLists || onSearch || panel.karaoke || isWait)) panel.display(slot.votes, false);
+      slot.isList = onLists && v.kind === "list";
+      if (onLists) {
+        const entry = v;
+        if (entry.kind === "list") fillListRow(panel, slot, entry.list, host, allowAdd);
+        else fillListItemRow(panel, slot, entry, host, allowAdd, inPlaylist);
+      } else if (onSearch) {
+        fillSearchRow(panel, slot, v, host, inPlaylist);
+      } else if (panel.karaoke) {
+        fillSingerRow(panel, slot, v, i, listItemsForTab, host);
+      } else if (isWait) {
+        fillWaitingRow(panel, slot, v, host);
+      } else {
+        fillPlaylistRow(panel, slot, v, i, player, host);
+      }
+    }
+  }
+  function renderEmpty(panel, listItemsForTab, host, onSearch, onLists) {
+    let empty = "";
+    let literal = false;
+    if (!listItemsForTab.length && onSearch && !panel.karaoke && panel.searchSource === "screen") {
+      const name = { name: "YOURNAME" };
+      empty = [
+        panel.tr("To share your PC's screen, open this page on the PC, with {name} changed to a name of your own (it can be anything):", name),
+        SCREEN_SHARE_PUBLISH,
+        panel.tr("Then search here for that name, or paste this link with {name} changed to the same name:", name),
+        SCREEN_SHARE_WATCH
+      ].join("\n\n");
+      literal = true;
+    } else if (!listItemsForTab.length) {
+      if (onLists) {
+        empty = "No saved lists. Paste a YouTube playlist or a list of links into + Search & Add (or More > + Add by link) and choose ★ Save for Everyone or ☆ Save for Me.";
+      } else if (onSearch) {
+        empty = panel.karaoke ? "Search for a song above, or paste a link." : "Search YouTube above, or paste a YouTube, Twitch, Vimeo or video link.";
+      } else if (panel.karaoke) {
+        empty = host ? "No singers yet. Use Search to pick a song and join the queue." : "No singers yet. Use Search to pick a song and join the queue. Whoever runs the karaoke should take over the player first: press the host name at the top, then Take Over.";
+      } else {
+        empty = "The playlist is empty. Use Search to add videos.";
+      }
+    }
+    panel.setText(panel.emptyLabel, empty, literal);
+    panel.display(panel.emptyLabel, !!empty);
+    if (empty && panel.emptyLabel) {
+      const icon = onLists ? "bookmark" : literal ? "videocam" : onSearch ? "search" : panel.karaoke ? "mic" : "videocam";
+      if (changed(panel, panel.emptyLabel, "icon", icon)) panel.emptyLabel.icon = icon;
+    }
+    panel.display(panel.madeWithRow, onSearch && !listItemsForTab.length);
+    const hidden = onSearch ? panel.searchHidden || 0 : 0;
+    if (hidden) {
+      panel.setText(
+        panel.hiddenNote,
+        panel.tr(
+          hidden === 1 ? "{count} result hidden: it is for adults, and this world does not allow those." : "{count} results hidden: they are for adults, and this world does not allow those.",
+          { count: hidden }
+        )
+      );
+    }
+    panel.display(panel.hiddenNote, hidden > 0);
+  }
+
+  // src/playlist-panel/render.ts
+  function renderSoon(panel) {
+    if (panel.renderTimer) return;
+    panel.renderTimer = setTimeout(() => {
+      panel.renderTimer = null;
+      try {
+        panel.render();
+      } catch (e) {
+        const err = e instanceof Error && e.stack ? e.stack : e;
+        console.warn("[PlaylistPanel] Redraw failed:", err);
+      }
+    }, 100);
+  }
+  function render(panel) {
+    if (!panel.built || !panel.visible) return;
+    const player = panel.core.player || {};
+    const playlist = player.playlist || [];
+    const host = isHost(panel);
+    if (panel.browseOffer && panel.siteBrowser && panel.browseOfferHost !== host) setBrowseOffer(panel, panel.browseOffer);
+    const hasPlaylist = playlist.length > 0;
+    const level = controlLevel(player);
+    renderHeader(panel, player, host, level);
+    const current = typeof player.currentTrack === "number" ? playlist[player.currentTrack] : void 0;
+    renderNowPlaying(panel, player, playlist, current, host, hasPlaylist);
+    const more = panel.view === "more";
+    const info = panel.view === "info";
+    const picking = panel.view === "lyrics";
+    panel.display(panel.mainView, !more && !info && !picking);
+    panel.display(panel.moreView, more);
+    panel.display(panel.infoView, info);
+    panel.display(panel.lyricsView, picking);
+    showLyricsList(panel, current);
+    panel.display(panel.backBtn, more || info || picking);
+    panel.display(panel.moreBtn, !more);
+    panel.display(panel.infoBtn, !info);
+    const r = panel.pendingReplacement;
+    panel.display(panel.noticeRow, !!r);
+    if (r) {
+      panel.setText(
+        panel.noticeLabel,
+        panel.tr(`Someone can't play "{original}". Replace it with "{alternative}"?`, {
+          original: r.original.title || "",
+          alternative: r.alternative.title || ""
+        })
+      );
+    }
+    panel.display(panel.replaceConfirmBtn, host);
+    if (panel.previewRow) {
+      const pv = panel.core.previewVideo;
+      panel.display(panel.previewRow, !!pv);
+      if (pv) {
+        panel.setText(panel.previewLabel, panel.tr("Previewing on your screen: {title}", { title: pv.title || pv.link }), true);
+        panel.display(panel.previewSingBtn, !isInQueue(panel));
+      }
+    }
+    const shift = Number(current && current.lyrics && current.lyrics.offset) || 0;
+    const shiftText = panel.tr("Lyrics timing: {seconds}s", { seconds: `${shift > 0 ? "+" : ""}${shift}` });
+    panel.setText(panel.lyricsShiftLabel, shiftText, true);
+    panel.setText(panel.lyricsBarLabel, `♪ ${shiftText}`, true);
+    panel.display(panel.lyricsBar, panel.karaoke && canSetLyrics(panel) && wantsLyrics(current, panel.core.lyrics, true));
+    renderMore(panel, player, host, hasPlaylist, level);
+    if (panel.karaoke && panel.tab === "lists") panel.tab = "playlist";
+    const onSearch = panel.tab === "search";
+    const onLists = panel.tab === "lists";
+    const searching = onSearch && !more;
+    panel.display(panel.nowCard, !searching);
+    panel.display(panel.controlsRow, !searching);
+    showSearchSource(panel);
+    panel.display(panel.searchSpinner, onSearch && !!panel.searchTimer);
+    renderPrompts(panel, host, onSearch);
+    const list = listItems(panel);
+    renderTabs(panel, playlist, list, hasPlaylist, onSearch, onLists);
+    const listItemsForTab = onLists ? listEntries(panel) : onSearch ? panel.searchResults : list;
+    renderRows(panel, player, playlist, list, listItemsForTab, host, onSearch, onLists);
+    renderEmpty(panel, listItemsForTab, host, onSearch, onLists);
+    showSourceGrid(panel, onSearch);
   }
 
   // src/playlist-panel/placement.ts

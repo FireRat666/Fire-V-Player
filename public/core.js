@@ -394,7 +394,7 @@ var __fvpCore = (() => {
     }
   });
 
-  // src/core/audio-head.ts
+  // src/core/head-tracking.ts
   function trackHead(core) {
     const scene = core.banterScene();
     if (!scene || core.onHeadPose) return;
@@ -524,6 +524,8 @@ var __fvpCore = (() => {
     }
     return core.headPose();
   }
+
+  // src/core/audio-mode.ts
   function setupSpatial(core) {
     const scene = core.banterScene();
     if (!scene || core.onPoseUpdate) return;
@@ -655,6 +657,8 @@ var __fvpCore = (() => {
   function audioModeLabel(core) {
     return core.audioMode().toUpperCase() + (core.viewerAudio ? "" : " (default)");
   }
+
+  // src/core/audio-speakers.ts
   function audioScreenObject(core) {
     const U = typeof BS !== "undefined" && BS.Unity;
     if (!U || !U.AudioSource) return null;

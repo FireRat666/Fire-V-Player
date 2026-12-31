@@ -4379,15 +4379,7 @@ var __fvpCore = (() => {
     return !!range && range.end - t < LIVE_NEAR_S;
   }
 
-  // src/lyrics/feed.ts
-  function setLyricsOf(items, data) {
-    const d = data || {};
-    items.forEach((v) => {
-      if (v && d.link && v.link === d.link) v.lyrics = d.lyrics || {};
-    });
-  }
-
-  // src/core/websocket.ts
+  // src/core/websocket-connection.ts
   function addMessageListener(core, fn) {
     core.messageListeners = core.messageListeners || [];
     core.messageListeners.push(fn);
@@ -4496,6 +4488,21 @@ var __fvpCore = (() => {
     }
     return false;
   }
+  function requestState(core) {
+    if (!core.connected()) return false;
+    core.sendMessage({ path: Commands.REQUEST_STATE });
+    return true;
+  }
+
+  // src/lyrics/feed.ts
+  function setLyricsOf(items, data) {
+    const d = data || {};
+    items.forEach((v) => {
+      if (v && d.link && v.link === d.link) v.lyrics = d.lyrics || {};
+    });
+  }
+
+  // src/core/websocket-messages.ts
   function parseMessage(core, msg) {
     let json;
     try {
@@ -4783,11 +4790,6 @@ var __fvpCore = (() => {
       console.error("[Core] Could not update the screen buttons:", e);
     }
     core.notifyListeners(json);
-  }
-  function requestState(core) {
-    if (!core.connected()) return false;
-    core.sendMessage({ path: Commands.REQUEST_STATE });
-    return true;
   }
   function fixTrackMismatch(core, state, data) {
     if (!state || !data || !data.track) return false;

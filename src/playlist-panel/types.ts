@@ -59,6 +59,7 @@ export type SearchSourceKey =
   | 'archiveaudio'
   | 'mixcloud'
   | 'hayasaka'
+  | 'monochrome'
   | 'twitch'
   | 'vimeo'
   | 'loc'

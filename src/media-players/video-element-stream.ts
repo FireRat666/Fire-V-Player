@@ -1,6 +1,7 @@
 // Finding the address a link plays from, and whether it's for adults.
 
 import { beatSaverSong } from './beatsaver';
+import { ensurePlaybackSession, withPlaybackSession } from './monochrome-session';
 import { RATING_TIMEOUT_MS } from './constants';
 import type { MediaSourceOptions, RatingApiResponse, StreamApiResponse } from './types';
 import type { VideoElementSource } from './video-element-source';
@@ -110,6 +111,10 @@ export function loadServerStream(source: VideoElementSource, opts: MediaSourceOp
         source.loadBeatSaver(opts, el, body.url!);
         return;
       }
+      if (body.type === 'monochrome') {
+        loadMonochrome(source, opts, el, body.url!);
+        return;
+      }
       // A radio station's MPEG-TS stream goes through mpegts.js; its other sound plays as a file.
       const type = body.type === 'mpegts' ? 'mpegts' : body.audio ? 'file' : 'hls';
       source.load(opts, { type, live: !!body.live, noReferrer: !!body.noReferrer }, el, body.url!);
@@ -119,6 +124,21 @@ export function loadServerStream(source: VideoElementSource, opts: MediaSourceOp
       // A station whose stream couldn't be found says so on its card, not "Tuning in...".
       if (source.radioCard) source.radioCard.show(false, false, true);
       opts.onError(err.message);
+    });
+}
+
+/** Plays a Monochrome song: its address needs a playback session (a solved challenge) as ?s=. */
+export function loadMonochrome(source: VideoElementSource, opts: MediaSourceOptions, el: HTMLVideoElement, url: string): void {
+  ensurePlaybackSession()
+    .then(session => {
+      if (source.destroyed) return;
+      el.src = withPlaybackSession(url, session);
+      source.monoState = { url: el.src, base: url, retried: !!(source.monoState && source.monoState.retried) };
+    })
+    .catch((err: Error) => {
+      if (source.destroyed) return;
+      console.warn('[MediaSwitch] Monochrome session failed:', err);
+      opts.onError("Couldn't get past Monochrome's check, so this song doesn't play.");
     });
 }
 

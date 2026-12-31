@@ -25,7 +25,7 @@ const ADDED = {
     ["ADMIN_TAKE_OVER: 'admin-take-over' //", "ADMIN_TAKE_OVER: 'admin-take-over', SET_LYRICS: 'set-lyrics', LYRICS_CHANGED: 'lyrics-changed', LYRICS_LIST: 'lyrics-list', LYRICS_MODE: 'lyrics-mode' //"]
   ],
   'media-sources.orig.txt': [
-    ['Library of Congress, ESO and radio directory', 'Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn) and radio directory']
+    ['Library of Congress, ESO and radio directory', 'Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome and radio directory']
   ],
   // Only the names: what they do is new.
   'core.orig.txt': [["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"], ['\n  setCaptions(on) {', '\n  setLyrics() {}\n  syncHeadWatch() {}\n  setCaptions(on) {'],
@@ -135,7 +135,7 @@ var newWords = panel => {
     "'Search YouTube, or press the button beside the box to pick another site. Or paste a link.'"],
     ['"With Shoutcast, internet-radio.com or Tubi picked, opens its site beside the panel. Play a station, or open a movie or series, and it offers to add it."',
       "'Opens the picked site beside the panel. Open a video or a song there, or play a station, and it offers to add it.'"],
-    ["image: 'Image' })", "beatsaver: 'BeatSaver', soundcloud: 'SoundCloud', audiomack: 'Audiomack', mixcloud: 'Mixcloud', audius: 'Audius', hayasaka: 'Hayasaka', image: 'Image' })"],
+    ["image: 'Image' })", "beatsaver: 'BeatSaver', soundcloud: 'SoundCloud', audiomack: 'Audiomack', mixcloud: 'Mixcloud', audius: 'Audius', hayasaka: 'Hayasaka', monochrome: 'Monochrome', image: 'Image' })"],
     ['for (const option of options) this.kitChip(', 'this.optionChips = [];\n      for (const option of options) this.optionChips[this.optionChips.length] = this.kitChip('],
     ["    // A pasted playlist: what to do with it.\n", `    if (this.karaoke) {
       this.lyricsBar = await row(rootEl, { display: 'none', marginTop: '6px', backgroundColor: '#1e3a5f', borderRadius: '10px', paddingLeft: '10px', paddingRight: '6px', paddingTop: '4px', paddingBottom: '4px' });

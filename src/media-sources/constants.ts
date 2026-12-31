@@ -49,11 +49,11 @@ export const TWITCH_PAGES = new Set([
  */
 export const TRUSTED = new Set([
   'youtube', 'twitch', 'twitchclip', 'vimeo', 'archive', 'loc', 'tubi', 'nasa', 'eso', 'bilibili', 'beatsaver',
-  'soundcloud', 'audiomack', 'mixcloud', 'audius', 'hayasaka'
+  'soundcloud', 'audiomack', 'mixcloud', 'audius', 'hayasaka', 'monochrome'
 ]);
 
 /** Rejection message displayed when untrusted direct media links are queued in restricted rooms. */
-export const UNTRUSTED_MESSAGE = 'This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn) and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.';
+export const UNTRUSTED_MESSAGE = 'This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.';
 
 /**
  * The US film and TV ratings that play without the mature-links setting: up to PG-13 and TV-14.

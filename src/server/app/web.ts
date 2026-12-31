@@ -68,7 +68,7 @@ export function setupWebserver(app: App): void {
       const kind = media.detect(link);
       res.set('Cache-Control', 'no-store').json(await (kind && kind.type === 'radio' ? radio.streamFor(link)
         : kind && kind.type === 'beatsaver' ? beatsaver.streamFor(link)
-        : kind && (kind.type === 'audius' || kind.type === 'hayasaka') ? music.streamFor(link) : streaming.streamFor(link)));
+        : kind && (kind.type === 'audius' || kind.type === 'hayasaka' || kind.type === 'monochrome') ? music.streamFor(link) : streaming.streamFor(link)));
     } catch (e) {
       res.status(422).json({ error: (e as Error).message || "Couldn't find that video's stream." });
     }

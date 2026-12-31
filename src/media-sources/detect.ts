@@ -178,6 +178,12 @@ export function detect(link: string): DetectedMedia | null {
     const id = parts[parts.length - 1];
     return /^[A-Za-z0-9_-]{6,20}$/.test(id) ? { type: 'hayasaka', id, stream: true } : null;
   }
+  // Monochrome (monochrome.st): a track's page (/track/<snowflake id>), whose sound the server
+  // points at (server/music.js).
+  if ((host === 'monochrome.st' || host === 'monochrome.tf') && parts[0] === 'track' && parts.length === 2) {
+    const id = parts[1];
+    return /^\d{17,20}$/.test(id) ? { type: 'monochrome', id, stream: true } : null;
+  }
   // Library of Congress films: an item page (loc.gov/item/<id>/ or lccn.loc.gov/<id>), a film's
   // handle (hdl.loc.gov/loc.mbrsmi/<collection>.<number>) or resource page
   // (loc.gov/resource/mbrsmi.<collection>.<number>/), which the server turns into the film's

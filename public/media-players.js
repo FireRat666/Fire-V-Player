@@ -82,7 +82,7 @@
     PAUSED: 2,
     BUFFERING: 3
   };
-  var SONG_TYPES = ["beatsaver", "audius", "hayasaka"];
+  var SONG_TYPES = ["beatsaver", "audius", "hayasaka", "monochrome"];
   var RATING_TIMEOUT_MS = 15e3;
   var MEDIA_SCRIPTS = {
     hls: "https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js",
@@ -1439,6 +1439,160 @@
     }
   };
 
+  // src/media-players/monochrome-session.ts
+  var TURNSTILE_SITE_KEY = "0x4AAAAAAGmew3RJQYpSCpQZ";
+  var SESSION_ENDPOINT = "https://apiv2.monochrome.st/session";
+  var STORAGE_KEY = "playback-session";
+  var RENEW_MARGIN_SECS = 30 * 60;
+  var SOLVE_TIMEOUT_MS = 45e3;
+  var RETRY_AFTER_FAILURE_MS = 3e4;
+  var PROTECTED_HOSTS = ["apiv2", "apiv2n2", "search-api", "tracks", "senl"].map((h) => h + ".monochrome.st");
+  var TURNSTILE_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+  var pending = null;
+  var lastFailure = 0;
+  var nowSecs = () => Math.floor(Date.now() / 1e3);
+  function load() {
+    try {
+      const v = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+      return v && typeof v.session === "string" && typeof v.expires === "number" ? v : null;
+    } catch (_e) {
+      return null;
+    }
+  }
+  function save(s) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+    } catch (_e) {
+    }
+  }
+  function clearPlaybackSession() {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch (_e) {
+    }
+  }
+  function needsFramedChallenge() {
+    return !/^https?:$/.test(location.protocol) || location.hostname === "tauri.localhost";
+  }
+  function loadTurnstile() {
+    const win = window;
+    if (win.turnstile) return Promise.resolve(win.turnstile);
+    return new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = TURNSTILE_SRC;
+      script.async = true;
+      script.onload = () => win.turnstile ? resolve(win.turnstile) : reject(new Error("Turnstile unavailable"));
+      script.onerror = () => reject(new Error("Turnstile failed to load"));
+      document.head.appendChild(script);
+    });
+  }
+  function solveDirect() {
+    return loadTurnstile().then((turnstile) => new Promise((resolve, reject) => {
+      const box = document.createElement("div");
+      box.style.cssText = "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483647";
+      document.body.appendChild(box);
+      let widgetId = "";
+      const done = () => {
+        clearTimeout(timer);
+        try {
+          if (widgetId) turnstile.remove(widgetId);
+        } catch (_e) {
+        }
+        box.remove();
+      };
+      const timer = setTimeout(() => {
+        done();
+        reject(new Error("Timed out waiting for the Monochrome check"));
+      }, SOLVE_TIMEOUT_MS);
+      widgetId = turnstile.render(box, {
+        sitekey: TURNSTILE_SITE_KEY,
+        appearance: "interaction-only",
+        callback: (token) => {
+          done();
+          resolve(token);
+        },
+        "error-callback": () => {
+          done();
+          reject(new Error("The Monochrome check failed"));
+        }
+      });
+    }));
+  }
+  function solveFramed() {
+    return new Promise((resolve, reject) => {
+      const frame = document.createElement("iframe");
+      frame.src = "https://monochrome.st/challenge";
+      frame.style.cssText = "position:fixed;left:50%;top:50%;width:320px;height:120px;border:0;transform:translate(-50%,-50%);z-index:2147483647";
+      const finish = () => {
+        clearTimeout(timer);
+        window.removeEventListener("message", onMessage);
+        frame.remove();
+      };
+      const onMessage = (ev) => {
+        const d = ev.data;
+        if (ev.source !== frame.contentWindow || !d || d.source !== "monochrome-challenge") return;
+        if (d.type === "token" && typeof d.token === "string") {
+          finish();
+          resolve(d.token);
+        }
+      };
+      const timer = setTimeout(() => {
+        finish();
+        reject(new Error("Timed out waiting for the Monochrome check"));
+      }, SOLVE_TIMEOUT_MS);
+      window.addEventListener("message", onMessage);
+      document.body.appendChild(frame);
+    });
+  }
+  function trade(token) {
+    return fetch(SESSION_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token })
+    }).then((res) => {
+      if (!res.ok) throw new Error("Monochrome refused the check (" + res.status + ")");
+      return res.json();
+    }).then((body) => {
+      if (!body || typeof body.session !== "string" || typeof body.expires !== "number") {
+        throw new Error("Monochrome gave no session");
+      }
+      save({ session: body.session, expires: body.expires });
+      return body.session;
+    });
+  }
+  function ensurePlaybackSession() {
+    const current = load();
+    if (current && current.expires - nowSecs() > RENEW_MARGIN_SECS) return Promise.resolve(current.session);
+    if (pending) return pending;
+    if (Date.now() - lastFailure < RETRY_AFTER_FAILURE_MS) {
+      return Promise.reject(new Error("Couldn't pass Monochrome's check. Try again in a moment."));
+    }
+    pending = (needsFramedChallenge() ? solveFramed() : solveDirect()).then(trade).catch((err) => {
+      lastFailure = Date.now();
+      throw err;
+    }).then(
+      (session) => {
+        pending = null;
+        return session;
+      },
+      (err) => {
+        pending = null;
+        throw err;
+      }
+    );
+    return pending;
+  }
+  function withPlaybackSession(url, session) {
+    try {
+      const u = new URL(url);
+      if (PROTECTED_HOSTS.indexOf(u.hostname) < 0) return url;
+      u.searchParams.set("s", session);
+      return u.toString();
+    } catch (_e) {
+      return url;
+    }
+  }
+
   // src/media-players/video-element-stream.ts
   function checkRating(source, opts, then) {
     const controller = new AbortController();
@@ -1514,12 +1668,27 @@
         source.loadBeatSaver(opts, el, body.url);
         return;
       }
+      if (body.type === "monochrome") {
+        loadMonochrome(source, opts, el, body.url);
+        return;
+      }
       const type = body.type === "mpegts" ? "mpegts" : body.audio ? "file" : "hls";
       source.load(opts, { type, live: !!body.live, noReferrer: !!body.noReferrer }, el, body.url);
     }).catch((err) => {
       if (source.destroyed) return;
       if (source.radioCard) source.radioCard.show(false, false, true);
       opts.onError(err.message);
+    });
+  }
+  function loadMonochrome(source, opts, el, url) {
+    ensurePlaybackSession().then((session) => {
+      if (source.destroyed) return;
+      el.src = withPlaybackSession(url, session);
+      source.monoState = { url: el.src, base: url, retried: !!(source.monoState && source.monoState.retried) };
+    }).catch((err) => {
+      if (source.destroyed) return;
+      console.warn("[MediaSwitch] Monochrome session failed:", err);
+      opts.onError("Couldn't get past Monochrome's check, so this song doesn't play.");
     });
   }
   function loadBeatSaver(source, opts, el, url) {
@@ -1599,7 +1768,7 @@
   };
 
   // src/media-players/video-element-load.ts
-  function load(source, opts, media, el, url) {
+  function load2(source, opts, media, el, url) {
     const hls = media.type === "hls";
     if (media.type === "mpegts") {
       loadMpegTs(source, opts, media, el, url);
@@ -1771,10 +1940,16 @@
         this.applyPendingSeek();
       });
       el.addEventListener("progress", () => this.applyPendingSeek());
-      el.addEventListener(
-        "error",
-        () => opts.onError("Couldn't play this video. The link may be wrong, or the site may not allow it here.")
-      );
+      el.addEventListener("error", () => {
+        const mono = this.monoState;
+        if (mono && !mono.retried && el.src === mono.url) {
+          mono.retried = true;
+          clearPlaybackSession();
+          loadMonochrome(this, opts, el, mono.base);
+          return;
+        }
+        opts.onError("Couldn't play this video. The link may be wrong, or the site may not allow it here.");
+      });
       if (el.textTracks && el.textTracks.addEventListener) {
         el.textTracks.addEventListener("addtrack", () => this.applyCaptions());
       }
@@ -1923,7 +2098,7 @@
     }
     // ---- loading it (see video-element-load.ts)
     load(opts, media, el, url) {
-      load(this, opts, media, el, url);
+      load2(this, opts, media, el, url);
     }
     // ---- captions (see video-element-captions.ts)
     applyCaptions() {

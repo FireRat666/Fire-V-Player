@@ -13,8 +13,10 @@ import {
   loadStream,
   matureAllowed,
   loadServerStream,
-  loadBeatSaver
+  loadBeatSaver,
+  loadMonochrome
 } from './video-element-stream';
+import { clearPlaybackSession } from './monochrome-session';
 import { load } from './video-element-load';
 import { applyCaptions } from './video-element-captions';
 
@@ -36,6 +38,7 @@ export class VideoElementSource extends BaseMediaSource {
   songCard?: HTMLElement;
   songUrl?: string;
   zipFetch?: AbortController;
+  monoState?: { url: string; base: string; retried: boolean };
 
   constructor(opts: MediaSourceOptions, media: DetectedMedia) {
     super(opts);
@@ -81,9 +84,17 @@ export class VideoElementSource extends BaseMediaSource {
       this.applyPendingSeek();
     });
     el.addEventListener('progress', () => this.applyPendingSeek());
-    el.addEventListener('error', () =>
-      opts.onError("Couldn't play this video. The link may be wrong, or the site may not allow it here.")
-    );
+    el.addEventListener('error', () => {
+      // A Monochrome song whose session was rejected gets one new session, then plays again.
+      const mono = this.monoState;
+      if (mono && !mono.retried && el.src === mono.url) {
+        mono.retried = true;
+        clearPlaybackSession();
+        loadMonochrome(this, opts, el, mono.base);
+        return;
+      }
+      opts.onError("Couldn't play this video. The link may be wrong, or the site may not allow it here.");
+    });
     // Caption tracks can turn up at any point while a stream loads.
     if (el.textTracks && el.textTracks.addEventListener) {
       el.textTracks.addEventListener('addtrack', () => this.applyCaptions());

@@ -7,8 +7,11 @@ const NAMES = {
   mixcloud: "Mixcloud",
   soundcloud: "SoundCloud",
   audiomack: "Audiomack",
-  hayasaka: "Hayasaka"
+  hayasaka: "Hayasaka",
+  monochrome: "Monochrome"
 };
+const JUKEBOX = "https://api.jukebox.work";
+const MONO = "https://apiv2.monochrome.st";
 const AUDIUS = "https://api.audius.co/v1";
 const SAAVN = "https://saavn-home.8man.in/api";
 const APP = "karaoke-player";
@@ -65,6 +68,29 @@ function hayasakaItem(s) {
   const biggest = images.length ? images[images.length - 1] : null;
   return item("hayasaka", link, songTitle(s.name || s.title, by), by, picture(biggest && biggest.url), ms(s.duration));
 }
+function monochromeItem(t) {
+  const id = String(t && (t.trackId || t.id) || "");
+  if (!t || !/^\d{17,20}$/.test(id) || t.playable === false) return null;
+  const names = Array.isArray(t.artistNames) ? t.artistNames : [];
+  const first = t.artists && t.artists[0];
+  const by = text(names[0] || first && (first.name || first.displayName), 100);
+  const duration = Number(t.duration);
+  return item(
+    "monochrome",
+    `https://monochrome.st/track/${id}`,
+    songTitle(text(t.title, 300), by),
+    by,
+    picture(t.artwork),
+    duration > 0 ? Math.round(duration) : 0
+  );
+}
+function monochromeTrack(id) {
+  return cache.remember(
+    `mono|${id}`,
+    ITEM_TTL_MS,
+    () => fetchJson("monochrome", `${JUKEBOX}/catalog/tracks/${encodeURIComponent(id)}`, "That Monochrome song isn't there.")
+  );
+}
 function saavnSong(link) {
   return cache.remember(`saavn|${link}`, ITEM_TTL_MS, async () => {
     const gone = "That Hayasaka song isn't there.";
@@ -92,6 +118,9 @@ function search(site, term) {
     if (site === "audius") {
       const body = await fetchJson(site, `${AUDIUS}/tracks/search?query=${encodeURIComponent(q)}&limit=${MAX_RESULTS}&app_name=${APP}`, none);
       found = (Array.isArray(body.data) ? body.data : []).map(audiusItem);
+    } else if (site === "monochrome") {
+      const body = await fetchJson(site, `${JUKEBOX}/default/search?q=${encodeURIComponent(q)}`, none);
+      found = (Array.isArray(body.tracks) ? body.tracks : []).slice(0, MAX_RESULTS).map(monochromeItem);
     } else if (site === "hayasaka") {
       const body = await fetchJson(site, `${SAAVN}/search?query=${encodeURIComponent(q)}`, none);
       const songs = body.data && typeof body.data === "object" ? body.data.songs : null;
@@ -136,6 +165,11 @@ async function embedItem(site, id) {
 }
 async function resolveLink(link) {
   const { site, id } = mediaOf(link);
+  if (site === "monochrome") {
+    const found2 = monochromeItem(await monochromeTrack(id));
+    if (!found2) throw new Error("That Monochrome song can't be played here.");
+    return found2;
+  }
   if (site === "hayasaka") {
     const found2 = hayasakaItem(await saavnSong(link));
     if (!found2) throw new Error("That Hayasaka song can't be played here.");
@@ -158,6 +192,9 @@ async function streamFor(link) {
   if (site === "audius") {
     const track = await audiusTrack(id);
     if (audiusItem(track)) url = `${AUDIUS}/tracks/${encodeURIComponent(String(track.id))}/stream?app_name=${APP}`;
+  } else if (site === "monochrome") {
+    if (!monochromeItem(await monochromeTrack(id))) throw new Error(`That ${NAMES[site]} song can't be played here.`);
+    return { url: `${MONO}/default/track/${id}`, live: false, audio: true, type: "monochrome" };
   } else if (site === "hayasaka") {
     url = saavnStreamUrl(await saavnSong(link));
   }

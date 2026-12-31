@@ -116,8 +116,8 @@ export function onBrowseMessage(panel: PanelState, msg: SiteBrowserMessage): voi
 }
 
 // The sites whose own pages of a video, song or station are offered by their address alone.
-const PAGE_TYPES = ['twitch', 'twitchclip', 'vimeo', 'loc', 'nasa', 'eso', 'bilibili', 'beatsaver', 'audius', 'mixcloud', 'hayasaka'];
-const SONG_TYPES = ['beatsaver', 'audius', 'mixcloud', 'hayasaka'];
+const PAGE_TYPES = ['twitch', 'twitchclip', 'vimeo', 'loc', 'nasa', 'eso', 'bilibili', 'beatsaver', 'audius', 'mixcloud', 'hayasaka', 'monochrome'];
+const SONG_TYPES = ['beatsaver', 'audius', 'mixcloud', 'hayasaka', 'monochrome'];
 // What sites put round a page's own name in its title.
 const TITLE_EXTRAS = [
   /^\(\d+\)\s+/, // YouTube's count of notifications

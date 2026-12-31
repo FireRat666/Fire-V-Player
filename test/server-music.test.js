@@ -69,6 +69,21 @@ test('Hayasaka: search finds JioSaavn songs, and a song streams from JioSaavn\'s
   await assert.rejects(music.streamFor('https://www.jiosaavn.com/song/gone/Qw9edk1hY0Y'), /isn't there/);
 });
 
+test('Monochrome searches its catalog and streams from its own CDN', async () => {
+  const music = fresh('music');
+  const id = '154150918357520384';
+  const track = { trackId: id, id, title: 'Demons', artistNames: ['Imagine Dragons'], artwork: 'https://x.test/a.jpg', duration: 177000, playable: true };
+  fakeFetch(u => (u.pathname.endsWith('/search')
+    ? { tracks: [track, { ...track, trackId: '154150918357520385', id: '154150918357520385', playable: false }] }
+    : { ...track, artists: [{ name: 'Imagine Dragons' }] }));
+  const found = await music.search('monochrome', 'Demons');
+  assert.deepEqual(found.map(v => v.title), ['Imagine Dragons - Demons']);
+  assert.deepEqual([found[0].link, found[0].duration, found[0].source], [`https://monochrome.st/track/${id}`, 177000, 'monochrome']);
+  const resolved = await music.resolveLink(found[0].link);
+  assert.equal(resolved.channel.name, 'Imagine Dragons');
+  assert.deepEqual(await music.streamFor(resolved.link), { url: `https://apiv2.monochrome.st/default/track/${id}`, live: false, audio: true, type: 'monochrome' });
+});
+
 test('Mixcloud, SoundCloud and Audiomack links get their titles from the site', async () => {
   const music = fresh('music');
   fakeFetch(u => {

@@ -147,9 +147,10 @@ var MediaSources = (() => {
     "audiomack",
     "mixcloud",
     "audius",
-    "hayasaka"
+    "hayasaka",
+    "monochrome"
   ]);
-  var UNTRUSTED_MESSAGE = "This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn) and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.";
+  var UNTRUSTED_MESSAGE = "This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.";
   var SUITABLE_RATINGS = /* @__PURE__ */ new Set([
     "G",
     "PG",
@@ -293,6 +294,10 @@ var MediaSources = (() => {
     if (host === "jiosaavn.com" && parts[0] === "song" && (parts.length === 2 || parts.length === 3)) {
       const id = parts[parts.length - 1];
       return /^[A-Za-z0-9_-]{6,20}$/.test(id) ? { type: "hayasaka", id, stream: true } : null;
+    }
+    if ((host === "monochrome.st" || host === "monochrome.tf") && parts[0] === "track" && parts.length === 2) {
+      const id = parts[1];
+      return /^\d{17,20}$/.test(id) ? { type: "monochrome", id, stream: true } : null;
     }
     if (host === "loc.gov" || host === "lccn.loc.gov" || host === "hdl.loc.gov") {
       const ID = /^[A-Za-z]{0,8}\d{6,14}$/;

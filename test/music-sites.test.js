@@ -25,7 +25,9 @@ test('songs are told from the sites\' other pages', () => {
     ['https://www.mixcloud.com/dj/a-show/', 'mixcloud', 'dj/a-show'],
     ['https://audius.co/dj/a-song-1', 'audius', 'dj/a-song-1'],
     ['https://www.jiosaavn.com/song/demons/Qw9edk1hY0Y', 'hayasaka', 'Qw9edk1hY0Y'],
-    ['https://m.jiosaavn.com/song/demons/Qw9edk1hY0Y', 'hayasaka', 'Qw9edk1hY0Y']
+    ['https://m.jiosaavn.com/song/demons/Qw9edk1hY0Y', 'hayasaka', 'Qw9edk1hY0Y'],
+    ['https://www.monochrome.st/track/154150918357520384', 'monochrome', '154150918357520384'],
+    ['https://monochrome.tf/track/154150918357520384', 'monochrome', '154150918357520384']
   ]) {
     const m = MediaSources.detect(link);
     assert.deepEqual([m && m.type, m && m.id], [type, id], link);
@@ -37,10 +39,12 @@ test('songs are told from the sites\' other pages', () => {
     'https://audiomack.com/search?q=x', 'https://www.mixcloud.com/dj/', 'https://www.mixcloud.com/discover/house/', 'https://audius.co/dj/playlist/x',
     'https://soundcloud.com.evil.test/a/b', 'https://www.jiosaavn.com/', 'https://www.jiosaavn.com/album/some-album/a',
     'https://www.jiosaavn.com/song/a', 'https://www.jiosaavn.com/song/a/b/c', 'https://jiosaavn.com.evil.test/song/a/b',
-    'https://www.jiosaavn.com.evil.test/song/a/b'
+    'https://www.jiosaavn.com.evil.test/song/a/b', 'https://monochrome.st/', 'https://monochrome.st/track/a',
+    'https://monochrome.st/track/123', 'https://monochrome.st/track/154150918357520384/x',
+    'https://monochrome.st.evil.test/track/154150918357520384'
   ]) {
     const m = MediaSources.detect(link);
-    assert.ok(!m || !['soundcloud', 'audiomack', 'mixcloud', 'audius', 'hayasaka'].includes(m.type), link);
+    assert.ok(!m || !['soundcloud', 'audiomack', 'mixcloud', 'audius', 'hayasaka', 'monochrome'].includes(m.type), link);
   }
 });
 
@@ -52,6 +56,7 @@ test('lyrics show on songs, and in karaoke on any sound file', () => {
   const v = (link, title = 'A - B (Karaoke Version)') => ({ link, title });
   assert.equal(wantsLyrics(v('https://soundcloud.com/some-user/a-song'), 'auto', false), true);
   assert.equal(wantsLyrics(v('https://www.jiosaavn.com/song/demons/Qw9edk1hY0Y'), 'auto', false), true);
+  assert.equal(wantsLyrics(v('https://monochrome.st/track/154150918357520384'), 'auto', false), true);
   assert.equal(wantsLyrics(v('https://audiomack.com/a/song/b'), 'auto', true), true);
   assert.equal(wantsLyrics(v('https://archive.org/download/x/a%20b.mp3'), 'auto', true), true);
   assert.equal(wantsLyrics(v('https://archive.org/download/x/a%20b.mp3'), 'auto', false), false);

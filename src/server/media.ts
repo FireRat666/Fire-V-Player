@@ -161,7 +161,7 @@ async function resolveMediaLink(link: string): Promise<PlaylistItem | null> {
   if (media.type === 'beatsaver') return beatsaver.resolveLink(link);
 
   // Songs on music sites keep their page's link (see server/music.js).
-  if (['soundcloud', 'audiomack', 'mixcloud', 'audius', 'hayasaka'].includes(media.type)) return music.resolveLink(link);
+  if (['soundcloud', 'audiomack', 'mixcloud', 'audius', 'hayasaka', 'monochrome'].includes(media.type)) return music.resolveLink(link);
 
   // A Bilibili video plays in Bilibili's own embed player; its page gives its title and length.
   if (media.type === 'bilibili') return bilibili.resolveLink(link);

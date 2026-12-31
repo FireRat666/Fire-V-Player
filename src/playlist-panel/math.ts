@@ -143,6 +143,7 @@ export function sourceName(link: string | null | undefined): string {
     mixcloud: 'Mixcloud',
     audius: 'Audius',
     hayasaka: 'Hayasaka',
+    monochrome: 'Monochrome',
     image: 'Image'
   };
   return names[m.type] || '';

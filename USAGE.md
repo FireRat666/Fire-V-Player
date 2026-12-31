@@ -208,7 +208,7 @@ In karaoke mode the Singers button (and the Join/Leave Queue button) opens the s
 - **Now singing** shows who is singing which song. The host and the person singing get **|◀** (start the song again) and **■** (stop it).
 - **♪ Singers** is the queue. The host can **▶ Sing** anyone (start their song), move singers **⬆** / **⬇** and **✕** remove them, and anyone can **✕ Leave**.
 - With control on **Everyone**, the singer at the top can start their own song with **▶ Sing**, but only when no song is playing, so nobody can cut into someone else's song. Otherwise only the host can start songs.
-- **Search Songs** looks on **YouTube**, **SoundCloud**, **Audiomack**, **Audius**, **Archive Music**, **BeatSaver** or **Hayasaka**, from the button beside the search box. None but YouTube depends on YouTube, so they play when it doesn't. For well-known songs, and karaoke versions of them, try **Audiomack** first. See [Music sites](#music-sites).
+- **Search Songs** looks on **YouTube**, **SoundCloud**, **Audiomack**, **Audius**, **Archive Music**, **BeatSaver**, **Hayasaka** or **Monochrome**, from the button beside the search box. None but YouTube depends on YouTube, so they play when it doesn't. For well-known songs, and karaoke versions of them, try **Audiomack** first. See [Music sites](#music-sites).
 - When only the host controls it, other people can still pick a song with **♪ Sing It**. It waits in the queue until the host presses **✓** (approve) or **✕** (reject). Switching to **Everyone** approves every waiting song.
 - **+ Search Songs** finds a song (or takes a pasted video link). **▶ Preview** plays the song on the main screen just for you (with **◀◀**, **▶▶**, **♪ Sing It** and **■ Stop** on the panel), so you can check that it loads and has lyrics before adding it; **■ Stop**, **♪ Sing It** or closing the panel returns your screen to the room's song. **♪ Sing It** adds you to the queue with that song. You can be in the queue once.
 - **☰** has who controls the player, the host controls (Auto Advance, which starts the next singer when a song ends), and your own player's skip, Auto Sync and CC.
@@ -219,7 +219,7 @@ Whoever runs the karaoke should take over the player first, as only the host can
 
 Songs get timed lyrics from [LRCLIB](https://lrclib.net/), a free lyrics database, over the bottom of the screen: the line being sung, with the next one under it. They're found by the video's title and length, so they work for a song from any site that isn't live. Where LRCLIB has each word's time, the words change colour as they're sung (on the browser page). They take the place of the video's own captions while they show.
 
-- By themselves, they show in **karaoke**, unless the video's title says it has the words in it already ("karaoke", "lyrics", "sing along"), and on songs from **BeatSaver**, **SoundCloud**, **Audiomack**, **Audius** and **Hayasaka** everywhere. In karaoke they show on any sound file too, whatever its title says, as it has no picture for words to be in.
+- By themselves, they show in **karaoke**, unless the video's title says it has the words in it already ("karaoke", "lyrics", "sing along"), and on songs from **BeatSaver**, **SoundCloud**, **Audiomack**, **Audius**, **Hayasaka** and **Monochrome** everywhere. In karaoke they show on any sound file too, whatever its title says, as it has no picture for words to be in.
 - **☰ > Just for you > Lyrics** changes that for you, for this visit: **Karaoke only**, **On** (any song) or **Off**.
 - When the words come ahead of or behind the voice, whoever is **singing** can move them for everyone: **Sooner 0.25s** and **Later 0.25s** are on a bar under the playback buttons while they sing, with how far the words are moved.
 - When they're another song's words, **Other lyrics** on that bar takes the next match, and **Pick lyrics** lists all that fit, from LRCLIB and lrcmux, each with its artist, length and first line. Press one and everyone sees it.
@@ -236,6 +236,7 @@ Songs that don't come from YouTube. Nobody needs to log in to any of these.
 - **SoundCloud**: anyone's uploads, covers, remixes and karaoke versions included. Most official uploads by record labels either play only 30 seconds (a message says so) or are copy-protected, which only plays where the screen's browser has Widevine (the screen says so when it doesn't). Another upload of the same song usually plays.
 - **Audius**: independent artists, in full.
 - **Hayasaka**: JioSaavn's songs — Bollywood and Indian music, in full, with their covers. Karaoke versions of them are rare, so most of its songs are for regular playlists.
+- **Monochrome**: songs from monochrome.st, in full, with their covers. Its sound is behind a short Cloudflare check, which may show a box to tick the first time a song plays.
 - **Archive Music**: music people have uploaded to the Internet Archive, some karaoke packs among it. Each song in an album or pack is listed on its own.
 - **BeatSaver**: the songs of Beat Saber's custom maps. The full recordings, singer included.
 - **Mixcloud** (not in karaoke): DJ sets and radio shows, often hours long. Mixcloud doesn't let some of them skip back.
@@ -341,7 +342,7 @@ Search (and add by link) takes more than YouTube links. Paste one and it shows a
 The button beside the search box shows the site being searched. Press it for a grid of all the sites, in **Video**, **Music** and **Radio** sections, each site with its icon, and press one to pick it:
 
 - **Video**: **YouTube**, **Twitch**, **Vimeo**, **Tubi**, **Archive Films** (the Internet Archive's public-domain films and TV), **Library of Congress** (its films), **NASA+**, **ESO** (all of ESO's videos), **ESO Fulldome** (only its fulldome videos, for planetarium domes), and **Bilibili** where the world allows titles for adults (see [Titles for adults](#titles-for-adults)).
-- **Music** (see [Music sites](#music-sites)): **SoundCloud**, **Audiomack**, **Audius**, **Archive Music**, **BeatSaver**, **Mixcloud** and **Hayasaka**.
+- **Music** (see [Music sites](#music-sites)): **SoundCloud**, **Audiomack**, **Audius**, **Archive Music**, **BeatSaver**, **Mixcloud**, **Hayasaka** and **Monochrome**.
 - **Radio** (see [Internet radio](#internet-radio)): **Shoutcast** (internet radio stations, by name, genre or what they're playing), **Radio Browser** (a community directory of radio stations, by name or genre), **SomaFM** (SomaFM's own channels; search `somafm` to see them all), **internet-radio.com** (its directory of stations, by name, genre or what they're playing), **Rcast** and **OndaCast**.
 - **Screen Share**, where the world allows links from any site (`untrusted-links`).
 
@@ -375,6 +376,7 @@ These always work, as the sites moderate what's on them:
 | SoundCloud song | `https://soundcloud.com/<artist>/<song>` | Plays in SoundCloud's own player, and stays in sync. Most official uploads don't play in full: see [Music sites](#music-sites). |
 | Audius song | `https://audius.co/<artist>/<song>` | With its cover on the screen. Stays in sync like YouTube. |
 | Hayasaka song | `https://www.jiosaavn.com/song/<name>/<id>` | JioSaavn's song, with its cover on the screen. Stays in sync like YouTube. See [Music sites](#music-sites). |
+| Monochrome song | `https://monochrome.st/track/<id>` | Monochrome's song, with its cover on the screen. See [Music sites](#music-sites). |
 | Mixcloud show | `https://www.mixcloud.com/<name>/<show>/` | Plays in Mixcloud's own player, and stays in sync. |
 | Tubi movie or episode | `https://tubitv.com/movies/<id>/<name>`, `https://tubitv.com/tv-shows/<id>/<name>` | Free films and TV, with Tubi's ads left out. Stays in sync like YouTube. Titles Tubi only offers with copy protection (DRM) or to signed-in viewers say so instead of playing. In a world, each viewer's own device looks up the stream (and a series' episodes), as YouTube's are, so it plays wherever Tubi works for that viewer; the server looks it up when their device can't, and then Tubi's catalogue depends on the country the server is in. |
 | Tubi series | `https://tubitv.com/series/<id>/<name>` | Pasted into search, lists every episode. As a list (see below) it opens its episodes. |

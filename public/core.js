@@ -4333,6 +4333,7 @@ var __fvpCore = (() => {
         mixcloud: "Mixcloud show",
         audius: "Audius song",
         hayasaka: "Hayasaka song",
+        monochrome: "Monochrome song",
         image: "Image"
       };
       return names[single.type] || "Video";

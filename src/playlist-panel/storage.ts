@@ -28,7 +28,7 @@ export function withoutMature<T extends { mature?: boolean } | null | undefined>
 // and Bilibili needs titles for adults (mature-links), as its videos have no ratings.
 // Karaoke has the ones with songs.
 export function searchSources(panel: PanelState): SearchSourceKey[] {
-  if (panel.karaoke) return ['youtube', 'archiveaudio', 'audiomack', 'audius', 'beatsaver', 'hayasaka', 'soundcloud'];
+  if (panel.karaoke) return ['youtube', 'archiveaudio', 'audiomack', 'audius', 'beatsaver', 'hayasaka', 'monochrome', 'soundcloud'];
   return (Object.keys(SEARCH_SOURCES) as SearchSourceKey[]).filter(k => (k !== 'screen' || panel.core.allowUntrusted === true) && (k !== 'bilibili' || panel.core.allowMature === true));
 }
 

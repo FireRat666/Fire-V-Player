@@ -113,6 +113,7 @@ var __fvpPlaylistPanel = (() => {
     "beatsaver",
     "mixcloud",
     "hayasaka",
+    "monochrome",
     "shoutcast",
     "radiobrowser",
     "somafm",
@@ -142,6 +143,7 @@ var __fvpPlaylistPanel = (() => {
     beatsaver: { label: "BeatSaver", group: "Music" },
     hayasaka: { label: "Hayasaka", group: "Music" },
     mixcloud: { label: "Mixcloud", group: "Music" },
+    monochrome: { label: "Monochrome", group: "Music" },
     soundcloud: { label: "SoundCloud", group: "Music" },
     internetradio: { label: "internet-radio.com", group: "Radio" },
     ondacast: { label: "OndaCast", group: "Radio" },
@@ -458,6 +460,7 @@ var __fvpPlaylistPanel = (() => {
       mixcloud: "Mixcloud",
       audius: "Audius",
       hayasaka: "Hayasaka",
+      monochrome: "Monochrome",
       image: "Image"
     };
     return names[m.type] || "";
@@ -482,7 +485,7 @@ var __fvpPlaylistPanel = (() => {
     return panel.core.allowMature === true ? items : items.filter((item) => !(item && item.mature === true));
   }
   function searchSources(panel) {
-    if (panel.karaoke) return ["youtube", "archiveaudio", "audiomack", "audius", "beatsaver", "hayasaka", "soundcloud"];
+    if (panel.karaoke) return ["youtube", "archiveaudio", "audiomack", "audius", "beatsaver", "hayasaka", "monochrome", "soundcloud"];
     return Object.keys(SEARCH_SOURCES).filter((k) => (k !== "screen" || panel.core.allowUntrusted === true) && (k !== "bilibili" || panel.core.allowMature === true));
   }
   function loadRecent(panel) {
@@ -1144,8 +1147,8 @@ var __fvpPlaylistPanel = (() => {
       kind: media.kind === "series" ? "series" : "video"
     });
   }
-  var PAGE_TYPES = ["twitch", "twitchclip", "vimeo", "loc", "nasa", "eso", "bilibili", "beatsaver", "audius", "mixcloud", "hayasaka"];
-  var SONG_TYPES = ["beatsaver", "audius", "mixcloud", "hayasaka"];
+  var PAGE_TYPES = ["twitch", "twitchclip", "vimeo", "loc", "nasa", "eso", "bilibili", "beatsaver", "audius", "mixcloud", "hayasaka", "monochrome"];
+  var SONG_TYPES = ["beatsaver", "audius", "mixcloud", "hayasaka", "monochrome"];
   var TITLE_EXTRAS = [
     /^\(\d+\)\s+/,
     // YouTube's count of notifications
@@ -1311,7 +1314,7 @@ var __fvpPlaylistPanel = (() => {
   function openedText(panel, site) {
     return BROWSE_OPENED[site] || panel.tr("{site} is open beside the panel. Open something there to add it.", { site: SITE_NAMES[site] || SEARCH_SOURCES[site].label });
   }
-  var SITE_NAMES = { hayasaka: "JioSaavn" };
+  var SITE_NAMES = { hayasaka: "JioSaavn", monochrome: "Monochrome" };
   function canBrowse(panel) {
     return typeof BS !== "undefined" && (typeof BS.Browser === "function" || typeof BS.BanterBrowser === "function");
   }
@@ -2708,7 +2711,7 @@ var __fvpPlaylistPanel = (() => {
   // src/lyrics/feed.ts
   var HAS_WORDS = /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
   var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts", "mixcloud"];
-  var SONG_SITES = ["beatsaver", "soundcloud", "audiomack", "audius", "hayasaka"];
+  var SONG_SITES = ["beatsaver", "soundcloud", "audiomack", "audius", "hayasaka", "monochrome"];
   var SOUND_FILE = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
   function wantsLyrics(video, mode, karaoke) {
     if (!video || !video.link || !video.title || video.live || !mode || mode === "off") return false;

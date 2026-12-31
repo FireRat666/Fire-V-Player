@@ -4,6 +4,8 @@
  * - Mixcloud (https://www.mixcloud.com): search, with no key. Plays in Mixcloud's own player.
  * - Hayasaka (hayasaka.8man.in, a JioSaavn proxy): search, and streams from JioSaavn's CDN.
  *   A song's link is its JioSaavn page (www.jiosaavn.com/song/...), as the site has no song pages.
+ * - Monochrome (monochrome.st): search, and streams from its own CDN behind a Turnstile playback
+ *   session. A song's link is its track page (monochrome.st/track/<id>).
  * - SoundCloud and Audiomack: links only, as their search needs a key. They play in the sites' own
  *   players, and the panel searches them on the sites themselves (see src/site-browser).
  * No sound goes through this server.
@@ -13,7 +15,7 @@
 import MediaSources = require('../public/media-sources.js');
 const { TtlCache } = require('./cache.js') as typeof import('./cache.js');
 
-type MusicSite = 'audius' | 'mixcloud' | 'soundcloud' | 'audiomack' | 'hayasaka';
+type MusicSite = 'audius' | 'mixcloud' | 'soundcloud' | 'audiomack' | 'hayasaka' | 'monochrome';
 
 interface MusicItem {
   title: string;
@@ -65,8 +67,10 @@ interface SaavnSong {
 
 const NAMES: Record<MusicSite, string> = {
   audius: 'Audius', mixcloud: 'Mixcloud', soundcloud: 'SoundCloud', audiomack: 'Audiomack',
-  hayasaka: 'Hayasaka'
+  hayasaka: 'Hayasaka', monochrome: 'Monochrome'
 };
+const JUKEBOX = 'https://api.jukebox.work';
+const MONO = 'https://apiv2.monochrome.st';
 const AUDIUS = 'https://api.audius.co/v1';
 const SAAVN = 'https://saavn-home.8man.in/api';
 const APP = 'karaoke-player';
@@ -136,6 +140,34 @@ function hayasakaItem(s: SaavnSong | null | undefined): MusicItem | null {
   return item('hayasaka', link, songTitle(s.name || s.title, by), by, picture(biggest && biggest.url), ms(s.duration));
 }
 
+interface MonoTrack {
+  trackId?: unknown;
+  id?: unknown;
+  title?: unknown;
+  duration?: unknown;
+  artwork?: unknown;
+  playable?: unknown;
+  artistNames?: unknown;
+  artists?: Array<{ name?: unknown; displayName?: unknown } | null | undefined> | null;
+}
+
+function monochromeItem(t: MonoTrack | null | undefined): MusicItem | null {
+  const id = String((t && (t.trackId || t.id)) || '');
+  if (!t || !/^\d{17,20}$/.test(id) || t.playable === false) return null;
+  const names = Array.isArray(t.artistNames) ? t.artistNames : [];
+  const first = t.artists && t.artists[0];
+  const by = text(names[0] || (first && (first.name || first.displayName)), 100);
+  const duration = Number(t.duration);
+  return item('monochrome', `https://monochrome.st/track/${id}`, songTitle(text(t.title, 300), by), by,
+    picture(t.artwork), duration > 0 ? Math.round(duration) : 0);
+}
+
+/** The track a Monochrome id is, from its catalog. */
+function monochromeTrack(id: string): Promise<MonoTrack> {
+  return cache.remember(`mono|${id}`, ITEM_TTL_MS,
+    () => fetchJson('monochrome', `${JUKEBOX}/catalog/tracks/${encodeURIComponent(id)}`, "That Monochrome song isn't there.")) as Promise<MonoTrack>;
+}
+
 /** The whole song a JioSaavn link is to, from hayasaka's proxy. */
 function saavnSong(link: string): Promise<SaavnSong> {
   return cache.remember(`saavn|${link}`, ITEM_TTL_MS, async () => {
@@ -161,10 +193,10 @@ function saavnStreamUrl(song: SaavnSong): string {
 
 /**
  * Searches Audius, Mixcloud or Hayasaka.
- * @param {'audius'|'mixcloud'|'hayasaka'} site
+ * @param {'audius'|'mixcloud'|'hayasaka'|'monochrome'} site
  * @param {string} term
  */
-function search(site: 'audius' | 'mixcloud' | 'hayasaka', term: string): Promise<MusicItem[]> {
+function search(site: 'audius' | 'mixcloud' | 'hayasaka' | 'monochrome', term: string): Promise<MusicItem[]> {
   const q = String(term || '').trim().slice(0, 200);
   return cache.remember(`search|${site}|${q.toLowerCase()}`, SEARCH_TTL_MS, async () => {
     const none = `${NAMES[site]} couldn't search for that.`;
@@ -172,6 +204,9 @@ function search(site: 'audius' | 'mixcloud' | 'hayasaka', term: string): Promise
     if (site === 'audius') {
       const body = await fetchJson(site, `${AUDIUS}/tracks/search?query=${encodeURIComponent(q)}&limit=${MAX_RESULTS}&app_name=${APP}`, none) as { data?: AudiusTrack[] };
       found = (Array.isArray(body.data) ? body.data : []).map(audiusItem);
+    } else if (site === 'monochrome') {
+      const body = await fetchJson(site, `${JUKEBOX}/default/search?q=${encodeURIComponent(q)}`, none) as { tracks?: MonoTrack[] };
+      found = (Array.isArray(body.tracks) ? body.tracks : []).slice(0, MAX_RESULTS).map(monochromeItem);
     } else if (site === 'hayasaka') {
       const body = await fetchJson(site, `${SAAVN}/search?query=${encodeURIComponent(q)}`, none) as { data?: unknown };
       const songs = body.data && typeof body.data === 'object' ? (body.data as { songs?: unknown }).songs : null;
@@ -226,6 +261,11 @@ async function embedItem(site: 'soundcloud' | 'audiomack', id: string): Promise<
  */
 async function resolveLink(link: string): Promise<MusicItem> {
   const { site, id } = mediaOf(link);
+  if (site === 'monochrome') {
+    const found = monochromeItem(await monochromeTrack(id));
+    if (!found) throw new Error("That Monochrome song can't be played here.");
+    return found;
+  }
   if (site === 'hayasaka') {
     const found = hayasakaItem(await saavnSong(link));
     if (!found) throw new Error("That Hayasaka song can't be played here.");
@@ -242,12 +282,15 @@ async function resolveLink(link: string): Promise<MusicItem> {
 }
 
 /** Where the player page gets an Audius or Hayasaka song's sound, for /api/stream. */
-async function streamFor(link: string): Promise<{ url: string; live: false; audio: true }> {
+async function streamFor(link: string): Promise<{ url: string; live: false; audio: true; type?: 'monochrome' }> {
   const { site, id } = mediaOf(link);
   let url = '';
   if (site === 'audius') {
     const track = await audiusTrack(id);
     if (audiusItem(track)) url = `${AUDIUS}/tracks/${encodeURIComponent(String(track.id))}/stream?app_name=${APP}`;
+  } else if (site === 'monochrome') {
+    if (!monochromeItem(await monochromeTrack(id))) throw new Error(`That ${NAMES[site]} song can't be played here.`);
+    return { url: `${MONO}/default/track/${id}`, live: false, audio: true, type: 'monochrome' };
   } else if (site === 'hayasaka') {
     url = saavnStreamUrl(await saavnSong(link));
   }

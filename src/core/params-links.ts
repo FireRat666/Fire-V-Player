@@ -104,6 +104,7 @@ export function listLabel(core: CoreState, id: string): string {
       mixcloud: 'Mixcloud show',
       audius: 'Audius song',
       hayasaka: 'Hayasaka song',
+      monochrome: 'Monochrome song',
       image: 'Image'
     };
     return names[single.type] || 'Video';

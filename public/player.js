@@ -498,6 +498,86 @@ var __fvpPlayer = (() => {
     return el;
   }
 
+  // src/player/messaging-world.ts
+  function setupBrowserMessaging(p, spaceFrame) {
+    const seen = [];
+    p.browserQueue = [];
+    const onMessage = (e) => {
+      const ev = e;
+      const message = ev && ev.detail && ev.detail.message;
+      try {
+        const parsed = JSON.parse(message);
+        const id = parsed && parsed.id;
+        if (id) {
+          if (seen.includes(id)) return;
+          seen.push(id);
+          if (seen.length > 50) seen.shift();
+        }
+      } catch (err) {
+      }
+      if (!p.player || !p.ytReady) {
+        if (p.browserQueue.length < 100) p.browserQueue.push(message);
+        return;
+      }
+      p.parseMessage(message);
+    };
+    window.addEventListener("bsmessage", onMessage);
+    window.addEventListener("bantermessage", onMessage);
+    if (spaceFrame) {
+      spaceFrame.listener = (message) => onMessage({ detail: { message } });
+      spaceFrame.buffer.splice(0).forEach(spaceFrame.listener);
+    }
+  }
+  function drainBrowserMessages(p) {
+    const queued = (p.browserQueue || []).splice(0);
+    queued.forEach((message) => p.parseMessage(message));
+  }
+  function worldLog(p, text, warn, notice) {
+    if (warn) console.warn(text);
+    else console.log(text);
+    if (notice) p.core.showToast(notice, NOTICE_MS);
+    p.sendBrowserMessage({
+      path: Commands.SCREEN_LOG,
+      data: { text, warn: !!warn, notice: notice || void 0 }
+    });
+  }
+  function sendBrowserMessage(spaceFrame, msg) {
+    if (spaceFrame) {
+      window.parent.postMessage(JSON.stringify(msg), spaceFrame.target);
+    } else if (window.O && typeof window.O.sendMessage === "function") {
+      window.O.sendMessage("app", JSON.stringify(msg));
+    } else if (window.bantermessage) {
+      window.bantermessage(JSON.stringify(msg));
+    } else {
+      console.log("No way to message the world, is this in a world?");
+    }
+  }
+  function askWorldForTubiStream(p, spaceFrame, link) {
+    const inWorld = !!(window.O && typeof window.O.sendMessage === "function") || !!window.bantermessage || !!spaceFrame;
+    if (!inWorld) return Promise.resolve(null);
+    p.tubiAsks = p.tubiAsks || /* @__PURE__ */ new Map();
+    const n = p.tubiAskN = (p.tubiAskN || 0) + 1;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        p.tubiAsks.delete(n);
+        resolve(null);
+      }, 3e4);
+      p.tubiAsks.set(n, { resolve, timer });
+      p.sendBrowserMessage({ path: Commands.TUBI_STREAM, data: { n, link } });
+    });
+  }
+  function clickMiddle(p) {
+    p.core.sendMessage({
+      path: Commands.CLICK_BROWSER,
+      data: {
+        x: Math.round(window.innerWidth / 2),
+        y: Math.round(window.innerHeight / 2),
+        fx: 0.5,
+        fy: 0.5
+      }
+    });
+  }
+
   // src/player/sync.ts
   function setupVisibilityHandler(p) {
     document.addEventListener("visibilitychange", () => {
@@ -678,98 +758,198 @@ var __fvpPlayer = (() => {
     }
   }
 
-  // src/player/messaging.ts
-  function setupBrowserMessaging(p, spaceFrame) {
-    const seen = [];
-    p.browserQueue = [];
-    const onMessage = (e) => {
-      const ev = e;
-      const message = ev && ev.detail && ev.detail.message;
-      try {
-        const parsed = JSON.parse(message);
-        const id = parsed && parsed.id;
-        if (id) {
-          if (seen.includes(id)) return;
-          seen.push(id);
-          if (seen.length > 50) seen.shift();
-        }
-      } catch (err) {
-      }
-      if (!p.player || !p.ytReady) {
-        if (p.browserQueue.length < 100) p.browserQueue.push(message);
-        return;
-      }
-      p.parseMessage(message);
-    };
-    window.addEventListener("bsmessage", onMessage);
-    window.addEventListener("bantermessage", onMessage);
-    if (spaceFrame) {
-      spaceFrame.listener = (message) => onMessage({ detail: { message } });
-      spaceFrame.buffer.splice(0).forEach(spaceFrame.listener);
+  // src/player/messaging-playback.ts
+  function skipHere(p, json) {
+    if (p.previewVideo) {
+      const amount2 = SkipJumpTimePlaylist;
+      const forward2 = json.path === Commands.SKIP_FORWARD;
+      p.player.seekTo(Math.max(0, p.player.getCurrentTime() + (forward2 ? amount2 : -amount2)));
+      p.player.playVideo();
+      p.core.showToast(`${forward2 ? "+" : "-"}${amount2}s (preview)`);
+      return;
     }
+    p.disableAutoSync(true);
+    clearTimeout(p.resumeSyncTimer);
+    if (p.resumeSyncPending) {
+      p.resumeSyncPending = false;
+      p.isResumingFromPassthrough = false;
+      p.startSyncPasses = 0;
+    }
+    const amount = p.core.isKaraoke ? SkipJumpTimeKaraoke : SkipJumpTimePlaylist;
+    const forward = json.path === Commands.SKIP_FORWARD;
+    const hostPaused = !!(p.playerData && p.playerData.paused);
+    const by = forward ? amount : -amount;
+    const frame = p.pausedFrame;
+    if (hostPaused && frame && frame.start === null) frame.skip += by;
+    else {
+      const to = (frame && frame.start !== null ? frame.start : p.player.getCurrentTime()) + by;
+      if (hostPaused) p.holdPausedAt(to);
+      else {
+        p.player.seekTo(to);
+        p.player.playVideo();
+      }
+    }
+    p.core.showToast(`${forward ? "+" : "-"}${amount}s${hostPaused ? " (the host has paused it)" : ""}`);
   }
-  function drainBrowserMessages(p) {
-    const queued = (p.browserQueue || []).splice(0);
-    queued.forEach((message) => p.parseMessage(message));
-  }
-  function worldLog(p, text, warn, notice) {
-    if (warn) console.warn(text);
-    else console.log(text);
-    if (notice) p.core.showToast(notice, NOTICE_MS);
-    p.sendBrowserMessage({
-      path: Commands.SCREEN_LOG,
-      data: { text, warn: !!warn, notice: notice || void 0 }
-    });
-  }
-  function sendBrowserMessage(spaceFrame, msg) {
-    if (spaceFrame) {
-      window.parent.postMessage(JSON.stringify(msg), spaceFrame.target);
-    } else if (window.O && typeof window.O.sendMessage === "function") {
-      window.O.sendMessage("app", JSON.stringify(msg));
-    } else if (window.bantermessage) {
-      window.bantermessage(JSON.stringify(msg));
+  function playbackUpdate(p, json) {
+    const data = json.data;
+    if (data.type === "initial-sync") {
+      p.playerData = data.video;
     } else {
-      console.log("No way to message the world, is this in a world?");
+      p.playerData = Object.assign(p.playerData || {}, data.video);
+    }
+    if (p.nowPlaying && p.playerData && p.nowPlaying.start !== p.playerData.lastStartTime) p.applyNowPlaying(null);
+    if (data.video && Number.isFinite(Number(data.video.lastStartTime)) && Number.isFinite(Number(data.video.currentTime)) && !data.video.paused) {
+      p.clockSkew = Date.now() / 1e3 - (Number(data.video.lastStartTime) + Number(data.video.currentTime));
+    }
+    if (data.type === "stop" && p.readyToPlay && !p.previewVideo) {
+      p.player.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
+    }
+    if (data.type === "initial-sync" && p.readyToPlay && !p.previewVideo) p.playInitialSync();
+  }
+  function trackChanged(p, json) {
+    const data = json.data;
+    if (p.nowPlaying && !(data && data.newLastStartTime === p.nowPlaying.start)) p.applyNowPlaying(null);
+    if (data && Number(data.newCurrentTime) < 0 && data.paused !== true && Number.isFinite(Number(data.newLastStartTime))) {
+      p.clockSkew = Date.now() / 1e3 - (Number(data.newLastStartTime) + Number(data.newCurrentTime));
+    }
+    if (p.playerData && p.readyToPlay) {
+      p.applyTrackChange(data);
+    } else {
+      p.pendingTrackChange = data;
     }
   }
-  function playPlaylist(p, shouldClear) {
-    if (p.core.isKaraoke) return;
-    p.core.sendMessage({
-      path: Commands.FROM_PLAYLIST,
-      data: { id: p.core.params.playlist, shouldClear, fromPlayer: true }
-    });
-  }
-  function askWorldForTubiStream(p, spaceFrame, link) {
-    const inWorld = !!(window.O && typeof window.O.sendMessage === "function") || !!window.bantermessage || !!spaceFrame;
-    if (!inWorld) return Promise.resolve(null);
-    p.tubiAsks = p.tubiAsks || /* @__PURE__ */ new Map();
-    const n = p.tubiAskN = (p.tubiAskN || 0) + 1;
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        p.tubiAsks.delete(n);
-        resolve(null);
-      }, 3e4);
-      p.tubiAsks.set(n, { resolve, timer });
-      p.sendBrowserMessage({ path: Commands.TUBI_STREAM, data: { n, link } });
-    });
-  }
-  function clickMiddle(p) {
-    p.core.sendMessage({
-      path: Commands.CLICK_BROWSER,
-      data: {
-        x: Math.round(window.innerWidth / 2),
-        y: Math.round(window.innerHeight / 2),
-        fx: 0.5,
-        fy: 0.5
-      }
-    });
-  }
-  function reportMediaDuration(p, link, seconds) {
+  function readyStart(p, json) {
+    const d = json.data;
+    if (!d || !p.playerData) return;
+    const track = p.playerData.playlist && p.playerData.currentTrack !== void 0 ? p.playerData.playlist[p.playerData.currentTrack] : void 0;
+    if (!track || track.link !== d.link || p.playerData.paused) return;
+    p.playerData.lastStartTime = d.newLastStartTime;
+    p.playerData.currentTime = d.newCurrentTime;
+    if (p.pendingTrackChange) {
+      p.pendingTrackChange.newLastStartTime = d.newLastStartTime;
+      p.pendingTrackChange.newCurrentTime = d.newCurrentTime;
+      return;
+    }
     if (p.previewVideo) return;
-    const video = p.currentVideo;
-    if (!video || video.link !== link || video.duration) return;
-    p.core.sendMessage({ path: Commands.MEDIA_DURATION, data: { link, duration: seconds } });
+    const left = Math.max(0, -Number(d.newCurrentTime) || 0);
+    console.log(`[PLAYER] Every screen has loaded the track; starting in ${left.toFixed(1)}s.`);
+    if (p.holdTimer) p.holdUntil = Date.now() + left * 1e3;
+    else if (left > 0) p.holdStart(left);
   }
+  function livePosition(p, json) {
+    if (p.holdTimer) p.endHold();
+    const data = json.data;
+    if (p.playerData && data) {
+      p.playerData.lastStartTime = data.newLastStartTime;
+      p.playerData.currentTime = data.newCurrentTime;
+      const allItems = [...p.playerData.playlist || [], p.currentVideo];
+      allItems.forEach((v) => {
+        if (v && v.link === data.link) {
+          v.live = true;
+          v.liveStart = data.liveStart;
+        }
+      });
+      const pending = p.pendingTrackChange;
+      if (pending) {
+        const list = pending.playlist || p.playerData.playlist || [];
+        const listItem = list[pending.newTrackIndex];
+        const link = pending.track && pending.track.link || listItem && listItem.link;
+        if (link === data.link) {
+          [pending.track, listItem].forEach((v) => {
+            if (v && v.link === data.link) {
+              v.live = true;
+              v.liveStart = data.liveStart;
+            }
+          });
+          pending.newLastStartTime = data.newLastStartTime;
+          pending.newCurrentTime = data.newCurrentTime;
+        }
+      }
+      if (p.currentVideo && p.currentVideo.link === data.link && !p.previewVideo && !p.playerData.paused) {
+        p.syncAfterLoad();
+      }
+    }
+  }
+  function hostSeek(p, json) {
+    const data = json.data;
+    if (p.holdTimer) {
+      clearInterval(p.holdTimer);
+      p.holdTimer = null;
+      p.hideCountdown();
+    }
+    if (p.playerData && data) {
+      p.playerData.lastStartTime = data.newLastStartTime;
+      p.playerData.currentTime = data.newCurrentTime;
+      if (typeof data.paused === "boolean") p.playerData.paused = data.paused;
+    }
+    if (p.previewVideo) return;
+    if (p.player && p.readyToPlay && p.playerData && data) {
+      const oldTime = p.player.getCurrentTime();
+      const newTime = data.newCurrentTime;
+      const diff = newTime - oldTime;
+      if (p.playerData.paused) p.holdPausedAt(newTime);
+      else {
+        p.player.seekTo(newTime);
+        p.player.playVideo();
+      }
+      const moved = Number.isFinite(Number(data.skipped)) ? Number(data.skipped) : diff;
+      const amount = `${moved < 0 ? "-" : "+"}${p.durationText(Math.abs(moved))}`;
+      p.core.showToast(
+        data.seek ? `Host seek to ${p.durationText(newTime, true)} (${amount})` : `Host skip: ${amount}`
+      );
+      p.disableAutoSync(true);
+    }
+  }
+  function pauseStateChanged(p, json) {
+    const data = json.data;
+    console.log("[PLAYER] PAUSE_STATE_CHANGED received from world", data);
+    if (p.playerData && data) {
+      p.playerData.paused = data.paused;
+      p.playerData.currentTime = data.currentTime;
+      p.playerData.lastStartTime = data.lastStartTime;
+    }
+    if (p.previewVideo) return;
+    if (p.player && p.readyToPlay && data) {
+      const { paused, currentTime } = data;
+      if (!paused) p.endPausedFrame(false);
+      if (paused) {
+        console.log("[PLAYER] Pausing YouTube");
+        p.holdPausedAt(Number(currentTime), false);
+        p.core.showToast("Host paused playback.");
+      } else if (Number(currentTime) < 0) {
+        console.log("[PLAYER] Resuming during the countdown,", -currentTime, "s left");
+        clearTimeout(p.resumeSyncTimer);
+        try {
+          p.player.seekTo(0);
+        } catch (e) {
+        }
+        p.holdStart(-Number(currentTime));
+        p.core.showToast("Host resumed playback.");
+      } else if (p.liveUnsynced(p.currentVideo)) {
+        console.log("[PLAYER] Resuming a live video at its live point");
+        p.seekLiveEdge();
+        p.player.playVideo();
+        p.core.showToast("Host resumed playback.");
+      } else {
+        console.log("[PLAYER] Resuming YouTube at", currentTime);
+        p.player.seekTo(currentTime);
+        p.player.playVideo();
+        p.core.showToast("Host resumed playback.");
+        clearTimeout(p.resumeSyncTimer);
+        p.resumeSyncTimer = setTimeout(() => {
+          if (!p.player || p.playerData && p.playerData.paused) return;
+          p.resumeSyncPending = true;
+          p.isResumingFromPassthrough = true;
+          p.core.sendMessage({ path: Commands.REQUEST_SYNC, data: { clientTimestamp: Date.now() } });
+        }, 1500);
+      }
+    } else {
+      console.log("[PLAYER] Player not ready or missing", { player: !!p.player, ready: p.readyToPlay });
+    }
+  }
+
+  // src/player/messaging-parse.ts
   function parseMessage(p, msg) {
     let json;
     try {
@@ -816,39 +996,9 @@ var __fvpPlayer = (() => {
         p.applyPreview(json.data || null);
         break;
       case Commands.SKIP_BACK:
-      case Commands.SKIP_FORWARD: {
-        if (p.previewVideo) {
-          const amount2 = SkipJumpTimePlaylist;
-          const forward2 = json.path === Commands.SKIP_FORWARD;
-          p.player.seekTo(Math.max(0, p.player.getCurrentTime() + (forward2 ? amount2 : -amount2)));
-          p.player.playVideo();
-          p.core.showToast(`${forward2 ? "+" : "-"}${amount2}s (preview)`);
-          break;
-        }
-        p.disableAutoSync(true);
-        clearTimeout(p.resumeSyncTimer);
-        if (p.resumeSyncPending) {
-          p.resumeSyncPending = false;
-          p.isResumingFromPassthrough = false;
-          p.startSyncPasses = 0;
-        }
-        const amount = p.core.isKaraoke ? SkipJumpTimeKaraoke : SkipJumpTimePlaylist;
-        const forward = json.path === Commands.SKIP_FORWARD;
-        const hostPaused = !!(p.playerData && p.playerData.paused);
-        const by = forward ? amount : -amount;
-        const frame = p.pausedFrame;
-        if (hostPaused && frame && frame.start === null) frame.skip += by;
-        else {
-          const to = (frame && frame.start !== null ? frame.start : p.player.getCurrentTime()) + by;
-          if (hostPaused) p.holdPausedAt(to);
-          else {
-            p.player.seekTo(to);
-            p.player.playVideo();
-          }
-        }
-        p.core.showToast(`${forward ? "+" : "-"}${amount}s${hostPaused ? " (the host has paused it)" : ""}`);
+      case Commands.SKIP_FORWARD:
+        skipHere(p, json);
         break;
-      }
       case Commands.AUTO_SYNC:
         if (json.data) {
           p.enableAutoSync();
@@ -856,23 +1006,9 @@ var __fvpPlayer = (() => {
           p.disableAutoSync();
         }
         break;
-      case Commands.PLAYBACK_UPDATE: {
-        const data = json.data;
-        if (data.type === "initial-sync") {
-          p.playerData = data.video;
-        } else {
-          p.playerData = Object.assign(p.playerData || {}, data.video);
-        }
-        if (p.nowPlaying && p.playerData && p.nowPlaying.start !== p.playerData.lastStartTime) p.applyNowPlaying(null);
-        if (data.video && Number.isFinite(Number(data.video.lastStartTime)) && Number.isFinite(Number(data.video.currentTime)) && !data.video.paused) {
-          p.clockSkew = Date.now() / 1e3 - (Number(data.video.lastStartTime) + Number(data.video.currentTime));
-        }
-        if (data.type === "stop" && p.readyToPlay && !p.previewVideo) {
-          p.player.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
-        }
-        if (data.type === "initial-sync" && p.readyToPlay && !p.previewVideo) p.playInitialSync();
+      case Commands.PLAYBACK_UPDATE:
+        playbackUpdate(p, json);
         break;
-      }
       case Commands.PLAYLIST_UPDATED: {
         const data = json.data;
         if (p.playerData) {
@@ -939,152 +1075,21 @@ var __fvpPlayer = (() => {
         }
         break;
       }
-      case Commands.TRACK_CHANGED: {
-        const data = json.data;
-        if (p.nowPlaying && !(data && data.newLastStartTime === p.nowPlaying.start)) p.applyNowPlaying(null);
-        if (data && Number(data.newCurrentTime) < 0 && data.paused !== true && Number.isFinite(Number(data.newLastStartTime))) {
-          p.clockSkew = Date.now() / 1e3 - (Number(data.newLastStartTime) + Number(data.newCurrentTime));
-        }
-        if (p.playerData && p.readyToPlay) {
-          p.applyTrackChange(data);
-        } else {
-          p.pendingTrackChange = data;
-        }
+      case Commands.TRACK_CHANGED:
+        trackChanged(p, json);
         break;
-      }
-      case Commands.READY_START: {
-        const d = json.data;
-        if (!d || !p.playerData) break;
-        const track = p.playerData.playlist && p.playerData.currentTrack !== void 0 ? p.playerData.playlist[p.playerData.currentTrack] : void 0;
-        if (!track || track.link !== d.link || p.playerData.paused) break;
-        p.playerData.lastStartTime = d.newLastStartTime;
-        p.playerData.currentTime = d.newCurrentTime;
-        if (p.pendingTrackChange) {
-          p.pendingTrackChange.newLastStartTime = d.newLastStartTime;
-          p.pendingTrackChange.newCurrentTime = d.newCurrentTime;
-          break;
-        }
-        if (p.previewVideo) break;
-        const left = Math.max(0, -Number(d.newCurrentTime) || 0);
-        console.log(`[PLAYER] Every screen has loaded the track; starting in ${left.toFixed(1)}s.`);
-        if (p.holdTimer) p.holdUntil = Date.now() + left * 1e3;
-        else if (left > 0) p.holdStart(left);
+      case Commands.READY_START:
+        readyStart(p, json);
         break;
-      }
-      case Commands.LIVE_POSITION: {
-        if (p.holdTimer) p.endHold();
-        const data = json.data;
-        if (p.playerData && data) {
-          p.playerData.lastStartTime = data.newLastStartTime;
-          p.playerData.currentTime = data.newCurrentTime;
-          const allItems = [...p.playerData.playlist || [], p.currentVideo];
-          allItems.forEach((v) => {
-            if (v && v.link === data.link) {
-              v.live = true;
-              v.liveStart = data.liveStart;
-            }
-          });
-          const pending = p.pendingTrackChange;
-          if (pending) {
-            const list = pending.playlist || p.playerData.playlist || [];
-            const listItem = list[pending.newTrackIndex];
-            const link = pending.track && pending.track.link || listItem && listItem.link;
-            if (link === data.link) {
-              [pending.track, listItem].forEach((v) => {
-                if (v && v.link === data.link) {
-                  v.live = true;
-                  v.liveStart = data.liveStart;
-                }
-              });
-              pending.newLastStartTime = data.newLastStartTime;
-              pending.newCurrentTime = data.newCurrentTime;
-            }
-          }
-          if (p.currentVideo && p.currentVideo.link === data.link && !p.previewVideo && !p.playerData.paused) {
-            p.syncAfterLoad();
-          }
-        }
+      case Commands.LIVE_POSITION:
+        livePosition(p, json);
         break;
-      }
-      case Commands.HOST_SEEK: {
-        const data = json.data;
-        if (p.holdTimer) {
-          clearInterval(p.holdTimer);
-          p.holdTimer = null;
-          p.hideCountdown();
-        }
-        if (p.playerData && data) {
-          p.playerData.lastStartTime = data.newLastStartTime;
-          p.playerData.currentTime = data.newCurrentTime;
-          if (typeof data.paused === "boolean") p.playerData.paused = data.paused;
-        }
-        if (p.previewVideo) break;
-        if (p.player && p.readyToPlay && p.playerData && data) {
-          const oldTime = p.player.getCurrentTime();
-          const newTime = data.newCurrentTime;
-          const diff = newTime - oldTime;
-          if (p.playerData.paused) p.holdPausedAt(newTime);
-          else {
-            p.player.seekTo(newTime);
-            p.player.playVideo();
-          }
-          const moved = Number.isFinite(Number(data.skipped)) ? Number(data.skipped) : diff;
-          const amount = `${moved < 0 ? "-" : "+"}${p.durationText(Math.abs(moved))}`;
-          p.core.showToast(
-            data.seek ? `Host seek to ${p.durationText(newTime, true)} (${amount})` : `Host skip: ${amount}`
-          );
-          p.disableAutoSync(true);
-        }
+      case Commands.HOST_SEEK:
+        hostSeek(p, json);
         break;
-      }
-      case "pause-state-changed": {
-        const data = json.data;
-        console.log("[PLAYER] PAUSE_STATE_CHANGED received from world", data);
-        if (p.playerData && data) {
-          p.playerData.paused = data.paused;
-          p.playerData.currentTime = data.currentTime;
-          p.playerData.lastStartTime = data.lastStartTime;
-        }
-        if (p.previewVideo) break;
-        if (p.player && p.readyToPlay && data) {
-          const { paused, currentTime } = data;
-          if (!paused) p.endPausedFrame(false);
-          if (paused) {
-            console.log("[PLAYER] Pausing YouTube");
-            p.holdPausedAt(Number(currentTime), false);
-            p.core.showToast("Host paused playback.");
-          } else if (Number(currentTime) < 0) {
-            console.log("[PLAYER] Resuming during the countdown,", -currentTime, "s left");
-            clearTimeout(p.resumeSyncTimer);
-            try {
-              p.player.seekTo(0);
-            } catch (e) {
-            }
-            p.holdStart(-Number(currentTime));
-            p.core.showToast("Host resumed playback.");
-          } else if (p.liveUnsynced(p.currentVideo)) {
-            console.log("[PLAYER] Resuming a live video at its live point");
-            p.seekLiveEdge();
-            p.player.playVideo();
-            p.core.showToast("Host resumed playback.");
-          } else {
-            console.log("[PLAYER] Resuming YouTube at", currentTime);
-            p.player.seekTo(currentTime);
-            p.player.playVideo();
-            p.core.showToast("Host resumed playback.");
-            clearTimeout(p.resumeSyncTimer);
-            p.resumeSyncTimer = setTimeout(() => {
-              if (!p.player || p.playerData && p.playerData.paused) return;
-              p.resumeSyncPending = true;
-              p.isResumingFromPassthrough = true;
-              p.core.sendMessage({ path: Commands.REQUEST_SYNC, data: { clientTimestamp: Date.now() } });
-            }, 1500);
-          }
-        } else {
-          console.log("[PLAYER] Player not ready or missing", { player: !!p.player, ready: p.readyToPlay });
-        }
+      case "pause-state-changed":
+        pauseStateChanged(p, json);
         break;
-      }
       case Commands.LYRICS_MODE:
         p.core.lyrics = json.data === "on" || json.data === "off" ? json.data : "auto";
         break;
@@ -1095,26 +1100,9 @@ var __fvpPlayer = (() => {
         p.core.captions = json.data !== false;
         p.applyCaptions(true);
         break;
-      case Commands.CAPTION_TRACK: {
-        const d = json.data || {};
-        if (typeof d.videoId !== "string" || typeof d.id !== "string") break;
-        if (!p.chosenCaptions) p.chosenCaptions = /* @__PURE__ */ new Map();
-        p.chosenCaptions.delete(d.videoId);
-        p.chosenCaptions.set(d.videoId, d.id);
-        while (p.chosenCaptions.size > 20) {
-          const oldest = p.chosenCaptions.keys().next().value;
-          if (oldest !== void 0) p.chosenCaptions.delete(oldest);
-        }
-        let nowVideo = "";
-        try {
-          nowVideo = (p.player && p.player.getVideoData && p.player.getVideoData() || {}).video_id || "";
-        } catch (e) {
-        }
-        if (nowVideo !== d.videoId) break;
-        p.captionAnswerDue = true;
-        if (p.core.captions !== false && !p.lyricsUp) p.pickCaptionTrack(0);
+      case Commands.CAPTION_TRACK:
+        captionTrack(p, json);
         break;
-      }
       case Commands.MUTE:
         p.core.params.mute = json.data;
         p.core.showToast(p.core.params.mute === true || p.core.params.mute === "true" ? "mute" : "unmute");
@@ -1124,6 +1112,40 @@ var __fvpPlayer = (() => {
         handleSyncTime(p, json.data);
         break;
     }
+  }
+  function captionTrack(p, json) {
+    const d = json.data || {};
+    if (typeof d.videoId !== "string" || typeof d.id !== "string") return;
+    if (!p.chosenCaptions) p.chosenCaptions = /* @__PURE__ */ new Map();
+    p.chosenCaptions.delete(d.videoId);
+    p.chosenCaptions.set(d.videoId, d.id);
+    while (p.chosenCaptions.size > 20) {
+      const oldest = p.chosenCaptions.keys().next().value;
+      if (oldest !== void 0) p.chosenCaptions.delete(oldest);
+    }
+    let nowVideo = "";
+    try {
+      nowVideo = (p.player && p.player.getVideoData && p.player.getVideoData() || {}).video_id || "";
+    } catch (e) {
+    }
+    if (nowVideo !== d.videoId) return;
+    p.captionAnswerDue = true;
+    if (p.core.captions !== false && !p.lyricsUp) p.pickCaptionTrack(0);
+  }
+
+  // src/player/messaging.ts
+  function playPlaylist(p, shouldClear) {
+    if (p.core.isKaraoke) return;
+    p.core.sendMessage({
+      path: Commands.FROM_PLAYLIST,
+      data: { id: p.core.params.playlist, shouldClear, fromPlayer: true }
+    });
+  }
+  function reportMediaDuration(p, link, seconds) {
+    if (p.previewVideo) return;
+    const video = p.currentVideo;
+    if (!video || video.link !== link || video.duration) return;
+    p.core.sendMessage({ path: Commands.MEDIA_DURATION, data: { link, duration: seconds } });
   }
 
   // src/player/overlays.ts

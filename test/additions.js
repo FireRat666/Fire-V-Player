@@ -205,7 +205,12 @@ var newWords = panel => {
   'scripts/translate-i18n.orig.txt': [["'zoom karaoke', 'Enter'", "'zoom karaoke', 'edkara', 'Enter'"]],
   'scripts/build.orig.txt': [
     ["  serverTarget('archive'),\n", "  serverTarget('archive'),\n  serverTarget('beatsaver'),\n  serverTarget('music'),\n  serverTarget('lyrics'),\n  serverTarget('lyrics-memory'),\n"],
-    ["  serverTarget('models/blockedUser'),\n", "  serverTarget('models/blockedUser'),\n  serverTarget('models/lyricsFix'),\n"]
+    ["  serverTarget('models/blockedUser'),\n", "  serverTarget('models/blockedUser'),\n  serverTarget('models/lyricsFix'),\n"],
+    // A large server file is in parts, built into its one file.
+    ['async function buildServerTarget(', `${between('scripts/build.js', 'function partsDirOf(', 'async function buildServerTarget(')}async function buildServerTarget(`],
+    [between('test/fixtures/scripts/build.orig.txt', "  const source = fs.readFileSync(path.join(ROOT, target.entry), 'utf8');", '  const body = result.code'),
+      '  const code = hasParts(target) ? await bundleServerParts(target) : await compileServerFile(target);\n'],
+    ["  const body = result.code.replace(/\\r\\n/g, '\\n').trimEnd();\n  const output = `${serverBannerFor(target)}", "  const body = code.replace(/\\r\\n/g, '\\n').trimEnd();\n  const output = `${serverBannerFor(target)}"]
   ]
 };
 

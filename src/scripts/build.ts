@@ -338,7 +338,8 @@ async function buildTarget(target: BrowserTarget, opts?: BuildOptions): Promise<
 }
 
 // Each entry compiles one TypeScript server source under src/server/ to a standalone CommonJS
-// file at the matching path under server/ (no bundling).
+// file at the matching path under server/. A large one is split into parts, in a folder of its own
+// name beside it (src/server/radio.ts and src/server/radio/), that go into that same one file.
 const SERVER_TARGETS: NodeTarget[] = [
   serverTarget('cache'),
   serverTarget('room-log'),
@@ -408,8 +409,16 @@ function serverBannerFor(target: NodeTarget): string {
   return `// Generated from ${target.entry} by \`npm run build\`. Do not edit directly.`;
 }
 
-async function buildServerTarget(target: NodeTarget, opts?: BuildOptions): Promise<string> {
-  const write = !!(opts && opts.write);
+// The folder with a server file's parts: src/server/radio/ for src/server/radio.ts.
+function partsDirOf(target: NodeTarget): string {
+  return path.join(ROOT, target.entry.replace(/\.ts$/, ''));
+}
+
+function hasParts(target: NodeTarget): boolean {
+  return fs.existsSync(partsDirOf(target));
+}
+
+async function compileServerFile(target: NodeTarget): Promise<string> {
   const source = fs.readFileSync(path.join(ROOT, target.entry), 'utf8');
   const result = await esbuild.transform(source, {
     loader: 'ts',
@@ -420,7 +429,47 @@ async function buildServerTarget(target: NodeTarget, opts?: BuildOptions): Promi
     sourcefile: target.entry,
     tsconfigRaw: { compilerOptions: { useDefineForClassFields: false } }
   });
-  const rawBody = result.code.replace(/\r\n/g, '\n').trimEnd();
+  return result.code;
+}
+
+// A server file with parts is put together with them into its one file under server/. Everything
+// else it uses stays a require() of its own, by its path from that one file.
+async function bundleServerParts(target: NodeTarget): Promise<string> {
+  const entryDir = path.dirname(path.join(ROOT, target.entry));
+  const partsDir = partsDirOf(target) + path.sep;
+  const result = await esbuild.build({
+    entryPoints: [path.join(ROOT, target.entry)],
+    bundle: true,
+    format: 'cjs',
+    platform: 'node',
+    target: 'node22',
+    charset: 'utf8',
+    minify: false,
+    keepNames: false,
+    absWorkingDir: ROOT,
+    write: false,
+    tsconfigRaw: { compilerOptions: { useDefineForClassFields: false } },
+    plugins: [{
+      name: 'server-parts',
+      setup(build) {
+        build.onResolve({ filter: /.*/ }, args => {
+          if (args.kind === 'entry-point') return null;
+          if (!args.path.startsWith('.')) return { path: args.path, external: true };
+          const full = path.resolve(args.resolveDir, args.path);
+          if (args.kind === 'import-statement' && full.startsWith(partsDir)) return null;
+          const rel = path.relative(entryDir, full).replace(/\\/g, '/');
+          return { path: rel.startsWith('.') ? rel : `./${rel}`, external: true };
+        });
+      }
+    }]
+  });
+  return result.outputFiles[0].text;
+}
+
+async function buildServerTarget(target: NodeTarget, opts?: BuildOptions): Promise<string> {
+  const write = !!(opts && opts.write);
+  const code = hasParts(target) ? await bundleServerParts(target) : await compileServerFile(target);
+  const rawBody = code.replace(/\r\n/g, '\n').trimEnd();
   const shebangMatch = rawBody.match(/^(#![^\n]*)(?:\n|$)/);
   const shebang = shebangMatch ? `${shebangMatch[1]}\n` : '';
   const body = shebangMatch ? rawBody.slice(shebangMatch[0].length) : rawBody;

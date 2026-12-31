@@ -29,7 +29,9 @@ test('every src/server/**/*.ts source is in SERVER_TARGETS and matches its fresh
     .sort();
 
   const targetNames = SERVER_TARGETS.map(t => t.name).sort();
-  assert.deepStrictEqual(targetNames, tsFiles, 'SERVER_TARGETS must match src/server/**/*.ts files');
+  // The parts of a large file are in a folder of its name, and are built into it.
+  const isPart = f => targetNames.some(name => f.startsWith(`${name}/`));
+  assert.deepStrictEqual(targetNames, tsFiles.filter(f => !isPart(f)), 'SERVER_TARGETS must match src/server/**/*.ts files');
 
   for (const target of SERVER_TARGETS) {
     const fresh = await buildServerTarget(target, { write: false });

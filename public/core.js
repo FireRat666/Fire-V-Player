@@ -2398,7 +2398,7 @@ var __fvpCore = (() => {
     core.showToast(karaoke ? "Switched to Karaoke mode" : "Switched to Playlist mode");
   }
 
-  // src/core/screen.ts
+  // src/core/screen-browser.ts
   async function setupBrowserElement(core, url) {
     core.initialUrl = url;
     if (!core.inWorld()) {
@@ -2506,14 +2506,6 @@ var __fvpCore = (() => {
     core.spareBrowser = null;
     clearTimeout(spare.timer);
     core.destroyObject(spare.go);
-  }
-  function restSpacePage(core) {
-    const surface = core.spaceSurface;
-    const [w, h] = RESTING_PAGE_SIZE;
-    if (!surface || !surface.sized || surface.size && surface.size[0] === w) return;
-    if (!core.requestSpacePageSize(w, h)) return;
-    surface.size = [w, h];
-    console.log(`[Core] The space page isn't the screen now, so it's ${w} x ${h}.`);
   }
   function createBrowser(core, url, surface = ((_a) => (_a = core.spaceSurface) != null ? _a : null)()) {
     const browser = core.browser = {
@@ -2633,6 +2625,8 @@ var __fvpCore = (() => {
     await core.addComponent(go, new shapeCtor(shape[1]));
     if (BS.Material) await core.addComponent(go, new BS.Material({ shaderName: "Unlit/Diffuse", color: core.white() }));
   }
+
+  // src/core/screen-messages.ts
   function runBrowserActions(core, actions) {
     const browser = core.browser;
     if (!browser) return false;
@@ -2787,6 +2781,16 @@ var __fvpCore = (() => {
         reject(new Error("Browser element not initialized. Cannot send message."));
       }
     });
+  }
+
+  // src/core/screen-space-page.ts
+  function restSpacePage(core) {
+    const surface = core.spaceSurface;
+    const [w, h] = RESTING_PAGE_SIZE;
+    if (!surface || !surface.sized || surface.size && surface.size[0] === w) return;
+    if (!core.requestSpacePageSize(w, h)) return;
+    surface.size = [w, h];
+    console.log(`[Core] The space page isn't the screen now, so it's ${w} x ${h}.`);
   }
   function spaceScreenSetting(core) {
     const v = String(core.params["space-screen"] || "auto").trim().toLowerCase();
@@ -3012,6 +3016,8 @@ var __fvpCore = (() => {
     if (e.origin !== browser.origin || typeof e.data !== "string") return;
     core.onBrowserMessage({ detail: e.data });
   }
+
+  // src/core/second-screens.ts
   function secondScreenTexture(core) {
     if (core.nativeScreen) {
       if (core.destroyed) return null;
@@ -3157,6 +3163,8 @@ var __fvpCore = (() => {
     });
     core.secondScreens.clear();
   }
+
+  // src/core/screen-resolution.ts
   function clampResolution(value) {
     const w = Math.round(Number(value));
     if (!Number.isFinite(w) || w <= 0) return null;

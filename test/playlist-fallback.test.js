@@ -409,7 +409,7 @@ test('openPage keeps working for other links such as the panel donate link', () 
 test('server AUTO_SYNC_STATE_CHANGED only forwards to space sockets, not playlist sockets', async () => {
   const appSrc = fs.readFileSync(path.join(ROOT, 'server', 'app.js'), 'utf8');
   // Load only the class definition without starting the HTTP server or timers.
-  const startIdx = appSrc.indexOf('\nconst app = new App();');
+  const startIdx = appSrc.search(/\n(?:const|var) app = new App\(\);/);
   assert.ok(startIdx > 0, 'server/app.js should define App before instantiating it');
   const classOnly = appSrc.slice(0, startIdx) + '\nmodule.exports = App;\n';
   const sandbox = {

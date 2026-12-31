@@ -3801,226 +3801,7 @@ var __fvpPlaylistPanel = (() => {
     if (typeof panel.core.syncHeadWatch === "function") panel.core.syncHeadWatch();
   }
 
-  // src/playlist-panel/drag.ts
-  async function buildDragBar(panel) {
-    const UIClass = BS.UI || BS.BanterUI;
-    if (!UIClass || !panel.mover) return;
-    const s = (panel.panelWidthM || 0) / (panel.W / 100);
-    panel.barObj = await withTimeout(
-      new BS.GameObject({
-        name: "FireVPlayer_PlaylistDragBar",
-        parent: panel.mover,
-        localPosition: new BS.Vector3(0, panel.barY || 0, 0),
-        localScale: new BS.Vector3(s, s, s)
-      }).Async(),
-      15e3,
-      "Creating the drag bar object"
-    );
-    checkAlive(panel);
-    const ui = new UIClass(new BS.Vector2(DRAG_BAR_W, DRAG_BAR_H), false);
-    const barUi = await withTimeout(panel.barObj.AddComponent(ui), 15e3, "Adding the drag bar UI") || ui;
-    checkAlive(panel);
-    if (typeof barUi.SetBackgroundColor === "function") barUi.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
-    const bar = panel.dragBar = await barUi.CreateVisualElement();
-    bar.SetStyles({
-      display: "flex",
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      width: "100%",
-      height: "100%",
-      backgroundColor: "rgba(0, 0, 0, 0)"
-    });
-    panel.dragGrip = await barUi.CreateVisualElement(bar);
-    panel.dragGrip.SetStyles({ width: "340px", height: "18px", borderRadius: "9px", backgroundColor: DRAG_GRIP_IDLE });
-    if (typeof bar.OnMouseDown !== "function") return;
-    bar.OnMouseDown((e) => {
-      if (e && e.button) return;
-      if (Date.now() - (panel.dragEndedAt || 0) < 400) return;
-      if (panel.panelDrag) {
-        endPanelDrag(panel);
-        return;
-      }
-      startPanelDrag(panel, e);
-    });
-    if (typeof bar.OnMouseEnter === "function" && typeof bar.OnMouseLeave === "function") {
-      bar.OnMouseEnter(() => {
-        panel.barHover = true;
-        showGrip(panel);
-      });
-      bar.OnMouseLeave(() => {
-        panel.barHover = false;
-        showGrip(panel);
-      });
-    }
-    watchButtons(panel);
-    panel.core.isVR().then((vr) => {
-      panel.vr = vr;
-      if (panel.destroyed) return;
-      if (vr) return setupHandMarkers(panel);
-      return ensureCatchPlane(panel);
-    }).catch((e) => console.warn("[PlaylistPanel] Could not follow the hands, so a drag in VR follows the head:", e));
-    watchMover(panel);
-    console.log("[PlaylistPanel] The bar under the panel drags it.");
-  }
-  function localUid(panel) {
-    const scene = panel.core.banterScene && panel.core.banterScene();
-    return scene && scene.localUser && scene.localUser.uid || window.user && window.user.id || null;
-  }
-  async function setupHandMarkers(panel) {
-    const scene = panel.core.banterScene && panel.core.banterScene();
-    const uid = localUid(panel);
-    const PN = BS.PN || BS.PropertyName;
-    if (!scene || !uid || typeof scene.LegacyAttachObject !== "function" || !PN) return;
-    if (!panel.onHandUserLeft && typeof scene.On === "function") {
-      const onLeft = (e) => {
-        if (e && e.detail && e.detail.isLocal) removeHandMarkers(panel);
-      };
-      const onJoined = (e) => {
-        if (!(e && e.detail && e.detail.isLocal) || panel.destroyed) return;
-        if (panel.handRejoinTimer) clearTimeout(panel.handRejoinTimer);
-        panel.handRejoinTimer = setTimeout(
-          () => setupHandMarkers(panel).catch((err) => console.warn("[PlaylistPanel] Could not follow the hands:", err)),
-          5e3
-        );
-      };
-      panel.onHandUserLeft = onLeft;
-      panel.onHandUserJoined = onJoined;
-      scene.On("user-left", panel.onHandUserLeft);
-      scene.On("user-joined", panel.onHandUserJoined);
-    }
-    removeHandMarkers(panel);
-    const gen = panel.handGen;
-    const LAP = BS.LegacyAttachmentPosition || {};
-    await new Promise((resolve) => setTimeout(resolve, 1e3));
-    const sides = [
-      ["left", LAP.LEFT_HAND !== void 0 ? LAP.LEFT_HAND : 2],
-      ["right", LAP.RIGHT_HAND !== void 0 ? LAP.RIGHT_HAND : 3]
-    ];
-    for (const [side, attach] of sides) {
-      if (panel.destroyed || panel.handGen !== gen) return;
-      let go = null;
-      try {
-        go = await new BS.GameObject({ name: `FireVPlayer_PlaylistHand_${side}` }).Async();
-        if (panel.destroyed || panel.handGen !== gen) {
-          try {
-            if (go.Destroy) go.Destroy();
-          } catch (e) {
-          }
-          return;
-        }
-        panel.handMarkers.push(go);
-        await scene.LegacyAttachObject(go, uid, attach);
-        if (panel.destroyed || panel.handGen !== gen) return;
-        (panel.handSides || (panel.handSides = /* @__PURE__ */ new Map())).set(go, side);
-        watchHands(panel);
-      } catch (e) {
-        console.warn(`[PlaylistPanel] Could not follow the ${side} hand:`, e);
-        if (go) {
-          panel.handMarkers = (panel.handMarkers || []).filter((m) => m !== go);
-          try {
-            if (typeof go.Destroy === "function") go.Destroy();
-          } catch (x) {
-          }
-        }
-      }
-    }
-    console.log("[PlaylistPanel] Following the hands, for dragging the panel.");
-  }
-  function watchHands(panel) {
-    const PN = BS.PN || BS.PropertyName;
-    const on = !!panel.visible && !panel.destroyed;
-    const watched = panel.handsWatched || (panel.handsWatched = /* @__PURE__ */ new Set());
-    if (!on) panel.handPoses = {};
-    for (const go of panel.handMarkers || []) {
-      const side = panel.handSides && panel.handSides.get(go);
-      if (!side || !PN || typeof go.WatchTransform !== "function" || watched.has(go) === on) continue;
-      if (on) watched.add(go);
-      else watched.delete(go);
-      const gen = panel.handGen;
-      const watch = go.WatchTransform.bind(go);
-      Promise.resolve().then(
-        () => watch(on ? [PN.position, PN.rotation] : [], (t) => {
-          if (panel.handGen === gen && watched.has(go) && t && t.position && t.rotation) {
-            panel.handPoses[side] = { pos: v3(t.position), q: q4(t.rotation) };
-          }
-        })
-      ).catch((e) => {
-        if (!on) return;
-        watched.delete(go);
-        console.warn(`[PlaylistPanel] Could not follow the ${side} hand:`, e);
-      });
-    }
-  }
-  function removeHandMarkers(panel) {
-    panel.handGen = (panel.handGen || 0) + 1;
-    if (panel.panelDrag && panel.panelDrag.mode === "hand") endPanelDrag(panel);
-    for (const go of panel.handMarkers || []) {
-      try {
-        if (go && typeof go.Destroy === "function") go.Destroy();
-      } catch (e) {
-      }
-    }
-    panel.handMarkers = [];
-    panel.handPoses = {};
-    panel.handSides = /* @__PURE__ */ new Map();
-    panel.handsWatched = /* @__PURE__ */ new Set();
-  }
-  function watchButtons(panel) {
-    const scene = panel.core.banterScene && panel.core.banterScene();
-    if (!scene || panel.onButtonPressed) return;
-    const sideOf = (d) => {
-      const HS = BS.HandSide;
-      if (HS && d.side === HS.LEFT) return "left";
-      if (HS && d.side === HS.RIGHT) return "right";
-      if (d.side === "left" || d.side === "right") return d.side;
-      return null;
-    };
-    const isTrigger = (d) => !!(BS.ButtonType && BS.ButtonType.TRIGGER !== void 0 && d.button === BS.ButtonType.TRIGGER);
-    const onPressed = (e) => {
-      const d = e && e.detail;
-      if (!d) return;
-      if (!panel.loggedButton) {
-        panel.loggedButton = true;
-        console.log("[PlaylistPanel] First controller button event:", JSON.stringify(d));
-      }
-      const side = sideOf(d);
-      if (!side || !isTrigger(d)) return;
-      panel.lastTrigger = { side, at: Date.now() };
-      const drag = panel.panelDrag;
-      if (drag && drag.mode === "hand" && drag.hand === side && Date.now() - drag.at > 400) endPanelDrag(panel);
-    };
-    panel.onButtonPressed = onPressed;
-    panel.onButtonReleased = () => {
-    };
-    try {
-      if (scene.On) {
-        scene.On("button-pressed", panel.onButtonPressed);
-        scene.On("button-released", panel.onButtonReleased);
-      }
-    } catch (e) {
-    }
-  }
-  function pickHand(panel, grab, t = panel.lastTrigger, at = Date.now()) {
-    const poses = panel.handPoses || {};
-    if (t && at - t.at < 800 && (t.side === "left" || t.side === "right")) return poses[t.side] ? t.side : null;
-    let best = null;
-    let bestDot = -2;
-    const sides = ["left", "right"];
-    for (const side of sides) {
-      const h = poses[side];
-      if (!h) continue;
-      const f = qRotate(h.q, [0, 0, 1]);
-      const v = [grab[0] - h.pos[0], grab[1] - h.pos[1], grab[2] - h.pos[2]];
-      const len = Math.hypot(v[0], v[1], v[2]) || 1;
-      const dot = (f[0] * v[0] + f[1] * v[1] + f[2] * v[2]) / len;
-      if (dot > bestDot) {
-        bestDot = dot;
-        best = side;
-      }
-    }
-    return best;
-  }
+  // src/playlist-panel/drag-move.ts
   function startPanelDrag(panel, e) {
     if (panel.core.blocked || !panel.visible || panel.held || panel.placing || !panel.mover || panel.moverHidden || !panel.root) return;
     const d = { busy: true, moved: false, yaw: null, at: Date.now(), grabs: panel.grabs || 0, trigger: panel.lastTrigger };
@@ -4262,13 +4043,6 @@ var __fvpPlaylistPanel = (() => {
       panel.catchMaking = false;
     }
   }
-  function showGrip(panel) {
-    const c = panel.panelDrag ? themeColour(panel, "accent") : panel.barHover ? DRAG_GRIP_HOVER : DRAG_GRIP_IDLE;
-    try {
-      if (panel.dragGrip) panel.dragGrip.SetStyles({ backgroundColor: c });
-    } catch (e) {
-    }
-  }
   function endPanelDrag(panel) {
     const d = panel.panelDrag;
     if (!d) return;
@@ -4297,6 +4071,236 @@ var __fvpPlaylistPanel = (() => {
       console.log(
         `[PlaylistPanel] Dragged to ${f(d.last.pos[0])} ${f(d.last.pos[1])} ${f(d.last.pos[2])}, facing ${Math.round(d.last.yaw)} degrees.`
       );
+    }
+  }
+
+  // src/playlist-panel/drag-hands.ts
+  function localUid(panel) {
+    const scene = panel.core.banterScene && panel.core.banterScene();
+    return scene && scene.localUser && scene.localUser.uid || window.user && window.user.id || null;
+  }
+  async function setupHandMarkers(panel) {
+    const scene = panel.core.banterScene && panel.core.banterScene();
+    const uid = localUid(panel);
+    const PN = BS.PN || BS.PropertyName;
+    if (!scene || !uid || typeof scene.LegacyAttachObject !== "function" || !PN) return;
+    if (!panel.onHandUserLeft && typeof scene.On === "function") {
+      const onLeft = (e) => {
+        if (e && e.detail && e.detail.isLocal) removeHandMarkers(panel);
+      };
+      const onJoined = (e) => {
+        if (!(e && e.detail && e.detail.isLocal) || panel.destroyed) return;
+        if (panel.handRejoinTimer) clearTimeout(panel.handRejoinTimer);
+        panel.handRejoinTimer = setTimeout(
+          () => setupHandMarkers(panel).catch((err) => console.warn("[PlaylistPanel] Could not follow the hands:", err)),
+          5e3
+        );
+      };
+      panel.onHandUserLeft = onLeft;
+      panel.onHandUserJoined = onJoined;
+      scene.On("user-left", panel.onHandUserLeft);
+      scene.On("user-joined", panel.onHandUserJoined);
+    }
+    removeHandMarkers(panel);
+    const gen = panel.handGen;
+    const LAP = BS.LegacyAttachmentPosition || {};
+    await new Promise((resolve) => setTimeout(resolve, 1e3));
+    const sides = [
+      ["left", LAP.LEFT_HAND !== void 0 ? LAP.LEFT_HAND : 2],
+      ["right", LAP.RIGHT_HAND !== void 0 ? LAP.RIGHT_HAND : 3]
+    ];
+    for (const [side, attach] of sides) {
+      if (panel.destroyed || panel.handGen !== gen) return;
+      let go = null;
+      try {
+        go = await new BS.GameObject({ name: `FireVPlayer_PlaylistHand_${side}` }).Async();
+        if (panel.destroyed || panel.handGen !== gen) {
+          try {
+            if (go.Destroy) go.Destroy();
+          } catch (e) {
+          }
+          return;
+        }
+        panel.handMarkers.push(go);
+        await scene.LegacyAttachObject(go, uid, attach);
+        if (panel.destroyed || panel.handGen !== gen) return;
+        (panel.handSides || (panel.handSides = /* @__PURE__ */ new Map())).set(go, side);
+        watchHands(panel);
+      } catch (e) {
+        console.warn(`[PlaylistPanel] Could not follow the ${side} hand:`, e);
+        if (go) {
+          panel.handMarkers = (panel.handMarkers || []).filter((m) => m !== go);
+          try {
+            if (typeof go.Destroy === "function") go.Destroy();
+          } catch (x) {
+          }
+        }
+      }
+    }
+    console.log("[PlaylistPanel] Following the hands, for dragging the panel.");
+  }
+  function watchHands(panel) {
+    const PN = BS.PN || BS.PropertyName;
+    const on = !!panel.visible && !panel.destroyed;
+    const watched = panel.handsWatched || (panel.handsWatched = /* @__PURE__ */ new Set());
+    if (!on) panel.handPoses = {};
+    for (const go of panel.handMarkers || []) {
+      const side = panel.handSides && panel.handSides.get(go);
+      if (!side || !PN || typeof go.WatchTransform !== "function" || watched.has(go) === on) continue;
+      if (on) watched.add(go);
+      else watched.delete(go);
+      const gen = panel.handGen;
+      const watch = go.WatchTransform.bind(go);
+      Promise.resolve().then(
+        () => watch(on ? [PN.position, PN.rotation] : [], (t) => {
+          if (panel.handGen === gen && watched.has(go) && t && t.position && t.rotation) {
+            panel.handPoses[side] = { pos: v3(t.position), q: q4(t.rotation) };
+          }
+        })
+      ).catch((e) => {
+        if (!on) return;
+        watched.delete(go);
+        console.warn(`[PlaylistPanel] Could not follow the ${side} hand:`, e);
+      });
+    }
+  }
+  function removeHandMarkers(panel) {
+    panel.handGen = (panel.handGen || 0) + 1;
+    if (panel.panelDrag && panel.panelDrag.mode === "hand") endPanelDrag(panel);
+    for (const go of panel.handMarkers || []) {
+      try {
+        if (go && typeof go.Destroy === "function") go.Destroy();
+      } catch (e) {
+      }
+    }
+    panel.handMarkers = [];
+    panel.handPoses = {};
+    panel.handSides = /* @__PURE__ */ new Map();
+    panel.handsWatched = /* @__PURE__ */ new Set();
+  }
+  function watchButtons(panel) {
+    const scene = panel.core.banterScene && panel.core.banterScene();
+    if (!scene || panel.onButtonPressed) return;
+    const sideOf = (d) => {
+      const HS = BS.HandSide;
+      if (HS && d.side === HS.LEFT) return "left";
+      if (HS && d.side === HS.RIGHT) return "right";
+      if (d.side === "left" || d.side === "right") return d.side;
+      return null;
+    };
+    const isTrigger = (d) => !!(BS.ButtonType && BS.ButtonType.TRIGGER !== void 0 && d.button === BS.ButtonType.TRIGGER);
+    const onPressed = (e) => {
+      const d = e && e.detail;
+      if (!d) return;
+      if (!panel.loggedButton) {
+        panel.loggedButton = true;
+        console.log("[PlaylistPanel] First controller button event:", JSON.stringify(d));
+      }
+      const side = sideOf(d);
+      if (!side || !isTrigger(d)) return;
+      panel.lastTrigger = { side, at: Date.now() };
+      const drag = panel.panelDrag;
+      if (drag && drag.mode === "hand" && drag.hand === side && Date.now() - drag.at > 400) endPanelDrag(panel);
+    };
+    panel.onButtonPressed = onPressed;
+    panel.onButtonReleased = () => {
+    };
+    try {
+      if (scene.On) {
+        scene.On("button-pressed", panel.onButtonPressed);
+        scene.On("button-released", panel.onButtonReleased);
+      }
+    } catch (e) {
+    }
+  }
+  function pickHand(panel, grab, t = panel.lastTrigger, at = Date.now()) {
+    const poses = panel.handPoses || {};
+    if (t && at - t.at < 800 && (t.side === "left" || t.side === "right")) return poses[t.side] ? t.side : null;
+    let best = null;
+    let bestDot = -2;
+    const sides = ["left", "right"];
+    for (const side of sides) {
+      const h = poses[side];
+      if (!h) continue;
+      const f = qRotate(h.q, [0, 0, 1]);
+      const v = [grab[0] - h.pos[0], grab[1] - h.pos[1], grab[2] - h.pos[2]];
+      const len = Math.hypot(v[0], v[1], v[2]) || 1;
+      const dot = (f[0] * v[0] + f[1] * v[1] + f[2] * v[2]) / len;
+      if (dot > bestDot) {
+        bestDot = dot;
+        best = side;
+      }
+    }
+    return best;
+  }
+
+  // src/playlist-panel/drag-bar.ts
+  async function buildDragBar(panel) {
+    const UIClass = BS.UI || BS.BanterUI;
+    if (!UIClass || !panel.mover) return;
+    const s = (panel.panelWidthM || 0) / (panel.W / 100);
+    panel.barObj = await withTimeout(
+      new BS.GameObject({
+        name: "FireVPlayer_PlaylistDragBar",
+        parent: panel.mover,
+        localPosition: new BS.Vector3(0, panel.barY || 0, 0),
+        localScale: new BS.Vector3(s, s, s)
+      }).Async(),
+      15e3,
+      "Creating the drag bar object"
+    );
+    checkAlive(panel);
+    const ui = new UIClass(new BS.Vector2(DRAG_BAR_W, DRAG_BAR_H), false);
+    const barUi = await withTimeout(panel.barObj.AddComponent(ui), 15e3, "Adding the drag bar UI") || ui;
+    checkAlive(panel);
+    if (typeof barUi.SetBackgroundColor === "function") barUi.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
+    const bar = panel.dragBar = await barUi.CreateVisualElement();
+    bar.SetStyles({
+      display: "flex",
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      width: "100%",
+      height: "100%",
+      backgroundColor: "rgba(0, 0, 0, 0)"
+    });
+    panel.dragGrip = await barUi.CreateVisualElement(bar);
+    panel.dragGrip.SetStyles({ width: "340px", height: "18px", borderRadius: "9px", backgroundColor: DRAG_GRIP_IDLE });
+    if (typeof bar.OnMouseDown !== "function") return;
+    bar.OnMouseDown((e) => {
+      if (e && e.button) return;
+      if (Date.now() - (panel.dragEndedAt || 0) < 400) return;
+      if (panel.panelDrag) {
+        endPanelDrag(panel);
+        return;
+      }
+      startPanelDrag(panel, e);
+    });
+    if (typeof bar.OnMouseEnter === "function" && typeof bar.OnMouseLeave === "function") {
+      bar.OnMouseEnter(() => {
+        panel.barHover = true;
+        showGrip(panel);
+      });
+      bar.OnMouseLeave(() => {
+        panel.barHover = false;
+        showGrip(panel);
+      });
+    }
+    watchButtons(panel);
+    panel.core.isVR().then((vr) => {
+      panel.vr = vr;
+      if (panel.destroyed) return;
+      if (vr) return setupHandMarkers(panel);
+      return ensureCatchPlane(panel);
+    }).catch((e) => console.warn("[PlaylistPanel] Could not follow the hands, so a drag in VR follows the head:", e));
+    watchMover(panel);
+    console.log("[PlaylistPanel] The bar under the panel drags it.");
+  }
+  function showGrip(panel) {
+    const c = panel.panelDrag ? themeColour(panel, "accent") : panel.barHover ? DRAG_GRIP_HOVER : DRAG_GRIP_IDLE;
+    try {
+      if (panel.dragGrip) panel.dragGrip.SetStyles({ backgroundColor: c });
+    } catch (e) {
     }
   }
 

@@ -89,6 +89,7 @@ export const SEARCH_SOURCES: Record<SearchSourceKey, SearchSourceInfo> = {
   archiveaudio: { label: 'Archive Music', status: "Searching the Internet Archive's music." },
   beatsaver: { label: 'BeatSaver', status: 'Searching BeatSaver songs.' },
   mixcloud: { label: 'Mixcloud', status: 'Searching Mixcloud shows.' },
+  hayasaka: { label: 'Hayasaka', status: 'Searching Hayasaka songs.' },
   archive: { label: 'Archive Films', status: 'Searching Internet Archive films and TV.' },
   tubi: { label: 'Tubi', status: 'Searching Tubi. The first search takes a few seconds.' },
   nasa: { label: 'NASA+', status: 'Searching NASA+.' },

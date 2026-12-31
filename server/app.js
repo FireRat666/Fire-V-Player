@@ -233,7 +233,7 @@ class App {
       }
       try {
         const kind = media.detect(link);
-        res.set("Cache-Control", "no-store").json(await (kind && kind.type === "radio" ? radio.streamFor(link) : kind && kind.type === "beatsaver" ? beatsaver.streamFor(link) : kind && kind.type === "audius" ? music.streamFor(link) : streaming.streamFor(link)));
+        res.set("Cache-Control", "no-store").json(await (kind && kind.type === "radio" ? radio.streamFor(link) : kind && kind.type === "beatsaver" ? beatsaver.streamFor(link) : kind && (kind.type === "audius" || kind.type === "hayasaka") ? music.streamFor(link) : streaming.streamFor(link)));
       } catch (e) {
         res.status(422).json({ error: e.message || "Couldn't find that video's stream." });
       }
@@ -1143,7 +1143,7 @@ class App {
     const queryObj = isObject ? data : null;
     const raw = String((queryObj ? queryObj.term : data) || "").trim();
     let term = raw.slice(0, 500);
-    const source = queryObj && typeof queryObj.source === "string" && ["archive", "tubi", "nasa", "eso", "esodome", "shoutcast", "radiobrowser", "somafm", "internetradio", "screen", "beatsaver", "archiveaudio", "audius", "mixcloud"].includes(queryObj.source) ? queryObj.source : "youtube";
+    const source = queryObj && typeof queryObj.source === "string" && ["archive", "tubi", "nasa", "eso", "esodome", "shoutcast", "radiobrowser", "somafm", "internetradio", "screen", "beatsaver", "archiveaudio", "audius", "mixcloud", "hayasaka"].includes(queryObj.source) ? queryObj.source : "youtube";
     if (source === "screen" && term && !/^(https?:\/\/|www\.)/i.test(term)) {
       term = `https://screen.sdq.st:8443/?room=${encodeURIComponent(term.slice(0, 100))}`;
     }
@@ -1232,8 +1232,8 @@ class App {
       }
       return;
     }
-    if (source === "archiveaudio" || source === "audius" || source === "mixcloud") {
-      const name = { archiveaudio: "Internet Archive", audius: "Audius", mixcloud: "Mixcloud" }[source];
+    if (source === "archiveaudio" || source === "audius" || source === "mixcloud" || source === "hayasaka") {
+      const name = { archiveaudio: "Internet Archive", audius: "Audius", mixcloud: "Mixcloud", hayasaka: "Hayasaka" }[source];
       try {
         const songs = source === "archiveaudio" ? await archive.searchAudio(term) : await music.search(source, term);
         console.log(`[SEARCH] ${source} ${JSON.stringify(term)}: ${songs.length} results in ${Date.now() - started}ms (socket type: ${ws.type || "N/A"}).`);

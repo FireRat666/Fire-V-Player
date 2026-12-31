@@ -28,7 +28,7 @@ const HAS_WORDS =
 /** What has no song to look up: calls, screens, pictures, streams, and Mixcloud's hours of DJ sets. */
 const NOT_SONGS = ['sdq', 'vdoninja', 'image', 'radio', 'twitch', 'mpegts', 'mixcloud'];
 /** Sites of songs, which have no words in a picture. */
-const SONG_SITES = ['beatsaver', 'soundcloud', 'audiomack', 'audius'];
+const SONG_SITES = ['beatsaver', 'soundcloud', 'audiomack', 'audius', 'hayasaka'];
 const SOUND_FILE = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
 /** How soon before a line it shows as the next one, after a gap. */
 const NEXT_EARLY_MS = 6000;

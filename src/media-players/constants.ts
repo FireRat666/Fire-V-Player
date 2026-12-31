@@ -12,7 +12,7 @@ export const MEDIA_STATE = {
 } as const;
 
 /** Songs whose sound the server looks up, shown with their cover (see VideoElementSource). */
-export const SONG_TYPES = ['beatsaver', 'audius'];
+export const SONG_TYPES = ['beatsaver', 'audius', 'hayasaka'];
 
 /** How long the server gets to say whether an Internet Archive file is for adults (/api/rating). */
 export const RATING_TIMEOUT_MS = 15000;

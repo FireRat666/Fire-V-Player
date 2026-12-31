@@ -171,6 +171,13 @@ export function detect(link: string): DetectedMedia | null {
     if (host === 'audius.co') return { type: 'audius', id, stream: true };
     return { type: host === 'audiomack.com' ? 'audiomack' : host === 'mixcloud.com' ? 'mixcloud' : 'soundcloud', id };
   }
+  // JioSaavn, through hayasaka.8man.in: a song's page (www.jiosaavn.com/song/<slug>/<id>, or the
+  // older /song/<id>), whose sound the server looks up (server/music.js). The site itself has no
+  // song pages, so this is the song's link everywhere.
+  if (host === 'jiosaavn.com' && parts[0] === 'song' && (parts.length === 2 || parts.length === 3)) {
+    const id = parts[parts.length - 1];
+    return /^[A-Za-z0-9_-]{6,20}$/.test(id) ? { type: 'hayasaka', id, stream: true } : null;
+  }
   // Library of Congress films: an item page (loc.gov/item/<id>/ or lccn.loc.gov/<id>), a film's
   // handle (hdl.loc.gov/loc.mbrsmi/<collection>.<number>) or resource page
   // (loc.gov/resource/mbrsmi.<collection>.<number>/), which the server turns into the film's

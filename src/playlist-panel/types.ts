@@ -57,6 +57,7 @@ export type SearchSourceKey =
   | 'audius'
   | 'archiveaudio'
   | 'mixcloud'
+  | 'hayasaka'
   | 'screen';
 
 export type PlacementId = 'home' | 'front' | 'singer' | 'moved' | string | null;

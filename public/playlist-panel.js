@@ -88,6 +88,7 @@ var __fvpPlaylistPanel = (() => {
     archiveaudio: { label: "Archive Music", status: "Searching the Internet Archive's music." },
     beatsaver: { label: "BeatSaver", status: "Searching BeatSaver songs." },
     mixcloud: { label: "Mixcloud", status: "Searching Mixcloud shows." },
+    hayasaka: { label: "Hayasaka", status: "Searching Hayasaka songs." },
     archive: { label: "Archive Films", status: "Searching Internet Archive films and TV." },
     tubi: { label: "Tubi", status: "Searching Tubi. The first search takes a few seconds." },
     nasa: { label: "NASA+", status: "Searching NASA+." },
@@ -406,6 +407,7 @@ var __fvpPlaylistPanel = (() => {
       audiomack: "Audiomack",
       mixcloud: "Mixcloud",
       audius: "Audius",
+      hayasaka: "Hayasaka",
       image: "Image"
     };
     return names[m.type] || "";
@@ -490,7 +492,7 @@ var __fvpPlaylistPanel = (() => {
     return panel.core.allowMature === true ? items : items.filter((item) => !(item && item.mature === true));
   }
   function searchSources(panel) {
-    if (panel.karaoke) return ["youtube", "soundcloud", "audiomack", "audius", "archiveaudio", "beatsaver"];
+    if (panel.karaoke) return ["youtube", "soundcloud", "audiomack", "audius", "archiveaudio", "beatsaver", "hayasaka"];
     return Object.keys(SEARCH_SOURCES).filter((k) => k !== "screen" || panel.core.allowUntrusted === true);
   }
   function loadRecent(panel) {

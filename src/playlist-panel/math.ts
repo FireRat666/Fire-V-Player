@@ -142,6 +142,7 @@ export function sourceName(link: string | null | undefined): string {
     audiomack: 'Audiomack',
     mixcloud: 'Mixcloud',
     audius: 'Audius',
+    hayasaka: 'Hayasaka',
     image: 'Image'
   };
   return names[m.type] || '';

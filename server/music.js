@@ -6,9 +6,11 @@ const NAMES = {
   audius: "Audius",
   mixcloud: "Mixcloud",
   soundcloud: "SoundCloud",
-  audiomack: "Audiomack"
+  audiomack: "Audiomack",
+  hayasaka: "Hayasaka"
 };
 const AUDIUS = "https://api.audius.co/v1";
+const SAAVN = "https://saavn-home.8man.in/api";
 const APP = "karaoke-player";
 const HEADERS = { "user-agent": `${APP}/1.0`, accept: "application/json" };
 const TIMEOUT_MS = 8e3;
@@ -53,6 +55,35 @@ function mixcloudItem(s) {
   const by = s.user && s.user.name;
   return item("mixcloud", `https://www.mixcloud.com${key}`, text(s.name), by, picture(s.pictures && s.pictures.large), ms(s.audio_length));
 }
+const JIOSAAVN_SONG = /^https:\/\/(?:www\.)?jiosaavn\.com\/song\/[^\s/?#]+\/[^\s/?#]+$/;
+function hayasakaItem(s) {
+  const link = text(s && s.url);
+  if (!s || !JIOSAAVN_SONG.test(link)) return null;
+  const primary = s.artists && s.artists.primary && s.artists.primary[0] && s.artists.primary[0].name;
+  const by = text(primary || s.primaryArtists, 100);
+  const images = Array.isArray(s.image) ? s.image : [];
+  const biggest = images.length ? images[images.length - 1] : null;
+  return item("hayasaka", link, songTitle(s.name || s.title, by), by, picture(biggest && biggest.url), ms(s.duration));
+}
+function saavnSong(link) {
+  return cache.remember(`saavn|${link}`, ITEM_TTL_MS, async () => {
+    const gone = "That Hayasaka song isn't there.";
+    const body = await fetchJson("hayasaka", `${SAAVN}/songs?link=${encodeURIComponent(link)}`, gone);
+    const song = Array.isArray(body.data) ? body.data[0] : null;
+    if (!song) throw new Error(gone);
+    return song;
+  });
+}
+function saavnStreamUrl(song) {
+  const downloads = Array.isArray(song.downloadUrl) ? song.downloadUrl : [];
+  const https = (v) => /^https:\/\/\S+$/.test(String(v || ""));
+  for (const quality of ["320kbps", "160kbps", "96kbps", "48kbps", "12kbps"]) {
+    const hit = downloads.find((d) => d && String(d.quality) === quality && https(d.url));
+    if (hit) return String(hit.url);
+  }
+  const any = downloads.find((d) => d && https(d.url));
+  return any ? String(any.url) : "";
+}
 function search(site, term) {
   const q = String(term || "").trim().slice(0, 200);
   return cache.remember(`search|${site}|${q.toLowerCase()}`, SEARCH_TTL_MS, async () => {
@@ -61,6 +92,11 @@ function search(site, term) {
     if (site === "audius") {
       const body = await fetchJson(site, `${AUDIUS}/tracks/search?query=${encodeURIComponent(q)}&limit=${MAX_RESULTS}&app_name=${APP}`, none);
       found = (Array.isArray(body.data) ? body.data : []).map(audiusItem);
+    } else if (site === "hayasaka") {
+      const body = await fetchJson(site, `${SAAVN}/search?query=${encodeURIComponent(q)}`, none);
+      const songs = body.data && typeof body.data === "object" ? body.data.songs : null;
+      const results = songs && typeof songs === "object" ? songs.results : null;
+      found = (Array.isArray(results) ? results : []).map(hayasakaItem);
     } else {
       const body = await fetchJson(site, `https://api.mixcloud.com/search/?q=${encodeURIComponent(q)}&type=cloudcast&limit=${MAX_RESULTS}`, none);
       found = (Array.isArray(body.data) ? body.data : []).map(mixcloudItem);
@@ -100,6 +136,11 @@ async function embedItem(site, id) {
 }
 async function resolveLink(link) {
   const { site, id } = mediaOf(link);
+  if (site === "hayasaka") {
+    const found2 = hayasakaItem(await saavnSong(link));
+    if (!found2) throw new Error("That Hayasaka song can't be played here.");
+    return found2;
+  }
   if (site === "soundcloud" || site === "audiomack") {
     return cache.remember(`${site}|${id}`, ITEM_TTL_MS, () => embedItem(site, id));
   }
@@ -117,6 +158,8 @@ async function streamFor(link) {
   if (site === "audius") {
     const track = await audiusTrack(id);
     if (audiusItem(track)) url = `${AUDIUS}/tracks/${encodeURIComponent(String(track.id))}/stream?app_name=${APP}`;
+  } else if (site === "hayasaka") {
+    url = saavnStreamUrl(await saavnSong(link));
   }
   if (!url) throw new Error(`That ${NAMES[site]} song can't be played here.`);
   return { url, live: false, audio: true };

@@ -574,6 +574,7 @@ export function listLabel(core: CoreState, id: string): string {
       audiomack: 'Audiomack song',
       mixcloud: 'Mixcloud show',
       audius: 'Audius song',
+      hayasaka: 'Hayasaka song',
       image: 'Image'
     };
     return names[single.type] || 'Video';

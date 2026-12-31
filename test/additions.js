@@ -16,7 +16,7 @@ const ADDED = {
     ["ADMIN_TAKE_OVER: 'admin-take-over' //", "ADMIN_TAKE_OVER: 'admin-take-over', SET_LYRICS: 'set-lyrics', LYRICS_CHANGED: 'lyrics-changed', LYRICS_MODE: 'lyrics-mode' //"]
   ],
   'media-sources.orig.txt': [
-    ['Library of Congress, ESO and radio directory', 'Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius and radio directory']
+    ['Library of Congress, ESO and radio directory', 'Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn) and radio directory']
   ],
   // Only the names: what they do is new.
   'core.orig.txt': [['\n  setCaptions(on) {', '\n  setLyrics() {}\n  setCaptions(on) {']],
@@ -29,6 +29,7 @@ const ADDED = {
   archiveaudio: { label: 'Archive Music', status: "Searching the Internet Archive's music." },
   beatsaver: { label: 'BeatSaver', status: 'Searching BeatSaver songs.' },
   mixcloud: { label: 'Mixcloud', status: 'Searching Mixcloud shows.' },
+  hayasaka: { label: 'Hayasaka', status: 'Searching Hayasaka songs.' },
   archive: { label: 'Archive Films'`],
     ["['shoutcast', 'internetradio', 'tubi'];", `['shoutcast', 'internetradio', 'tubi', 'soundcloud', 'audiomack'];
 // The new words (they're in methods the original has, which music-sites.test.js covers).
@@ -45,9 +46,9 @@ var newWords = panel => {
     ["    return !this.karaoke && typeof BS", "    return typeof BS"],
     ["bo.kind !== 'series' && host);", "bo.kind !== 'series' && host && !this.karaoke);"],
     ["bo.kind !== 'series' && (this.canAdd() || this.addWaits()));", "bo.kind !== 'series' && (!!this.karaoke || this.canAdd() || this.addWaits()));"],
-    ["    return Object.keys(SEARCH_SOURCES)", "    if (this.karaoke) return ['youtube', 'soundcloud', 'audiomack', 'audius', 'archiveaudio', 'beatsaver'];\n    return Object.keys(SEARCH_SOURCES)"],
+    ["    return Object.keys(SEARCH_SOURCES)", "    if (this.karaoke) return ['youtube', 'soundcloud', 'audiomack', 'audius', 'archiveaudio', 'beatsaver', 'hayasaka'];\n    return Object.keys(SEARCH_SOURCES)"],
     ['    if (!this.karaoke) {\n      this.sourceDropdown = ', '    {\n      this.sourceDropdown = '],
-    ["image: 'Image' })", "beatsaver: 'BeatSaver', soundcloud: 'SoundCloud', audiomack: 'Audiomack', mixcloud: 'Mixcloud', audius: 'Audius', image: 'Image' })"],
+    ["image: 'Image' })", "beatsaver: 'BeatSaver', soundcloud: 'SoundCloud', audiomack: 'Audiomack', mixcloud: 'Mixcloud', audius: 'Audius', hayasaka: 'Hayasaka', image: 'Image' })"],
     ['for (const option of options) this.kitChip(', 'this.optionChips = [];\n      for (const option of options) this.optionChips[this.optionChips.length] = this.kitChip('],
     ['    // Just for you\n', `    this.lyricsSection = this.kitSurface(col);
     this.kitHeading(this.lyricsSection, 'Lyrics (everyone)');

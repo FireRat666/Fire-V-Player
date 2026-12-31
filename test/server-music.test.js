@@ -41,6 +41,34 @@ test('Audius: search leaves out what cannot play, and a song streams from Audius
   assert.deepEqual(await music.streamFor(found[0].link), { url: 'https://api.audius.co/v1/tracks/a1/stream?app_name=karaoke-player', live: false, audio: true });
 });
 
+test('Hayasaka: search finds JioSaavn songs, and a song streams from JioSaavn\'s CDN', async () => {
+  const music = fresh('music');
+  const song = (id, extra = {}) => ({
+    id, name: 'Demons', url: `https://www.jiosaavn.com/song/demons/${id}`, duration: '231',
+    primaryArtists: 'Imagine Dragons', artists: { primary: [{ name: 'Imagine Dragons' }] },
+    image: [{ url: 'https://x.test/a.jpg' }, { url: 'https://x.test/b.jpg' }],
+    downloadUrl: [
+      { quality: '96kbps', url: 'https://aac.saavncdn.com/x_96.mp4' },
+      { quality: '320kbps', url: 'https://aac.saavncdn.com/x_320.mp4' }
+    ],
+    ...extra
+  });
+  const asked = fakeFetch(u => (u.pathname.endsWith('/search')
+    ? { data: { songs: { results: [song('Qw9edk1hY0Y'), song('a', { url: 'https://www.jiosaavn.com/album/x/a' }), song('b', { url: 'https://jiosaavn.com.evil.test/song/a/b' })] } } }
+      : { data: [song('Qw9edk1hY0Y')] }));
+  const found = await music.search('hayasaka', 'Demons');
+  assert.deepEqual(found.map(v => v.title), ['Imagine Dragons - Demons']);
+  assert.deepEqual([found[0].link, found[0].duration, found[0].source], ['https://www.jiosaavn.com/song/demons/Qw9edk1hY0Y', 231000, 'hayasaka']);
+  assert.match(String(found[0].thumbnail), /b\.jpg$/); // the biggest cover, not the first
+  await music.search('hayasaka', 'demons');
+  assert.equal(asked.length, 1); // kept, as the others are
+  const resolved = await music.resolveLink('https://www.jiosaavn.com/song/demons/Qw9edk1hY0Y');
+  assert.equal(resolved.channel.name, 'Imagine Dragons');
+  assert.deepEqual(await music.streamFor(resolved.link), { url: 'https://aac.saavncdn.com/x_320.mp4', live: false, audio: true });
+  fakeFetch(() => ({ data: [] }));
+  await assert.rejects(music.streamFor('https://www.jiosaavn.com/song/gone/Qw9edk1hY0Y'), /isn't there/);
+});
+
 test('Mixcloud, SoundCloud and Audiomack links get their titles from the site', async () => {
   const music = fresh('music');
   fakeFetch(u => {

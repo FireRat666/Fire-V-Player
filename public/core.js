@@ -3943,23 +3943,7 @@ var __fvpCore = (() => {
     core.showToast(mode === "on" ? "Lyrics on" : mode === "off" ? "Lyrics off" : "Lyrics in karaoke only");
   }
 
-  // src/core/params.ts
-  function roomForLog(room) {
-    return typeof room === "string" ? room.replace(/ private:\S+/g, " private:[redacted]") : room;
-  }
-  function urlForLog(core, url) {
-    try {
-      const u = new URL(url);
-      const room = u.searchParams.get("instance");
-      if (room && / private:\S/.test(room)) {
-        u.searchParams.set("instance", core.roomForLog(room));
-        return u.toString();
-      }
-      return url;
-    } catch (e) {
-      return String(url).replace(/(private(?::|%3A))[^&\s]+/gi, "$1[redacted]");
-    }
-  }
+  // src/core/params-read.ts
   function parseParams(core, currentScript) {
     core.currentScript = currentScript;
     core.params = {};
@@ -4080,6 +4064,59 @@ var __fvpCore = (() => {
     if (core.params["one-for-each-instance"] === "true" && window.user && window.user.instance) {
       core.params.instance = (core.params.instance || "") + window.user.instance;
       if (core.params["legacy-instance"]) core.params["legacy-instance"] += window.user.instance;
+    }
+  }
+  function parseSearchOptions(value) {
+    const text = String(value == null ? "" : value).trim();
+    if (!text) return DEFAULT_KARAOKE_SEARCH_OPTIONS.slice();
+    if (text.toLowerCase() === "none") return [];
+    const seen = /* @__PURE__ */ new Set();
+    return text.split(",").map((s) => s.trim().replace(/\s+/g, " ")).filter((s) => {
+      const key = s.toLowerCase();
+      if (!s || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+  function positionIsSet(core, attr) {
+    const src = core.currentScript;
+    try {
+      return !!(src && typeof src.getAttribute === "function" && src.getAttribute(`${attr}-is-set`) === "true");
+    } catch (e) {
+      return false;
+    }
+  }
+  function setOrDefault(core, attr, defaultValue) {
+    const value = core.currentScript ? core.currentScript.getAttribute(attr) : null;
+    if (defaultValue === "true" || defaultValue === "false") {
+      const v = String(value == null ? "" : value).trim().toLowerCase();
+      if (v === "true" || v === "false") {
+        core.params[attr] = v;
+        return;
+      }
+      if (value != null && v === "") {
+        core.params[attr] = "false";
+        return;
+      }
+    }
+    core.params[attr] = value || (core.urlParams.has(attr) ? core.urlParams.get(attr) : defaultValue);
+  }
+
+  // src/core/params-room.ts
+  function roomForLog(room) {
+    return typeof room === "string" ? room.replace(/ private:\S+/g, " private:[redacted]") : room;
+  }
+  function urlForLog(core, url) {
+    try {
+      const u = new URL(url);
+      const room = u.searchParams.get("instance");
+      if (room && / private:\S/.test(room)) {
+        u.searchParams.set("instance", core.roomForLog(room));
+        return u.toString();
+      }
+      return url;
+    } catch (e) {
+      return String(url).replace(/(private(?::|%3A))[^&\s]+/gi, "$1[redacted]");
     }
   }
   function setRoom(core, code) {
@@ -4214,57 +4251,8 @@ var __fvpCore = (() => {
     core.params["world-legacy-instance"] = core.params["legacy-instance"];
     core.params["legacy-instance"] = "";
   }
-  function parseSearchOptions(value) {
-    const text = String(value == null ? "" : value).trim();
-    if (!text) return DEFAULT_KARAOKE_SEARCH_OPTIONS.slice();
-    if (text.toLowerCase() === "none") return [];
-    const seen = /* @__PURE__ */ new Set();
-    return text.split(",").map((s) => s.trim().replace(/\s+/g, " ")).filter((s) => {
-      const key = s.toLowerCase();
-      if (!s || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }
-  function positionIsSet(core, attr) {
-    const src = core.currentScript;
-    try {
-      return !!(src && typeof src.getAttribute === "function" && src.getAttribute(`${attr}-is-set`) === "true");
-    } catch (e) {
-      return false;
-    }
-  }
-  function setOrDefault(core, attr, defaultValue) {
-    const value = core.currentScript ? core.currentScript.getAttribute(attr) : null;
-    if (defaultValue === "true" || defaultValue === "false") {
-      const v = String(value == null ? "" : value).trim().toLowerCase();
-      if (v === "true" || v === "false") {
-        core.params[attr] = v;
-        return;
-      }
-      if (value != null && v === "") {
-        core.params[attr] = "false";
-        return;
-      }
-    }
-    core.params[attr] = value || (core.urlParams.has(attr) ? core.urlParams.get(attr) : defaultValue);
-  }
-  function liveEnd(core, serverNow) {
-    const p = core.player;
-    const v = p && p.playlist && p.currentTrack !== void 0 ? p.playlist[p.currentTrack] : void 0;
-    return v && v.live && v.liveStart ? Math.max(0, serverNow - v.liveStart) : 0;
-  }
-  function liveRange(core, serverNow) {
-    const end = core.liveEnd(serverNow);
-    return end > 0 ? { start: Math.max(0, end - LIVE_WINDOW_S), end } : null;
-  }
-  function liveTimeText(t, range, timeCode) {
-    const behind = range.end - t;
-    return behind < LIVE_NEAR_S ? "LIVE" : `-${timeCode(behind)} / LIVE`;
-  }
-  function atLivePoint(t, range) {
-    return !!range && range.end - t < LIVE_NEAR_S;
-  }
+
+  // src/core/params-links.ts
   function getId(url) {
     if (!url) return false;
     url = url.trim();
@@ -4367,6 +4355,24 @@ var __fvpCore = (() => {
     } catch (e) {
       return "Playlist";
     }
+  }
+
+  // src/core/params-live.ts
+  function liveEnd(core, serverNow) {
+    const p = core.player;
+    const v = p && p.playlist && p.currentTrack !== void 0 ? p.playlist[p.currentTrack] : void 0;
+    return v && v.live && v.liveStart ? Math.max(0, serverNow - v.liveStart) : 0;
+  }
+  function liveRange(core, serverNow) {
+    const end = core.liveEnd(serverNow);
+    return end > 0 ? { start: Math.max(0, end - LIVE_WINDOW_S), end } : null;
+  }
+  function liveTimeText(t, range, timeCode) {
+    const behind = range.end - t;
+    return behind < LIVE_NEAR_S ? "LIVE" : `-${timeCode(behind)} / LIVE`;
+  }
+  function atLivePoint(t, range) {
+    return !!range && range.end - t < LIVE_NEAR_S;
   }
 
   // src/lyrics/feed.ts

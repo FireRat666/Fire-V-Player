@@ -4379,6 +4379,164 @@ var __fvpCore = (() => {
     return !!range && range.end - t < LIVE_NEAR_S;
   }
 
+  // src/core/shutdown.ts
+  function destroy(core) {
+    console.log("Cleaning up Fire-V-Player instance...");
+    core.destroyed = true;
+    markPlayerDestroyed();
+    Core.volumeShare().cores.delete(core);
+    clearInterval(core.audioTimer);
+    clearTimeout(core.handRejoinTimer);
+    clearTimeout(core.headRejoinTimer);
+    if (core.blockedTimer) clearInterval(core.blockedTimer);
+    clearInterval(core.secondScreenTimer);
+    core.blockedTimer = null;
+    if (core.adminWriteTimer) clearTimeout(core.adminWriteTimer);
+    core.adminWriteTimer = null;
+    if (core.modeWriteTimer) clearTimeout(core.modeWriteTimer);
+    core.modeWriteTimer = null;
+    core.removeJoinLeaveButton();
+    core.previewVideo = null;
+    if (core.playlistPanel) {
+      core.playlistPanel.destroy();
+      core.playlistPanel = null;
+    }
+    clearInterval(core.heartbeatTimer);
+    clearTimeout(core.silenceTimer);
+    clearTimeout(core.reconnectTimer);
+    if (core.ws) {
+      core.ws.onclose = null;
+      core.ws.close();
+      console.log("WebSocket disconnected.");
+    }
+    core.createdElements.forEach((element) => {
+      if (element.parentNode) {
+        element.parentNode.removeChild(element);
+      }
+    });
+    core.createdElements = [];
+    console.log("Removed created DOM elements.");
+    if (core.nativeScreen) {
+      core.nativeScreen.destroy();
+      core.nativeScreen = null;
+    }
+    if (core.tubiLookup) {
+      core.tubiLookup.destroy();
+      core.tubiLookup = null;
+    }
+    if (core.ytResolver) {
+      core.ytResolver.destroy();
+      core.ytResolver = null;
+    }
+    core.screenReady = false;
+    core.removeBrowser();
+    dropSpareBrowser(core);
+    core.releaseSecondScreens();
+    core.releaseSpaceSurface();
+    core.removeHandControls();
+    core.worldObjects.slice().forEach((go) => core.destroyObject(go));
+    core.worldObjects = [];
+    const scene = core.banterScene();
+    if (scene && typeof scene.Off === "function") {
+      if (core.onPoseUpdate) scene.Off("pose-update", core.onPoseUpdate);
+      if (core.onHeadPose) scene.Off("pose-update", core.onHeadPose);
+      if (core.onHandUserLeft) scene.Off("user-left", core.onHandUserLeft);
+      if (core.onHandUserJoined) scene.Off("user-joined", core.onHandUserJoined);
+      if (core.onHeadUserLeft) scene.Off("user-left", core.onHeadUserLeft);
+      if (core.onHeadUserJoined) scene.Off("user-joined", core.onHeadUserJoined);
+      if (core.onSpaceStateChanged) scene.Off("space-state-changed", core.onSpaceStateChanged);
+      if (core.onSpaceStateError) scene.Off("space-state-error", core.onSpaceStateError);
+    }
+    core.onSpaceStateChanged = core.onSpaceStateError = null;
+    core.onPoseUpdate = core.onHeadPose = core.onHandUserLeft = core.onHandUserJoined = core.onHeadUserLeft = core.onHeadUserJoined = null;
+    core.watchingHandUser = false;
+    console.log("Removed the world's objects.");
+    core.browser = null;
+    core.playlistContainer = null;
+    core.playlistButtonHolder = null;
+    core.playlistButtonText = null;
+    core.muteButton = core.playPauseButton = null;
+    core.extraButtonRows = null;
+    core.ws = null;
+    if (window.playlistPlayerInstance) {
+      window.playlistPlayerInstance = null;
+    }
+    if (window.karaokePlayerInstance) {
+      window.karaokePlayerInstance = null;
+    }
+    if (window.playerInstance) {
+      window.playerInstance = null;
+    }
+    window.videoPlayerCore = null;
+    window.onYouTubeIframeAPIReady = null;
+    console.log("Clean up complete.");
+  }
+
+  // src/core/startup.ts
+  async function init(core) {
+    markPlayerStarting(false);
+    Core.volumeShare().cores.add(core);
+    core.checkBuildMarks();
+    await core.setupToastify();
+    core.isKaraoke = core.urlParams.get("mode") === "karaoke";
+    core.imIn = false;
+    core.setOrDefault("data-playlist-icon-url", core.assetUrl("world-icons/Playlist.png"));
+    core.setOrDefault("data-vol-up-icon-url", core.assetUrl("world-icons/VolUp.png"));
+    core.setOrDefault("data-vol-down-icon-url", core.assetUrl("world-icons/VolDown.png"));
+    core.setOrDefault("data-mute-icon-url", core.assetUrl("world-icons/Mute.png"));
+    core.setOrDefault("data-controls-show-icon-url", core.assetUrl("world-icons/ControlsShow.png"));
+    core.setOrDefault("data-controls-hide-icon-url", core.assetUrl("world-icons/ControlsHide.png"));
+    core.setOrDefault("data-skip-forward-icon-url", core.assetUrl("world-icons/Forward.png"));
+    core.setOrDefault("data-skip-backward-icon-url", core.assetUrl("world-icons/Backwards.png"));
+    core.setOrDefault("data-reload-icon-url", core.assetUrl("world-icons/Reload.png"));
+    core.setOrDefault("data-unmute-icon-url", core.assetUrl("world-icons/Unmute.png"));
+    core.setOrDefault("data-play-icon-url", core.assetUrl("world-icons/Play.png"));
+    core.setOrDefault("data-pause-icon-url", core.assetUrl("world-icons/Pause.png"));
+    if (core.params.announce === "true") {
+    }
+    if (window.isBanter) {
+      try {
+        const banterScene2 = core.banterScene();
+        if (banterScene2 && banterScene2.localUser) {
+          window.user = {
+            id: banterScene2.localUser.uid,
+            name: banterScene2.localUser.name || "User"
+          };
+        }
+      } catch (e) {
+        console.warn("[Core] Could not get user from the scene:", e);
+      }
+      await core.joinInstanceRoom();
+      if (core.destroyed) {
+        const e = new Error("The player was removed while it was starting.");
+        e.cancelled = true;
+        throw e;
+      }
+      core.setupSpatial();
+      core.trackHead();
+      core.setupHeadMarker().catch((e) => console.warn("[Core] Could not follow the head:", e));
+      if (core.params["hand-controls"] === "true") {
+        core.setupHandControls().catch((e) => console.error("[Core] Could not set up the hand controls:", e));
+      }
+    } else {
+      try {
+        if (!window.user) {
+          if (core.urlParams.has("user")) {
+            const userStr = (core.urlParams.get("user") || "").split("-_-");
+            window.user = {
+              id: userStr[0],
+              name: decodeURIComponent(userStr[1])
+            };
+          } else {
+            core.generateGuestUser();
+          }
+        }
+      } catch (e) {
+        core.generateGuestUser();
+      }
+    }
+  }
+
   // src/core/websocket-connection.ts
   function addMessageListener(core, fn) {
     core.messageListeners = core.messageListeners || [];
@@ -4804,7 +4962,7 @@ var __fvpCore = (() => {
   }
 
   // src/core/core.ts
-  var Core = class _Core {
+  var Core = class {
     constructor() {
       this.urlParams = new URLSearchParams(window.location.search);
       this.isKaraoke = false;
@@ -4828,69 +4986,6 @@ var __fvpCore = (() => {
     }
     warnStaleFiles() {
       return warnStaleFiles(this);
-    }
-    async init() {
-      markPlayerStarting(false);
-      _Core.volumeShare().cores.add(this);
-      this.checkBuildMarks();
-      await this.setupToastify();
-      this.isKaraoke = this.urlParams.get("mode") === "karaoke";
-      this.imIn = false;
-      this.setOrDefault("data-playlist-icon-url", this.assetUrl("world-icons/Playlist.png"));
-      this.setOrDefault("data-vol-up-icon-url", this.assetUrl("world-icons/VolUp.png"));
-      this.setOrDefault("data-vol-down-icon-url", this.assetUrl("world-icons/VolDown.png"));
-      this.setOrDefault("data-mute-icon-url", this.assetUrl("world-icons/Mute.png"));
-      this.setOrDefault("data-controls-show-icon-url", this.assetUrl("world-icons/ControlsShow.png"));
-      this.setOrDefault("data-controls-hide-icon-url", this.assetUrl("world-icons/ControlsHide.png"));
-      this.setOrDefault("data-skip-forward-icon-url", this.assetUrl("world-icons/Forward.png"));
-      this.setOrDefault("data-skip-backward-icon-url", this.assetUrl("world-icons/Backwards.png"));
-      this.setOrDefault("data-reload-icon-url", this.assetUrl("world-icons/Reload.png"));
-      this.setOrDefault("data-unmute-icon-url", this.assetUrl("world-icons/Unmute.png"));
-      this.setOrDefault("data-play-icon-url", this.assetUrl("world-icons/Play.png"));
-      this.setOrDefault("data-pause-icon-url", this.assetUrl("world-icons/Pause.png"));
-      if (this.params.announce === "true") {
-      }
-      if (window.isBanter) {
-        try {
-          const banterScene2 = this.banterScene();
-          if (banterScene2 && banterScene2.localUser) {
-            window.user = {
-              id: banterScene2.localUser.uid,
-              name: banterScene2.localUser.name || "User"
-            };
-          }
-        } catch (e) {
-          console.warn("[Core] Could not get user from the scene:", e);
-        }
-        await this.joinInstanceRoom();
-        if (this.destroyed) {
-          const e = new Error("The player was removed while it was starting.");
-          e.cancelled = true;
-          throw e;
-        }
-        this.setupSpatial();
-        this.trackHead();
-        this.setupHeadMarker().catch((e) => console.warn("[Core] Could not follow the head:", e));
-        if (this.params["hand-controls"] === "true") {
-          this.setupHandControls().catch((e) => console.error("[Core] Could not set up the hand controls:", e));
-        }
-      } else {
-        try {
-          if (!window.user) {
-            if (this.urlParams.has("user")) {
-              const userStr = (this.urlParams.get("user") || "").split("-_-");
-              window.user = {
-                id: userStr[0],
-                name: decodeURIComponent(userStr[1])
-              };
-            } else {
-              this.generateGuestUser();
-            }
-          }
-        } catch (e) {
-          this.generateGuestUser();
-        }
-      }
     }
     setupBrowserElement(url) {
       return setupBrowserElement(this, url);
@@ -5636,96 +5731,11 @@ var __fvpCore = (() => {
     vol(num) {
       return vol(this, num);
     }
+    init() {
+      return init(this);
+    }
     destroy() {
-      console.log("Cleaning up Fire-V-Player instance...");
-      this.destroyed = true;
-      markPlayerDestroyed();
-      _Core.volumeShare().cores.delete(this);
-      clearInterval(this.audioTimer);
-      clearTimeout(this.handRejoinTimer);
-      clearTimeout(this.headRejoinTimer);
-      if (this.blockedTimer) clearInterval(this.blockedTimer);
-      clearInterval(this.secondScreenTimer);
-      this.blockedTimer = null;
-      if (this.adminWriteTimer) clearTimeout(this.adminWriteTimer);
-      this.adminWriteTimer = null;
-      if (this.modeWriteTimer) clearTimeout(this.modeWriteTimer);
-      this.modeWriteTimer = null;
-      this.removeJoinLeaveButton();
-      this.previewVideo = null;
-      if (this.playlistPanel) {
-        this.playlistPanel.destroy();
-        this.playlistPanel = null;
-      }
-      clearInterval(this.heartbeatTimer);
-      clearTimeout(this.silenceTimer);
-      clearTimeout(this.reconnectTimer);
-      if (this.ws) {
-        this.ws.onclose = null;
-        this.ws.close();
-        console.log("WebSocket disconnected.");
-      }
-      this.createdElements.forEach((element) => {
-        if (element.parentNode) {
-          element.parentNode.removeChild(element);
-        }
-      });
-      this.createdElements = [];
-      console.log("Removed created DOM elements.");
-      if (this.nativeScreen) {
-        this.nativeScreen.destroy();
-        this.nativeScreen = null;
-      }
-      if (this.tubiLookup) {
-        this.tubiLookup.destroy();
-        this.tubiLookup = null;
-      }
-      if (this.ytResolver) {
-        this.ytResolver.destroy();
-        this.ytResolver = null;
-      }
-      this.screenReady = false;
-      this.removeBrowser();
-      dropSpareBrowser(this);
-      this.releaseSecondScreens();
-      this.releaseSpaceSurface();
-      this.removeHandControls();
-      this.worldObjects.slice().forEach((go) => this.destroyObject(go));
-      this.worldObjects = [];
-      const scene = this.banterScene();
-      if (scene && typeof scene.Off === "function") {
-        if (this.onPoseUpdate) scene.Off("pose-update", this.onPoseUpdate);
-        if (this.onHeadPose) scene.Off("pose-update", this.onHeadPose);
-        if (this.onHandUserLeft) scene.Off("user-left", this.onHandUserLeft);
-        if (this.onHandUserJoined) scene.Off("user-joined", this.onHandUserJoined);
-        if (this.onHeadUserLeft) scene.Off("user-left", this.onHeadUserLeft);
-        if (this.onHeadUserJoined) scene.Off("user-joined", this.onHeadUserJoined);
-        if (this.onSpaceStateChanged) scene.Off("space-state-changed", this.onSpaceStateChanged);
-        if (this.onSpaceStateError) scene.Off("space-state-error", this.onSpaceStateError);
-      }
-      this.onSpaceStateChanged = this.onSpaceStateError = null;
-      this.onPoseUpdate = this.onHeadPose = this.onHandUserLeft = this.onHandUserJoined = this.onHeadUserLeft = this.onHeadUserJoined = null;
-      this.watchingHandUser = false;
-      console.log("Removed the world's objects.");
-      this.browser = null;
-      this.playlistContainer = null;
-      this.playlistButtonHolder = null;
-      this.playlistButtonText = null;
-      this.muteButton = this.playPauseButton = null;
-      this.extraButtonRows = null;
-      this.ws = null;
-      if (window.playlistPlayerInstance) {
-        window.playlistPlayerInstance = null;
-      }
-      if (window.karaokePlayerInstance) {
-        window.karaokePlayerInstance = null;
-      }
-      if (window.playerInstance) {
-        window.playerInstance = null;
-      }
-      window.videoPlayerCore = null;
-      window.onYouTubeIframeAPIReady = null;
-      console.log("Clean up complete.");
+      return destroy(this);
     }
   };
 

@@ -1,6 +1,5 @@
 // Core class facade: initializes typed CoreState and delegates prototype methods to focused modules.
 
-import { markPlayerDestroyed, markPlayerStarting } from '../shared';
 import type {
   BSBrowserMessageEvent,
   BSGameObject,
@@ -40,6 +39,8 @@ import * as modeAdmin from './mode-admin';
 import * as nativeMod from './native';
 import * as paramsMod from './params';
 import * as screenMod from './screen';
+import { destroy } from './shutdown';
+import { init } from './startup';
 import type {
   BrowserAction,
   BrowserState,
@@ -69,10 +70,6 @@ import type {
 } from './types';
 import * as websocket from './websocket';
 import * as world from './world';
-
-interface CancelledError extends Error {
-  cancelled?: boolean;
-}
 
 export class Core implements CoreState {
   urlParams: URLSearchParams;
@@ -250,87 +247,6 @@ export class Core implements CoreState {
   }
   warnStaleFiles(): void {
     return world.warnStaleFiles(this);
-  }
-
-  async init(): Promise<void> {
-    markPlayerStarting(false);
-    // For setVolumeScale. Here, not when it's made: core.js loaded twice (an old copy, then a fresh
-    // one, see base-player.js) makes two, and only the one used is started.
-    Core.volumeShare().cores.add(this);
-    this.checkBuildMarks();
-    await this.setupToastify();
-    // Check the URL for the 'mode' parameter to determine behavior (e.g., skip times).
-    this.isKaraoke = this.urlParams.get('mode') === 'karaoke';
-    this.imIn = false;
-    // The button icons' defaults, each of which a snippet attribute can replace: Material icons on
-    // a disc, in the UI Kit's colours (assets/world-icons). The earlier dotted pictures are still
-    // there (assets/*.png, such as https://firer.at/files/fvp/VolUp.png) for a snippet that sets them.
-    this.setOrDefault('data-playlist-icon-url', this.assetUrl('world-icons/Playlist.png'));
-    this.setOrDefault('data-vol-up-icon-url', this.assetUrl('world-icons/VolUp.png'));
-    this.setOrDefault('data-vol-down-icon-url', this.assetUrl('world-icons/VolDown.png'));
-    this.setOrDefault('data-mute-icon-url', this.assetUrl('world-icons/Mute.png'));
-    this.setOrDefault('data-controls-show-icon-url', this.assetUrl('world-icons/ControlsShow.png'));
-    this.setOrDefault('data-controls-hide-icon-url', this.assetUrl('world-icons/ControlsHide.png'));
-    this.setOrDefault('data-skip-forward-icon-url', this.assetUrl('world-icons/Forward.png'));
-    this.setOrDefault('data-skip-backward-icon-url', this.assetUrl('world-icons/Backwards.png'));
-    this.setOrDefault('data-reload-icon-url', this.assetUrl('world-icons/Reload.png'));
-    this.setOrDefault('data-unmute-icon-url', this.assetUrl('world-icons/Unmute.png'));
-    this.setOrDefault('data-play-icon-url', this.assetUrl('world-icons/Play.png'));
-    this.setOrDefault('data-pause-icon-url', this.assetUrl('world-icons/Pause.png'));
-
-    if (this.params.announce === 'true') {
-      // this.setupSayNamesScript();
-    }
-    if (window.isBanter) {
-      // Populate window.user from the scene's localUser identity.
-      // This is the reliable source after unity-loaded, whereas window.user
-      // may not be populated yet by the SDK on all platforms (e.g. Quest 3).
-      try {
-        const banterScene = this.banterScene();
-        if (banterScene && banterScene.localUser) {
-          window.user = {
-            id: banterScene.localUser.uid,
-            name: banterScene.localUser.name || 'User'
-          };
-        }
-      } catch (e) {
-        console.warn('[Core] Could not get user from the scene:', e);
-      }
-      // Before anything uses the room: a private (or event) instance has a room of its own.
-      await this.joinInstanceRoom();
-      // Cleaned up while waiting for the room: the player's start stops too (no websocket after it).
-      if (this.destroyed) {
-        const e: CancelledError = new Error('The player was removed while it was starting.');
-        e.cancelled = true;
-        throw e;
-      }
-
-      this.setupSpatial();
-      this.trackHead();
-      this.setupHeadMarker().catch(e => console.warn('[Core] Could not follow the head:', e));
-      // By the time this runs, window.user is already set by the entry-point script
-      // (playlist.js / karaoke.js) which waited for bs-loaded + unity-loaded before
-      // loading anything. No further waiting is needed here.
-      if (this.params['hand-controls'] === 'true') {
-        this.setupHandControls().catch(e => console.error('[Core] Could not set up the hand controls:', e));
-      }
-    } else {
-      try {
-        if (!window.user) {
-          if (this.urlParams.has('user')) {
-            const userStr = (this.urlParams.get('user') || '').split('-_-');
-            window.user = {
-              id: userStr[0],
-              name: decodeURIComponent(userStr[1])
-            };
-          } else {
-            this.generateGuestUser();
-          }
-        }
-      } catch {
-        this.generateGuestUser();
-      }
-    }
   }
 
   setupBrowserElement(url: string): Promise<void> {
@@ -1146,118 +1062,11 @@ export class Core implements CoreState {
     return buttons.vol(this, num);
   }
 
+  init(): Promise<void> {
+    return init(this);
+  }
+
   destroy(): void {
-    // To Use : window.cleanupVideoPlayer();
-    console.log('Cleaning up Fire-V-Player instance...');
-    // Builds still running (buttons, screen, hand controls) stop when they see this.
-    this.destroyed = true;
-    markPlayerDestroyed();
-    Core.volumeShare().cores.delete(this);
-    clearInterval(this.audioTimer);
-    clearTimeout(this.handRejoinTimer);
-    clearTimeout(this.headRejoinTimer);
-    if (this.blockedTimer) clearInterval(this.blockedTimer);
-    clearInterval(this.secondScreenTimer);
-    this.blockedTimer = null;
-    if (this.adminWriteTimer) clearTimeout(this.adminWriteTimer);
-    this.adminWriteTimer = null;
-    if (this.modeWriteTimer) clearTimeout(this.modeWriteTimer);
-    this.modeWriteTimer = null;
-    this.removeJoinLeaveButton();
-    this.previewVideo = null;
-
-    if (this.playlistPanel) {
-      this.playlistPanel.destroy();
-      this.playlistPanel = null;
-    }
-
-    clearInterval(this.heartbeatTimer);
-    clearTimeout(this.silenceTimer);
-    clearTimeout(this.reconnectTimer);
-    if (this.ws) {
-      this.ws.onclose = null; // prevent reconnection logic
-      this.ws.close();
-      console.log('WebSocket disconnected.');
-    }
-
-    this.createdElements.forEach(element => {
-      if (element.parentNode) {
-        element.parentNode.removeChild(element as Node);
-      }
-    });
-    this.createdElements = [];
-    console.log('Removed created DOM elements.');
-
-    if (this.nativeScreen) {
-      this.nativeScreen.destroy();
-      this.nativeScreen = null;
-    }
-    if (this.tubiLookup) {
-      this.tubiLookup.destroy();
-      this.tubiLookup = null;
-    }
-    if (this.ytResolver) {
-      this.ytResolver.destroy();
-      this.ytResolver = null;
-    }
-    this.screenReady = false;
-
-    // The world's objects: the screen, buttons, hand controls and anything else made here.
-    this.removeBrowser();
-    screenMod.dropSpareBrowser(this);
-    this.releaseSecondScreens(); // black, and findable by the next player
-    // The space page goes back to how it was (Altspace's space-page screen).
-    this.releaseSpaceSurface();
-    this.removeHandControls();
-    this.worldObjects.slice().forEach(go => this.destroyObject(go));
-    this.worldObjects = [];
-    const scene = this.banterScene();
-    if (scene && typeof scene.Off === 'function') {
-      if (this.onPoseUpdate) scene.Off('pose-update', this.onPoseUpdate);
-      if (this.onHeadPose) scene.Off('pose-update', this.onHeadPose);
-      if (this.onHandUserLeft) scene.Off('user-left', this.onHandUserLeft);
-      if (this.onHandUserJoined) scene.Off('user-joined', this.onHandUserJoined);
-      if (this.onHeadUserLeft) scene.Off('user-left', this.onHeadUserLeft);
-      if (this.onHeadUserJoined) scene.Off('user-joined', this.onHeadUserJoined);
-      if (this.onSpaceStateChanged) scene.Off('space-state-changed', this.onSpaceStateChanged);
-      if (this.onSpaceStateError) scene.Off('space-state-error', this.onSpaceStateError);
-    }
-    this.onSpaceStateChanged = this.onSpaceStateError = null;
-    this.onPoseUpdate =
-      this.onHeadPose =
-      this.onHandUserLeft =
-      this.onHandUserJoined =
-      this.onHeadUserLeft =
-      this.onHeadUserJoined =
-        null;
-    this.watchingHandUser = false;
-    console.log("Removed the world's objects.");
-
-    // Remove any global references to this instance
-    this.browser = null;
-    this.playlistContainer = null;
-    this.playlistButtonHolder = null;
-    this.playlistButtonText = null;
-    this.muteButton = this.playPauseButton = null;
-    this.extraButtonRows = null;
-    this.ws = null;
-    if (window.playlistPlayerInstance) {
-      window.playlistPlayerInstance = null;
-    }
-    if (window.karaokePlayerInstance) {
-      window.karaokePlayerInstance = null;
-    }
-    // Nullify the other global instances to allow for complete garbage collection.
-    if (window.playerInstance) {
-      window.playerInstance = null;
-    }
-    window.videoPlayerCore = null;
-
-    // Remove event listeners from the window, if any were added directly.
-    // This is a general cleanup step.
-    window.onYouTubeIframeAPIReady = null;
-    // You might have other global event listeners. Add them here as needed.
-
-    console.log('Clean up complete.');
+    return destroy(this);
   }
 }

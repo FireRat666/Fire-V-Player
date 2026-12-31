@@ -5704,55 +5704,12 @@ var __fvpPlaylistPanel = (() => {
     console.log("[PlaylistPanel] Destroyed.");
   }
 
-  // src/playlist-panel/actions.ts
-  function isHost(panel) {
-    const p = panel.core.player;
-    return !!(p && p.host && window.user && p.host.id === window.user.id);
-  }
+  // src/playlist-panel/actions-pages.ts
   function listItems(panel) {
     const p = panel.core.player || {};
     if (panel.karaoke) return p.players || [];
     const waiting = Array.isArray(p.waiting) ? p.waiting.map((w) => Object.assign({ waiting: true }, w)) : [];
     return [].concat(p.playlist || [], waiting);
-  }
-  function addWaits(panel) {
-    const p = panel.core.player;
-    return !panel.karaoke && !!p && !!p.locked && !isHost(panel);
-  }
-  function isInQueue(panel) {
-    return !!(window.user && listItems(panel).some((s) => "id" in s && s.id === window.user.id));
-  }
-  function currentSinger(panel) {
-    const p = panel.core.player;
-    const track = p && p.playlist && typeof p.currentTrack === "number" ? p.playlist[p.currentTrack] : void 0;
-    return track && track.user ? track.user : null;
-  }
-  function canSetLyrics(panel) {
-    const p = panel.core.player;
-    const track = p && p.playlist && p.playlist[p.currentTrack || 0];
-    if (!track || track.live) return false;
-    const singer = panel.karaoke ? currentSinger(panel) : null;
-    return singer && singer.id ? !!window.user && singer.id === window.user.id : isHost(panel);
-  }
-  function setLyrics(panel, change) {
-    const p = panel.core.player;
-    const track = p && p.playlist && p.playlist[p.currentTrack || 0];
-    if (track && track.link) send(panel, Commands.SET_LYRICS, Object.assign({ link: track.link }, change));
-  }
-  function canAdd(panel) {
-    const p = panel.core.player;
-    return isHost(panel) || !(p && p.locked);
-  }
-  function send(panel, path, data) {
-    const msg = { path };
-    if (data !== void 0) msg.data = data;
-    return panel.core.sendMessage(msg);
-  }
-  function sendMine(panel, serverPath, playerPath, data) {
-    if (!panel.core.nativeScreen) return send(panel, serverPath, data);
-    const msg = { path: playerPath };
-    if (data !== void 0) msg.data = data;
-    panel.core.sendBrowserMessage(msg);
   }
   function pageSize() {
     return LIST_WINDOW;
@@ -5797,23 +5754,6 @@ var __fvpPlaylistPanel = (() => {
     }
     showFrom(panel, currentStart(panel));
   }
-  function refresh(panel, showStatus) {
-    if (panel.core.requestState()) {
-      panel.refreshing = showStatus;
-      if (showStatus) panel.setStatus("Refreshing...", 0);
-    } else if (showStatus) {
-      panel.setStatus("Not connected to the server. Reconnecting...");
-    }
-  }
-  function changeTrack(panel, delta) {
-    const player = panel.core.player;
-    if (!player || !player.playlist || !player.playlist.length) return;
-    const len = player.playlist.length;
-    const currentTrack = player.currentTrack || 0;
-    const index = (currentTrack + delta + len) % len;
-    const playing = player.playlist[currentTrack];
-    send(panel, Commands.SET_TRACK, delta > 0 ? { index, next: true, current: playing && playing.link } : index);
-  }
   function setTab(panel, tab) {
     if (tab !== panel.tab) resetScroll(panel);
     if (tab !== "search") panel.sourceGridOpen = false;
@@ -5829,6 +5769,61 @@ var __fvpPlaylistPanel = (() => {
       showLog(panel);
     }
   }
+
+  // src/playlist-panel/actions-common.ts
+  function isHost(panel) {
+    const p = panel.core.player;
+    return !!(p && p.host && window.user && p.host.id === window.user.id);
+  }
+  function addWaits(panel) {
+    const p = panel.core.player;
+    return !panel.karaoke && !!p && !!p.locked && !isHost(panel);
+  }
+  function isInQueue(panel) {
+    return !!(window.user && listItems(panel).some((s) => "id" in s && s.id === window.user.id));
+  }
+  function currentSinger(panel) {
+    const p = panel.core.player;
+    const track = p && p.playlist && typeof p.currentTrack === "number" ? p.playlist[p.currentTrack] : void 0;
+    return track && track.user ? track.user : null;
+  }
+  function canSetLyrics(panel) {
+    const p = panel.core.player;
+    const track = p && p.playlist && p.playlist[p.currentTrack || 0];
+    if (!track || track.live) return false;
+    const singer = panel.karaoke ? currentSinger(panel) : null;
+    return singer && singer.id ? !!window.user && singer.id === window.user.id : isHost(panel);
+  }
+  function setLyrics(panel, change) {
+    const p = panel.core.player;
+    const track = p && p.playlist && p.playlist[p.currentTrack || 0];
+    if (track && track.link) send(panel, Commands.SET_LYRICS, Object.assign({ link: track.link }, change));
+  }
+  function canAdd(panel) {
+    const p = panel.core.player;
+    return isHost(panel) || !(p && p.locked);
+  }
+  function send(panel, path, data) {
+    const msg = { path };
+    if (data !== void 0) msg.data = data;
+    return panel.core.sendMessage(msg);
+  }
+  function sendMine(panel, serverPath, playerPath, data) {
+    if (!panel.core.nativeScreen) return send(panel, serverPath, data);
+    const msg = { path: playerPath };
+    if (data !== void 0) msg.data = data;
+    panel.core.sendBrowserMessage(msg);
+  }
+  function refresh(panel, showStatus) {
+    if (panel.core.requestState()) {
+      panel.refreshing = showStatus;
+      if (showStatus) panel.setStatus("Refreshing...", 0);
+    } else if (showStatus) {
+      panel.setStatus("Not connected to the server. Reconnecting...");
+    }
+  }
+
+  // src/playlist-panel/actions-control.ts
   function controlLevel(player) {
     if (!player || player.canTakeOver) return "takeover";
     return player.locked ? "host" : "everyone";
@@ -5865,6 +5860,36 @@ var __fvpPlaylistPanel = (() => {
       send(panel, Commands.SET_CONTROL, { locked, canTakeOver: takeOver });
     }
     panel.setStatus(controlText(panel, level), 6e3);
+  }
+  function modeName(mode) {
+    return mode === "karaoke" ? "Karaoke" : "Playlist";
+  }
+  function switchMode(panel) {
+    const next = panel.karaoke ? "playlist" : "karaoke";
+    const asked = panel.core.setModeOverride(next);
+    if (asked) panel.setStatus(`Switching everyone to ${modeName(next)} mode...`, 0);
+    else if (asked === false) panel.setStatus("The mode can only be changed in a Creator SDK world.");
+  }
+  function adminTakeOver(panel) {
+    const asked = panel.core.adminTakeOver();
+    if (asked) panel.setStatus("Taking control as a space admin...", 0);
+    else if (asked === false) panel.setStatus("Admin Take Over only works in a Creator SDK world.");
+  }
+  function useDefaultMode(panel) {
+    const asked = panel.core.setModeOverride(null);
+    if (asked) panel.setStatus(`Going back to the snippet's ${modeName(panel.core.defaultMode)} mode...`, 0);
+    else if (asked === false) panel.setStatus("The mode can only be changed in a Creator SDK world.");
+  }
+
+  // src/playlist-panel/actions-playback.ts
+  function changeTrack(panel, delta) {
+    const player = panel.core.player;
+    if (!player || !player.playlist || !player.playlist.length) return;
+    const len = player.playlist.length;
+    const currentTrack = player.currentTrack || 0;
+    const index = (currentTrack + delta + len) % len;
+    const playing = player.playlist[currentTrack];
+    send(panel, Commands.SET_TRACK, delta > 0 ? { index, next: true, current: playing && playing.link } : index);
   }
   function trackLength(panel) {
     const p = panel.core.player;
@@ -5917,6 +5942,22 @@ var __fvpPlaylistPanel = (() => {
     const t = Math.max(0, end > 0 ? Math.min(end, currentPlaybackTime(panel) + delta) : currentPlaybackTime(panel) + delta);
     send(panel, Commands.SET_TIME, t);
   }
+  function confirmReplace(panel) {
+    const r = panel.pendingReplacement;
+    if (!r) return;
+    send(panel, Commands.REPLACE_VIDEO, { originalLink: r.original.link, alternativeVideo: r.alternative });
+    dismissReplace(panel);
+  }
+  function dismissReplace(panel) {
+    panel.pendingReplacement = null;
+    panel.render();
+  }
+  function ytVideoNow(panel) {
+    const link2 = typeof panel.core.screenLink === "function" ? panel.core.screenLink() : "";
+    return link2 && window.MediaSources ? MediaSources.youtubeId(link2) || "" : "";
+  }
+
+  // src/playlist-panel/actions-add.ts
   function addVideo(panel, v) {
     send(panel, Commands.ADD_TO_PLAYLIST, v);
     panel.setStatus(addWaits(panel) ? `Asking the host to add "${v.title}"...` : `Added "${v.title}"`);
@@ -5974,35 +6015,6 @@ var __fvpPlaylistPanel = (() => {
     if (panel.tab !== "search") return;
     setTab(panel, panel.tabBeforeSearch && panel.tabBeforeSearch !== "search" ? panel.tabBeforeSearch : "playlist");
   }
-  function confirmReplace(panel) {
-    const r = panel.pendingReplacement;
-    if (!r) return;
-    send(panel, Commands.REPLACE_VIDEO, { originalLink: r.original.link, alternativeVideo: r.alternative });
-    dismissReplace(panel);
-  }
-  function dismissReplace(panel) {
-    panel.pendingReplacement = null;
-    panel.render();
-  }
-  function modeName(mode) {
-    return mode === "karaoke" ? "Karaoke" : "Playlist";
-  }
-  function switchMode(panel) {
-    const next = panel.karaoke ? "playlist" : "karaoke";
-    const asked = panel.core.setModeOverride(next);
-    if (asked) panel.setStatus(`Switching everyone to ${modeName(next)} mode...`, 0);
-    else if (asked === false) panel.setStatus("The mode can only be changed in a Creator SDK world.");
-  }
-  function adminTakeOver(panel) {
-    const asked = panel.core.adminTakeOver();
-    if (asked) panel.setStatus("Taking control as a space admin...", 0);
-    else if (asked === false) panel.setStatus("Admin Take Over only works in a Creator SDK world.");
-  }
-  function useDefaultMode(panel) {
-    const asked = panel.core.setModeOverride(null);
-    if (asked) panel.setStatus(`Going back to the snippet's ${modeName(panel.core.defaultMode)} mode...`, 0);
-    else if (asked === false) panel.setStatus("The mode can only be changed in a Creator SDK world.");
-  }
   function toggleSpeech(panel) {
     const scene = panel.core.banterScene();
     if (!scene) return;
@@ -6053,6 +6065,37 @@ var __fvpPlaylistPanel = (() => {
       Promise.resolve(scene.StopTTS(id)).catch((e) => console.warn("[PlaylistPanel] StopTTS failed:", e));
     }
   }
+  function isPreviewing(panel, v) {
+    return !!(v && panel.core.previewVideo && panel.core.previewVideo.link === v.link);
+  }
+  function previewSong(panel, v) {
+    if (!v || !v.link) return;
+    if (isPreviewing(panel, v)) {
+      stopPreview(panel);
+      return;
+    }
+    if (typeof panel.core.startPreview === "function") panel.core.startPreview(v);
+    panel.setStatus(`Previewing "${v.title || "song"}" on your screen — only you see and hear this.`);
+    panel.render();
+  }
+  function stopPreview(panel, silent) {
+    if (!panel.core || !panel.core.previewVideo) return;
+    if (typeof panel.core.stopPreview === "function") panel.core.stopPreview();
+    if (!silent) panel.setStatus("Stopped preview.");
+    panel.renderSoon();
+  }
+  function singIt(panel, v) {
+    if (isInQueue(panel)) {
+      panel.setStatus("You are already in the singer queue.");
+      return;
+    }
+    stopPreview(panel, true);
+    send(panel, Commands.ADD_TO_PLAYERS, v);
+    panel.setStatus(canAdd(panel) ? `You're in the queue to sing "${v.title}"` : `"${v.title}" will be added once the host approves it`);
+    setTab(panel, "playlist");
+  }
+
+  // src/playlist-panel/actions-phone.ts
   function askPasteCode(panel) {
     openSearch(panel);
     send(panel, Commands.PASTE_CODE_REQUEST);
@@ -6098,39 +6141,6 @@ var __fvpPlaylistPanel = (() => {
     setSearchText(panel, text.slice(0, 500));
     doSearch(panel);
     panel.core.showToast("Got the link from your phone");
-  }
-  function isPreviewing(panel, v) {
-    return !!(v && panel.core.previewVideo && panel.core.previewVideo.link === v.link);
-  }
-  function previewSong(panel, v) {
-    if (!v || !v.link) return;
-    if (isPreviewing(panel, v)) {
-      stopPreview(panel);
-      return;
-    }
-    if (typeof panel.core.startPreview === "function") panel.core.startPreview(v);
-    panel.setStatus(`Previewing "${v.title || "song"}" on your screen — only you see and hear this.`);
-    panel.render();
-  }
-  function stopPreview(panel, silent) {
-    if (!panel.core || !panel.core.previewVideo) return;
-    if (typeof panel.core.stopPreview === "function") panel.core.stopPreview();
-    if (!silent) panel.setStatus("Stopped preview.");
-    panel.renderSoon();
-  }
-  function singIt(panel, v) {
-    if (isInQueue(panel)) {
-      panel.setStatus("You are already in the singer queue.");
-      return;
-    }
-    stopPreview(panel, true);
-    send(panel, Commands.ADD_TO_PLAYERS, v);
-    panel.setStatus(canAdd(panel) ? `You're in the queue to sing "${v.title}"` : `"${v.title}" will be added once the host approves it`);
-    setTab(panel, "playlist");
-  }
-  function ytVideoNow(panel) {
-    const link2 = typeof panel.core.screenLink === "function" ? panel.core.screenLink() : "";
-    return link2 && window.MediaSources ? MediaSources.youtubeId(link2) || "" : "";
   }
 
   // src/playlist-panel/messages.ts

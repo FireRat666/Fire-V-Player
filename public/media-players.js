@@ -1,6 +1,26 @@
 // Generated from src/media-players/ by `npm run build`. Do not edit directly.
 
 (() => {
+  var __defProp = Object.defineProperty;
+  var __defProps = Object.defineProperties;
+  var __getOwnPropDescs = Object.getOwnPropertyDescriptors;
+  var __getOwnPropSymbols = Object.getOwnPropertySymbols;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __propIsEnum = Object.prototype.propertyIsEnumerable;
+  var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+  var __spreadValues = (a, b) => {
+    for (var prop in b || (b = {}))
+      if (__hasOwnProp.call(b, prop))
+        __defNormalProp(a, prop, b[prop]);
+    if (__getOwnPropSymbols)
+      for (var prop of __getOwnPropSymbols(b)) {
+        if (__propIsEnum.call(b, prop))
+          __defNormalProp(a, prop, b[prop]);
+      }
+    return a;
+  };
+  var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
+
   // src/media-players/fullscreen.ts
   function installFullscreenGuard() {
     ["fullscreenchange", "webkitfullscreenchange"].forEach(
@@ -1675,7 +1695,10 @@
             return;
           }
           const d = this.dash = dashjs.MediaPlayer().create();
-          d.updateSettings({ debug: { logLevel: dashjs.Debug.LOG_LEVEL_WARNING } });
+          d.updateSettings({
+            debug: { logLevel: dashjs.Debug.LOG_LEVEL_WARNING },
+            streaming: { abr: { limitBitrateByPortal: true } }
+          });
           d.on(dashjs.MediaPlayer.events.STREAM_INITIALIZED, () => {
             if (d.isDynamic()) this.live = true;
             this.applyCaptions();
@@ -1707,9 +1730,8 @@
             el.src = url;
             return;
           }
-          const h = this.hls = new Hls(
-            media.noReferrer ? { liveDurationInfinity: true, loader: NoReferrerLoader } : { liveDurationInfinity: true }
-          );
+          const config = { liveDurationInfinity: true, capLevelToPlayerSize: true, ignoreDevicePixelRatio: true };
+          const h = this.hls = new Hls(media.noReferrer ? __spreadProps(__spreadValues({}, config), { loader: NoReferrerLoader }) : config);
           h.on(Hls.Events.LEVEL_LOADED, (e, data) => {
             if (data.details && data.details.live) this.live = true;
           });

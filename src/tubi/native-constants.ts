@@ -16,6 +16,9 @@ export const SERIES_TIMEOUT_MS = 90000;
 export const STREAM_CACHE_MS = 60 * 60 * 1000;
 export const SERIES_CACHE_MS = 30 * 60 * 1000;
 
+/** How long the hidden browser is kept with nothing to look up. The next lookup makes it again. */
+export const IDLE_MS = 10 * 60 * 1000;
+
 export function nativeErrorText(e: unknown): string {
   if (e && (typeof e === 'object' || typeof e === 'function') && 'message' in e) {
     const m = (e as { message?: unknown }).message;

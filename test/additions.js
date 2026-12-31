@@ -28,10 +28,24 @@ const ADDED = {
     ['Library of Congress, ESO and radio directory', 'Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn) and radio directory']
   ],
   // Only the names: what they do is new.
-  'core.orig.txt': [["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"], ['\n  setCaptions(on) {', '\n  setLyrics() {}\n  setCaptions(on) {']],
+  'core.orig.txt': [["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"], ['\n  setCaptions(on) {', '\n  setLyrics() {}\n  syncHeadWatch() {}\n  setCaptions(on) {'],
+    ['this.setOrDefault("resolution", \'1600\');', "this.setOrDefault('resolution', this.currentScript && this.currentScript.snippet ? '1280' : '1600');"]],
   'player.orig.txt': [['\n    hideCountdown() {', '\n    updateLyrics() {}\n    hideCountdown() {']],
-  'media-players.orig.txt': [['\n  loadStream(opts, el) {', '\n  loadBeatSaver() {}\n  loadStream(opts, el) {']],
+  'media-players.orig.txt': [['\n  loadStream(opts, el) {', '\n  loadBeatSaver() {}\n  loadStream(opts, el) {'],
+    // Streams no bigger than the page.
+    ['{ liveDurationInfinity: true, loader: NoReferrerLoader } : { liveDurationInfinity: true }',
+      '{ liveDurationInfinity: true, capLevelToPlayerSize: true, ignoreDevicePixelRatio: true, loader: NoReferrerLoader } : { liveDurationInfinity: true, capLevelToPlayerSize: true, ignoreDevicePixelRatio: true }'],
+    ['{ debug: { logLevel: dashjs.Debug.LOG_LEVEL_WARNING } }', '{ debug: { logLevel: dashjs.Debug.LOG_LEVEL_WARNING }, streaming: { abr: { limitBitrateByPortal: true } } }']],
+  // The lookup pages close when idle (lighter.test.js).
+  'youtube-native.orig.txt': [['\n    whenReady() {', '\n    restWhenIdle() {}\n    whenReady() {']],
+  'tubi-native.orig.txt': [['\n    whenReady() {', '\n    restWhenIdle() {}\n    whenReady() {']],
   'playlist-panel.orig.txt': [
+    // A closed panel's contents are hidden, and the head is read for the Singers button too.
+    ["    this.built = true;\n    this.render();", "    this.built = true;\n    if (!this.visible) { this.display(this.themeRoot, false); this.display(this.dragBar, false); }\n    this.render();"],
+    ["    this.visible = true;\n    this.refresh(false);", "    this.visible = true;\n    this.display(this.themeRoot, true); this.display(this.dragBar, true);\n    this.refresh(false);"],
+    ["      await this.setLocal(this.mover, new BS.Vector3(0, -1000, 0), null);\n      this.moverHidden = true;", "      await this.setLocal(this.mover, new BS.Vector3(0, -1000, 0), null);\n      if (!this.visible) { this.display(this.themeRoot, false); this.display(this.dragBar, false); }\n      this.moverHidden = true;"],
+    ["    const bar = await barUi.CreateVisualElement();", "    const bar = this.dragBar = await barUi.CreateVisualElement();"],
+    ["    let want = 'home';\n    if (where && this.places", "    if (where === 'singer' && !(this.places && this.places[where])) await this.core.freshHeadPose();\n    let want = 'home';\n    if (where && this.places"],
     ["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"],
     ["  archive: { label: 'Archive Films'", `  soundcloud: { label: 'SoundCloud' }, audiomack: { label: 'Audiomack' }, audius: { label: 'Audius' }, archiveaudio: { label: 'Archive Music' },
   beatsaver: { label: 'BeatSaver' }, mixcloud: { label: 'Mixcloud' }, hayasaka: { label: 'Hayasaka' }, twitch: { label: 'Twitch' }, vimeo: { label: 'Vimeo' },

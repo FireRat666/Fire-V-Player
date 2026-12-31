@@ -83,7 +83,7 @@ export function parseParams(core: CoreState, currentScript: CurrentScriptLike): 
   core.setOrDefault('box-trigger-position', '0 0 0');
   core.setOrDefault('box-trigger-rotation', '0 0 0');
   core.setOrDefault('box-trigger-scale', '1 1 1');
-  core.setOrDefault('resolution', '1600');
+  core.setOrDefault('resolution', core.currentScript && core.currentScript.snippet ? '1280' : '1600');
   // Altspace: "auto" draws the screen from the space page's own browser where the client allows
   // it (see claimSpaceSurface), "false" always opens a browser for it.
   core.setOrDefault('space-screen', 'auto');

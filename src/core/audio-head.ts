@@ -79,25 +79,54 @@ export async function setupHeadMarker(core: CoreState): Promise<void> {
     return;
   }
   if (core.headMarker !== go) return;
-  const PN = BS.PN || BS.PropertyName;
-  if (typeof go.WatchTransform !== 'function' || !PN) return;
+  if (typeof go.WatchTransform !== 'function' || !(BS.PN || BS.PropertyName)) return;
   try {
-    await go.WatchTransform([PN.position, PN.rotation], t => {
-      if (core.headMarker !== go || !t || !t.position) return;
-      core.headMarkerPose = { position: t.position, rotation: t.rotation };
-      core.updateSpatialVolume(t.position);
-    });
+    await watchHead(core, go);
   } catch (e) {
     console.warn('[Core] Could not watch the head marker:', e);
     return;
   }
+  core.headWatched = go;
   console.log('[Core] Following the head.');
+  core.syncHeadWatch();
+}
+
+async function watchHead(core: CoreState, go: BSGameObject): Promise<void> {
+  const PN = (BS.PN || BS.PropertyName)!;
+  await go.WatchTransform!([PN.position, PN.rotation], t => {
+    if (core.headMarker !== go || !t || !t.position) return;
+    core.headMarkerPose = { position: t.position, rotation: t.rotation };
+    core.updateSpatialVolume(t.position);
+  });
+}
+
+// Has Unity report the head only while it's used: for the distance fade when this page does it,
+// and while the playlist panel is open. Each report is a message to this page for every frame the
+// player moves. Only where the pose can be read when it's needed (freshHeadPose); otherwise the
+// last report is all there is, so they go on. Asking again brings where the head is now.
+export function syncHeadWatch(core: CoreState): void {
+  const go = core.headMarker;
+  if (!go || core.destroyed || typeof go.WatchTransform !== 'function') return;
+  const U = typeof BS !== 'undefined' && BS.Unity;
+  const readable = !!(U && U.Transform && typeof go.GetComponentAsync === 'function');
+  const want = !readable || core.fadesVolume() || !!(core.playlistPanel && core.playlistPanel.visible);
+  if (core.headWatched === undefined || (core.headWatched === go) === want) return;
+  core.headWatched = want ? go : null;
+  // Stopping isn't waited for: older apps never answer it.
+  Promise.resolve()
+    .then(() => (want ? watchHead(core, go) : go.WatchTransform!([], () => {})))
+    .catch(e => {
+      if (!want) return;
+      if (core.headWatched === go) core.headWatched = null; // tried again at the next look
+      console.warn('[Core] Could not watch the head marker:', e);
+    });
 }
 
 export function removeHeadMarker(core: CoreState): void {
   clearTimeout(core.headRejoinTimer);
   if (core.headMarker) core.destroyObject(core.headMarker);
   core.headMarker = null;
+  core.headWatched = undefined; // the next marker's first watch sets it
   core.headMarkerPose = null; // so headPose() uses pose-update until the new marker reports
 }
 
@@ -142,7 +171,10 @@ export async function freshHeadPose(core: CoreState): Promise<HeadPose | null> {
         if (position && rotation && core.headMarker === marker) core.headMarkerPose = { position, rotation };
       }
     }
-  } catch (e) {}
+  } catch (e) {
+    // Not reported at the moment (see syncHeadWatch), so the pose kept may be old: pose-update's instead.
+    if (core.headWatched === null) core.headMarkerPose = null;
+  }
   return core.headPose();
 }
 
@@ -409,6 +441,7 @@ export async function applyAudio(core: CoreState, force?: boolean): Promise<void
     console.warn('[Core] Could not set the sound:', e);
   } finally {
     core.audioApplying = false;
+    core.syncHeadWatch(); // Unity may do the fade now, or no longer
     if (core.audioAgain) {
       core.audioAgain = false;
       core.applyAudio(true);

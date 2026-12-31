@@ -44,6 +44,11 @@ export class FireYouTubeResolver implements YouTubeResolverApi, YouTubeResolverI
   readyTimer: ReturnType<typeof setTimeout>;
   ready: Promise<void>;
   injectTimer?: ReturnType<typeof setTimeout>;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  resting?: boolean;
+  wakes?: number;
+  reopened?: boolean;
+  potFailed?: boolean;
   go?: BSGameObject | null;
   component?: YouTubeBrowserComponent | null;
   destroyed?: boolean;
@@ -107,6 +112,10 @@ export class FireYouTubeResolver implements YouTubeResolverApi, YouTubeResolverI
     return browserMod.whenReady(this);
   }
 
+  restWhenIdle(): void {
+    browserMod.restWhenIdle(this);
+  }
+
   testBlock(id: string): Promise<void> {
     return browserMod.testBlock(this, id);
   }
@@ -137,6 +146,7 @@ export class FireYouTubeResolver implements YouTubeResolverApi, YouTubeResolverI
    * check (yt-resolve.js potRetry): the `youtube-po-token` setting, on unless it's "false".
    */
   allowsPoToken(): boolean {
+    if (this.potFailed && this.reopened) return false; // it didn't help earlier this visit
     return String(this.core.params['youtube-po-token']).toLowerCase() !== 'false';
   }
 

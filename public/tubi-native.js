@@ -37,6 +37,7 @@ var FireTubiResolver = (() => {
   var SERIES_TIMEOUT_MS = 9e4;
   var STREAM_CACHE_MS = 60 * 60 * 1e3;
   var SERIES_CACHE_MS = 30 * 60 * 1e3;
+  var IDLE_MS = 10 * 60 * 1e3;
   function nativeErrorText(e) {
     if (e && (typeof e === "object" || typeof e === "function") && "message" in e) {
       const m = e.message;
@@ -100,7 +101,38 @@ var FireTubiResolver = (() => {
     self.component = null;
     self.readyWaiters.splice(0).forEach((w) => w(false));
   }
+  function restWhenIdle(self) {
+    clearTimeout(self.idleTimer);
+    self.idleTimer = setTimeout(() => {
+      if (self.destroyed || self.resting || self.failed) return;
+      if (!self.isReady || self.pending.size) {
+        self.restWhenIdle();
+        return;
+      }
+      rest(self);
+      console.log("[TubiNative] Nothing to look up for a while, so the lookup page is closed until the next one.");
+    }, IDLE_MS);
+  }
+  function rest(self) {
+    self.resting = true;
+    self.isReady = false;
+    clearTimeout(self.injectTimer);
+    clearTimeout(self.readyTimer);
+    clearTimeout(self.idleTimer);
+    if (self.go) self.core.destroyObject(self.go);
+    self.go = null;
+    self.component = null;
+  }
+  function wake(self) {
+    self.resting = false;
+    self.failed = null;
+    self.createdAt = performance.now();
+    self.readyTimer = setTimeout(() => self.giveUp("The Tubi lookup page didn't start again."), READY_TIMEOUT_MS);
+    self.ready = self.create().catch((e) => self.giveUp(`Couldn't make the Tubi lookup browser again: ${nativeErrorText(e)}`));
+  }
   function whenReady(self) {
+    if (self.resting && !self.destroyed) wake(self);
+    self.restWhenIdle();
     if (self.isReady) return Promise.resolve(true);
     if (self.failed || self.destroyed) return Promise.resolve(false);
     return new Promise((resolve) => self.readyWaiters.push(resolve));
@@ -159,6 +191,7 @@ var FireTubiResolver = (() => {
   }
   function destroy(self) {
     self.destroyed = true;
+    clearTimeout(self.idleTimer);
     clearTimeout(self.injectTimer);
     clearTimeout(self.readyTimer);
     self.pending.forEach((p) => {
@@ -300,6 +333,9 @@ var FireTubiResolver = (() => {
     }
     whenReady() {
       return whenReady(this);
+    }
+    restWhenIdle() {
+      restWhenIdle(this);
     }
     onMessage(e) {
       onMessage(this, e);

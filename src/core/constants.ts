@@ -125,6 +125,11 @@ export const HAND_PLACES: Record<string, HandPlaceConfig> = {
 export const SPACE_BROWSER_TEXTURE = 'asset_browser_world';
 // The wire command for sizing the space page, for clients without scene.SetWorldBrowserSize.
 export const SET_WORLD_BROWSER_SIZE = '!swbs!';
+// The size of a page that isn't the screen at the moment (the space page, or a browser kept for
+// the next video that needs one): the smallest the client makes one, as every pixel of it costs.
+export const RESTING_PAGE_SIZE: readonly [number, number] = [320, 180];
+// How long a browser is kept for the next video that needs one.
+export const SPARE_BROWSER_MS = 10 * 60 * 1000;
 // How long a size request may take to show up as the space page's own window size.
 export const SPACE_SIZE_CONFIRM_MS = 5000;
 // Set to -1 to mirror the space-page screen, if a client draws the page's texture flipped.

@@ -274,6 +274,7 @@ function createEnv(panelSrc, opts = {}) {
     async SetLayer(layer) { sdkCalls.push(['SetLayer', this.name, layer]); }
     async WatchTransform(props, cb) {
       this._watchCb = cb;
+      if (/PlaylistHand_/.test(this.name)) return; // only while the panel is open: see lighter.test.js
       sdkCalls.push(['WatchTransform', this.name, cleanVal(props)]);
     }
     async ReleaseGrab() { sdkCalls.push(['ReleaseGrab', this.name]); return true; }

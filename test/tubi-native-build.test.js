@@ -9,6 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 const { TARGETS, buildTarget } = require('../scripts/build.js');
 
@@ -46,7 +47,7 @@ test('committed public/tubi-native.js matches a fresh build of src/tubi/', async
 
 test('built tubi-native.js keeps generated header, build mark first, var + window global, and reloadability', () => {
   const builtSrc = fs.readFileSync(BUILT_PATH, 'utf8');
-  const origSrc = fs.readFileSync(ORIG_PATH, 'utf8');
+  const origSrc = readSource(ORIG_PATH);
   assert.match(builtSrc, /^\/\/ Generated from src\/tubi\//);
   assert.ok(builtSrc.includes('__FVP_BUILD__'));
 
@@ -95,7 +96,7 @@ test('built tubi-native.js keeps generated header, build mark first, var + windo
 
 test('built FireTubiResolver looks up BS & MediaSources at call time and matches original members, keys, and loader script', async () => {
   const inspect = async file => {
-    const raw = fs.readFileSync(file, 'utf8');
+    const raw = readSource(file);
     const win = { isBanter: false };
     const sandbox = makeSandbox({ window: win, setTimeout: () => 1, clearTimeout: () => {} });
     // Load WITHOUT BS or MediaSources defined.

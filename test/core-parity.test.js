@@ -164,7 +164,10 @@ function createEnv(coreSrc, opts = {}) {
   let nextSocketId = 1;
 
   const fakeConsole = {
-    log: (...a) => logs.push(['log', a.map(String).join(' ')]),
+    log: (...a) => {
+      const text = a.map(String).join(' ');
+      if (!text.startsWith("[Core] The space page isn't the screen now")) logs.push(['log', text]); // see lighter.test.js
+    },
     info: (...a) => logs.push(['info', a.map(String).join(' ')]),
     warn: (...a) => logs.push(['warn', a.map(String).join(' ')]),
     error: (...a) => logs.push(['error', a.map(String).join(' ')])
@@ -335,7 +338,12 @@ function createEnv(coreSrc, opts = {}) {
     SetLocalScale(s) { sdkCalls.push(['SetLocalScale', this.name, cleanVal(s)]); }
     On(ev, fn) { (this._events[ev] = this._events[ev] || []).push(fn); }
     emit(ev, detail) { (this._events[ev] || []).slice().forEach(fn => fn({ detail })); }
-    async WatchTransform(props, cb) { this._watchCb = cb; sdkCalls.push(['WatchTransform', this.name]); }
+    async WatchTransform(props, cb) {
+      // The head marker's later calls (stopping, and starting again) are in lighter.test.js.
+      if (this._watchCb && this.name === 'FireVPlayer_HeadMarker') { if (props.length) this._watchCb = cb; return; }
+      this._watchCb = cb;
+      sdkCalls.push(['WatchTransform', this.name]);
+    }
     Destroy() {
       this.destroyed = true;
       sdkCalls.push(['Destroy', this.name]);
@@ -384,6 +392,7 @@ function createEnv(coreSrc, opts = {}) {
   }
   if (opts.worldBrowserMode === 'named') {
     scene.SetWorldBrowserSize = (w, h) => {
+      if (w === 320) return; // the space page while it isn't the screen: see lighter.test.js
       sdkCalls.push(['SetWorldBrowserSize', w, h]);
       if (opts.confirmSpaceSize !== false) {
         setTimeoutFake(() => {
@@ -769,7 +778,7 @@ function createEnv(coreSrc, opts = {}) {
         domOps,
         storage: storageObj,
         logs,
-        fireLogLines: cleanVal(envApi.FireLog.lines()),
+        fireLogLines: cleanVal(envApi.FireLog.lines()).filter(l => !String(l).includes("[Core] The space page isn't the screen now")),
         coreFields: cleanVal({
           isKaraoke: core.isKaraoke,
           destroyed: !!core.destroyed,

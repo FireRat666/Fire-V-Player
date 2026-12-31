@@ -337,8 +337,9 @@ export async function buildHandControls(core: CoreState, scene: BSScene): Promis
   if (stale()) return;
   await scene.LegacyAttachObject!(root, uid!, place.attach);
   console.log(`[Core] Hand controls attached: ${place.label}.`);
-  // Where the hand is, for opening the panel the way the player is looking.
-  if (name === 'left' || name === 'right') core.watchWorldPose(root, 'handPose');
+  // Where the hand is, for opening the panel the way the player is looking. Only used without the
+  // head marker (see the panel's frontPose), so not watched with it.
+  if (!core.headMarkerPose && (name === 'left' || name === 'right')) core.watchWorldPose(root, 'handPose');
 }
 
 // A world position and rotation just in front of the player, a little below their eyes, tilted

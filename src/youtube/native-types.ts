@@ -97,6 +97,11 @@ export interface YouTubeResolverInternal extends YouTubeBrowserHolder {
   createdAt: number;
   readyTimer: ReturnType<typeof setTimeout>;
   injectTimer?: ReturnType<typeof setTimeout>;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  resting?: boolean;
+  wakes?: number;
+  reopened?: boolean;
+  potFailed?: boolean;
   ready: Promise<void>;
   destroyed?: boolean;
   blockTested?: boolean;
@@ -116,6 +121,7 @@ export interface YouTubeResolverInternal extends YouTubeBrowserHolder {
   handshake(): void;
   giveUp(reason: string): void;
   whenReady(): Promise<boolean>;
+  restWhenIdle(): void;
   testBlock(id: string): Promise<void>;
   removeSecond(second: SecondBrowserHolder): void;
   pageMessage(e: BSBrowserMessageEvent): YtResolveOutMessage | null;

@@ -3,7 +3,7 @@
 
 import type { BSBrowserMessageEvent } from '../shared';
 import type { TubiResolveOutMessage } from './messages';
-import { INJECT_EVERY_MS, PAGE_URL, nativeErrorText } from './native-constants';
+import { IDLE_MS, INJECT_EVERY_MS, PAGE_URL, READY_TIMEOUT_MS, nativeErrorText } from './native-constants';
 import type {
   TubiAskRequest,
   TubiPendingPayload,
@@ -64,7 +64,46 @@ export function giveUp(self: TubiResolverInternal, reason: string): void {
   self.readyWaiters.splice(0).forEach(w => w(false));
 }
 
+/**
+ * Lets the hidden browser go once nothing has been looked up for IDLE_MS: it's a whole browser,
+ * and one in the background costs memory and time all the same. What was found is kept.
+ */
+export function restWhenIdle(self: TubiResolverInternal): void {
+  clearTimeout(self.idleTimer);
+  self.idleTimer = setTimeout(() => {
+    if (self.destroyed || self.resting || self.failed) return;
+    if (!self.isReady || self.pending.size) {
+      self.restWhenIdle();
+      return;
+    }
+    rest(self);
+    console.log('[TubiNative] Nothing to look up for a while, so the lookup page is closed until the next one.');
+  }, IDLE_MS);
+}
+
+function rest(self: TubiResolverInternal): void {
+  self.resting = true;
+  self.isReady = false;
+  clearTimeout(self.injectTimer);
+  clearTimeout(self.readyTimer);
+  clearTimeout(self.idleTimer);
+  if (self.go) self.core.destroyObject(self.go);
+  self.go = null;
+  self.component = null;
+}
+
+/** Makes the hidden browser again for a lookup, after one still being made (it goes, see makeBrowser). */
+function wake(self: TubiResolverInternal): void {
+  self.resting = false;
+  self.failed = null;
+  self.createdAt = performance.now();
+  self.readyTimer = setTimeout(() => self.giveUp("The Tubi lookup page didn't start again."), READY_TIMEOUT_MS);
+  self.ready = self.create().catch(e => self.giveUp(`Couldn't make the Tubi lookup browser again: ${nativeErrorText(e)}`));
+}
+
 export function whenReady(self: TubiResolverInternal): Promise<boolean> {
+  if (self.resting && !self.destroyed) wake(self);
+  self.restWhenIdle();
   if (self.isReady) return Promise.resolve(true);
   if (self.failed || self.destroyed) return Promise.resolve(false);
   return new Promise(resolve => self.readyWaiters.push(resolve));
@@ -123,6 +162,7 @@ export async function ask(
 
 export function destroy(self: TubiResolverInternal): void {
   self.destroyed = true;
+  clearTimeout(self.idleTimer);
   clearTimeout(self.injectTimer);
   clearTimeout(self.readyTimer);
   self.pending.forEach(p => { clearTimeout(p.timer); p.resolve({ ok: false, reason: 'The player was removed.' }); });

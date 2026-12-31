@@ -123,6 +123,9 @@ export async function ask(
     }
   });
   if (!msg.ok) {
+    // The page stops trying a PO token for the visit once it hasn't helped; kept here too, for
+    // the page made again after this one is closed (see restWhenIdle, allowsPoToken).
+    if (msg.botCheck && /^tried/.test(String(msg.pot || ''))) self.potFailed = true;
     // YouTube's bot check: what the PO-token try did is said too (yt-resolve.js potRetry).
     console.warn(`[YouTubeNative] ${id}: ${msg.reason}${msg.botCheck ? ` (PO token: ${msg.pot || 'no word from the lookup page'})` : ''}`);
     if (msg.botCheck && String(self.core.params['youtube-block-test']).toLowerCase() === 'true') self.testBlock(id);
@@ -392,6 +395,7 @@ export function remember(self: YouTubeResolverInternal, key: string, answer: You
 
 export function destroy(self: YouTubeResolverInternal): void {
   self.destroyed = true;
+  clearTimeout(self.idleTimer);
   clearTimeout(self.injectTimer);
   clearTimeout(self.readyTimer);
   self.pending.forEach(p => { clearTimeout(p.timer); p.resolve({ ok: false, reason: 'The player was removed.' }); });

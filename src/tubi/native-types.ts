@@ -78,6 +78,8 @@ export interface TubiResolverInternal extends TubiResolver {
   createdAt: number;
   readyTimer: ReturnType<typeof setTimeout>;
   injectTimer?: ReturnType<typeof setTimeout>;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  resting?: boolean;
   ready: Promise<void>;
   go?: BSGameObject | null;
   component?: TubiBrowserComponent | null;
@@ -87,6 +89,7 @@ export interface TubiResolverInternal extends TubiResolver {
   create(): Promise<void>;
   giveUp(reason: string): void;
   whenReady(): Promise<boolean>;
+  restWhenIdle(): void;
   onMessage(e: BSBrowserMessageEvent): void;
   ask(request: TubiAskRequest, timeoutMs: number): Promise<TubiPendingPayload>;
   cached(key: string, ms: number): TubiCachedAnswer | null;

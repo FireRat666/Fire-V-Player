@@ -89,6 +89,14 @@ export interface BrowserState {
   loaded?: boolean;
   origin?: string;
   audioFade?: string;
+  link?: { browser: BrowserState | null }; // see keepBrowser
+}
+
+export interface SpareBrowser {
+  go: BSGameObject;
+  component: BSBrowserComponent;
+  link: { browser: BrowserState | null };
+  timer: TimerHandle;
 }
 
 export interface SwapButtonState {
@@ -224,6 +232,7 @@ export interface CoreState {
   browser?: BrowserState | null;
   browserAcks?: Record<string, () => void>;
   spaceSurface?: SpaceSurfaceState | null;
+  spareBrowser?: SpareBrowser | null;
   secondScreens?: Set<BSMaterialComponent>;
   secondScreenCount?: number;
   secondScreenAskLogged?: boolean;
@@ -331,6 +340,7 @@ export interface CoreState {
   handVolumeBlocks?: BSGameObject[] | null;
   handVolumePress?: HandVolumePress;
   handPose?: PoseSample | null;
+  headWatched?: BSGameObject | null;
 
   // Mode / admin state listeners & timers
   watchingMode?: boolean;
@@ -422,7 +432,7 @@ export interface CoreState {
   youtubeGetsClickableScreen(): void;
   browserYouTubeStuck(link: string, opts?: YouTubeStuckOptions): void;
   sendUnavailable(): void;
-  removeBrowser(): void;
+  removeBrowser(keep?: boolean): void;
   createBrowser(url: string, surface?: SpaceSurfaceState | null): void;
   buildBrowser(browser: BrowserState): Promise<void>;
   addScreenShape(parent: BSGameObject): Promise<void>;
@@ -537,6 +547,7 @@ export interface CoreState {
   trackHead(): void;
   setupHeadMarker(): Promise<void>;
   removeHeadMarker(): void;
+  syncHeadWatch(): void;
   watchWorldPose(go: BSGameObject, key: 'handPose'): Promise<void>;
   headPose(): HeadPose | null;
   freshHeadPose(): Promise<HeadPose | null>;

@@ -555,6 +555,7 @@ export interface CoreInstance {
   isVR(): Promise<boolean>;
   headPose(): HeadPose | null;
   freshHeadPose(): Promise<unknown>;
+  syncHeadWatch?(): void;
   positionIsSet(attr: string): boolean;
   makeObject(name: string, opts?: Record<string, unknown>): Promise<BSGameObject>;
   destroyObject(go: BSGameObject): void;

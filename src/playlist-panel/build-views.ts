@@ -78,7 +78,7 @@ import { openLyricsList } from './lyrics-list';
 import { setLanguage } from './language';
 import { shareLog, showLog, showLogSoon, warnMixedFiles, youtubeTracks } from './logs-qr';
 import { poseOf, qEuler, qRotate, timeCode, toUnityEuler, toUnityPos, vec3, withTimeout } from './math';
-import { addGrabHandle, close, fixedPlace } from './placement';
+import { addGrabHandle, close, fixedPlace, showContents } from './placement';
 import { livePercent, progressWidth, setTimeText, updateTime } from './render';
 import { answerListPrompt } from './saved-lists';
 import { clearRecent, clearResults, doSearch, searchOption, setSearchText } from './search';
@@ -1005,6 +1005,7 @@ export async function buildInternal(panel: PanelState): Promise<void> {
   }
   checkAlive(panel);
   panel.built = true;
+  if (!panel.visible) showContents(panel, false); // until it's opened
   panel.render();
   console.log('[PlaylistPanel] Ready.');
   growRows(panel);

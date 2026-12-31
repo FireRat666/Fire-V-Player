@@ -55,7 +55,7 @@ export async function buildDragBar(panel: PanelState): Promise<void> {
   const barUi = (await withTimeout(panel.barObj.AddComponent(ui), 15000, 'Adding the drag bar UI')) || ui;
   checkAlive(panel);
   if (typeof barUi.SetBackgroundColor === 'function') barUi.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
-  const bar = await barUi.CreateVisualElement();
+  const bar = (panel.dragBar = await barUi.CreateVisualElement());
   bar.SetStyles({
     display: 'flex',
     flexDirection: 'row',
@@ -161,13 +161,8 @@ export async function setupHandMarkers(panel: PanelState): Promise<void> {
       panel.handMarkers!.push(go);
       await scene.LegacyAttachObject(go, uid, attach);
       if (panel.destroyed || panel.handGen !== gen) return;
-      if (go.WatchTransform) {
-        await go.WatchTransform([PN.position, PN.rotation], t => {
-          if (panel.handGen === gen && t && t.position && t.rotation) {
-            panel.handPoses![side] = { pos: v3(t.position), q: q4(t.rotation) };
-          }
-        });
-      }
+      (panel.handSides || (panel.handSides = new Map())).set(go, side);
+      watchHands(panel);
     } catch (e) {
       console.warn(`[PlaylistPanel] Could not follow the ${side} hand:`, e);
       if (go) {
@@ -179,6 +174,37 @@ export async function setupHandMarkers(panel: PanelState): Promise<void> {
     }
   }
   console.log('[PlaylistPanel] Following the hands, for dragging the panel.');
+}
+
+// Has Unity report the hands while the panel is open, and stop once it's closed. Asking again
+// brings where they are now straight away. The app has one watcher for each object, and an empty
+// list stops it; that isn't waited for, as older apps never answer it.
+export function watchHands(panel: PanelState): void {
+  const PN = BS.PN || BS.PropertyName;
+  const on = !!panel.visible && !panel.destroyed;
+  const watched = panel.handsWatched || (panel.handsWatched = new Set());
+  if (!on) panel.handPoses = {}; // not used once they're old
+  for (const go of panel.handMarkers || []) {
+    const side = panel.handSides && panel.handSides.get(go);
+    if (!side || !PN || typeof go.WatchTransform !== 'function' || watched.has(go) === on) continue;
+    if (on) watched.add(go);
+    else watched.delete(go);
+    const gen = panel.handGen;
+    const watch = go.WatchTransform.bind(go);
+    Promise.resolve()
+      .then(() =>
+        watch(on ? [PN.position, PN.rotation] : [], t => {
+          if (panel.handGen === gen && watched.has(go) && t && t.position && t.rotation) {
+            panel.handPoses![side] = { pos: v3(t.position), q: q4(t.rotation) };
+          }
+        })
+      )
+      .catch(e => {
+        if (!on) return;
+        watched.delete(go); // the next opening tries again
+        console.warn(`[PlaylistPanel] Could not follow the ${side} hand:`, e);
+      });
+  }
 }
 
 // The hand markers gone (the player left, or they're made again): a drag ends, and no pose of
@@ -193,6 +219,8 @@ export function removeHandMarkers(panel: PanelState): void {
   }
   panel.handMarkers = [];
   panel.handPoses = {};
+  panel.handSides = new Map();
+  panel.handsWatched = new Set();
 }
 
 // Which hand pressed: the client's trigger events say so where it sends them. They also let go

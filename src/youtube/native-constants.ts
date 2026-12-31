@@ -42,6 +42,11 @@ export const SHORT_NAME_WAITS_MS: readonly number[] = [4000, 6000];
 export const SHORT_NAME_LOAD_RESERVE_MS = 4000;
 export const SHORT_NAME_MIN_WAIT_MS = 1000;
 
+/** How long the hidden browser is kept with nothing to look up. The next lookup makes it again. */
+export const IDLE_MS = 10 * 60 * 1000;
+/** How many times in a row it may fail to start again before YouTube goes to the browser for the visit. */
+export const MAX_WAKE_FAILURES = 2;
+
 export function nativeErrorText(e: unknown): string {
   if (e && (typeof e === 'object' || typeof e === 'function') && 'message' in e) {
     const m = (e as { message?: unknown }).message;

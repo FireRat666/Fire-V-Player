@@ -303,7 +303,7 @@ test('built media-players.js looks up MediaSources and third-party SDKs as globa
   sandbox.Hls = win.Hls = FakeHls;
   appendedScripts[0].onload();
   await new Promise(r => setImmediate(r));
-  assert.deepStrictEqual({ ...hlsCtorConfig }, { liveDurationInfinity: true });
+  assert.deepStrictEqual({ ...hlsCtorConfig }, { liveDurationInfinity: true, capLevelToPlayerSize: true, ignoreDevicePixelRatio: true });
 
   // Now trigger noReferrer path directly via VideoElementSource.load and verify NoReferrerLoader is a constructible class.
   let noRefConfig = null;

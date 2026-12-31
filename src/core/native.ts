@@ -16,6 +16,7 @@ import {
   isYouTubeBotCheck
 } from './constants';
 import type { NativeScreenInstance, NativeScreenOptions, YouTubeResolverInstance } from './external';
+import { restSpacePage } from './screen';
 import type {
   CoreState,
   HandOverResult,
@@ -27,8 +28,8 @@ import type {
 
 // --------------------------------------------------------------- screen (browser or native)
 // Video and audio files play on the world's own video player (native-video.js), which plays
-// links from hosts that won't let a web page load them. Only one of it and the browser exists at
-// a time: the other is destroyed, so it isn't running in the background.
+// links from hosts that won't let a web page load them. Only one of it and the browser plays
+// at a time: the browser is kept small and blank for a while, for the next video that needs it.
 export function wantsNativeScreen(core: CoreState, link: string): boolean {
   if (!link || !window.isBanter || typeof FireNativeScreen === 'undefined' || !window.MediaSources) return false;
   if (!core.inWorld()) return false;
@@ -476,7 +477,8 @@ export function updateScreen(core: CoreState, json?: ServerMessage): void {
       return;
     }
     if (fresh) console.log("[Core] The world's video player starts this track again from scratch.");
-    core.removeBrowser();
+    core.removeBrowser(true);
+    restSpacePage(core);
     // Started again (a fresh countdown), or the same video in another role (the default video
     // queued by the room): what's still on its way goes on to the new screen (see handOver).
     const carried = core.nativeScreen ? core.handOver(core.nativeScreen, link) : {};
@@ -560,8 +562,9 @@ export function updateScreen(core: CoreState, json?: ServerMessage): void {
           ? "[Core] 2D sound or an audio position needs a browser's speakers, so the screen is a browser."
           : '[Core] This needs clicking, so the screen is a browser for now.'
     );
-    core.removeBrowser();
+    core.removeBrowser(true);
   }
+  if (!surface) restSpacePage(core);
   if (!core.browser) core.createBrowser(core.browserUrl(), surface);
 }
 

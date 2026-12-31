@@ -276,7 +276,11 @@ export class VideoElementSource extends BaseMediaSource {
             return;
           }
           const d = (this.dash = dashjs.MediaPlayer().create());
-          d.updateSettings({ debug: { logLevel: dashjs.Debug.LOG_LEVEL_WARNING } });
+          // No bigger a picture than the page (the screen's resolution): the rest would be decoded for nothing.
+          d.updateSettings({
+            debug: { logLevel: dashjs.Debug.LOG_LEVEL_WARNING },
+            streaming: { abr: { limitBitrateByPortal: true } }
+          });
           d.on(dashjs.MediaPlayer.events.STREAM_INITIALIZED, () => {
             if (d.isDynamic()) this.live = true;
             this.applyCaptions();
@@ -318,11 +322,9 @@ export class VideoElementSource extends BaseMediaSource {
             el.src = url;
             return;
           }
-          const h = (this.hls = new Hls(
-            media.noReferrer
-              ? { liveDurationInfinity: true, loader: NoReferrerLoader }
-              : { liveDurationInfinity: true }
-          ));
+          // No bigger a picture than the page (the screen's resolution), as for DASH above.
+          const config = { liveDurationInfinity: true, capLevelToPlayerSize: true, ignoreDevicePixelRatio: true };
+          const h = (this.hls = new Hls(media.noReferrer ? { ...config, loader: NoReferrerLoader } : config));
           h.on(Hls.Events.LEVEL_LOADED, (e, data) => {
             if (data.details && data.details.live) this.live = true;
           });

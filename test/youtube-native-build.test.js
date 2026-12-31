@@ -8,6 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 const { TARGETS, buildTarget } = require('../scripts/build.js');
 
@@ -46,7 +47,7 @@ test('committed public/youtube-native.js matches a fresh build of src/youtube/',
 
 test('built youtube-native.js keeps generated header, build mark first with window guard, single var global, and reloadability', () => {
   const builtSrc = fs.readFileSync(BUILT_PATH, 'utf8');
-  const origSrc = fs.readFileSync(ORIG_PATH, 'utf8');
+  const origSrc = readSource(ORIG_PATH);
   assert.match(builtSrc, /^\/\/ Generated from src\/youtube\//);
   assert.ok(builtSrc.includes('__FVP_BUILD__'));
 
@@ -86,7 +87,7 @@ test('built youtube-native.js keeps generated header, build mark first with wind
 
 test('built FireYouTubeResolver looks up BS at call time and matches original members, constructor keys, and loader script', async () => {
   const inspect = async file => {
-    const raw = fs.readFileSync(file, 'utf8');
+    const raw = readSource(file);
     const sandbox = makeSandbox({ window: {}, setTimeout: () => 1, clearTimeout: () => {} });
     // Load WITHOUT BS defined to verify BS is never read at load time.
     vm.runInContext(raw, sandbox, { filename: path.basename(file) });

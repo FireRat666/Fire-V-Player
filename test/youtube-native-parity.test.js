@@ -9,10 +9,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readSource } = require('./additions.js');
 const vm = require('node:vm');
 
+// The lookup page's idle timer isn't in the original (see lighter.test.js).
+const withoutIdle = set => (fn, ms, ...rest) => (ms === 10 * 60 * 1000 ? 0 : set(fn, ms, ...rest));
 const ROOT = path.resolve(__dirname, '..');
-const ORIG_SRC = fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'youtube-native.orig.txt'), 'utf8');
+const ORIG_SRC = readSource(path.join(ROOT, 'test', 'fixtures', 'youtube-native.orig.txt'));
 const BUILT_SRC = fs.readFileSync(
   process.env.FVP_TEST_YOUTUBE_NATIVE_PATH || path.join(ROOT, 'public', 'youtube-native.js'),
   'utf8'
@@ -120,7 +123,7 @@ function createWorld(src, opts = {}) {
     },
     performance: { now: () => perf },
     Date: FakeDate,
-    setTimeout: fakeSetTimeout,
+    setTimeout: withoutIdle(fakeSetTimeout),
     clearTimeout: fakeClearTimeout,
     fetch: fakeFetch,
     AbortController,
@@ -593,7 +596,7 @@ test('paired end-to-end: youtube-native.js + yt-resolve.js + yt-potoken.js in al
     const pageSandbox = {
       location: { hostname: 'www.youtube.com' },
       console: { log() {} },
-      setTimeout,
+      setTimeout: withoutIdle(setTimeout),
       clearTimeout,
       URL,
       TextEncoder,
@@ -714,7 +717,7 @@ test('paired end-to-end: youtube-native.js + yt-resolve.js + yt-potoken.js in al
       window: {},
       BS: { Vector3: class { constructor(x, y, z) { this.x = x; this.y = y; this.z = z; } } },
       console: { log: m => nativeLogs.push(m), warn: m => nativeLogs.push(m) },
-      setTimeout,
+      setTimeout: withoutIdle(setTimeout),
       clearTimeout,
       performance,
       AbortController,

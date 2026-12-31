@@ -7,6 +7,8 @@ import {
   BLOCK_TEST_TIMEOUT_MS,
   FITTING_USER_AGENT,
   INJECT_EVERY_MS,
+  IDLE_MS,
+  MAX_WAKE_FAILURES,
   PAGE_URL,
   READY_TIMEOUT_MS,
   nativeErrorText
@@ -29,12 +31,15 @@ export async function makeBrowser(
   onMessage: (e: BSBrowserMessageEvent) => void
 ): Promise<void> {
   const core = self.core;
+  // The lookup page was let go, or made again, while this one was being made (see rest, wake).
+  const wakes = self.wakes;
+  const stale = (): boolean => holder === self && (!!self.resting || self.wakes !== wakes);
   const t = core.screenTransform();
   // Out of sight (50 m below the screen) and too small to see or click.
   const position = new BS.Vector3(t.position.x, t.position.y - 50, t.position.z);
   const go = await core.makeObject(name, { position, scale: new BS.Vector3(0.0001, 0.0001, 0.0001) });
   // Removed, or its test over (testBlock), meanwhile: what was made goes.
-  if (self.destroyed || holder.over) { core.destroyObject(go); return; }
+  if (self.destroyed || holder.over || stale()) { core.destroyObject(go); return; }
   holder.go = go;
   go.On('browser-message', onMessage);
   const component = await core.addComponent(
@@ -46,7 +51,7 @@ export async function makeBrowser(
       [PAGE_URL, false, 1300, 320, 180, null]
     )
   );
-  if (self.destroyed) return; // destroy() has destroyed the object
+  if (self.destroyed || stale()) return; // destroy() or rest() has destroyed the object
   holder.component = component;
   try { if (typeof component.ToggleInteraction === 'function') component.ToggleInteraction(false); } catch (e) {}
   // Quiet: it has no sound of its own, but it's a browser all the same.
@@ -89,15 +94,62 @@ export function handshake(self: YouTubeResolverInternal): void {
 }
 
 export function giveUp(self: YouTubeResolverInternal, reason: string): void {
-  if (self.isReady || self.failed) return;
-  self.failed = reason;
-  clearTimeout(self.injectTimer);
-  clearTimeout(self.readyTimer);
+  if (self.isReady || self.failed || self.resting) return;
   console.warn(`[YouTubeNative] ${reason}`);
+  if (self.wakes && self.wakes <= MAX_WAKE_FAILURES) {
+    // It worked before it was let go (see restWhenIdle), so the next lookup tries again, instead
+    // of YouTube going to the browser for the rest of the visit.
+    rest(self);
+  } else {
+    self.failed = reason;
+    clearTimeout(self.injectTimer);
+    clearTimeout(self.readyTimer);
+  }
   self.readyWaiters.splice(0).forEach(w => w(false));
 }
 
+/**
+ * Lets the hidden browser go once nothing has been looked up for IDLE_MS: it's a whole browser,
+ * and one in the background costs memory and time all the same. What was found is kept.
+ */
+export function restWhenIdle(self: YouTubeResolverInternal): void {
+  clearTimeout(self.idleTimer);
+  self.idleTimer = setTimeout(() => {
+    if (self.destroyed || self.resting || self.failed) return;
+    if (!self.isReady || self.pending.size || self.awaitingName.size || (self.second && !self.second.over)) {
+      self.restWhenIdle();
+      return;
+    }
+    rest(self);
+    console.log('[YouTubeNative] Nothing to look up for a while, so the lookup page is closed until the next one.');
+  }, IDLE_MS);
+}
+
+function rest(self: YouTubeResolverInternal): void {
+  self.resting = true;
+  self.isReady = false;
+  clearTimeout(self.injectTimer);
+  clearTimeout(self.readyTimer);
+  clearTimeout(self.idleTimer);
+  if (self.go) self.core.destroyObject(self.go);
+  self.go = null;
+  self.component = null;
+}
+
+/** Makes the hidden browser again for a lookup, after one still being made (it goes, see makeBrowser). */
+function wake(self: YouTubeResolverInternal): void {
+  self.resting = false;
+  self.reopened = true;
+  self.wakes = (self.wakes || 0) + 1;
+  self.failed = null;
+  self.createdAt = performance.now();
+  self.readyTimer = setTimeout(() => self.giveUp("The YouTube lookup page didn't start again."), READY_TIMEOUT_MS);
+  self.ready = self.create().catch(e => self.giveUp(`Couldn't make the YouTube lookup browser again: ${nativeErrorText(e)}`));
+}
+
 export function whenReady(self: YouTubeResolverInternal): Promise<boolean> {
+  if (self.resting && !self.destroyed) wake(self);
+  self.restWhenIdle();
   if (self.isReady) return Promise.resolve(true);
   if (self.failed || self.destroyed) return Promise.resolve(false);
   return new Promise(resolve => self.readyWaiters.push(resolve));
@@ -176,6 +228,7 @@ export function onMessage(self: YouTubeResolverInternal, e: BSBrowserMessageEven
     if (self.isReady) return;
     self.isReady = true;
     self.failed = null; // a late start still counts
+    self.wakes = 0; // only wakes that failed in a row count
     clearTimeout(self.injectTimer);
     clearTimeout(self.readyTimer);
     console.log(`[YouTubeNative] The lookup page is ready (${Math.round(performance.now() - self.createdAt)} ms).`);

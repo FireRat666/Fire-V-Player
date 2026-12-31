@@ -259,6 +259,8 @@ var __fvpCore = (() => {
   };
   var SPACE_BROWSER_TEXTURE = "asset_browser_world";
   var SET_WORLD_BROWSER_SIZE = "!swbs!";
+  var RESTING_PAGE_SIZE = [320, 180];
+  var SPARE_BROWSER_MS = 10 * 60 * 1e3;
   var SPACE_SIZE_CONFIRM_MS = 5e3;
   var SURFACE_FLIP_X = 1;
   var SURFACE_FLIP_Y = 1;
@@ -442,24 +444,45 @@ var __fvpCore = (() => {
       return;
     }
     if (core.headMarker !== go) return;
-    const PN = BS.PN || BS.PropertyName;
-    if (typeof go.WatchTransform !== "function" || !PN) return;
+    if (typeof go.WatchTransform !== "function" || !(BS.PN || BS.PropertyName)) return;
     try {
-      await go.WatchTransform([PN.position, PN.rotation], (t) => {
-        if (core.headMarker !== go || !t || !t.position) return;
-        core.headMarkerPose = { position: t.position, rotation: t.rotation };
-        core.updateSpatialVolume(t.position);
-      });
+      await watchHead(core, go);
     } catch (e) {
       console.warn("[Core] Could not watch the head marker:", e);
       return;
     }
+    core.headWatched = go;
     console.log("[Core] Following the head.");
+    core.syncHeadWatch();
+  }
+  async function watchHead(core, go) {
+    const PN = BS.PN || BS.PropertyName;
+    await go.WatchTransform([PN.position, PN.rotation], (t) => {
+      if (core.headMarker !== go || !t || !t.position) return;
+      core.headMarkerPose = { position: t.position, rotation: t.rotation };
+      core.updateSpatialVolume(t.position);
+    });
+  }
+  function syncHeadWatch(core) {
+    const go = core.headMarker;
+    if (!go || core.destroyed || typeof go.WatchTransform !== "function") return;
+    const U = typeof BS !== "undefined" && BS.Unity;
+    const readable = !!(U && U.Transform && typeof go.GetComponentAsync === "function");
+    const want = !readable || core.fadesVolume() || !!(core.playlistPanel && core.playlistPanel.visible);
+    if (core.headWatched === void 0 || core.headWatched === go === want) return;
+    core.headWatched = want ? go : null;
+    Promise.resolve().then(() => want ? watchHead(core, go) : go.WatchTransform([], () => {
+    })).catch((e) => {
+      if (!want) return;
+      if (core.headWatched === go) core.headWatched = null;
+      console.warn("[Core] Could not watch the head marker:", e);
+    });
   }
   function removeHeadMarker(core) {
     clearTimeout(core.headRejoinTimer);
     if (core.headMarker) core.destroyObject(core.headMarker);
     core.headMarker = null;
+    core.headWatched = void 0;
     core.headMarkerPose = null;
   }
   async function watchWorldPose(core, go, key) {
@@ -497,6 +520,7 @@ var __fvpCore = (() => {
         }
       }
     } catch (e) {
+      if (core.headWatched === null) core.headMarkerPose = null;
     }
     return core.headPose();
   }
@@ -698,6 +722,7 @@ var __fvpCore = (() => {
       console.warn("[Core] Could not set the sound:", e);
     } finally {
       core.audioApplying = false;
+      core.syncHeadWatch();
       if (core.audioAgain) {
         core.audioAgain = false;
         core.applyAudio(true);
@@ -2020,7 +2045,7 @@ var __fvpCore = (() => {
     if (stale()) return;
     await scene.LegacyAttachObject(root, uid, place.attach);
     console.log(`[Core] Hand controls attached: ${place.label}.`);
-    if (name === "left" || name === "right") core.watchWorldPose(root, "handPose");
+    if (!core.headMarkerPose && (name === "left" || name === "right")) core.watchWorldPose(root, "handPose");
   }
   async function handFrontPose(core) {
     var _a;
@@ -2373,1108 +2398,6 @@ var __fvpCore = (() => {
     core.showToast(karaoke ? "Switched to Karaoke mode" : "Switched to Playlist mode");
   }
 
-  // src/core/native.ts
-  function wantsNativeScreen(core, link) {
-    if (!link || !window.isBanter || typeof FireNativeScreen === "undefined" || !window.MediaSources) return false;
-    if (!core.inWorld()) return false;
-    const media = MediaSources.detect(link);
-    if (media && (media.type === "bilibili" || media.type === "audiomack")) {
-      return (core.allowMature === true || media.type === "audiomack") && (typeof BS.Browser === "function" || typeof BS.BanterBrowser === "function") && !(core.browserFiles && core.browserFiles.has(link));
-    }
-    if (!(BS.VideoPlayer || BS.BanterVideoPlayer)) return false;
-    if (media && media.type === "youtube") return core.wantsNativeYouTube(link);
-    if (!media || media.type !== "file" || core.allowUntrusted !== true) return false;
-    if (media.archive && core.allowMature !== true) return false;
-    const u = MediaSources.parseUrl ? MediaSources.parseUrl(media.url || link) : null;
-    if (u && /\.(ogg|oga|opus|mp3|m4a|aac|wav|flac)$/i.test(u.pathname)) return false;
-    if (u && /\.webm$/i.test(u.pathname) && (/[._-](vp9|av1)[._-]/i.test(u.pathname) || /(^|\.)wikimedia\.org$/i.test(u.hostname))) {
-      return false;
-    }
-    return !(core.browserFiles && core.browserFiles.has(link));
-  }
-  function playFileInBrowser(core, link, why, reason) {
-    if (!link) return;
-    (core.browserFiles = core.browserFiles || /* @__PURE__ */ new Map()).set(link, why || "");
-    const youtube = !!(window.MediaSources && MediaSources.youtubeId(link));
-    const failed = why !== void 0 && NATIVE_PASSING_FAILURES.includes(why);
-    if (youtube && failed) {
-      core.youtubeRefusals = (core.youtubeRefusals || 0) + 1;
-      if (NATIVE_HARD_FAILURES.includes(why)) core.youtubeHardFailures = (core.youtubeHardFailures || 0) + 1;
-      core.youtubeQualityCap = null;
-      if ((core.youtubeRefusals >= 2 || (core.youtubeHardFailures || 0) >= 2) && !core.youtubeNativeOff) {
-        core.youtubeNativeOff = true;
-        console.log("[Core] The world's video player failed YouTube twice, so YouTube plays in the browser for the rest of the visit.");
-      }
-    }
-    const detected = window.MediaSources ? MediaSources.detect(link) : null;
-    const bilibili = !!(detected && detected.type === "bilibili");
-    console.log(
-      `[Core] The world's video player couldn't start ${link}${why ? ` (${why}${reason ? `: ${reason}` : ""})` : ""}, so it plays in the browser.`
-    );
-    if (detected && detected.type === "audiomack") {
-      core.notice("This Audiomack song didn't load. It may not be allowed in your country. Reload Screen tries it again.");
-    } else if (bilibili) {
-      core.notice(
-        "Bilibili's player didn't load as the screen, so it plays inside the player page instead, where its volume can't be turned down."
-      );
-    } else if (youtube) {
-      const off = core.youtubeNativeOff && failed ? " YouTube plays in the browser for the rest of your visit." : "";
-      if (isYouTubeBotCheck(why)) core.notice(`${YOUTUBE_BOT_NOTICE} It plays in the browser instead.`);
-      else if (why === "ip mismatch") {
-        core.notice(
-          `YouTube refused the world's video player: your connection mixes IPv4 and IPv6 (often a VPN). It plays in the browser.${off}`
-        );
-      } else if (why === "player failed") {
-        core.notice(`The world's video player stopped${reason ? ` (${reason})` : ""}, so it plays in the browser.${off}`);
-      } else if (why === "cut off") {
-        core.notice(`YouTube stopped sending the video to the world's video player, so it plays in the browser.${off}`);
-      } else if (why === "not loaded in time") {
-        core.notice(`The world's video player didn't start this video in time, so it plays in the browser.${off}`);
-      } else if (why === "kept stalling") {
-        core.notice(`The video kept stalling on the world's video player, so it plays in the browser.${off}`);
-      } else if (why === "never started") {
-        core.notice(`The video didn't start on the world's video player, so it plays in the browser.${off}`);
-      } else if (why !== "live" && why !== "shorts") {
-        core.notice(`This video can't play on the world's video player, so it plays in the browser.${off}`);
-      }
-    } else {
-      core.notice(`The world's video player can't play this file${reason ? ` (${reason})` : ""}, so it plays in the browser instead.`);
-    }
-    if (core.screenLink() === link) core.updateScreen();
-  }
-  function wantsNativeYouTube(core, link) {
-    if (String(core.params["youtube-native"]).toLowerCase() !== "true") return false;
-    if (typeof FireYouTubeResolver === "undefined" || !MediaSources.youtubeId(link)) return false;
-    const u = MediaSources.parseUrl ? MediaSources.parseUrl(link) : null;
-    if (u && /^\/shorts\//i.test(u.pathname)) return false;
-    if (typeof BS.Browser !== "function" && typeof BS.BanterBrowser !== "function") return false;
-    if (core.ytResolver && core.ytResolver.failed && !core.ytResolver.isReady) return false;
-    if (core.youtubeNativeOff) return false;
-    return !(core.browserFiles && core.browserFiles.has(link));
-  }
-  function youtubeResolver(core) {
-    if (!core.ytResolver) core.ytResolver = new FireYouTubeResolver(core);
-    return core.ytResolver;
-  }
-  async function tubiResolver(core) {
-    if (core.destroyed || !window.isBanter) return null;
-    const getCtor = () => typeof FireTubiResolver === "undefined" ? void 0 : FireTubiResolver;
-    let Ctor = getCtor();
-    if (!Ctor) {
-      if (!core.tubiScript) {
-        const attempt = core.tubiScript = Promise.resolve(core.setupScript(null, "tubi-native"));
-        const forget = () => {
-          if (core.tubiScript === attempt && !getCtor()) core.tubiScript = null;
-        };
-        attempt.then(forget, forget);
-      }
-      const current = core.tubiScript;
-      let timer;
-      const late = await Promise.race([
-        current.then(
-          () => false,
-          () => false
-        ),
-        new Promise((resolve) => {
-          timer = setTimeout(() => resolve(true), TUBI_SCRIPT_MS);
-        })
-      ]);
-      clearTimeout(timer);
-      Ctor = getCtor();
-      if (late && core.tubiScript === current && !Ctor) core.tubiScript = null;
-      if (core.destroyed || !Ctor || !Ctor.possible()) return null;
-    }
-    if (!Ctor.possible()) return null;
-    if (!core.tubiLookup) core.tubiLookup = new Ctor(core);
-    if (core.tubiLookup.failed && !core.tubiLookup.isReady) {
-      const old = core.tubiLookup;
-      if ((core.tubiRestarts || 0) >= TUBI_RESTARTS || Date.now() - (old.failedAt || 0) < TUBI_RESTART_MS) return null;
-      core.tubiRestarts = (core.tubiRestarts || 0) + 1;
-      old.destroy();
-      core.tubiLookup = new Ctor(core);
-    }
-    return core.tubiLookup;
-  }
-  async function answerTubiStream(core, data) {
-    const n = data && data.n;
-    const link = String(data && data.link || "").slice(0, 300);
-    const asker = core.browser;
-    const navigation = asker && asker.navigation;
-    let answer = { ok: false, reason: "No Tubi lookup on this device." };
-    try {
-      const tubi = await core.tubiResolver();
-      if (tubi) {
-        const found = await tubi.stream(link);
-        answer = found.ok ? { ok: true, url: found.url, mature: found.mature !== false } : __spreadValues({}, found);
-      }
-    } catch (e) {
-      const err = e;
-      answer = { ok: false, reason: String(err && err.message || e) };
-    }
-    if (core.destroyed || !asker || asker !== core.browser || asker.removed || asker.navigation !== navigation) return;
-    Promise.resolve(
-      core.sendBrowserMessage({ path: Commands.TUBI_STREAM_RESULT, data: Object.assign({ n }, answer) }, true)
-    ).catch(() => {
-    });
-  }
-  function youtubeMaxHeight(core) {
-    const w = core.screenResolution();
-    const fromWidth = w >= 1600 ? 1080 : w >= 1100 ? 720 : w >= 740 ? 480 : w >= 520 ? 360 : 240;
-    return Math.min(fromWidth, core.youtubeQualityCap || Infinity);
-  }
-  function dropYouTubeQuality(core, height) {
-    if ((core.youtubeRefusals || 0) >= 1) return false;
-    const ladder = [1080, 720, 480, 360];
-    const next = ladder.find((q) => q < (Number(height) || core.youtubeMaxHeight()));
-    if (!next) return false;
-    core.youtubeQualityCap = next;
-    console.log(`[Core] YouTube kept stalling at ${height}p, so it drops to ${next}p for this viewer.`);
-    core.notice(`The video kept stalling, so it drops to ${next}p.`);
-    core.rebuildNativeScreen(void 0, true);
-    return true;
-  }
-  function youtubeNativePlayed(core) {
-    if (core.youtubeRefusals) console.log("[Core] YouTube is playing smoothly on the world's video player again.");
-    core.youtubeRefusals = 0;
-  }
-  function rebuildNativeScreen(core, audioOnce, observed) {
-    var _a;
-    if (!core.nativeScreen || !core.screenReady) return;
-    const old = core.nativeScreen;
-    const link = old.link;
-    const p = core.player;
-    let offset = null;
-    if (!old.isDefault && Number.isFinite(old.localOffset) && (!old.prepared || !old.offsetSynced)) {
-      offset = old.localOffset;
-    } else if (old.autoSync === false && old.prepared && p && (p.paused || Number.isFinite(Number(p.lastStartTime)))) {
-      offset = (observed ? old.localTimeAt(false) : old.localTime()) - (p.paused ? Number(p.currentTime) : Date.now() / 1e3 - Number(p.lastStartTime));
-      if (!Number.isFinite(offset)) offset = null;
-    }
-    let start = old.defaultStart;
-    let localStart = null;
-    if (old.prepared && (old.isDefault || old.isPreview())) {
-      const t = Number(observed ? old.localTimeAt(false) : old.localTime());
-      if (Number.isFinite(t) && t >= 0) {
-        if (old.isDefault) start = t;
-        else localStart = t;
-      }
-    } else if (!old.prepared && !old.isDefault && old.isPreview() && old.startPending) {
-      localStart = (_a = old.localStart) != null ? _a : null;
-    }
-    const carried = core.handOver(old, link);
-    old.destroy();
-    const opts = old.isDefault ? { isDefault: true, start } : localStart != null ? { localStart } : {};
-    if (audioOnce === void 0) audioOnce = carried.audioOnce;
-    if (typeof audioOnce === "string") opts.audioOnce = audioOnce;
-    core.nativeScreen = new FireNativeScreen(core, link, opts);
-    if (offset != null && !old.isDefault) core.nativeScreen.localOffset = offset;
-    core.audioBusyUntil = Date.now() + 2e4;
-    core.syncSecondScreens();
-  }
-  function needsClickableScreen(core, link) {
-    const media = link && window.MediaSources ? MediaSources.detect(link) : null;
-    if (media && media.type === "youtube" && core.youtubeNeedsClick) return true;
-    return !!media && (media.type === "twitch" || media.type === "twitchclip");
-  }
-  function currentLink(core) {
-    if (core.previewVideo && core.previewVideo.link) return core.previewVideo.link;
-    const p = core.player;
-    const track = p && Array.isArray(p.playlist) && p.playlist.length && p.currentTrack !== void 0 ? p.playlist[p.currentTrack] : null;
-    return track && track.link ? track.link : "";
-  }
-  function defaultLink(core) {
-    const p = core.player;
-    if (core.previewVideo || !p || !Array.isArray(p.playlist) || p.playlist.length) return "";
-    let raw = "";
-    let id = "";
-    try {
-      raw = decodeURIComponent(String(core.params.youtube || "")).trim();
-      id = core.getId(raw) || "";
-    } catch (e) {
-      id = "";
-    }
-    if (!id) return "";
-    const u = window.MediaSources && MediaSources.parseUrl ? MediaSources.parseUrl(raw) : null;
-    return u && /^\/shorts\//i.test(u.pathname) ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`;
-  }
-  function askDefaultPlaylist(core) {
-    if (core.isKaraoke || !core.params.playlist) return;
-    core.sendMessage({ path: Commands.FROM_PLAYLIST, data: { id: core.params.playlist, fromPlayer: true } });
-  }
-  function screenLink(core) {
-    return core.currentLink() || core.defaultLink();
-  }
-  function startPreview(core, video) {
-    if (core.blocked || !video || !video.link) return;
-    const hadBrowser = core.browser;
-    const sameNative = core.nativeScreen && core.nativeScreen.link === video.link;
-    core.previewVideo = video;
-    core.previewResume = null;
-    core.updateScreen();
-    if (!core.nativeScreen && core.browser && core.browser === hadBrowser) {
-      Promise.resolve(core.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data: video })).catch(() => {
-      });
-    } else if (sameNative && core.nativeScreen) {
-      core.nativeScreen.previewed = true;
-      core.nativeScreen.clearHold();
-      core.nativeScreen.wantPaused = false;
-      core.nativeScreen.seek(0);
-      core.nativeScreen.applyPaused();
-    }
-  }
-  function stopPreview(core) {
-    if (!core.previewVideo) return;
-    const hadBrowser = core.browser;
-    const link = core.previewVideo.link;
-    if (link && core.browserFiles && NATIVE_PASSING_FAILURES.includes(core.browserFiles.get(link) || "")) {
-      core.browserFiles.delete(link);
-    }
-    core.previewVideo = null;
-    core.previewResume = null;
-    core.updateScreen();
-    if (!core.nativeScreen && core.browser && core.browser === hadBrowser) {
-      Promise.resolve(core.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data: null })).catch(() => {
-      });
-    } else if (core.nativeScreen) {
-      core.nativeScreen.resync();
-    }
-  }
-  function updateScreen(core, json) {
-    if (!core.screenReady) return;
-    const room = core.currentLink();
-    const isDefault = !room && !!core.defaultLink();
-    const link = room || core.defaultLink();
-    const path = json && json.path;
-    if (!core.previewVideo && link !== core.lastRoomLink) {
-      core.lastRoomLink = link;
-      core.forgetNativeFailures();
-    }
-    if (core.ytCapsCarry && (!window.MediaSources || core.ytCapsCarry.id !== MediaSources.youtubeId(link || ""))) {
-      core.ytCapsCarry = null;
-    }
-    if (core.embedCapsIntent && (!window.MediaSources || core.embedCapsIntent.id !== MediaSources.youtubeId(link || ""))) {
-      core.embedCapsIntent = null;
-    }
-    if (core.wantsNativeScreen(link)) {
-      const same = core.nativeScreen && core.nativeScreen.link === link && !!core.nativeScreen.isDefault === isDefault;
-      const countingDown = (Number(core.countdownUntil) || 0) > performance.now();
-      const countdown = countingDown ? Number(core.countdownUntil) : null;
-      const sameCountdown = countdown !== null && Number.isFinite(core.nativeScreen && core.nativeScreen.countdownFor) && Math.abs(core.nativeScreen.countdownFor - countdown) < COUNTDOWN_SAME_MS;
-      const fresh = same && !core.previewVideo && (core.nativeScreen.previewed || countingDown && !sameCountdown && core.nativeScreen.hasPlayed());
-      if (same && !fresh) {
-        if (path === Commands.TRACK_CHANGED || path === Commands.HOST_SEEK || path === Commands.READY_START) {
-          core.nativeScreen.resync(path === Commands.TRACK_CHANGED);
-        }
-        return;
-      }
-      if (fresh) console.log("[Core] The world's video player starts this track again from scratch.");
-      core.removeBrowser();
-      const carried = core.nativeScreen ? core.handOver(core.nativeScreen, link) : {};
-      const audioOnce = carried.audioOnce;
-      if (core.nativeScreen) core.nativeScreen.destroy();
-      console.log(
-        `[Core] This ${isDefault ? "default video" : "track"} plays on the world's video player, so it takes the browser's place: ${link}${path ? ` (${path})` : ""}.`
-      );
-      const intent = core.embedCapsIntent;
-      if (intent && window.MediaSources && intent.id === MediaSources.youtubeId(link)) {
-        core.ytCapsCarry = { id: intent.id, trackId: intent.trackId };
-      }
-      core.embedCapsIntent = null;
-      core.nativeScreen = new FireNativeScreen(
-        core,
-        link,
-        Object.assign(
-          isDefault ? { isDefault: true, start: core.params.start } : {},
-          audioOnce != null ? { audioOnce } : {}
-        )
-      );
-      if (isDefault) core.askDefaultPlaylist();
-      core.nativeScreen.countdownFor = countdown;
-      core.audioBusyUntil = Date.now() + 2e4;
-      core.syncSecondScreens();
-      return;
-    }
-    if (core.nativeScreen) {
-      console.log("[Core] Back to the browser screen.");
-      const old = core.nativeScreen;
-      core.defaultResume = null;
-      core.previewResume = null;
-      core.handOver(old, link);
-      const preview = !old.isDefault && !isDefault && old.link === link && !!(core.previewVideo && core.previewVideo.link === link);
-      if (old.isDefault && isDefault && old.link === link || preview) {
-        const unity = Number(old.vp && old.vp.time);
-        const t = !old.prepared ? preview ? old.localStart : old.defaultStart : Number.isFinite(unity) && unity > 0 ? unity : Number(old.localTimeAt(false));
-        if (Number.isFinite(t) && t >= 0) {
-          if (preview) core.previewResume = { link, start: Math.floor(t) };
-          else core.defaultResume = { link, start: Math.floor(t) };
-          console.log(`[Core] The ${preview ? "preview" : "default video"} goes on in the browser from ${Math.floor(t)}s.`);
-        }
-      }
-      core.nativeScreen.destroy();
-      core.nativeScreen = null;
-    }
-    const capsCarry = core.ytCapsCarry;
-    if (capsCarry && window.MediaSources && capsCarry.id === MediaSources.youtubeId(link || "")) {
-      core.embedCapsIntent = { id: capsCarry.id, trackId: capsCarry.trackId };
-      core.ytCapsCarry = null;
-    }
-    const surface = core.spaceSurface && !core.needsClickableScreen(link) && !core.wantsRealAudio() ? core.spaceSurface : null;
-    if (core.browser && (core.browser.surface || null) !== surface) {
-      console.log(
-        surface ? "[Core] Back to the space-page screen." : core.wantsRealAudio() ? "[Core] 2D sound or an audio position needs a browser's speakers, so the screen is a browser." : "[Core] This needs clicking, so the screen is a browser for now."
-      );
-      core.removeBrowser();
-    }
-    if (!core.browser) core.createBrowser(core.browserUrl(), surface);
-  }
-  function carryCaptions(core, old) {
-    const carried = core.ytCapsCarry && core.ytCapsCarry.id === old.youtubeId ? core.ytCapsCarry : null;
-    core.ytCapsCarry = old.capsPending && old.capsPendingTrack && old.youtubeId ? { id: old.youtubeId, trackId: old.capsPendingTrack } : carried;
-  }
-  function handOver(core, old, link) {
-    const id = old && old.youtubeId;
-    if (!id || !window.MediaSources || MediaSources.youtubeId(link || "") !== id) return {};
-    core.carryCaptions(old);
-    return { audioOnce: !old.playedOnce && typeof old.audioOnce === "string" ? old.audioOnce : void 0 };
-  }
-  function reloadScreen(core) {
-    if (core.blocked || !core.screenReady) return;
-    const now = Date.now();
-    if (core.lastScreenReload && now - core.lastScreenReload < 3e3) return;
-    core.lastScreenReload = now;
-    console.log("[Core] Reloading this viewer's screen.");
-    const link = core.screenLink();
-    core.nativeAnotherGo(link);
-    const old = core.nativeScreen;
-    const carried = old ? core.handOver(old, link) : {};
-    if (old) {
-      old.destroy();
-      core.nativeScreen = null;
-    }
-    core.removeBrowser();
-    core.updateScreen();
-    const s = core.nativeScreen;
-    if (typeof carried.audioOnce === "string" && s && s !== old && old && s.youtubeId === old.youtubeId && s.audioOnce == null) {
-      s.audioOnce = carried.audioOnce;
-    }
-    core.showToast("Reloading the video for you");
-  }
-  function youtubeTrackChoice(core, id) {
-    return Object.assign({}, core.ytTrackChoices && core.ytTrackChoices.get(id));
-  }
-  function youtubeTracks(core) {
-    const s = core.nativeScreen;
-    if (s) return !s.destroyed && s.youtubeId && s.tracks ? s.tracks : null;
-    const e = core.embedCaptions;
-    if (!e || !core.browser || e.browser !== core.browser || !window.MediaSources || e.videoId !== MediaSources.youtubeId(core.screenLink() || "")) {
-      return null;
-    }
-    return {
-      audioTracks: [],
-      audio: "",
-      captionTracks: e.tracks,
-      caption: e.translated ? "" : e.current || null,
-      translated: !!e.canTranslate,
-      embed: true
-    };
-  }
-  function youtubeCaptionsMissing(core) {
-    const s = core.nativeScreen;
-    return !!(s && !s.destroyed && s.tracks && s.capsReady === false && !s.capsPending);
-  }
-  function embedCaptionTracks(core, data) {
-    var _a;
-    const videoId = String(data && data.videoId || "");
-    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return;
-    const rawTracks = data && Array.isArray(data.tracks) ? data.tracks : [];
-    const tracks = rawTracks.filter((t) => Boolean(t && typeof t === "object" && typeof t.id === "string" && t.id)).slice(0, 60).map((t) => ({ id: t.id.slice(0, 80), name: String(t.name || t.id).slice(0, 80) }));
-    const translated = !!(data && data.translated === true);
-    if (!core.ytTranslated) core.ytTranslated = /* @__PURE__ */ new Set();
-    if (translated) {
-      core.ytTranslated.delete(videoId);
-      core.ytTranslated.add(videoId);
-      while (core.ytTranslated.size > 50) {
-        const oldest = core.ytTranslated.values().next().value;
-        if (oldest !== void 0) core.ytTranslated.delete(oldest);
-      }
-    }
-    core.embedCaptions = {
-      videoId,
-      tracks,
-      current: String(data && data.current || ""),
-      translated,
-      canTranslate: core.ytTranslated.has(videoId),
-      browser: (_a = core.browser) != null ? _a : null
-    };
-    let intent = core.embedCapsIntent || null;
-    if (intent && (intent.id !== videoId || !tracks.some((t) => t.id === intent.trackId))) {
-      intent = core.embedCapsIntent = null;
-    }
-    const want = intent ? intent.trackId : core.youtubeTrackChoice(videoId).caps;
-    const chose = typeof want === "string";
-    const shows = chose && (want === "" ? translated : want === core.embedCaptions.current && !translated);
-    if (intent && shows) {
-      core.embedCapsIntent = null;
-      core.chooseYouTubeTrack(videoId, "caps", want);
-    }
-    const asked = core.embedCapsAsked;
-    if (shows || !asked || asked.videoId !== videoId || asked.id !== want) core.embedCapsAsked = null;
-    const has = want === "" ? core.embedCaptions.canTranslate : tracks.some((t) => t.id === want);
-    if (chose && !shows && core.captions !== false && has && !(core.embedCapsAsked && core.embedCapsAsked.n >= 2)) {
-      const prev = core.embedCapsAsked;
-      const next = core.embedCapsAsked = { videoId, id: want, n: (prev ? prev.n : 0) + 1 };
-      Promise.resolve(core.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: want } }, true)).catch(() => {
-        if (core.embedCapsAsked === next) core.embedCapsAsked = prev;
-      });
-    }
-    if (core.playlistPanel) core.playlistPanel.renderSoon();
-  }
-  function chooseYouTubeTrack(core, id, kind, trackId) {
-    if (kind === "caps" && core.embedCapsIntent && core.embedCapsIntent.id === id) core.embedCapsIntent = null;
-    if (!core.ytTrackChoices) core.ytTrackChoices = /* @__PURE__ */ new Map();
-    const c = Object.assign({}, core.ytTrackChoices.get(id), { [kind]: String(trackId || "") });
-    core.ytTrackChoices.delete(id);
-    core.ytTrackChoices.set(id, c);
-    while (core.ytTrackChoices.size > 50) {
-      const oldest = core.ytTrackChoices.keys().next().value;
-      if (oldest !== void 0) core.ytTrackChoices.delete(oldest);
-    }
-  }
-  function setYouTubeAudio(core, trackId) {
-    if (core.blocked || !core.screenReady) return;
-    const tracks = core.youtubeTracks();
-    const s = core.nativeScreen;
-    if (!tracks || !s || !tracks.audioTracks.some((t2) => t2.id === trackId) || tracks.audio === trackId) return;
-    const id = s.youtubeId;
-    if (!core.ytSoundTrials) core.ytSoundTrials = /* @__PURE__ */ new Map();
-    const earlier = core.ytSoundTrials.get(id);
-    const proven = core.ytAudioPlayed && core.ytAudioPlayed.get(id);
-    const was = earlier ? earlier.was : core.youtubeTrackChoice(id).audio || "";
-    core.ytSoundTrials.set(id, { was, playing: earlier ? earlier.playing : proven != null ? proven || "" : was });
-    while (core.ytSoundTrials.size > 50) {
-      const oldest = core.ytSoundTrials.keys().next().value;
-      if (oldest !== void 0) core.ytSoundTrials.delete(oldest);
-    }
-    core.chooseYouTubeTrack(id, "audio", trackId);
-    const t = tracks.audioTracks.find((x) => x.id === trackId);
-    console.log(`[Core] ${id}: this viewer's sound is now "${t.name}", so their screen is made again.`);
-    core.rebuildNativeScreen(null);
-    core.showToast("Changing the sound for you");
-  }
-  function youtubeSoundTrial(core, id) {
-    return core.ytSoundTrials && core.ytSoundTrials.get(id) || null;
-  }
-  function youtubeSoundSettled(core, id, ok, trial) {
-    if (!trial || !core.ytSoundTrials || core.ytSoundTrials.get(id) !== trial) return;
-    core.ytSoundTrials.delete(id);
-    if (ok) return;
-    core.chooseYouTubeTrack(id, "audio", trial.was);
-    core.showToast("That sound didn't play here, so yours is back as it was");
-  }
-  function setYouTubeCaptions(core, trackId, retry, carried) {
-    if (core.blocked) return;
-    if (!retry && core.ytCapsCarry) core.ytCapsCarry = null;
-    const tracks = core.youtubeTracks();
-    const toDefault = trackId === "" && !!(tracks && tracks.embed && tracks.translated);
-    if (!tracks || !toDefault && !tracks.captionTracks.some((t) => t.id === trackId)) return;
-    if (tracks.embed) {
-      const videoId = core.embedCaptions.videoId;
-      core.embedCapsIntent = null;
-      core.chooseYouTubeTrack(videoId, "caps", trackId);
-      if (core.captions === false) core.setCaptions(true);
-      const prev = core.embedCapsAsked;
-      const next = core.embedCapsAsked = { videoId, id: trackId, n: 1 };
-      Promise.resolve(core.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: trackId } }, true)).catch(() => {
-        if (core.embedCapsAsked === next) core.embedCapsAsked = prev;
-      });
-      console.log(`[Core] ${videoId}: this viewer's captions are now ${trackId} (YouTube's own player).`);
-      return;
-    }
-    const s = core.nativeScreen;
-    const id = s.youtubeId;
-    if (core.captions === false && !carried) core.setCaptions(true);
-    if (tracks.caption === trackId && (s.capsReady !== false || s.capsPending)) {
-      if (!retry && !s.capsPending) core.chooseYouTubeTrack(id, "caps", trackId);
-      else if (!retry) s.capsPendingTrack = trackId;
-      return;
-    }
-    if (!core.ytResolver) return;
-    if (s.capsShown === void 0) s.capsShown = tracks.caption;
-    const before = s.capsShown;
-    tracks.caption = trackId;
-    if (s.lookupN != null) {
-      s.capsHeldN = s.lookupN;
-      s.capsHeldCues = null;
-    }
-    s.lookupN = null;
-    const req = s.capsReq = (s.capsReq || 0) + 1;
-    s.capsPending = true;
-    s.capsPendingTrack = retry ? null : trackId;
-    core.ytResolver.captions(id, trackId).then((r) => {
-      if (core.nativeScreen !== s || s.destroyed || s.capsReq !== req) return;
-      const chosen = s.capsPendingTrack;
-      s.capsPending = false;
-      s.capsPendingTrack = null;
-      if (!r.ok) {
-        tracks.caption = before;
-        if (s.capsHeldN != null) {
-          s.lookupN = s.capsHeldN;
-          if (s.capsHeldCues) {
-            s.cues = s.capsHeldCues;
-            s.capsReady = true;
-            const carry2 = core.ytCapsCarry;
-            if (carry2 && carry2.id === id && carry2.trackId === before) {
-              core.ytCapsCarry = null;
-              core.chooseYouTubeTrack(id, "caps", before);
-            }
-          }
-        }
-        s.capsHeldN = s.capsHeldCues = null;
-        core.showToast("Those captions didn't load");
-        if (core.playlistPanel) core.playlistPanel.renderSoon();
-        return;
-      }
-      s.cues = r.cues;
-      s.capsReady = true;
-      if (chosen) core.chooseYouTubeTrack(id, "caps", chosen);
-      const carry = core.ytCapsCarry;
-      if (carry && carry.id === id && carry.trackId === trackId) {
-        core.ytCapsCarry = null;
-        if (!chosen) core.chooseYouTubeTrack(id, "caps", trackId);
-      }
-      s.capsHeldN = s.capsHeldCues = null;
-      tracks.caption = r.caption || trackId;
-      s.capsShown = tracks.caption;
-      console.log(`[Core] ${id}: this viewer's captions are now ${trackId} (${r.cues.length} lines).`);
-      if (core.playlistPanel) core.playlistPanel.renderSoon();
-    });
-  }
-  function forgetNativeFailures(core) {
-    for (const [link, why] of [...core.browserFiles || []]) {
-      if (!NATIVE_PASSING_FAILURES.includes(why)) continue;
-      core.browserFiles.delete(link);
-      const ytId = window.MediaSources ? MediaSources.youtubeId(link) : null;
-      if (ytId && core.ytResolver && typeof core.ytResolver.forget === "function") core.ytResolver.forget(ytId);
-    }
-  }
-  function nativeAnotherGo(core, link) {
-    if (core.browserFiles && NATIVE_PASSING_FAILURES.includes(core.browserFiles.get(link) || "")) {
-      core.browserFiles.delete(link);
-    }
-    if (core.youtubeNativeOff) {
-      core.youtubeNativeOff = false;
-      core.youtubeRefusals = 1;
-      core.youtubeHardFailures = Math.min(core.youtubeHardFailures || 0, 1);
-    }
-    const ytId = link && window.MediaSources ? MediaSources.youtubeId(link) : null;
-    if (ytId && core.ytResolver && typeof core.ytResolver.forget === "function") core.ytResolver.forget(ytId);
-    if (core.ytResolver && core.ytResolver.failed && !core.ytResolver.isReady) {
-      core.ytResolver.destroy();
-      core.ytResolver = null;
-    }
-  }
-  function youtubeGetsClickableScreen(core) {
-    core.youtubeNeedsClick = true;
-    console.log(
-      "[Core] YouTube didn't start on the space-page screen, which can't be clicked, so YouTube gets a screen that can for the rest of the visit."
-    );
-    core.notice("YouTube didn't start. If it asks you to confirm you're not a bot, you can click the screen now.");
-    core.updateScreen();
-  }
-  function browserYouTubeStuck(core, link, { embed = false, unavailable = false, title = "" } = {}) {
-    if (!link || !(window.MediaSources && MediaSources.youtubeId(link))) return;
-    const report = () => {
-      if (!unavailable) return;
-      const bot = isYouTubeBotCheck(core.browserFiles && core.browserFiles.get(link));
-      const text = bot ? `${YOUTUBE_BOT_NOTICE} ${YOUTUBE_BOT_HELP}` : `Video unavailable in your region: ${title || link}`;
-      if (bot) core.notice(text, NOTICE_MS * 2);
-      else core.showToast(text);
-      if (core.browser) {
-        Promise.resolve(core.sendBrowserMessage({ path: Commands.SCREEN_NOTICE, data: { text } }, true)).catch(() => {
-        });
-      }
-      (core.unsentUnavailable = core.unsentUnavailable || /* @__PURE__ */ new Set()).add(link);
-      core.sendUnavailable();
-    };
-    if (link !== core.screenLink()) return report();
-    if (core.nativeScreen) return;
-    core.nativeRetried = core.nativeRetried || /* @__PURE__ */ new Set();
-    if (core.nativeRetried.has(link)) return report();
-    const why = core.browserFiles && core.browserFiles.get(link);
-    const anotherGo = embed && why !== "live" && why !== "shorts";
-    if (!anotherGo) return report();
-    const before = { off: core.youtubeNativeOff, refusals: core.youtubeRefusals, hard: core.youtubeHardFailures };
-    core.nativeAnotherGo(link);
-    if (core.browserFiles) core.browserFiles.delete(link);
-    if (!core.wantsNativeScreen(link)) {
-      core.youtubeNativeOff = before.off;
-      core.youtubeRefusals = before.refusals;
-      core.youtubeHardFailures = before.hard;
-      if (why !== void 0) (core.browserFiles = core.browserFiles || /* @__PURE__ */ new Map()).set(link, why);
-      return report();
-    }
-    core.nativeRetried.add(link);
-    console.log(
-      `[Core] YouTube's own player isn't allowed to play ${link} in the browser, so the world's video player tries it again.`
-    );
-    core.notice("YouTube doesn't allow this video in the browser, so the world's video player tries it again.");
-    core.updateScreen();
-  }
-  function sendUnavailable(core) {
-    if (!core.roomJoined) return;
-    for (const link of [...core.unsentUnavailable || []]) {
-      if (!core.sendMessage({ path: Commands.VIDEO_UNAVAILABLE, data: { link } })) return;
-      core.unsentUnavailable.delete(link);
-    }
-  }
-  function loadCaptionsPref(core) {
-    try {
-      localStorage.removeItem(CAPTIONS_PREF_KEY);
-    } catch (e) {
-    }
-    return core.captions;
-  }
-  function setCaptions(core, on) {
-    if (core.blocked) return;
-    core.captions = !!on;
-    Promise.resolve(core.sendBrowserMessage({ path: Commands.CAPTIONS, data: core.captions })).catch(() => {
-    });
-    core.showToast(core.captions ? "Captions on" : "Captions off");
-  }
-  function setLyrics(core, mode) {
-    if (core.blocked) return;
-    core.lyrics = mode;
-    Promise.resolve(core.sendBrowserMessage({ path: Commands.LYRICS_MODE, data: mode }, true)).catch(() => {
-    });
-    core.showToast(mode === "on" ? "Lyrics on" : mode === "off" ? "Lyrics off" : "Lyrics in karaoke only");
-  }
-
-  // src/core/params.ts
-  function roomForLog(room) {
-    return typeof room === "string" ? room.replace(/ private:\S+/g, " private:[redacted]") : room;
-  }
-  function urlForLog(core, url) {
-    try {
-      const u = new URL(url);
-      const room = u.searchParams.get("instance");
-      if (room && / private:\S/.test(room)) {
-        u.searchParams.set("instance", core.roomForLog(room));
-        return u.toString();
-      }
-      return url;
-    } catch (e) {
-      return String(url).replace(/(private(?::|%3A))[^&\s]+/gi, "$1[redacted]");
-    }
-  }
-  function parseParams(core, currentScript) {
-    core.currentScript = currentScript;
-    core.params = {};
-    if (core.currentScript) {
-      core.createdElements.push(core.currentScript);
-    }
-    core.setOrDefault("position", "0 0 0");
-    core.setOrDefault("rotation", "0 0 0");
-    core.setOrDefault("scale", "1 1 1");
-    const yScale = Number(String(core.params.scale).split(" ")[1]);
-    core.setOrDefault("singer-button-position", `0 ${-yScale * 0.335} 3`);
-    core.setOrDefault("singer-button-rotation", "-30 180 0");
-    core.setOrDefault("singer-button-space", "");
-    core.setOrDefault("singer-panel-position", "");
-    core.setOrDefault("singer-panel-rotation", "");
-    core.setOrDefault("button-position", "0 0 0");
-    core.setOrDefault("button-rotation", "0 0 0");
-    core.setOrDefault("button-scale", "1 1 1");
-    core.setOrDefault("button-playlist", "true");
-    core.extraButtonRowNumbers = [];
-    for (let n = 2; n < 100; n++) {
-      core.setOrDefault(`button-${n}-position`, "");
-      const pos = String(core.params[`button-${n}-position`] || "").trim();
-      const v = core.vec3(pos, null);
-      if (!v || v.every((x) => x === 0) && !core.positionIsSet(`button-${n}-position`)) {
-        delete core.params[`button-${n}-position`];
-        break;
-      }
-      core.setOrDefault(`button-${n}-rotation`, "0 0 0");
-      core.setOrDefault(`button-${n}-scale`, "1 1 1");
-      core.setOrDefault(`button-${n}-playlist`, "true");
-      core.setOrDefault(`playlist-panel-${n}-position`, "");
-      core.setOrDefault(`playlist-panel-${n}-rotation`, "");
-      core.extraButtonRowNumbers.push(n);
-    }
-    core.setOrDefault("box-trigger-enter-enabled", "false");
-    core.setOrDefault("box-trigger-exit-enabled", "false");
-    core.setOrDefault("box-trigger-position", "0 0 0");
-    core.setOrDefault("box-trigger-rotation", "0 0 0");
-    core.setOrDefault("box-trigger-scale", "1 1 1");
-    core.setOrDefault("resolution", "1600");
-    core.setOrDefault("space-screen", "auto");
-    core.setOrDefault("native-screen-size", "");
-    core.setOrDefault("youtube-native", core.currentScript && core.currentScript.snippet ? "true" : "false");
-    core.setOrDefault("youtube-po-token", "true");
-    core.setOrDefault("youtube-block-test", "false");
-    core.setOrDefault("one-for-each-instance", "false");
-    core.setOrDefault("ready-delay", "8");
-    core.setOrDefault("playlist-reset-after", "");
-    const ownPage = !!core.hostUrl && location.host === core.hostUrl;
-    const roomFromAddress = ownPage && !core.currentScript.getAttribute("instance") && core.urlParams.has("instance");
-    core.roomFromAddress = roomFromAddress;
-    if (ownPage) core.setOrDefault("instance", "");
-    else core.params.instance = core.currentScript.getAttribute("instance") || "";
-    if (!roomFromAddress) core.setRoom(core.params.instance || "");
-    else {
-      core.params["legacy-instance"] = core.urlParams.get("legacy-instance") || "";
-      core.params["world-instance"] = core.urlParams.has("world-instance") ? core.urlParams.get("world-instance") || "" : String(core.params.instance || "").replace(/ (?:private|event):\S+$/, "");
-      const world = core.params["world-instance"] || "";
-      const at = world.indexOf(" room:");
-      core.params["world-legacy-instance"] = core.params["legacy-instance"] || core.urlParams.get("world-legacy-instance") || (at !== -1 && world.indexOf(" snippet:") === -1 ? world.slice(at + 6) : "");
-    }
-    core.setOrDefault("playlist", "");
-    core.setOrDefault("volume", "40");
-    core.setOrDefault("mute", "false");
-    core.setOrDefault("captions", "true");
-    core.setOrDefault("screen-debug", "false");
-    core.setOrDefault("untrusted-links", "false");
-    core.setOrDefault("mature-links", "false");
-    core.setOrDefault("is3d", "false");
-    core.setOrDefault("announce", "true");
-    core.setOrDefault("announce-four-twenty", "false");
-    core.setOrDefault("reload-button", "true");
-    core.setOrDefault("play-pause-button", "true");
-    core.setOrDefault("hand-controls", "false");
-    core.setOrDefault("hand-controls-place", "auto");
-    core.setOrDefault("hand-controls-position", "");
-    core.setOrDefault("hand-controls-rotation", "");
-    core.setOrDefault("hand-controls-playlist", "true");
-    core.setOrDefault("playlist-panel-front-height", "1.4");
-    core.setOrDefault("mip-maps", "1");
-    core.setOrDefault("spatial", "true");
-    core.setOrDefault("geometry", "false");
-    core.setOrDefault("spatial-min-distance", "5");
-    core.setOrDefault("spatial-max-distance", "40");
-    core.setOrDefault("spatial-toasts", "true");
-    core.setOrDefault("audio-3d", "true");
-    core.setOrDefault("audio-position", "");
-    core.setOrDefault("audio-position-left", "");
-    core.setOrDefault("audio-position-right", "");
-    core.setOrDefault("youtube", "https://www.youtube.com/watch?v=GiwStUzx8fg");
-    core.setOrDefault("start", "0");
-    core.setOrDefault("playlist-ui", "auto");
-    core.setOrDefault("playlist-panel-position", "");
-    core.setOrDefault("playlist-panel-offset", "");
-    core.setOrDefault("playlist-panel-rotation", "");
-    core.setOrDefault("playlist-panel-scale", "1");
-    core.setOrDefault("playlists", "");
-    core.setOrDefault("karaoke-search-options", "");
-    core.karaokeSearchOptions = core.parseSearchOptions(core.params["karaoke-search-options"]);
-    if (core.params.playlist) {
-      const extractedId = core.getPlaylistId(core.params.playlist) || core.getListLink(core.params.playlist);
-      if (!extractedId) {
-        console.warn(
-          `Could not extract a valid playlist ID or list link from provided playlist parameter: "${core.params.playlist}". It will be ignored.`
-        );
-      }
-      core.params.playlist = extractedId || "";
-    }
-    core.params.volume = Number(core.params.volume);
-    core.params["mip-maps"] = Number(core.params["mip-maps"]);
-    core.tempVolume = Math.round(core.params.volume * volumeShare().scale);
-    core.params.mute = core.params.mute === "true" ? "true" : "false";
-    core.captions = String(core.params.captions).toLowerCase() !== "false";
-    core.lyrics = "auto";
-    core.allowUntrusted = String(core.params["untrusted-links"]).toLowerCase() === "true";
-    core.allowMature = String(core.params["mature-links"]).toLowerCase() === "true" || core.allowUntrusted === true;
-    if (core.params["one-for-each-instance"] === "true" && window.user && window.user.instance) {
-      core.params.instance = (core.params.instance || "") + window.user.instance;
-      if (core.params["legacy-instance"]) core.params["legacy-instance"] += window.user.instance;
-    }
-  }
-  function setRoom(core, code) {
-    const trimmed = String(code || "").trim();
-    let room = location.href;
-    let legacy = "";
-    if (/^shared:/i.test(trimmed)) room = trimmed.slice(7).trim() || location.href;
-    else if (trimmed) {
-      room = `${location.href} room:${trimmed}`;
-      legacy = trimmed;
-    }
-    const local = /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(location.hostname);
-    const placement = local && core.currentScript ? core.currentScript.getAttribute("placement-id") : null;
-    if (placement) {
-      room += ` snippet:${placement}`;
-      legacy = "";
-    }
-    core.params.instance = room;
-    core.params["legacy-instance"] = legacy;
-  }
-  function worldRoomQuery(core) {
-    if (!core.instanceRoomJoined) return "";
-    return `&world-instance=${encodeURIComponent(core.params["world-instance"] || "")}&world-legacy-instance=${encodeURIComponent(core.params["world-legacy-instance"] || "")}`;
-  }
-  async function joinInstanceRoom(core) {
-    core.instanceRoomUnknown = false;
-    if (core.roomFromAddress || core.instanceRoomJoined) return;
-    const scene = core.banterScene();
-    if (!scene || typeof scene.GetRoomInfo !== "function") return;
-    const info = await new Promise((resolve) => {
-      let done = false;
-      let poll = null;
-      let giveUp = null;
-      let off = null;
-      const finish = (v) => {
-        if (done) return;
-        done = true;
-        if (poll !== null) clearInterval(poll);
-        if (giveUp !== null) clearTimeout(giveUp);
-        try {
-          if (off) off();
-        } catch (e) {
-        }
-        resolve(v);
-      };
-      const take = (r) => {
-        if (!r) return;
-        if (r.ok === false && r.error !== "loading" && r.error !== "unavailable") {
-          finish(r);
-          return;
-        }
-        if (r.roomKind) finish(r);
-      };
-      const ask = () => {
-        if (core.destroyed) {
-          finish(null);
-          return;
-        }
-        try {
-          Promise.race([scene.GetRoomInfo(), new Promise((r) => setTimeout(() => r(null), 3e3))]).then(
-            take,
-            (e) => console.warn("[Core] GetRoomInfo failed:", e)
-          );
-        } catch (e) {
-          console.warn("[Core] GetRoomInfo failed:", e);
-        }
-      };
-      const onRoom = (e) => {
-        const d = e && e.detail;
-        if (d && d.command === "instances" && d.evt === "room") take(Object.assign({ ok: true }, d.data));
-      };
-      poll = setInterval(ask, 2e3);
-      giveUp = setTimeout(() => finish(null), INSTANCE_ROOM_WAIT_MS);
-      try {
-        if (typeof scene.On === "function") {
-          const r = scene.On("host-ext", onRoom);
-          off = typeof r === "function" ? r : () => scene.removeEventListener && scene.removeEventListener("host-ext", onRoom);
-        } else if (typeof scene.addEventListener === "function") {
-          scene.addEventListener("host-ext", onRoom);
-          off = () => scene.removeEventListener && scene.removeEventListener("host-ext", onRoom);
-        }
-      } catch (e) {
-      }
-      ask();
-    });
-    if (core.destroyed) return;
-    if (!info) {
-      core.instanceRoomUnknown = true;
-      console.warn(
-        "[Core] The app didn't say which instance this is, so using the world's room. Admin Take Over is off until the page reloads."
-      );
-      return;
-    }
-    if (info.ok === false) {
-      if (info.error !== "app_unavailable" && info.error !== "not_a_world") {
-        core.instanceRoomUnknown = true;
-        console.warn(
-          "[Core] Could not tell which instance this is:",
-          info.error,
-          info.message,
-          "- using the world's room; Admin Take Over is off."
-        );
-      }
-      return;
-    }
-    console.log(
-      "[Core] Room kind:",
-      info.roomKind,
-      info.isPrivateInstance ? `(private instance${info.key ? ", key [redacted]" : ", no key"})` : info.isEventInstance ? `(event ${info.eventsV2Id})` : ""
-    );
-    let suffix = "";
-    if (info.isPrivateInstance || info.roomKind === "private") {
-      if (!info.key) {
-        core.instanceRoomUnknown = true;
-        console.warn("[Core] A private instance without a key: using the world's room; Admin Take Over is off.");
-        return;
-      }
-      suffix = ` private:${String(info.key).replace(/\s+/g, "")}`;
-    } else if (info.isEventInstance || info.roomKind === "event") {
-      const id = String(info.eventsV2Id || info.key || "").replace(/\s+/g, "");
-      if (!id || id === "0") {
-        core.instanceRoomUnknown = true;
-        console.warn("[Core] An event's instance without an id: using the world's room; Admin Take Over is off.");
-        return;
-      }
-      suffix = ` event:${id}`;
-    }
-    if (!suffix) return;
-    core.instanceRoomJoined = true;
-    core.params["world-instance"] = core.params.instance;
-    core.params.instance = (core.params.instance || "") + suffix;
-    core.params["world-legacy-instance"] = core.params["legacy-instance"];
-    core.params["legacy-instance"] = "";
-  }
-  function parseSearchOptions(value) {
-    const text = String(value == null ? "" : value).trim();
-    if (!text) return DEFAULT_KARAOKE_SEARCH_OPTIONS.slice();
-    if (text.toLowerCase() === "none") return [];
-    const seen = /* @__PURE__ */ new Set();
-    return text.split(",").map((s) => s.trim().replace(/\s+/g, " ")).filter((s) => {
-      const key = s.toLowerCase();
-      if (!s || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }
-  function positionIsSet(core, attr) {
-    const src = core.currentScript;
-    try {
-      return !!(src && typeof src.getAttribute === "function" && src.getAttribute(`${attr}-is-set`) === "true");
-    } catch (e) {
-      return false;
-    }
-  }
-  function setOrDefault(core, attr, defaultValue) {
-    const value = core.currentScript ? core.currentScript.getAttribute(attr) : null;
-    if (defaultValue === "true" || defaultValue === "false") {
-      const v = String(value == null ? "" : value).trim().toLowerCase();
-      if (v === "true" || v === "false") {
-        core.params[attr] = v;
-        return;
-      }
-      if (value != null && v === "") {
-        core.params[attr] = "false";
-        return;
-      }
-    }
-    core.params[attr] = value || (core.urlParams.has(attr) ? core.urlParams.get(attr) : defaultValue);
-  }
-  function liveEnd(core, serverNow) {
-    const p = core.player;
-    const v = p && p.playlist && p.currentTrack !== void 0 ? p.playlist[p.currentTrack] : void 0;
-    return v && v.live && v.liveStart ? Math.max(0, serverNow - v.liveStart) : 0;
-  }
-  function liveRange(core, serverNow) {
-    const end = core.liveEnd(serverNow);
-    return end > 0 ? { start: Math.max(0, end - LIVE_WINDOW_S), end } : null;
-  }
-  function liveTimeText(t, range, timeCode) {
-    const behind = range.end - t;
-    return behind < LIVE_NEAR_S ? "LIVE" : `-${timeCode(behind)} / LIVE`;
-  }
-  function atLivePoint(t, range) {
-    return !!range && range.end - t < LIVE_NEAR_S;
-  }
-  function getId(url) {
-    if (!url) return false;
-    url = url.trim();
-    if (url.length === 11 && /^[a-zA-Z0-9_-]{11}$/.test(url)) {
-      return url;
-    }
-    if (window.MediaSources && MediaSources.youtubeId) return MediaSources.youtubeId(url);
-    if (!/^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[a-z0-9-]+\.)*(?:youtube\.com|youtube-nocookie\.com|youtu\.be)(?:[\/?#:]|$)/i.test(url)) {
-      return false;
-    }
-    const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|shorts\/|live\/|watch\?v=|\&v=)([^#\&\?\/]*).*/;
-    const match = url.match(regExp);
-    return match && match[2].length === 11 ? match[2] : false;
-  }
-  function getPlaylistId(urlOrId) {
-    const s = String(urlOrId || "").trim();
-    const kind = /^(PL|OLAK5uy_|UU|FL)[A-Za-z0-9_-]{10,}$/;
-    if (kind.test(s)) return s;
-    if (!/^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[a-z0-9-]+\.)*(?:youtube\.com|youtube-nocookie\.com|youtu\.be)(?:[\/?#:]|$)/i.test(s)) {
-      return null;
-    }
-    const match = /[?&]list=([^#&?]+)/.exec(s);
-    return match && kind.test(match[1]) ? match[1] : null;
-  }
-  function getListLink(input) {
-    const s = String(input || "").trim();
-    if (!/^https?:\/\/[^\s]+$/i.test(s) || s.length > 2e3) return null;
-    const media = window.MediaSources ? MediaSources.detect(s) : null;
-    const archiveItem = media && media.type === "archive" && !media.file && /^\/details\//i.test(new URL(s).pathname);
-    if (media && !media.drive && !(media.type === "tubi" && media.kind === "series") && !archiveItem) return null;
-    return s;
-  }
-  function getSingleLink(input) {
-    const s = String(input || "").trim();
-    if (!/^https?:\/\/[^\s]+$/i.test(s) || s.length > 2e3 || !window.MediaSources) return null;
-    return MediaSources.detect(s) ? s : null;
-  }
-  function getSavedLists(core) {
-    const out = [];
-    const seen = /* @__PURE__ */ new Set();
-    const add = (raw, isDefault) => {
-      const s = String(raw || "").trim().replace(/[\s,]+$/, "");
-      const id = s && (core.getPlaylistId(s) || core.getListLink(s) || !isDefault && core.getSingleLink(s));
-      if (!id || seen.has(id) || out.length >= 10) return;
-      seen.add(id);
-      out.push({ id, label: core.listLabel(id), isDefault: !!isDefault });
-    };
-    add(core.params && core.params.playlist, true);
-    String(core.params && core.params.playlists || "").split(/\s*,\s*(?=https?:\/\/|PL|OLAK5uy_|UU|FL)|\s*\n\s*/).forEach((s) => add(s, false));
-    return out;
-  }
-  function listLabel(core, id) {
-    if (core.getPlaylistId(id)) return "YouTube playlist";
-    const single = core.getSingleLink(id) && MediaSources.detect(id);
-    if (single && single.type !== "archive") {
-      const names = {
-        youtube: "YouTube video",
-        twitch: single.channel ? `Twitch: ${single.channel}` : "Twitch video",
-        twitchclip: "Twitch clip",
-        vimeo: "Vimeo video",
-        vdoninja: "VDO.Ninja stream",
-        sdq: `Screen share: ${single.room}`,
-        hls: "Stream",
-        mpegts: single.live ? "Live stream" : "Video",
-        file: "Video file",
-        tubi: single.kind === "series" ? "Tubi series" : "Tubi video",
-        nasa: "NASA+ video",
-        eso: "ESO video",
-        radio: "Radio station",
-        bilibili: "Bilibili video",
-        beatsaver: "BeatSaver song",
-        soundcloud: "SoundCloud song",
-        audiomack: "Audiomack song",
-        mixcloud: "Mixcloud show",
-        audius: "Audius song",
-        hayasaka: "Hayasaka song",
-        image: "Image"
-      };
-      return names[single.type] || "Video";
-    }
-    try {
-      const u = new URL(id);
-      if (/docs\.google\.com$/i.test(u.hostname)) return "Google Doc";
-      if (/drive\.google\.com$/i.test(u.hostname)) {
-        return /folders|embeddedfolderview/.test(u.pathname) ? "Google Drive folder" : "Google Drive file";
-      }
-      if (/archive\.org$/i.test(u.hostname)) return `archive.org: ${u.pathname.split("/").filter(Boolean)[1] || "item"}`;
-      if (/tubitv\.com$/i.test(u.hostname)) {
-        return `Tubi: ${(u.pathname.split("/").filter(Boolean)[1] || "category").replace(/_/g, " ")}`;
-      }
-      if (/plus\.nasa\.gov$/i.test(u.hostname)) return "NASA+ series";
-      if (/(^|\.)eso\.org$/i.test(u.hostname)) return "ESO videos";
-      if (/(^|\.)esahubble\.org$/i.test(u.hostname)) return "ESA/Hubble videos";
-      let name = u.pathname.split("/").filter(Boolean).pop() || u.hostname;
-      try {
-        name = decodeURIComponent(name);
-      } catch (e) {
-      }
-      return name.replace(/\.(txt|m3u)$/i, "") || u.hostname;
-    } catch (e) {
-      return "Playlist";
-    }
-  }
-
   // src/core/screen.ts
   async function setupBrowserElement(core, url) {
     core.initialUrl = url;
@@ -3530,13 +2453,13 @@ var __fvpCore = (() => {
     const until = notice2 && core.screenNotice ? Math.round(Date.now() + core.screenNotice.until - performance.now()) : 0;
     return notice2 && url ? `${url}${url.includes("?") ? "&" : "?"}notice=${encodeURIComponent(notice2.slice(0, 300))}&notice-until=${until}` : url;
   }
-  function removeBrowser(core) {
+  function removeBrowser(core, keep) {
     const browser = core.browser;
     if (!browser) return;
     browser.removed = true;
     clearTimeout(browser.textureTimer);
     (browser.repointTimers || []).forEach(clearTimeout);
-    core.destroyObject(browser.go);
+    if (!keep || !keepBrowser(core, browser)) core.destroyObject(browser.go);
     if (browser.iframe) {
       try {
         browser.iframe.src = "about:blank";
@@ -3549,6 +2472,48 @@ var __fvpCore = (() => {
     core.embedCaptions = null;
     core.embedCapsAsked = null;
     core.browserAcks = {};
+  }
+  function keepBrowser(core, browser) {
+    const { go, component, link } = browser;
+    if (browser.surface || !go || !component || !link || core.destroyed || typeof go.SetLocalPosition !== "function" || typeof go.SetLocalScale !== "function") {
+      return false;
+    }
+    dropSpareBrowser(core);
+    link.browser = null;
+    try {
+      component.url = "about:blank";
+      component.pageWidth = RESTING_PAGE_SIZE[0];
+      component.pageHeight = RESTING_PAGE_SIZE[1];
+      if (typeof component.ToggleInteraction === "function") component.ToggleInteraction(false);
+      const p = core.screenTransform().position;
+      const quiet = (r) => {
+        Promise.resolve(r).catch(() => {
+        });
+      };
+      quiet(go.SetLocalPosition(new BS.Vector3(p.x, p.y - 50, p.z)));
+      quiet(go.SetLocalScale(new BS.Vector3(1e-4, 1e-4, 1e-4)));
+    } catch (e) {
+      console.warn("[Core] Could not keep the browser for later:", e);
+      return false;
+    }
+    core.spareBrowser = { go, component, link, timer: setTimeout(() => dropSpareBrowser(core), SPARE_BROWSER_MS) };
+    console.log("[Core] The browser is kept, small and blank, for the next video that needs one.");
+    return true;
+  }
+  function dropSpareBrowser(core) {
+    const spare = core.spareBrowser;
+    if (!spare) return;
+    core.spareBrowser = null;
+    clearTimeout(spare.timer);
+    core.destroyObject(spare.go);
+  }
+  function restSpacePage(core) {
+    const surface = core.spaceSurface;
+    const [w, h] = RESTING_PAGE_SIZE;
+    if (!surface || !surface.sized || surface.size && surface.size[0] === w) return;
+    if (!core.requestSpacePageSize(w, h)) return;
+    surface.size = [w, h];
+    console.log(`[Core] The space page isn't the screen now, so it's ${w} x ${h}.`);
   }
   function createBrowser(core, url, surface = ((_a) => (_a = core.spaceSurface) != null ? _a : null)()) {
     const browser = core.browser = {
@@ -3571,6 +2536,10 @@ var __fvpCore = (() => {
   async function buildBrowser(core, browser) {
     const p = core.params;
     const t = core.screenTransform();
+    if (core.spareBrowser) {
+      useSpareBrowser(core, browser, core.spareBrowser);
+      return;
+    }
     const go = browser.go = await core.makeObject("FireVPlayer_Screen", {
       position: t.position,
       rotation: t.rotation,
@@ -3581,8 +2550,10 @@ var __fvpCore = (() => {
       core.destroyObject(go);
       return;
     }
+    const link = browser.link = { browser };
     go.On("browser-message", (e) => {
-      core.browserTextureReady(browser, "the page answered");
+      if (!link.browser) return;
+      core.browserTextureReady(link.browser, "the page answered");
       core.onBrowserMessage(e);
     });
     const url = browser.url;
@@ -3602,6 +2573,31 @@ var __fvpCore = (() => {
       return;
     }
     browser.component = component;
+    startBrowser(core, browser, component, url, w);
+    if (p.geometry && p.geometry !== "false") await core.addScreenShape(go);
+  }
+  function useSpareBrowser(core, browser, spare) {
+    core.spareBrowser = null;
+    clearTimeout(spare.timer);
+    const { go, component } = spare;
+    browser.go = go;
+    browser.component = component;
+    browser.link = spare.link;
+    spare.link.browser = browser;
+    const [w, h] = browser.size = core.screenPageSize();
+    component.pageWidth = w;
+    component.pageHeight = h;
+    component.url = browser.url;
+    Promise.all([go.SetLocalScale(core.browserScale()), go.SetLocalPosition(core.screenTransform().position)]).catch((e) => {
+      console.warn("[Core] Could not use the kept browser again, so a new one is made:", e);
+      if (browser.removed || core.destroyed || core.browser !== browser) return;
+      core.removeBrowser();
+      core.updateScreen();
+    });
+    console.log("[Core] The browser kept from before is the screen again.");
+    startBrowser(core, browser, component, browser.url, w);
+  }
+  function startBrowser(core, browser, component, url, w) {
     browser.textureTimer = setTimeout(
       () => core.browserTextureReady(browser, `after ${BROWSER_TEXTURE_WAIT_MS / 1e3}s`),
       BROWSER_TEXTURE_WAIT_MS
@@ -3613,7 +2609,6 @@ var __fvpCore = (() => {
     if (browser.url !== url) component.url = browser.url;
     browser.queue.splice(0).forEach((json) => component.RunActions && component.RunActions(json));
     core.syncSecondScreens();
-    if (p.geometry && p.geometry !== "false") await core.addScreenShape(go);
   }
   async function addScreenShape(core, parent) {
     const g = {};
@@ -4248,6 +3243,1110 @@ var __fvpCore = (() => {
     browser.component.pageHeight = h;
     if (browser.go && typeof browser.go.SetLocalScale === "function") browser.go.SetLocalScale(core.browserScale());
     console.log(`[Core] Screen page is now ${w} x ${h}.`);
+  }
+
+  // src/core/native.ts
+  function wantsNativeScreen(core, link) {
+    if (!link || !window.isBanter || typeof FireNativeScreen === "undefined" || !window.MediaSources) return false;
+    if (!core.inWorld()) return false;
+    const media = MediaSources.detect(link);
+    if (media && (media.type === "bilibili" || media.type === "audiomack")) {
+      return (core.allowMature === true || media.type === "audiomack") && (typeof BS.Browser === "function" || typeof BS.BanterBrowser === "function") && !(core.browserFiles && core.browserFiles.has(link));
+    }
+    if (!(BS.VideoPlayer || BS.BanterVideoPlayer)) return false;
+    if (media && media.type === "youtube") return core.wantsNativeYouTube(link);
+    if (!media || media.type !== "file" || core.allowUntrusted !== true) return false;
+    if (media.archive && core.allowMature !== true) return false;
+    const u = MediaSources.parseUrl ? MediaSources.parseUrl(media.url || link) : null;
+    if (u && /\.(ogg|oga|opus|mp3|m4a|aac|wav|flac)$/i.test(u.pathname)) return false;
+    if (u && /\.webm$/i.test(u.pathname) && (/[._-](vp9|av1)[._-]/i.test(u.pathname) || /(^|\.)wikimedia\.org$/i.test(u.hostname))) {
+      return false;
+    }
+    return !(core.browserFiles && core.browserFiles.has(link));
+  }
+  function playFileInBrowser(core, link, why, reason) {
+    if (!link) return;
+    (core.browserFiles = core.browserFiles || /* @__PURE__ */ new Map()).set(link, why || "");
+    const youtube = !!(window.MediaSources && MediaSources.youtubeId(link));
+    const failed = why !== void 0 && NATIVE_PASSING_FAILURES.includes(why);
+    if (youtube && failed) {
+      core.youtubeRefusals = (core.youtubeRefusals || 0) + 1;
+      if (NATIVE_HARD_FAILURES.includes(why)) core.youtubeHardFailures = (core.youtubeHardFailures || 0) + 1;
+      core.youtubeQualityCap = null;
+      if ((core.youtubeRefusals >= 2 || (core.youtubeHardFailures || 0) >= 2) && !core.youtubeNativeOff) {
+        core.youtubeNativeOff = true;
+        console.log("[Core] The world's video player failed YouTube twice, so YouTube plays in the browser for the rest of the visit.");
+      }
+    }
+    const detected = window.MediaSources ? MediaSources.detect(link) : null;
+    const bilibili = !!(detected && detected.type === "bilibili");
+    console.log(
+      `[Core] The world's video player couldn't start ${link}${why ? ` (${why}${reason ? `: ${reason}` : ""})` : ""}, so it plays in the browser.`
+    );
+    if (detected && detected.type === "audiomack") {
+      core.notice("This Audiomack song didn't load. It may not be allowed in your country. Reload Screen tries it again.");
+    } else if (bilibili) {
+      core.notice(
+        "Bilibili's player didn't load as the screen, so it plays inside the player page instead, where its volume can't be turned down."
+      );
+    } else if (youtube) {
+      const off = core.youtubeNativeOff && failed ? " YouTube plays in the browser for the rest of your visit." : "";
+      if (isYouTubeBotCheck(why)) core.notice(`${YOUTUBE_BOT_NOTICE} It plays in the browser instead.`);
+      else if (why === "ip mismatch") {
+        core.notice(
+          `YouTube refused the world's video player: your connection mixes IPv4 and IPv6 (often a VPN). It plays in the browser.${off}`
+        );
+      } else if (why === "player failed") {
+        core.notice(`The world's video player stopped${reason ? ` (${reason})` : ""}, so it plays in the browser.${off}`);
+      } else if (why === "cut off") {
+        core.notice(`YouTube stopped sending the video to the world's video player, so it plays in the browser.${off}`);
+      } else if (why === "not loaded in time") {
+        core.notice(`The world's video player didn't start this video in time, so it plays in the browser.${off}`);
+      } else if (why === "kept stalling") {
+        core.notice(`The video kept stalling on the world's video player, so it plays in the browser.${off}`);
+      } else if (why === "never started") {
+        core.notice(`The video didn't start on the world's video player, so it plays in the browser.${off}`);
+      } else if (why !== "live" && why !== "shorts") {
+        core.notice(`This video can't play on the world's video player, so it plays in the browser.${off}`);
+      }
+    } else {
+      core.notice(`The world's video player can't play this file${reason ? ` (${reason})` : ""}, so it plays in the browser instead.`);
+    }
+    if (core.screenLink() === link) core.updateScreen();
+  }
+  function wantsNativeYouTube(core, link) {
+    if (String(core.params["youtube-native"]).toLowerCase() !== "true") return false;
+    if (typeof FireYouTubeResolver === "undefined" || !MediaSources.youtubeId(link)) return false;
+    const u = MediaSources.parseUrl ? MediaSources.parseUrl(link) : null;
+    if (u && /^\/shorts\//i.test(u.pathname)) return false;
+    if (typeof BS.Browser !== "function" && typeof BS.BanterBrowser !== "function") return false;
+    if (core.ytResolver && core.ytResolver.failed && !core.ytResolver.isReady) return false;
+    if (core.youtubeNativeOff) return false;
+    return !(core.browserFiles && core.browserFiles.has(link));
+  }
+  function youtubeResolver(core) {
+    if (!core.ytResolver) core.ytResolver = new FireYouTubeResolver(core);
+    return core.ytResolver;
+  }
+  async function tubiResolver(core) {
+    if (core.destroyed || !window.isBanter) return null;
+    const getCtor = () => typeof FireTubiResolver === "undefined" ? void 0 : FireTubiResolver;
+    let Ctor = getCtor();
+    if (!Ctor) {
+      if (!core.tubiScript) {
+        const attempt = core.tubiScript = Promise.resolve(core.setupScript(null, "tubi-native"));
+        const forget = () => {
+          if (core.tubiScript === attempt && !getCtor()) core.tubiScript = null;
+        };
+        attempt.then(forget, forget);
+      }
+      const current = core.tubiScript;
+      let timer;
+      const late = await Promise.race([
+        current.then(
+          () => false,
+          () => false
+        ),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(true), TUBI_SCRIPT_MS);
+        })
+      ]);
+      clearTimeout(timer);
+      Ctor = getCtor();
+      if (late && core.tubiScript === current && !Ctor) core.tubiScript = null;
+      if (core.destroyed || !Ctor || !Ctor.possible()) return null;
+    }
+    if (!Ctor.possible()) return null;
+    if (!core.tubiLookup) core.tubiLookup = new Ctor(core);
+    if (core.tubiLookup.failed && !core.tubiLookup.isReady) {
+      const old = core.tubiLookup;
+      if ((core.tubiRestarts || 0) >= TUBI_RESTARTS || Date.now() - (old.failedAt || 0) < TUBI_RESTART_MS) return null;
+      core.tubiRestarts = (core.tubiRestarts || 0) + 1;
+      old.destroy();
+      core.tubiLookup = new Ctor(core);
+    }
+    return core.tubiLookup;
+  }
+  async function answerTubiStream(core, data) {
+    const n = data && data.n;
+    const link = String(data && data.link || "").slice(0, 300);
+    const asker = core.browser;
+    const navigation = asker && asker.navigation;
+    let answer = { ok: false, reason: "No Tubi lookup on this device." };
+    try {
+      const tubi = await core.tubiResolver();
+      if (tubi) {
+        const found = await tubi.stream(link);
+        answer = found.ok ? { ok: true, url: found.url, mature: found.mature !== false } : __spreadValues({}, found);
+      }
+    } catch (e) {
+      const err = e;
+      answer = { ok: false, reason: String(err && err.message || e) };
+    }
+    if (core.destroyed || !asker || asker !== core.browser || asker.removed || asker.navigation !== navigation) return;
+    Promise.resolve(
+      core.sendBrowserMessage({ path: Commands.TUBI_STREAM_RESULT, data: Object.assign({ n }, answer) }, true)
+    ).catch(() => {
+    });
+  }
+  function youtubeMaxHeight(core) {
+    const w = core.screenResolution();
+    const fromWidth = w >= 1600 ? 1080 : w >= 1100 ? 720 : w >= 740 ? 480 : w >= 520 ? 360 : 240;
+    return Math.min(fromWidth, core.youtubeQualityCap || Infinity);
+  }
+  function dropYouTubeQuality(core, height) {
+    if ((core.youtubeRefusals || 0) >= 1) return false;
+    const ladder = [1080, 720, 480, 360];
+    const next = ladder.find((q) => q < (Number(height) || core.youtubeMaxHeight()));
+    if (!next) return false;
+    core.youtubeQualityCap = next;
+    console.log(`[Core] YouTube kept stalling at ${height}p, so it drops to ${next}p for this viewer.`);
+    core.notice(`The video kept stalling, so it drops to ${next}p.`);
+    core.rebuildNativeScreen(void 0, true);
+    return true;
+  }
+  function youtubeNativePlayed(core) {
+    if (core.youtubeRefusals) console.log("[Core] YouTube is playing smoothly on the world's video player again.");
+    core.youtubeRefusals = 0;
+  }
+  function rebuildNativeScreen(core, audioOnce, observed) {
+    var _a;
+    if (!core.nativeScreen || !core.screenReady) return;
+    const old = core.nativeScreen;
+    const link = old.link;
+    const p = core.player;
+    let offset = null;
+    if (!old.isDefault && Number.isFinite(old.localOffset) && (!old.prepared || !old.offsetSynced)) {
+      offset = old.localOffset;
+    } else if (old.autoSync === false && old.prepared && p && (p.paused || Number.isFinite(Number(p.lastStartTime)))) {
+      offset = (observed ? old.localTimeAt(false) : old.localTime()) - (p.paused ? Number(p.currentTime) : Date.now() / 1e3 - Number(p.lastStartTime));
+      if (!Number.isFinite(offset)) offset = null;
+    }
+    let start = old.defaultStart;
+    let localStart = null;
+    if (old.prepared && (old.isDefault || old.isPreview())) {
+      const t = Number(observed ? old.localTimeAt(false) : old.localTime());
+      if (Number.isFinite(t) && t >= 0) {
+        if (old.isDefault) start = t;
+        else localStart = t;
+      }
+    } else if (!old.prepared && !old.isDefault && old.isPreview() && old.startPending) {
+      localStart = (_a = old.localStart) != null ? _a : null;
+    }
+    const carried = core.handOver(old, link);
+    old.destroy();
+    const opts = old.isDefault ? { isDefault: true, start } : localStart != null ? { localStart } : {};
+    if (audioOnce === void 0) audioOnce = carried.audioOnce;
+    if (typeof audioOnce === "string") opts.audioOnce = audioOnce;
+    core.nativeScreen = new FireNativeScreen(core, link, opts);
+    if (offset != null && !old.isDefault) core.nativeScreen.localOffset = offset;
+    core.audioBusyUntil = Date.now() + 2e4;
+    core.syncSecondScreens();
+  }
+  function needsClickableScreen(core, link) {
+    const media = link && window.MediaSources ? MediaSources.detect(link) : null;
+    if (media && media.type === "youtube" && core.youtubeNeedsClick) return true;
+    return !!media && (media.type === "twitch" || media.type === "twitchclip");
+  }
+  function currentLink(core) {
+    if (core.previewVideo && core.previewVideo.link) return core.previewVideo.link;
+    const p = core.player;
+    const track = p && Array.isArray(p.playlist) && p.playlist.length && p.currentTrack !== void 0 ? p.playlist[p.currentTrack] : null;
+    return track && track.link ? track.link : "";
+  }
+  function defaultLink(core) {
+    const p = core.player;
+    if (core.previewVideo || !p || !Array.isArray(p.playlist) || p.playlist.length) return "";
+    let raw = "";
+    let id = "";
+    try {
+      raw = decodeURIComponent(String(core.params.youtube || "")).trim();
+      id = core.getId(raw) || "";
+    } catch (e) {
+      id = "";
+    }
+    if (!id) return "";
+    const u = window.MediaSources && MediaSources.parseUrl ? MediaSources.parseUrl(raw) : null;
+    return u && /^\/shorts\//i.test(u.pathname) ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`;
+  }
+  function askDefaultPlaylist(core) {
+    if (core.isKaraoke || !core.params.playlist) return;
+    core.sendMessage({ path: Commands.FROM_PLAYLIST, data: { id: core.params.playlist, fromPlayer: true } });
+  }
+  function screenLink(core) {
+    return core.currentLink() || core.defaultLink();
+  }
+  function startPreview(core, video) {
+    if (core.blocked || !video || !video.link) return;
+    const hadBrowser = core.browser;
+    const sameNative = core.nativeScreen && core.nativeScreen.link === video.link;
+    core.previewVideo = video;
+    core.previewResume = null;
+    core.updateScreen();
+    if (!core.nativeScreen && core.browser && core.browser === hadBrowser) {
+      Promise.resolve(core.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data: video })).catch(() => {
+      });
+    } else if (sameNative && core.nativeScreen) {
+      core.nativeScreen.previewed = true;
+      core.nativeScreen.clearHold();
+      core.nativeScreen.wantPaused = false;
+      core.nativeScreen.seek(0);
+      core.nativeScreen.applyPaused();
+    }
+  }
+  function stopPreview(core) {
+    if (!core.previewVideo) return;
+    const hadBrowser = core.browser;
+    const link = core.previewVideo.link;
+    if (link && core.browserFiles && NATIVE_PASSING_FAILURES.includes(core.browserFiles.get(link) || "")) {
+      core.browserFiles.delete(link);
+    }
+    core.previewVideo = null;
+    core.previewResume = null;
+    core.updateScreen();
+    if (!core.nativeScreen && core.browser && core.browser === hadBrowser) {
+      Promise.resolve(core.sendBrowserMessage({ path: Commands.PREVIEW_VIDEO, data: null })).catch(() => {
+      });
+    } else if (core.nativeScreen) {
+      core.nativeScreen.resync();
+    }
+  }
+  function updateScreen(core, json) {
+    if (!core.screenReady) return;
+    const room = core.currentLink();
+    const isDefault = !room && !!core.defaultLink();
+    const link = room || core.defaultLink();
+    const path = json && json.path;
+    if (!core.previewVideo && link !== core.lastRoomLink) {
+      core.lastRoomLink = link;
+      core.forgetNativeFailures();
+    }
+    if (core.ytCapsCarry && (!window.MediaSources || core.ytCapsCarry.id !== MediaSources.youtubeId(link || ""))) {
+      core.ytCapsCarry = null;
+    }
+    if (core.embedCapsIntent && (!window.MediaSources || core.embedCapsIntent.id !== MediaSources.youtubeId(link || ""))) {
+      core.embedCapsIntent = null;
+    }
+    if (core.wantsNativeScreen(link)) {
+      const same = core.nativeScreen && core.nativeScreen.link === link && !!core.nativeScreen.isDefault === isDefault;
+      const countingDown = (Number(core.countdownUntil) || 0) > performance.now();
+      const countdown = countingDown ? Number(core.countdownUntil) : null;
+      const sameCountdown = countdown !== null && Number.isFinite(core.nativeScreen && core.nativeScreen.countdownFor) && Math.abs(core.nativeScreen.countdownFor - countdown) < COUNTDOWN_SAME_MS;
+      const fresh = same && !core.previewVideo && (core.nativeScreen.previewed || countingDown && !sameCountdown && core.nativeScreen.hasPlayed());
+      if (same && !fresh) {
+        if (path === Commands.TRACK_CHANGED || path === Commands.HOST_SEEK || path === Commands.READY_START) {
+          core.nativeScreen.resync(path === Commands.TRACK_CHANGED);
+        }
+        return;
+      }
+      if (fresh) console.log("[Core] The world's video player starts this track again from scratch.");
+      core.removeBrowser(true);
+      restSpacePage(core);
+      const carried = core.nativeScreen ? core.handOver(core.nativeScreen, link) : {};
+      const audioOnce = carried.audioOnce;
+      if (core.nativeScreen) core.nativeScreen.destroy();
+      console.log(
+        `[Core] This ${isDefault ? "default video" : "track"} plays on the world's video player, so it takes the browser's place: ${link}${path ? ` (${path})` : ""}.`
+      );
+      const intent = core.embedCapsIntent;
+      if (intent && window.MediaSources && intent.id === MediaSources.youtubeId(link)) {
+        core.ytCapsCarry = { id: intent.id, trackId: intent.trackId };
+      }
+      core.embedCapsIntent = null;
+      core.nativeScreen = new FireNativeScreen(
+        core,
+        link,
+        Object.assign(
+          isDefault ? { isDefault: true, start: core.params.start } : {},
+          audioOnce != null ? { audioOnce } : {}
+        )
+      );
+      if (isDefault) core.askDefaultPlaylist();
+      core.nativeScreen.countdownFor = countdown;
+      core.audioBusyUntil = Date.now() + 2e4;
+      core.syncSecondScreens();
+      return;
+    }
+    if (core.nativeScreen) {
+      console.log("[Core] Back to the browser screen.");
+      const old = core.nativeScreen;
+      core.defaultResume = null;
+      core.previewResume = null;
+      core.handOver(old, link);
+      const preview = !old.isDefault && !isDefault && old.link === link && !!(core.previewVideo && core.previewVideo.link === link);
+      if (old.isDefault && isDefault && old.link === link || preview) {
+        const unity = Number(old.vp && old.vp.time);
+        const t = !old.prepared ? preview ? old.localStart : old.defaultStart : Number.isFinite(unity) && unity > 0 ? unity : Number(old.localTimeAt(false));
+        if (Number.isFinite(t) && t >= 0) {
+          if (preview) core.previewResume = { link, start: Math.floor(t) };
+          else core.defaultResume = { link, start: Math.floor(t) };
+          console.log(`[Core] The ${preview ? "preview" : "default video"} goes on in the browser from ${Math.floor(t)}s.`);
+        }
+      }
+      core.nativeScreen.destroy();
+      core.nativeScreen = null;
+    }
+    const capsCarry = core.ytCapsCarry;
+    if (capsCarry && window.MediaSources && capsCarry.id === MediaSources.youtubeId(link || "")) {
+      core.embedCapsIntent = { id: capsCarry.id, trackId: capsCarry.trackId };
+      core.ytCapsCarry = null;
+    }
+    const surface = core.spaceSurface && !core.needsClickableScreen(link) && !core.wantsRealAudio() ? core.spaceSurface : null;
+    if (core.browser && (core.browser.surface || null) !== surface) {
+      console.log(
+        surface ? "[Core] Back to the space-page screen." : core.wantsRealAudio() ? "[Core] 2D sound or an audio position needs a browser's speakers, so the screen is a browser." : "[Core] This needs clicking, so the screen is a browser for now."
+      );
+      core.removeBrowser(true);
+    }
+    if (!surface) restSpacePage(core);
+    if (!core.browser) core.createBrowser(core.browserUrl(), surface);
+  }
+  function carryCaptions(core, old) {
+    const carried = core.ytCapsCarry && core.ytCapsCarry.id === old.youtubeId ? core.ytCapsCarry : null;
+    core.ytCapsCarry = old.capsPending && old.capsPendingTrack && old.youtubeId ? { id: old.youtubeId, trackId: old.capsPendingTrack } : carried;
+  }
+  function handOver(core, old, link) {
+    const id = old && old.youtubeId;
+    if (!id || !window.MediaSources || MediaSources.youtubeId(link || "") !== id) return {};
+    core.carryCaptions(old);
+    return { audioOnce: !old.playedOnce && typeof old.audioOnce === "string" ? old.audioOnce : void 0 };
+  }
+  function reloadScreen(core) {
+    if (core.blocked || !core.screenReady) return;
+    const now = Date.now();
+    if (core.lastScreenReload && now - core.lastScreenReload < 3e3) return;
+    core.lastScreenReload = now;
+    console.log("[Core] Reloading this viewer's screen.");
+    const link = core.screenLink();
+    core.nativeAnotherGo(link);
+    const old = core.nativeScreen;
+    const carried = old ? core.handOver(old, link) : {};
+    if (old) {
+      old.destroy();
+      core.nativeScreen = null;
+    }
+    core.removeBrowser();
+    core.updateScreen();
+    const s = core.nativeScreen;
+    if (typeof carried.audioOnce === "string" && s && s !== old && old && s.youtubeId === old.youtubeId && s.audioOnce == null) {
+      s.audioOnce = carried.audioOnce;
+    }
+    core.showToast("Reloading the video for you");
+  }
+  function youtubeTrackChoice(core, id) {
+    return Object.assign({}, core.ytTrackChoices && core.ytTrackChoices.get(id));
+  }
+  function youtubeTracks(core) {
+    const s = core.nativeScreen;
+    if (s) return !s.destroyed && s.youtubeId && s.tracks ? s.tracks : null;
+    const e = core.embedCaptions;
+    if (!e || !core.browser || e.browser !== core.browser || !window.MediaSources || e.videoId !== MediaSources.youtubeId(core.screenLink() || "")) {
+      return null;
+    }
+    return {
+      audioTracks: [],
+      audio: "",
+      captionTracks: e.tracks,
+      caption: e.translated ? "" : e.current || null,
+      translated: !!e.canTranslate,
+      embed: true
+    };
+  }
+  function youtubeCaptionsMissing(core) {
+    const s = core.nativeScreen;
+    return !!(s && !s.destroyed && s.tracks && s.capsReady === false && !s.capsPending);
+  }
+  function embedCaptionTracks(core, data) {
+    var _a;
+    const videoId = String(data && data.videoId || "");
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return;
+    const rawTracks = data && Array.isArray(data.tracks) ? data.tracks : [];
+    const tracks = rawTracks.filter((t) => Boolean(t && typeof t === "object" && typeof t.id === "string" && t.id)).slice(0, 60).map((t) => ({ id: t.id.slice(0, 80), name: String(t.name || t.id).slice(0, 80) }));
+    const translated = !!(data && data.translated === true);
+    if (!core.ytTranslated) core.ytTranslated = /* @__PURE__ */ new Set();
+    if (translated) {
+      core.ytTranslated.delete(videoId);
+      core.ytTranslated.add(videoId);
+      while (core.ytTranslated.size > 50) {
+        const oldest = core.ytTranslated.values().next().value;
+        if (oldest !== void 0) core.ytTranslated.delete(oldest);
+      }
+    }
+    core.embedCaptions = {
+      videoId,
+      tracks,
+      current: String(data && data.current || ""),
+      translated,
+      canTranslate: core.ytTranslated.has(videoId),
+      browser: (_a = core.browser) != null ? _a : null
+    };
+    let intent = core.embedCapsIntent || null;
+    if (intent && (intent.id !== videoId || !tracks.some((t) => t.id === intent.trackId))) {
+      intent = core.embedCapsIntent = null;
+    }
+    const want = intent ? intent.trackId : core.youtubeTrackChoice(videoId).caps;
+    const chose = typeof want === "string";
+    const shows = chose && (want === "" ? translated : want === core.embedCaptions.current && !translated);
+    if (intent && shows) {
+      core.embedCapsIntent = null;
+      core.chooseYouTubeTrack(videoId, "caps", want);
+    }
+    const asked = core.embedCapsAsked;
+    if (shows || !asked || asked.videoId !== videoId || asked.id !== want) core.embedCapsAsked = null;
+    const has = want === "" ? core.embedCaptions.canTranslate : tracks.some((t) => t.id === want);
+    if (chose && !shows && core.captions !== false && has && !(core.embedCapsAsked && core.embedCapsAsked.n >= 2)) {
+      const prev = core.embedCapsAsked;
+      const next = core.embedCapsAsked = { videoId, id: want, n: (prev ? prev.n : 0) + 1 };
+      Promise.resolve(core.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: want } }, true)).catch(() => {
+        if (core.embedCapsAsked === next) core.embedCapsAsked = prev;
+      });
+    }
+    if (core.playlistPanel) core.playlistPanel.renderSoon();
+  }
+  function chooseYouTubeTrack(core, id, kind, trackId) {
+    if (kind === "caps" && core.embedCapsIntent && core.embedCapsIntent.id === id) core.embedCapsIntent = null;
+    if (!core.ytTrackChoices) core.ytTrackChoices = /* @__PURE__ */ new Map();
+    const c = Object.assign({}, core.ytTrackChoices.get(id), { [kind]: String(trackId || "") });
+    core.ytTrackChoices.delete(id);
+    core.ytTrackChoices.set(id, c);
+    while (core.ytTrackChoices.size > 50) {
+      const oldest = core.ytTrackChoices.keys().next().value;
+      if (oldest !== void 0) core.ytTrackChoices.delete(oldest);
+    }
+  }
+  function setYouTubeAudio(core, trackId) {
+    if (core.blocked || !core.screenReady) return;
+    const tracks = core.youtubeTracks();
+    const s = core.nativeScreen;
+    if (!tracks || !s || !tracks.audioTracks.some((t2) => t2.id === trackId) || tracks.audio === trackId) return;
+    const id = s.youtubeId;
+    if (!core.ytSoundTrials) core.ytSoundTrials = /* @__PURE__ */ new Map();
+    const earlier = core.ytSoundTrials.get(id);
+    const proven = core.ytAudioPlayed && core.ytAudioPlayed.get(id);
+    const was = earlier ? earlier.was : core.youtubeTrackChoice(id).audio || "";
+    core.ytSoundTrials.set(id, { was, playing: earlier ? earlier.playing : proven != null ? proven || "" : was });
+    while (core.ytSoundTrials.size > 50) {
+      const oldest = core.ytSoundTrials.keys().next().value;
+      if (oldest !== void 0) core.ytSoundTrials.delete(oldest);
+    }
+    core.chooseYouTubeTrack(id, "audio", trackId);
+    const t = tracks.audioTracks.find((x) => x.id === trackId);
+    console.log(`[Core] ${id}: this viewer's sound is now "${t.name}", so their screen is made again.`);
+    core.rebuildNativeScreen(null);
+    core.showToast("Changing the sound for you");
+  }
+  function youtubeSoundTrial(core, id) {
+    return core.ytSoundTrials && core.ytSoundTrials.get(id) || null;
+  }
+  function youtubeSoundSettled(core, id, ok, trial) {
+    if (!trial || !core.ytSoundTrials || core.ytSoundTrials.get(id) !== trial) return;
+    core.ytSoundTrials.delete(id);
+    if (ok) return;
+    core.chooseYouTubeTrack(id, "audio", trial.was);
+    core.showToast("That sound didn't play here, so yours is back as it was");
+  }
+  function setYouTubeCaptions(core, trackId, retry, carried) {
+    if (core.blocked) return;
+    if (!retry && core.ytCapsCarry) core.ytCapsCarry = null;
+    const tracks = core.youtubeTracks();
+    const toDefault = trackId === "" && !!(tracks && tracks.embed && tracks.translated);
+    if (!tracks || !toDefault && !tracks.captionTracks.some((t) => t.id === trackId)) return;
+    if (tracks.embed) {
+      const videoId = core.embedCaptions.videoId;
+      core.embedCapsIntent = null;
+      core.chooseYouTubeTrack(videoId, "caps", trackId);
+      if (core.captions === false) core.setCaptions(true);
+      const prev = core.embedCapsAsked;
+      const next = core.embedCapsAsked = { videoId, id: trackId, n: 1 };
+      Promise.resolve(core.sendBrowserMessage({ path: Commands.CAPTION_TRACK, data: { videoId, id: trackId } }, true)).catch(() => {
+        if (core.embedCapsAsked === next) core.embedCapsAsked = prev;
+      });
+      console.log(`[Core] ${videoId}: this viewer's captions are now ${trackId} (YouTube's own player).`);
+      return;
+    }
+    const s = core.nativeScreen;
+    const id = s.youtubeId;
+    if (core.captions === false && !carried) core.setCaptions(true);
+    if (tracks.caption === trackId && (s.capsReady !== false || s.capsPending)) {
+      if (!retry && !s.capsPending) core.chooseYouTubeTrack(id, "caps", trackId);
+      else if (!retry) s.capsPendingTrack = trackId;
+      return;
+    }
+    if (!core.ytResolver) return;
+    if (s.capsShown === void 0) s.capsShown = tracks.caption;
+    const before = s.capsShown;
+    tracks.caption = trackId;
+    if (s.lookupN != null) {
+      s.capsHeldN = s.lookupN;
+      s.capsHeldCues = null;
+    }
+    s.lookupN = null;
+    const req = s.capsReq = (s.capsReq || 0) + 1;
+    s.capsPending = true;
+    s.capsPendingTrack = retry ? null : trackId;
+    core.ytResolver.captions(id, trackId).then((r) => {
+      if (core.nativeScreen !== s || s.destroyed || s.capsReq !== req) return;
+      const chosen = s.capsPendingTrack;
+      s.capsPending = false;
+      s.capsPendingTrack = null;
+      if (!r.ok) {
+        tracks.caption = before;
+        if (s.capsHeldN != null) {
+          s.lookupN = s.capsHeldN;
+          if (s.capsHeldCues) {
+            s.cues = s.capsHeldCues;
+            s.capsReady = true;
+            const carry2 = core.ytCapsCarry;
+            if (carry2 && carry2.id === id && carry2.trackId === before) {
+              core.ytCapsCarry = null;
+              core.chooseYouTubeTrack(id, "caps", before);
+            }
+          }
+        }
+        s.capsHeldN = s.capsHeldCues = null;
+        core.showToast("Those captions didn't load");
+        if (core.playlistPanel) core.playlistPanel.renderSoon();
+        return;
+      }
+      s.cues = r.cues;
+      s.capsReady = true;
+      if (chosen) core.chooseYouTubeTrack(id, "caps", chosen);
+      const carry = core.ytCapsCarry;
+      if (carry && carry.id === id && carry.trackId === trackId) {
+        core.ytCapsCarry = null;
+        if (!chosen) core.chooseYouTubeTrack(id, "caps", trackId);
+      }
+      s.capsHeldN = s.capsHeldCues = null;
+      tracks.caption = r.caption || trackId;
+      s.capsShown = tracks.caption;
+      console.log(`[Core] ${id}: this viewer's captions are now ${trackId} (${r.cues.length} lines).`);
+      if (core.playlistPanel) core.playlistPanel.renderSoon();
+    });
+  }
+  function forgetNativeFailures(core) {
+    for (const [link, why] of [...core.browserFiles || []]) {
+      if (!NATIVE_PASSING_FAILURES.includes(why)) continue;
+      core.browserFiles.delete(link);
+      const ytId = window.MediaSources ? MediaSources.youtubeId(link) : null;
+      if (ytId && core.ytResolver && typeof core.ytResolver.forget === "function") core.ytResolver.forget(ytId);
+    }
+  }
+  function nativeAnotherGo(core, link) {
+    if (core.browserFiles && NATIVE_PASSING_FAILURES.includes(core.browserFiles.get(link) || "")) {
+      core.browserFiles.delete(link);
+    }
+    if (core.youtubeNativeOff) {
+      core.youtubeNativeOff = false;
+      core.youtubeRefusals = 1;
+      core.youtubeHardFailures = Math.min(core.youtubeHardFailures || 0, 1);
+    }
+    const ytId = link && window.MediaSources ? MediaSources.youtubeId(link) : null;
+    if (ytId && core.ytResolver && typeof core.ytResolver.forget === "function") core.ytResolver.forget(ytId);
+    if (core.ytResolver && core.ytResolver.failed && !core.ytResolver.isReady) {
+      core.ytResolver.destroy();
+      core.ytResolver = null;
+    }
+  }
+  function youtubeGetsClickableScreen(core) {
+    core.youtubeNeedsClick = true;
+    console.log(
+      "[Core] YouTube didn't start on the space-page screen, which can't be clicked, so YouTube gets a screen that can for the rest of the visit."
+    );
+    core.notice("YouTube didn't start. If it asks you to confirm you're not a bot, you can click the screen now.");
+    core.updateScreen();
+  }
+  function browserYouTubeStuck(core, link, { embed = false, unavailable = false, title = "" } = {}) {
+    if (!link || !(window.MediaSources && MediaSources.youtubeId(link))) return;
+    const report = () => {
+      if (!unavailable) return;
+      const bot = isYouTubeBotCheck(core.browserFiles && core.browserFiles.get(link));
+      const text = bot ? `${YOUTUBE_BOT_NOTICE} ${YOUTUBE_BOT_HELP}` : `Video unavailable in your region: ${title || link}`;
+      if (bot) core.notice(text, NOTICE_MS * 2);
+      else core.showToast(text);
+      if (core.browser) {
+        Promise.resolve(core.sendBrowserMessage({ path: Commands.SCREEN_NOTICE, data: { text } }, true)).catch(() => {
+        });
+      }
+      (core.unsentUnavailable = core.unsentUnavailable || /* @__PURE__ */ new Set()).add(link);
+      core.sendUnavailable();
+    };
+    if (link !== core.screenLink()) return report();
+    if (core.nativeScreen) return;
+    core.nativeRetried = core.nativeRetried || /* @__PURE__ */ new Set();
+    if (core.nativeRetried.has(link)) return report();
+    const why = core.browserFiles && core.browserFiles.get(link);
+    const anotherGo = embed && why !== "live" && why !== "shorts";
+    if (!anotherGo) return report();
+    const before = { off: core.youtubeNativeOff, refusals: core.youtubeRefusals, hard: core.youtubeHardFailures };
+    core.nativeAnotherGo(link);
+    if (core.browserFiles) core.browserFiles.delete(link);
+    if (!core.wantsNativeScreen(link)) {
+      core.youtubeNativeOff = before.off;
+      core.youtubeRefusals = before.refusals;
+      core.youtubeHardFailures = before.hard;
+      if (why !== void 0) (core.browserFiles = core.browserFiles || /* @__PURE__ */ new Map()).set(link, why);
+      return report();
+    }
+    core.nativeRetried.add(link);
+    console.log(
+      `[Core] YouTube's own player isn't allowed to play ${link} in the browser, so the world's video player tries it again.`
+    );
+    core.notice("YouTube doesn't allow this video in the browser, so the world's video player tries it again.");
+    core.updateScreen();
+  }
+  function sendUnavailable(core) {
+    if (!core.roomJoined) return;
+    for (const link of [...core.unsentUnavailable || []]) {
+      if (!core.sendMessage({ path: Commands.VIDEO_UNAVAILABLE, data: { link } })) return;
+      core.unsentUnavailable.delete(link);
+    }
+  }
+  function loadCaptionsPref(core) {
+    try {
+      localStorage.removeItem(CAPTIONS_PREF_KEY);
+    } catch (e) {
+    }
+    return core.captions;
+  }
+  function setCaptions(core, on) {
+    if (core.blocked) return;
+    core.captions = !!on;
+    Promise.resolve(core.sendBrowserMessage({ path: Commands.CAPTIONS, data: core.captions })).catch(() => {
+    });
+    core.showToast(core.captions ? "Captions on" : "Captions off");
+  }
+  function setLyrics(core, mode) {
+    if (core.blocked) return;
+    core.lyrics = mode;
+    Promise.resolve(core.sendBrowserMessage({ path: Commands.LYRICS_MODE, data: mode }, true)).catch(() => {
+    });
+    core.showToast(mode === "on" ? "Lyrics on" : mode === "off" ? "Lyrics off" : "Lyrics in karaoke only");
+  }
+
+  // src/core/params.ts
+  function roomForLog(room) {
+    return typeof room === "string" ? room.replace(/ private:\S+/g, " private:[redacted]") : room;
+  }
+  function urlForLog(core, url) {
+    try {
+      const u = new URL(url);
+      const room = u.searchParams.get("instance");
+      if (room && / private:\S/.test(room)) {
+        u.searchParams.set("instance", core.roomForLog(room));
+        return u.toString();
+      }
+      return url;
+    } catch (e) {
+      return String(url).replace(/(private(?::|%3A))[^&\s]+/gi, "$1[redacted]");
+    }
+  }
+  function parseParams(core, currentScript) {
+    core.currentScript = currentScript;
+    core.params = {};
+    if (core.currentScript) {
+      core.createdElements.push(core.currentScript);
+    }
+    core.setOrDefault("position", "0 0 0");
+    core.setOrDefault("rotation", "0 0 0");
+    core.setOrDefault("scale", "1 1 1");
+    const yScale = Number(String(core.params.scale).split(" ")[1]);
+    core.setOrDefault("singer-button-position", `0 ${-yScale * 0.335} 3`);
+    core.setOrDefault("singer-button-rotation", "-30 180 0");
+    core.setOrDefault("singer-button-space", "");
+    core.setOrDefault("singer-panel-position", "");
+    core.setOrDefault("singer-panel-rotation", "");
+    core.setOrDefault("button-position", "0 0 0");
+    core.setOrDefault("button-rotation", "0 0 0");
+    core.setOrDefault("button-scale", "1 1 1");
+    core.setOrDefault("button-playlist", "true");
+    core.extraButtonRowNumbers = [];
+    for (let n = 2; n < 100; n++) {
+      core.setOrDefault(`button-${n}-position`, "");
+      const pos = String(core.params[`button-${n}-position`] || "").trim();
+      const v = core.vec3(pos, null);
+      if (!v || v.every((x) => x === 0) && !core.positionIsSet(`button-${n}-position`)) {
+        delete core.params[`button-${n}-position`];
+        break;
+      }
+      core.setOrDefault(`button-${n}-rotation`, "0 0 0");
+      core.setOrDefault(`button-${n}-scale`, "1 1 1");
+      core.setOrDefault(`button-${n}-playlist`, "true");
+      core.setOrDefault(`playlist-panel-${n}-position`, "");
+      core.setOrDefault(`playlist-panel-${n}-rotation`, "");
+      core.extraButtonRowNumbers.push(n);
+    }
+    core.setOrDefault("box-trigger-enter-enabled", "false");
+    core.setOrDefault("box-trigger-exit-enabled", "false");
+    core.setOrDefault("box-trigger-position", "0 0 0");
+    core.setOrDefault("box-trigger-rotation", "0 0 0");
+    core.setOrDefault("box-trigger-scale", "1 1 1");
+    core.setOrDefault("resolution", core.currentScript && core.currentScript.snippet ? "1280" : "1600");
+    core.setOrDefault("space-screen", "auto");
+    core.setOrDefault("native-screen-size", "");
+    core.setOrDefault("youtube-native", core.currentScript && core.currentScript.snippet ? "true" : "false");
+    core.setOrDefault("youtube-po-token", "true");
+    core.setOrDefault("youtube-block-test", "false");
+    core.setOrDefault("one-for-each-instance", "false");
+    core.setOrDefault("ready-delay", "8");
+    core.setOrDefault("playlist-reset-after", "");
+    const ownPage = !!core.hostUrl && location.host === core.hostUrl;
+    const roomFromAddress = ownPage && !core.currentScript.getAttribute("instance") && core.urlParams.has("instance");
+    core.roomFromAddress = roomFromAddress;
+    if (ownPage) core.setOrDefault("instance", "");
+    else core.params.instance = core.currentScript.getAttribute("instance") || "";
+    if (!roomFromAddress) core.setRoom(core.params.instance || "");
+    else {
+      core.params["legacy-instance"] = core.urlParams.get("legacy-instance") || "";
+      core.params["world-instance"] = core.urlParams.has("world-instance") ? core.urlParams.get("world-instance") || "" : String(core.params.instance || "").replace(/ (?:private|event):\S+$/, "");
+      const world = core.params["world-instance"] || "";
+      const at = world.indexOf(" room:");
+      core.params["world-legacy-instance"] = core.params["legacy-instance"] || core.urlParams.get("world-legacy-instance") || (at !== -1 && world.indexOf(" snippet:") === -1 ? world.slice(at + 6) : "");
+    }
+    core.setOrDefault("playlist", "");
+    core.setOrDefault("volume", "40");
+    core.setOrDefault("mute", "false");
+    core.setOrDefault("captions", "true");
+    core.setOrDefault("screen-debug", "false");
+    core.setOrDefault("untrusted-links", "false");
+    core.setOrDefault("mature-links", "false");
+    core.setOrDefault("is3d", "false");
+    core.setOrDefault("announce", "true");
+    core.setOrDefault("announce-four-twenty", "false");
+    core.setOrDefault("reload-button", "true");
+    core.setOrDefault("play-pause-button", "true");
+    core.setOrDefault("hand-controls", "false");
+    core.setOrDefault("hand-controls-place", "auto");
+    core.setOrDefault("hand-controls-position", "");
+    core.setOrDefault("hand-controls-rotation", "");
+    core.setOrDefault("hand-controls-playlist", "true");
+    core.setOrDefault("playlist-panel-front-height", "1.4");
+    core.setOrDefault("mip-maps", "1");
+    core.setOrDefault("spatial", "true");
+    core.setOrDefault("geometry", "false");
+    core.setOrDefault("spatial-min-distance", "5");
+    core.setOrDefault("spatial-max-distance", "40");
+    core.setOrDefault("spatial-toasts", "true");
+    core.setOrDefault("audio-3d", "true");
+    core.setOrDefault("audio-position", "");
+    core.setOrDefault("audio-position-left", "");
+    core.setOrDefault("audio-position-right", "");
+    core.setOrDefault("youtube", "https://www.youtube.com/watch?v=GiwStUzx8fg");
+    core.setOrDefault("start", "0");
+    core.setOrDefault("playlist-ui", "auto");
+    core.setOrDefault("playlist-panel-position", "");
+    core.setOrDefault("playlist-panel-offset", "");
+    core.setOrDefault("playlist-panel-rotation", "");
+    core.setOrDefault("playlist-panel-scale", "1");
+    core.setOrDefault("playlists", "");
+    core.setOrDefault("karaoke-search-options", "");
+    core.karaokeSearchOptions = core.parseSearchOptions(core.params["karaoke-search-options"]);
+    if (core.params.playlist) {
+      const extractedId = core.getPlaylistId(core.params.playlist) || core.getListLink(core.params.playlist);
+      if (!extractedId) {
+        console.warn(
+          `Could not extract a valid playlist ID or list link from provided playlist parameter: "${core.params.playlist}". It will be ignored.`
+        );
+      }
+      core.params.playlist = extractedId || "";
+    }
+    core.params.volume = Number(core.params.volume);
+    core.params["mip-maps"] = Number(core.params["mip-maps"]);
+    core.tempVolume = Math.round(core.params.volume * volumeShare().scale);
+    core.params.mute = core.params.mute === "true" ? "true" : "false";
+    core.captions = String(core.params.captions).toLowerCase() !== "false";
+    core.lyrics = "auto";
+    core.allowUntrusted = String(core.params["untrusted-links"]).toLowerCase() === "true";
+    core.allowMature = String(core.params["mature-links"]).toLowerCase() === "true" || core.allowUntrusted === true;
+    if (core.params["one-for-each-instance"] === "true" && window.user && window.user.instance) {
+      core.params.instance = (core.params.instance || "") + window.user.instance;
+      if (core.params["legacy-instance"]) core.params["legacy-instance"] += window.user.instance;
+    }
+  }
+  function setRoom(core, code) {
+    const trimmed = String(code || "").trim();
+    let room = location.href;
+    let legacy = "";
+    if (/^shared:/i.test(trimmed)) room = trimmed.slice(7).trim() || location.href;
+    else if (trimmed) {
+      room = `${location.href} room:${trimmed}`;
+      legacy = trimmed;
+    }
+    const local = /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(location.hostname);
+    const placement = local && core.currentScript ? core.currentScript.getAttribute("placement-id") : null;
+    if (placement) {
+      room += ` snippet:${placement}`;
+      legacy = "";
+    }
+    core.params.instance = room;
+    core.params["legacy-instance"] = legacy;
+  }
+  function worldRoomQuery(core) {
+    if (!core.instanceRoomJoined) return "";
+    return `&world-instance=${encodeURIComponent(core.params["world-instance"] || "")}&world-legacy-instance=${encodeURIComponent(core.params["world-legacy-instance"] || "")}`;
+  }
+  async function joinInstanceRoom(core) {
+    core.instanceRoomUnknown = false;
+    if (core.roomFromAddress || core.instanceRoomJoined) return;
+    const scene = core.banterScene();
+    if (!scene || typeof scene.GetRoomInfo !== "function") return;
+    const info = await new Promise((resolve) => {
+      let done = false;
+      let poll = null;
+      let giveUp = null;
+      let off = null;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        if (poll !== null) clearInterval(poll);
+        if (giveUp !== null) clearTimeout(giveUp);
+        try {
+          if (off) off();
+        } catch (e) {
+        }
+        resolve(v);
+      };
+      const take = (r) => {
+        if (!r) return;
+        if (r.ok === false && r.error !== "loading" && r.error !== "unavailable") {
+          finish(r);
+          return;
+        }
+        if (r.roomKind) finish(r);
+      };
+      const ask = () => {
+        if (core.destroyed) {
+          finish(null);
+          return;
+        }
+        try {
+          Promise.race([scene.GetRoomInfo(), new Promise((r) => setTimeout(() => r(null), 3e3))]).then(
+            take,
+            (e) => console.warn("[Core] GetRoomInfo failed:", e)
+          );
+        } catch (e) {
+          console.warn("[Core] GetRoomInfo failed:", e);
+        }
+      };
+      const onRoom = (e) => {
+        const d = e && e.detail;
+        if (d && d.command === "instances" && d.evt === "room") take(Object.assign({ ok: true }, d.data));
+      };
+      poll = setInterval(ask, 2e3);
+      giveUp = setTimeout(() => finish(null), INSTANCE_ROOM_WAIT_MS);
+      try {
+        if (typeof scene.On === "function") {
+          const r = scene.On("host-ext", onRoom);
+          off = typeof r === "function" ? r : () => scene.removeEventListener && scene.removeEventListener("host-ext", onRoom);
+        } else if (typeof scene.addEventListener === "function") {
+          scene.addEventListener("host-ext", onRoom);
+          off = () => scene.removeEventListener && scene.removeEventListener("host-ext", onRoom);
+        }
+      } catch (e) {
+      }
+      ask();
+    });
+    if (core.destroyed) return;
+    if (!info) {
+      core.instanceRoomUnknown = true;
+      console.warn(
+        "[Core] The app didn't say which instance this is, so using the world's room. Admin Take Over is off until the page reloads."
+      );
+      return;
+    }
+    if (info.ok === false) {
+      if (info.error !== "app_unavailable" && info.error !== "not_a_world") {
+        core.instanceRoomUnknown = true;
+        console.warn(
+          "[Core] Could not tell which instance this is:",
+          info.error,
+          info.message,
+          "- using the world's room; Admin Take Over is off."
+        );
+      }
+      return;
+    }
+    console.log(
+      "[Core] Room kind:",
+      info.roomKind,
+      info.isPrivateInstance ? `(private instance${info.key ? ", key [redacted]" : ", no key"})` : info.isEventInstance ? `(event ${info.eventsV2Id})` : ""
+    );
+    let suffix = "";
+    if (info.isPrivateInstance || info.roomKind === "private") {
+      if (!info.key) {
+        core.instanceRoomUnknown = true;
+        console.warn("[Core] A private instance without a key: using the world's room; Admin Take Over is off.");
+        return;
+      }
+      suffix = ` private:${String(info.key).replace(/\s+/g, "")}`;
+    } else if (info.isEventInstance || info.roomKind === "event") {
+      const id = String(info.eventsV2Id || info.key || "").replace(/\s+/g, "");
+      if (!id || id === "0") {
+        core.instanceRoomUnknown = true;
+        console.warn("[Core] An event's instance without an id: using the world's room; Admin Take Over is off.");
+        return;
+      }
+      suffix = ` event:${id}`;
+    }
+    if (!suffix) return;
+    core.instanceRoomJoined = true;
+    core.params["world-instance"] = core.params.instance;
+    core.params.instance = (core.params.instance || "") + suffix;
+    core.params["world-legacy-instance"] = core.params["legacy-instance"];
+    core.params["legacy-instance"] = "";
+  }
+  function parseSearchOptions(value) {
+    const text = String(value == null ? "" : value).trim();
+    if (!text) return DEFAULT_KARAOKE_SEARCH_OPTIONS.slice();
+    if (text.toLowerCase() === "none") return [];
+    const seen = /* @__PURE__ */ new Set();
+    return text.split(",").map((s) => s.trim().replace(/\s+/g, " ")).filter((s) => {
+      const key = s.toLowerCase();
+      if (!s || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+  function positionIsSet(core, attr) {
+    const src = core.currentScript;
+    try {
+      return !!(src && typeof src.getAttribute === "function" && src.getAttribute(`${attr}-is-set`) === "true");
+    } catch (e) {
+      return false;
+    }
+  }
+  function setOrDefault(core, attr, defaultValue) {
+    const value = core.currentScript ? core.currentScript.getAttribute(attr) : null;
+    if (defaultValue === "true" || defaultValue === "false") {
+      const v = String(value == null ? "" : value).trim().toLowerCase();
+      if (v === "true" || v === "false") {
+        core.params[attr] = v;
+        return;
+      }
+      if (value != null && v === "") {
+        core.params[attr] = "false";
+        return;
+      }
+    }
+    core.params[attr] = value || (core.urlParams.has(attr) ? core.urlParams.get(attr) : defaultValue);
+  }
+  function liveEnd(core, serverNow) {
+    const p = core.player;
+    const v = p && p.playlist && p.currentTrack !== void 0 ? p.playlist[p.currentTrack] : void 0;
+    return v && v.live && v.liveStart ? Math.max(0, serverNow - v.liveStart) : 0;
+  }
+  function liveRange(core, serverNow) {
+    const end = core.liveEnd(serverNow);
+    return end > 0 ? { start: Math.max(0, end - LIVE_WINDOW_S), end } : null;
+  }
+  function liveTimeText(t, range, timeCode) {
+    const behind = range.end - t;
+    return behind < LIVE_NEAR_S ? "LIVE" : `-${timeCode(behind)} / LIVE`;
+  }
+  function atLivePoint(t, range) {
+    return !!range && range.end - t < LIVE_NEAR_S;
+  }
+  function getId(url) {
+    if (!url) return false;
+    url = url.trim();
+    if (url.length === 11 && /^[a-zA-Z0-9_-]{11}$/.test(url)) {
+      return url;
+    }
+    if (window.MediaSources && MediaSources.youtubeId) return MediaSources.youtubeId(url);
+    if (!/^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[a-z0-9-]+\.)*(?:youtube\.com|youtube-nocookie\.com|youtu\.be)(?:[\/?#:]|$)/i.test(url)) {
+      return false;
+    }
+    const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|shorts\/|live\/|watch\?v=|\&v=)([^#\&\?\/]*).*/;
+    const match = url.match(regExp);
+    return match && match[2].length === 11 ? match[2] : false;
+  }
+  function getPlaylistId(urlOrId) {
+    const s = String(urlOrId || "").trim();
+    const kind = /^(PL|OLAK5uy_|UU|FL)[A-Za-z0-9_-]{10,}$/;
+    if (kind.test(s)) return s;
+    if (!/^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[a-z0-9-]+\.)*(?:youtube\.com|youtube-nocookie\.com|youtu\.be)(?:[\/?#:]|$)/i.test(s)) {
+      return null;
+    }
+    const match = /[?&]list=([^#&?]+)/.exec(s);
+    return match && kind.test(match[1]) ? match[1] : null;
+  }
+  function getListLink(input) {
+    const s = String(input || "").trim();
+    if (!/^https?:\/\/[^\s]+$/i.test(s) || s.length > 2e3) return null;
+    const media = window.MediaSources ? MediaSources.detect(s) : null;
+    const archiveItem = media && media.type === "archive" && !media.file && /^\/details\//i.test(new URL(s).pathname);
+    if (media && !media.drive && !(media.type === "tubi" && media.kind === "series") && !archiveItem) return null;
+    return s;
+  }
+  function getSingleLink(input) {
+    const s = String(input || "").trim();
+    if (!/^https?:\/\/[^\s]+$/i.test(s) || s.length > 2e3 || !window.MediaSources) return null;
+    return MediaSources.detect(s) ? s : null;
+  }
+  function getSavedLists(core) {
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    const add = (raw, isDefault) => {
+      const s = String(raw || "").trim().replace(/[\s,]+$/, "");
+      const id = s && (core.getPlaylistId(s) || core.getListLink(s) || !isDefault && core.getSingleLink(s));
+      if (!id || seen.has(id) || out.length >= 10) return;
+      seen.add(id);
+      out.push({ id, label: core.listLabel(id), isDefault: !!isDefault });
+    };
+    add(core.params && core.params.playlist, true);
+    String(core.params && core.params.playlists || "").split(/\s*,\s*(?=https?:\/\/|PL|OLAK5uy_|UU|FL)|\s*\n\s*/).forEach((s) => add(s, false));
+    return out;
+  }
+  function listLabel(core, id) {
+    if (core.getPlaylistId(id)) return "YouTube playlist";
+    const single = core.getSingleLink(id) && MediaSources.detect(id);
+    if (single && single.type !== "archive") {
+      const names = {
+        youtube: "YouTube video",
+        twitch: single.channel ? `Twitch: ${single.channel}` : "Twitch video",
+        twitchclip: "Twitch clip",
+        vimeo: "Vimeo video",
+        vdoninja: "VDO.Ninja stream",
+        sdq: `Screen share: ${single.room}`,
+        hls: "Stream",
+        mpegts: single.live ? "Live stream" : "Video",
+        file: "Video file",
+        tubi: single.kind === "series" ? "Tubi series" : "Tubi video",
+        nasa: "NASA+ video",
+        eso: "ESO video",
+        radio: "Radio station",
+        bilibili: "Bilibili video",
+        beatsaver: "BeatSaver song",
+        soundcloud: "SoundCloud song",
+        audiomack: "Audiomack song",
+        mixcloud: "Mixcloud show",
+        audius: "Audius song",
+        hayasaka: "Hayasaka song",
+        image: "Image"
+      };
+      return names[single.type] || "Video";
+    }
+    try {
+      const u = new URL(id);
+      if (/docs\.google\.com$/i.test(u.hostname)) return "Google Doc";
+      if (/drive\.google\.com$/i.test(u.hostname)) {
+        return /folders|embeddedfolderview/.test(u.pathname) ? "Google Drive folder" : "Google Drive file";
+      }
+      if (/archive\.org$/i.test(u.hostname)) return `archive.org: ${u.pathname.split("/").filter(Boolean)[1] || "item"}`;
+      if (/tubitv\.com$/i.test(u.hostname)) {
+        return `Tubi: ${(u.pathname.split("/").filter(Boolean)[1] || "category").replace(/_/g, " ")}`;
+      }
+      if (/plus\.nasa\.gov$/i.test(u.hostname)) return "NASA+ series";
+      if (/(^|\.)eso\.org$/i.test(u.hostname)) return "ESO videos";
+      if (/(^|\.)esahubble\.org$/i.test(u.hostname)) return "ESA/Hubble videos";
+      let name = u.pathname.split("/").filter(Boolean).pop() || u.hostname;
+      try {
+        name = decodeURIComponent(name);
+      } catch (e) {
+      }
+      return name.replace(/\.(txt|m3u)$/i, "") || u.hostname;
+    } catch (e) {
+      return "Playlist";
+    }
   }
 
   // src/lyrics/feed.ts
@@ -4929,8 +5028,8 @@ var __fvpCore = (() => {
     sendUnavailable() {
       return sendUnavailable(this);
     }
-    removeBrowser() {
-      return removeBrowser(this);
+    removeBrowser(keep) {
+      return removeBrowser(this, keep);
     }
     createBrowser(url, surface) {
       return createBrowser(this, url, surface);
@@ -5250,6 +5349,9 @@ var __fvpCore = (() => {
     removeHeadMarker() {
       return removeHeadMarker(this);
     }
+    syncHeadWatch() {
+      return syncHeadWatch(this);
+    }
     watchWorldPose(go, key) {
       return watchWorldPose(this, go, key);
     }
@@ -5552,6 +5654,7 @@ var __fvpCore = (() => {
       }
       this.screenReady = false;
       this.removeBrowser();
+      dropSpareBrowser(this);
       this.releaseSecondScreens();
       this.releaseSpaceSurface();
       this.removeHandControls();

@@ -16,6 +16,7 @@ import {
   BROWSER_TEXTURE_WAIT_MS,
   LAYER_UI,
   NOTICE_MS,
+  RESTING_PAGE_SIZE,
   RESOLUTION_PREF_KEY,
   SCREEN_MAX_RESOLUTION,
   SCREEN_MIN_RESOLUTION,
@@ -25,12 +26,13 @@ import {
   SCREEN_WIDTH_M,
   SECOND_SCREEN_TEXTURE,
   SET_WORLD_BROWSER_SIZE,
+  SPARE_BROWSER_MS,
   SPACE_BROWSER_TEXTURE,
   SPACE_SIZE_CONFIRM_MS,
   SURFACE_FLIP_X,
   SURFACE_FLIP_Y
 } from './constants';
-import type { BrowserAction, BrowserState, CoreState, SpaceSurfaceState, TimerHandle } from './types';
+import type { BrowserAction, BrowserState, CoreState, SpaceSurfaceState, SpareBrowser, TimerHandle } from './types';
 import { volumeShare } from './world';
 
 type ComponentCtor = new (...args: unknown[]) => unknown;
@@ -115,16 +117,17 @@ export function browserUrl(core: CoreState): string {
     : url;
 }
 
-export function removeBrowser(core: CoreState): void {
+// `keep`: another kind of screen takes over, so a browser is kept for the next video that needs one.
+export function removeBrowser(core: CoreState, keep?: boolean): void {
   const browser = core.browser;
   if (!browser) return;
   // A screen still being built destroys itself when it sees this.
   browser.removed = true;
   clearTimeout(browser.textureTimer);
   (browser.repointTimers || []).forEach(clearTimeout);
-  core.destroyObject(browser.go);
+  if (!keep || !keepBrowser(core, browser)) core.destroyObject(browser.go);
   // The space-page screen's page goes too, so it doesn't play on behind the world's video
-  // player. The space page itself stays claimed and sized for the next screen.
+  // player. The space page itself stays claimed for the next screen (see restSpacePage).
   if (browser.iframe) {
     try {
       browser.iframe.src = 'about:blank';
@@ -137,6 +140,65 @@ export function removeBrowser(core: CoreState): void {
   core.embedCapsAsked = null; // the next page is asked for their choice afresh (twice at most)
   // Messages still waiting for the old page will never be answered.
   core.browserAcks = {};
+}
+
+// Keeps a browser that isn't the screen any more: a blank page as small as they come, out of sight,
+// for the next video that needs one. Making a browser is slow and makes the world stutter. False
+// when it can't be kept (it isn't finished, or this client can't move it).
+export function keepBrowser(core: CoreState, browser: BrowserState): boolean {
+  const { go, component, link } = browser;
+  if (
+    browser.surface ||
+    !go ||
+    !component ||
+    !link ||
+    core.destroyed ||
+    typeof go.SetLocalPosition !== 'function' ||
+    typeof go.SetLocalScale !== 'function'
+  ) {
+    return false;
+  }
+  dropSpareBrowser(core);
+  link.browser = null; // the old page's last messages go nowhere
+  try {
+    component.url = 'about:blank';
+    component.pageWidth = RESTING_PAGE_SIZE[0];
+    component.pageHeight = RESTING_PAGE_SIZE[1];
+    if (typeof component.ToggleInteraction === 'function') component.ToggleInteraction(false);
+    // As for the lookup pages (youtube-native.js): below the screen, and too small to see. Not a
+    // scale of 0, nor switched off, which the SDK's objects don't all come back from.
+    const p = core.screenTransform().position;
+    const quiet = (r: Promise<void> | void): void => {
+      Promise.resolve(r).catch(() => {});
+    };
+    quiet(go.SetLocalPosition(new BS.Vector3(p.x, p.y - 50, p.z)));
+    quiet(go.SetLocalScale(new BS.Vector3(0.0001, 0.0001, 0.0001)));
+  } catch (e) {
+    console.warn('[Core] Could not keep the browser for later:', e);
+    return false;
+  }
+  core.spareBrowser = { go, component, link, timer: setTimeout(() => dropSpareBrowser(core), SPARE_BROWSER_MS) };
+  console.log('[Core] The browser is kept, small and blank, for the next video that needs one.');
+  return true;
+}
+
+export function dropSpareBrowser(core: CoreState): void {
+  const spare = core.spareBrowser;
+  if (!spare) return;
+  core.spareBrowser = null;
+  clearTimeout(spare.timer);
+  core.destroyObject(spare.go);
+}
+
+// The space page while something else is the screen: as small as it goes. It's sized again when
+// it's the screen next (see buildSpaceScreen).
+export function restSpacePage(core: CoreState): void {
+  const surface = core.spaceSurface;
+  const [w, h] = RESTING_PAGE_SIZE;
+  if (!surface || !surface.sized || (surface.size && surface.size[0] === w)) return;
+  if (!core.requestSpacePageSize(w, h)) return;
+  surface.size = [w, h];
+  console.log(`[Core] The space page isn't the screen now, so it's ${w} x ${h}.`);
 }
 
 // The screen: a BS Browser showing the player page. It's built in the background; actions sent
@@ -167,6 +229,10 @@ export function createBrowser(core: CoreState, url: string, surface: SpaceSurfac
 export async function buildBrowser(core: CoreState, browser: BrowserState): Promise<void> {
   const p = core.params;
   const t = core.screenTransform();
+  if (core.spareBrowser) {
+    useSpareBrowser(core, browser, core.spareBrowser);
+    return;
+  }
   const go = (browser.go = await core.makeObject('FireVPlayer_Screen', {
     position: t.position,
     rotation: t.rotation,
@@ -177,8 +243,11 @@ export async function buildBrowser(core: CoreState, browser: BrowserState): Prom
     core.destroyObject(go);
     return;
   }
+  // The screen its messages are for: another one once it's been kept and used again (see keepBrowser).
+  const link: { browser: BrowserState | null } = (browser.link = { browser });
   go.On('browser-message', e => {
-    core.browserTextureReady(browser, 'the page answered');
+    if (!link.browser) return;
+    core.browserTextureReady(link.browser, 'the page answered');
     core.onBrowserMessage(e);
   });
   const url = browser.url;
@@ -199,6 +268,36 @@ export async function buildBrowser(core: CoreState, browser: BrowserState): Prom
     return;
   }
   browser.component = component;
+  startBrowser(core, browser, component, url, w);
+  if (p.geometry && p.geometry !== 'false') await core.addScreenShape(go);
+}
+
+// The kept browser as the screen again, in its place and at its size, with this screen's page.
+function useSpareBrowser(core: CoreState, browser: BrowserState, spare: SpareBrowser): void {
+  core.spareBrowser = null;
+  clearTimeout(spare.timer);
+  const { go, component } = spare;
+  browser.go = go;
+  browser.component = component;
+  browser.link = spare.link;
+  spare.link.browser = browser;
+  const [w, h] = (browser.size = core.screenPageSize());
+  component.pageWidth = w;
+  component.pageHeight = h;
+  component.url = browser.url;
+  Promise.all([go.SetLocalScale!(core.browserScale()), go.SetLocalPosition!(core.screenTransform().position)]).catch(e => {
+    // It didn't come back to the screen's place: a new browser instead.
+    console.warn('[Core] Could not use the kept browser again, so a new one is made:', e);
+    if (browser.removed || core.destroyed || core.browser !== browser) return;
+    core.removeBrowser();
+    core.updateScreen();
+  });
+  console.log('[Core] The browser kept from before is the screen again.');
+  startBrowser(core, browser, component, browser.url, w);
+}
+
+// What a browser needs once it's there, new or used again.
+function startBrowser(core: CoreState, browser: BrowserState, component: BSBrowserComponent, url: string, w: number): void {
   // Second screens show the loading picture until the page answers (see secondScreenTexture).
   browser.textureTimer = setTimeout(
     () => core.browserTextureReady(browser, `after ${BROWSER_TEXTURE_WAIT_MS / 1000}s`),
@@ -218,7 +317,6 @@ export async function buildBrowser(core: CoreState, browser: BrowserState): Prom
   if (browser.url !== url) component.url = browser.url;
   browser.queue.splice(0).forEach(json => component.RunActions && component.RunActions(json));
   core.syncSecondScreens();
-  if (p.geometry && p.geometry !== 'false') await core.addScreenShape(go);
 }
 
 // The optional `geometry` setting: a white shape at the screen, in A-Frame's geometry syntax

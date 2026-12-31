@@ -34,6 +34,8 @@ export class FireTubiResolver implements TubiResolverInternal {
   createdAt: number;
   readyTimer: ReturnType<typeof setTimeout>;
   injectTimer?: ReturnType<typeof setTimeout>;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  resting?: boolean;
   ready: Promise<void>;
   go?: BSGameObject | null;
   component?: TubiBrowserComponent | null;
@@ -72,6 +74,10 @@ export class FireTubiResolver implements TubiResolverInternal {
 
   whenReady(): Promise<boolean> {
     return browserMod.whenReady(this);
+  }
+
+  restWhenIdle(): void {
+    browserMod.restWhenIdle(this);
   }
 
   onMessage(e: BSBrowserMessageEvent): void {

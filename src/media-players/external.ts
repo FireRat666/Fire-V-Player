@@ -80,6 +80,8 @@ export interface HlsErrorData {
 
 export interface HlsConfig {
   liveDurationInfinity?: boolean;
+  capLevelToPlayerSize?: boolean;
+  ignoreDevicePixelRatio?: boolean;
   loader?: HlsLoaderConstructor;
 }
 
@@ -143,7 +145,7 @@ export interface DashErrorEvent {
 }
 
 export interface DashPlayer {
-  updateSettings(settings: { debug: { logLevel: number } }): void;
+  updateSettings(settings: { debug: { logLevel: number }; streaming: { abr: { limitBitrateByPortal: boolean } } }): void;
   on(event: string, listener: (e: DashErrorEvent) => void): void;
   isDynamic(): boolean;
   initialize(el: HTMLMediaElement, url: string, autoPlay: boolean): void;

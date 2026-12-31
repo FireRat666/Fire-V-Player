@@ -3,7 +3,7 @@
 import { currentStart, refresh, stopPreview } from './actions';
 import { closeBrowse, closeDonate } from './browse';
 import { build, checkAlive, resetScroll } from './build-views';
-import { endPanelDrag } from './drag';
+import { endPanelDrag, watchHands } from './drag';
 import type { BSGameObject, BSVector3, PoseSample, QuatTuple, Vec3Tuple } from './external';
 import { showLog } from './logs-qr';
 import { poseOf, qEuler, qMul, qRotate, toUnityEuler, toUnityPos, vec3, withTimeout } from './math';
@@ -203,6 +203,9 @@ export async function toggle(panel: PanelState, where?: string): Promise<void> {
     await panel.core.freshHeadPose();
     if (panel.destroyed) return;
     fresh = true;
+  } else if (where === 'singer') {
+    await panel.core.freshHeadPose(); // which side of the button the player is on (see singerPose)
+    if (panel.destroyed) return;
   }
   let want = 'home';
   if (where && panel.places && panel.places[where]) want = where;
@@ -498,6 +501,8 @@ export async function setLocal(
 export async function open(panel: PanelState, keepView?: boolean): Promise<void> {
   if (panel.destroyed) return;
   panel.visible = true;
+  showContents(panel, true);
+  followPlayer(panel);
   refresh(panel, false);
   // Opens on the main page's playlist, where the Search tab is plain to see, not on Settings,
   // Info or a tab left open last time. Not a panel built again on the same view (a mode change),
@@ -548,6 +553,7 @@ export async function close(panel: PanelState): Promise<void> {
   panel.held = false;
   setKinematic(panel, true);
   panel.visible = false;
+  followPlayer(panel);
   if (panel.tickTimer !== null) clearInterval(panel.tickTimer);
   panel.tickTimer = null;
   await moveTo(panel, panel.hiddenPos);
@@ -559,4 +565,27 @@ export async function close(panel: PanelState): Promise<void> {
     panel.moverHidden = true;
     stopDrift(panel);
   }
+  if (!panel.visible) showContents(panel, false); // not opened again meanwhile
+}
+
+/**
+ * Shows or hides everything in the panel and its drag bar. Out of sight isn't enough on its own:
+ * Unity's UI Toolkit still lays out and draws a panel nobody can see. With its contents hidden
+ * there's nothing to do, and they come straight back. The panel is never shrunk to nothing or
+ * switched off instead: the SDK drops a panel whose scale is 0, and one switched off loses its contents.
+ */
+export function showContents(panel: PanelState, on: boolean): void {
+  try {
+    panel.display(panel.themeRoot, on);
+    panel.display(panel.dragBar, on);
+  } catch (e) {
+    console.warn(`[PlaylistPanel] Could not ${on ? 'show' : 'hide'} the panel's contents:`, e);
+  }
+}
+
+// Unity reports the player's hands and head only while something here uses them (each report is a
+// message to this page for every frame they move): the hands while the panel is open, for its drag bar.
+export function followPlayer(panel: PanelState): void {
+  watchHands(panel);
+  if (typeof panel.core.syncHeadWatch === 'function') panel.core.syncHeadWatch();
 }

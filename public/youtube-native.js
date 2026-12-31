@@ -42,6 +42,8 @@ var FireYouTubeResolver = (() => {
   var SHORT_NAME_WAITS_MS = [4e3, 6e3];
   var SHORT_NAME_LOAD_RESERVE_MS = 4e3;
   var SHORT_NAME_MIN_WAIT_MS = 1e3;
+  var IDLE_MS = 10 * 60 * 1e3;
+  var MAX_WAKE_FAILURES = 2;
   function nativeErrorText(e) {
     if (e && (typeof e === "object" || typeof e === "function") && "message" in e) {
       const m = e.message;
@@ -53,10 +55,12 @@ var FireYouTubeResolver = (() => {
   // src/youtube/native-browser.ts
   async function makeBrowser(self, holder, name, settings, onMessage2) {
     const core = self.core;
+    const wakes = self.wakes;
+    const stale = () => holder === self && (!!self.resting || self.wakes !== wakes);
     const t = core.screenTransform();
     const position = new BS.Vector3(t.position.x, t.position.y - 50, t.position.z);
     const go = await core.makeObject(name, { position, scale: new BS.Vector3(1e-4, 1e-4, 1e-4) });
-    if (self.destroyed || holder.over) {
+    if (self.destroyed || holder.over || stale()) {
       core.destroyObject(go);
       return;
     }
@@ -71,7 +75,7 @@ var FireYouTubeResolver = (() => {
         [PAGE_URL, false, 1300, 320, 180, null]
       )
     );
-    if (self.destroyed) return;
+    if (self.destroyed || stale()) return;
     holder.component = component;
     try {
       if (typeof component.ToggleInteraction === "function") component.ToggleInteraction(false);
@@ -104,14 +108,51 @@ var FireYouTubeResolver = (() => {
     self.inject();
   }
   function giveUp(self, reason) {
-    if (self.isReady || self.failed) return;
-    self.failed = reason;
-    clearTimeout(self.injectTimer);
-    clearTimeout(self.readyTimer);
+    if (self.isReady || self.failed || self.resting) return;
     console.warn(`[YouTubeNative] ${reason}`);
+    if (self.wakes && self.wakes <= MAX_WAKE_FAILURES) {
+      rest(self);
+    } else {
+      self.failed = reason;
+      clearTimeout(self.injectTimer);
+      clearTimeout(self.readyTimer);
+    }
     self.readyWaiters.splice(0).forEach((w) => w(false));
   }
+  function restWhenIdle(self) {
+    clearTimeout(self.idleTimer);
+    self.idleTimer = setTimeout(() => {
+      if (self.destroyed || self.resting || self.failed) return;
+      if (!self.isReady || self.pending.size || self.awaitingName.size || self.second && !self.second.over) {
+        self.restWhenIdle();
+        return;
+      }
+      rest(self);
+      console.log("[YouTubeNative] Nothing to look up for a while, so the lookup page is closed until the next one.");
+    }, IDLE_MS);
+  }
+  function rest(self) {
+    self.resting = true;
+    self.isReady = false;
+    clearTimeout(self.injectTimer);
+    clearTimeout(self.readyTimer);
+    clearTimeout(self.idleTimer);
+    if (self.go) self.core.destroyObject(self.go);
+    self.go = null;
+    self.component = null;
+  }
+  function wake(self) {
+    self.resting = false;
+    self.reopened = true;
+    self.wakes = (self.wakes || 0) + 1;
+    self.failed = null;
+    self.createdAt = performance.now();
+    self.readyTimer = setTimeout(() => self.giveUp("The YouTube lookup page didn't start again."), READY_TIMEOUT_MS);
+    self.ready = self.create().catch((e) => self.giveUp(`Couldn't make the YouTube lookup browser again: ${nativeErrorText(e)}`));
+  }
   function whenReady(self) {
+    if (self.resting && !self.destroyed) wake(self);
+    self.restWhenIdle();
     if (self.isReady) return Promise.resolve(true);
     if (self.failed || self.destroyed) return Promise.resolve(false);
     return new Promise((resolve2) => self.readyWaiters.push(resolve2));
@@ -197,6 +238,7 @@ var FireYouTubeResolver = (() => {
       if (self.isReady) return;
       self.isReady = true;
       self.failed = null;
+      self.wakes = 0;
       clearTimeout(self.injectTimer);
       clearTimeout(self.readyTimer);
       console.log(`[YouTubeNative] The lookup page is ready (${Math.round(performance.now() - self.createdAt)} ms).`);
@@ -293,6 +335,7 @@ var FireYouTubeResolver = (() => {
       }
     });
     if (!msg.ok) {
+      if (msg.botCheck && /^tried/.test(String(msg.pot || ""))) self.potFailed = true;
       console.warn(`[YouTubeNative] ${id}: ${msg.reason}${msg.botCheck ? ` (PO token: ${msg.pot || "no word from the lookup page"})` : ""}`);
       if (msg.botCheck && String(self.core.params["youtube-block-test"]).toLowerCase() === "true") self.testBlock(id);
       return {
@@ -501,6 +544,7 @@ var FireYouTubeResolver = (() => {
   }
   function destroy(self) {
     self.destroyed = true;
+    clearTimeout(self.idleTimer);
     clearTimeout(self.injectTimer);
     clearTimeout(self.readyTimer);
     self.pending.forEach((p) => {
@@ -559,6 +603,9 @@ var FireYouTubeResolver = (() => {
     whenReady() {
       return whenReady(this);
     }
+    restWhenIdle() {
+      restWhenIdle(this);
+    }
     testBlock(id) {
       return testBlock(this, id);
     }
@@ -579,6 +626,7 @@ var FireYouTubeResolver = (() => {
      * check (yt-resolve.js potRetry): the `youtube-po-token` setting, on unless it's "false".
      */
     allowsPoToken() {
+      if (this.potFailed && this.reopened) return false;
       return String(this.core.params["youtube-po-token"]).toLowerCase() !== "false";
     }
     /** How many times a video has been forgotten: a lookup from before the last forget is stale. */

@@ -58,6 +58,7 @@ import type {
   ResumePoint,
   ScreenNotice,
   SpaceSurfaceState,
+  SpareBrowser,
   SpeakerPlace,
   SwapButtonState,
   TimerHandle,
@@ -115,6 +116,7 @@ export class Core implements CoreState {
   browser?: BrowserState | null;
   browserAcks?: Record<string, () => void>;
   spaceSurface?: SpaceSurfaceState | null;
+  spareBrowser?: SpareBrowser | null;
   secondScreens?: Set<BSMaterialComponent>;
   secondScreenCount?: number;
   secondScreenAskLogged?: boolean;
@@ -214,6 +216,7 @@ export class Core implements CoreState {
   handVolumeBlocks?: BSGameObject[] | null;
   handVolumePress?: HandVolumePress;
   handPose?: PoseSample | null;
+  headWatched?: BSGameObject | null;
   watchingMode?: boolean;
   onSpaceStateChanged?: ((e: never) => void) | null;
   onSpaceStateError?: ((e: never) => void) | null;
@@ -518,8 +521,8 @@ export class Core implements CoreState {
   sendUnavailable(): void {
     return nativeMod.sendUnavailable(this);
   }
-  removeBrowser(): void {
-    return screenMod.removeBrowser(this);
+  removeBrowser(keep?: boolean): void {
+    return screenMod.removeBrowser(this, keep);
   }
   createBrowser(url: string, surface?: SpaceSurfaceState | null): void {
     return screenMod.createBrowser(this, url, surface);
@@ -857,6 +860,9 @@ export class Core implements CoreState {
   }
   removeHeadMarker(): void {
     return audioHead.removeHeadMarker(this);
+  }
+  syncHeadWatch(): void {
+    return audioHead.syncHeadWatch(this);
   }
   watchWorldPose(go: BSGameObject, key: 'handPose'): Promise<void> {
     return audioHead.watchWorldPose(this, go, key);
@@ -1198,6 +1204,7 @@ export class Core implements CoreState {
 
     // The world's objects: the screen, buttons, hand controls and anything else made here.
     this.removeBrowser();
+    screenMod.dropSpareBrowser(this);
     this.releaseSecondScreens(); // black, and findable by the next player
     // The space page goes back to how it was (Altspace's space-page screen).
     this.releaseSpaceSurface();

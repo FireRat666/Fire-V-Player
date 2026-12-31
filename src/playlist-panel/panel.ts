@@ -233,6 +233,9 @@ export class FirePlaylistPanel implements PanelState {
   catchMaking?: boolean;
   handGen?: number;
   handMarkers?: BSGameObject[];
+  handSides?: Map<BSGameObject, 'left' | 'right'>;
+  handsWatched?: Set<BSGameObject>;
+  dragBar?: PanelElement | null;
   handPoses?: Partial<Record<'left' | 'right', Pose>>;
   onHandUserLeft?: ((e: never) => void) | null;
   onHandUserJoined?: ((e: never) => void) | null;

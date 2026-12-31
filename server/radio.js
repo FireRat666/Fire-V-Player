@@ -1,36 +1,34 @@
 // Generated from src/server/radio.ts by `npm run build`. Do not edit directly.
 
-const { Readable } = require("stream");
-const httpsLib = require("https");
-const { TtlCache } = require("./cache.js");
-const MediaSources = require("../public/media-sources.js");
-const AUDIO_FILE = /\.(mp3|m4a|aac|wav|flac|opus|ogg|oga)$/i;
-const SHOUTCAST = "https://directory.shoutcast.com";
-const INTERNET_RADIO = "https://www.internet-radio.com";
-const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
-const RELAY_UA = "FireVPlayer/1.0 (radio relay)";
-const TIMEOUT_MS = 1e4;
-const SEARCH_TTL_MS = 10 * 60 * 1e3;
-const STATION_TTL_MS = 10 * 60 * 1e3;
-const HTTPS_TTL_MS = 60 * 60 * 1e3;
-const RETRY_TTL_MS = 60 * 1e3;
-const MAX_RESULTS = 40;
-const MAX_PLAYLIST_BYTES = 64 * 1024;
-const MAX_RELAYS = Number(process.env.RADIO_RELAY_MAX) > 0 ? Number(process.env.RADIO_RELAY_MAX) : 40;
-const MAX_RELAYS_PER_IP = 3;
-const MAX_RELAY_MS = 8 * 60 * 60 * 1e3;
-const ATTEMPT_MS = 6e3;
-const AUDIO_TYPE = /^(audio\/|application\/ogg|video\/mp2t|application\/octet-stream)/i;
-const PLAYLIST_TYPE = /mpegurl|scpls|xspf|x-pls/i;
-const HLS_TYPE = /^(application|audio)\/(vnd\.apple\.mpegurl|x-mpegurl|mpegurl)$/i;
-const PLAYLIST_START = /^\s*(#EXTM3U|\[playlist\]|<\?xml|<playlist[\s>]|https?:\/\/)/i;
-const startsPlaylist = (head) => PLAYLIST_START.test(String(head || "").replace(/^\ufeff|^\xef\xbb\xbf/, ""));
-const HLS = "application/vnd.apple.mpegurl";
-const cache = new TtlCache({ maxEntries: 500 });
-const relays = { total: 0, byIp: /* @__PURE__ */ new Map() };
-const lists = () => require("./lists.js");
-const clean = (s, max = 200) => String(s || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
-const decodeEntities = (s) => String(s || "").replace(/&#(\d+);/g, (m, n) => Number(n) > 0 && Number(n) <= 1114111 ? String.fromCodePoint(Number(n)) : m).replace(/&#x([0-9a-f]+);/gi, (m, n) => parseInt(n, 16) > 0 && parseInt(n, 16) <= 1114111 ? String.fromCodePoint(parseInt(n, 16)) : m).replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+// src/server/radio/deps.ts
+var { Readable } = require("stream");
+var httpsLib = require("https");
+var { TtlCache } = require("./cache.js");
+var MediaSources = require("../public/media-sources.js");
+
+// src/server/radio/common.ts
+var AUDIO_FILE = /\.(mp3|m4a|aac|wav|flac|opus|ogg|oga)$/i;
+var SHOUTCAST = "https://directory.shoutcast.com";
+var INTERNET_RADIO = "https://www.internet-radio.com";
+var UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+var RELAY_UA = "FireVPlayer/1.0 (radio relay)";
+var TIMEOUT_MS = 1e4;
+var SEARCH_TTL_MS = 10 * 60 * 1e3;
+var STATION_TTL_MS = 10 * 60 * 1e3;
+var HTTPS_TTL_MS = 60 * 60 * 1e3;
+var RETRY_TTL_MS = 60 * 1e3;
+var MAX_RESULTS = 40;
+var MAX_PLAYLIST_BYTES = 64 * 1024;
+var AUDIO_TYPE = /^(audio\/|application\/ogg|video\/mp2t|application\/octet-stream)/i;
+var PLAYLIST_TYPE = /mpegurl|scpls|xspf|x-pls/i;
+var HLS_TYPE = /^(application|audio)\/(vnd\.apple\.mpegurl|x-mpegurl|mpegurl)$/i;
+var PLAYLIST_START = /^\s*(#EXTM3U|\[playlist\]|<\?xml|<playlist[\s>]|https?:\/\/)/i;
+var startsPlaylist = (head) => PLAYLIST_START.test(String(head || "").replace(/^\ufeff|^\xef\xbb\xbf/, ""));
+var HLS = "application/vnd.apple.mpegurl";
+var cache = new TtlCache({ maxEntries: 500 });
+var lists = () => require("./lists.js");
+var clean = (s, max = 200) => String(s || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+var decodeEntities = (s) => String(s || "").replace(/&#(\d+);/g, (m, n) => Number(n) > 0 && Number(n) <= 1114111 ? String.fromCodePoint(Number(n)) : m).replace(/&#x([0-9a-f]+);/gi, (m, n) => parseInt(n, 16) > 0 && parseInt(n, 16) <= 1114111 ? String.fromCodePoint(parseInt(n, 16)) : m).replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 async function readLimited(res, max, tooBig) {
   const reader = res.body.getReader();
   const chunks = [];
@@ -50,393 +48,13 @@ async function readLimited(res, max, tooBig) {
   }
   return Buffer.concat(chunks);
 }
-function relayOn() {
-  return /^(on|true|1|yes)$/i.test(String(process.env.RADIO_RELAY || "").trim());
-}
-function stationLink(id) {
-  return `${SHOUTCAST}/sbin/tunein-station.m3u?id=${id}`;
-}
-function parsePlaylist(text) {
-  const body = String(text || "").replace(/^\ufeff/, "");
-  const isUrl = (s) => /^https?:\/\/\S+$/i.test(s);
-  if (/^\s*<\?xml|<playlist[\s>]/i.test(body) && /<location>/i.test(body)) {
-    const streams2 = [];
-    for (const m of body.matchAll(/<track>([\s\S]*?)<\/track>/gi)) {
-      const url = decodeEntities(((/<location>([\s\S]*?)<\/location>/i.exec(m[1]) || [])[1] || "").trim());
-      const title2 = decodeEntities(((/<title>([\s\S]*?)<\/title>/i.exec(m[1]) || [])[1] || "").trim());
-      if (isUrl(url)) streams2.push({ url, title: clean(title2) });
-    }
-    const outside = body.replace(/<trackList>[\s\S]*<\/trackList>/i, "");
-    const title = decodeEntities(((/<title>([\s\S]*?)<\/title>/i.exec(outside) || [])[1] || "").trim());
-    return { title: clean(title) || streams2[0] && streams2[0].title || "", streams: streams2, format: "xspf" };
-  }
-  if (/^\s*\[playlist\]/i.test(body)) {
-    const files = {};
-    const titles = {};
-    for (const raw of body.split(/\r?\n/)) {
-      const m = /^\s*(File|Title)(\d+)\s*=\s*(.*?)\s*$/i.exec(raw);
-      if (!m) continue;
-      (m[1].toLowerCase() === "file" ? files : titles)[m[2]] = m[3];
-    }
-    const streams2 = Object.keys(files).sort((a, b) => Number(a) - Number(b)).filter((n) => isUrl(files[n])).map((n) => ({ url: files[n], title: clean(titles[n]) }));
-    return { title: streams2[0] && streams2[0].title || "", streams: streams2, format: "pls" };
-  }
-  const streams = [];
-  let pending = "";
-  for (const raw of body.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line) continue;
-    if (line.startsWith("#")) {
-      const inf = /^#EXTINF:[^,]*,(.*)$/i.exec(line);
-      if (inf) pending = inf[1].trim();
-      continue;
-    }
-    if (isUrl(line)) streams.push({ url: line, title: clean(pending) });
-    pending = "";
-  }
-  return { title: streams[0] && streams[0].title || "", streams, format: "m3u" };
-}
-function looksLikeRadio(text, type) {
-  const parsed = parsePlaylist(text);
-  if (!parsed.streams.length) return false;
-  if (parsed.format !== "m3u") return true;
-  if (new Set(parsed.streams.map((s) => s.title.toLowerCase()).filter(Boolean)).size > 1) return false;
-  if (parsed.streams.some((s) => {
-    const d = MediaSources.detect(s.url);
-    return !!d && d.type !== "radio";
-  })) return false;
-  if (parsed.streams.some((s) => {
-    const l = lists().listSource(s.url);
-    return !!l && l.kind !== "file";
-  })) return false;
-  return /mpegurl|scpls/i.test(type || "") || parsed.streams.length <= 10;
-}
-async function readStation(url, asPlayer) {
-  const res = await lists().fetchPublic(url, { headers: { "User-Agent": asPlayer ? RELAY_UA : UA, "Accept": "*/*" } });
-  const type = String(res.headers.get("content-type") || "").toLowerCase();
-  const cancel = async () => {
-    try {
-      await res.body?.cancel();
-    } catch (e) {
-    }
-  };
-  if (!res.ok) {
-    await cancel();
-    throw new Error(res.status === 404 ? "That station doesn't exist (any more)." : `The station's site answered ${res.status}.`);
-  }
-  const stream = async () => {
-    await cancel();
-    return { title: clean(res.headers.get("icy-name"), 120), streams: [url] };
-  };
-  const sound = AUDIO_TYPE.test(type) && !PLAYLIST_TYPE.test(type);
-  if (sound && !/^application\/octet-stream/i.test(type)) return stream();
-  const reader = res.body.getReader();
-  const chunks = [];
-  let total = 0;
-  if (sound) {
-    let done = false;
-    while (total < 512 && !done) {
-      const next = await reader.read();
-      done = next.done;
-      if (next.value) {
-        chunks.push(next.value);
-        total += next.value.length;
-      }
-    }
-    if (!startsPlaylist(Buffer.concat(chunks).toString("latin1", 0, 512))) {
-      try {
-        await reader.cancel();
-      } catch (e) {
-      }
-      return { title: clean(res.headers.get("icy-name"), 120), streams: [url] };
-    }
-    if (total > MAX_PLAYLIST_BYTES) {
-      try {
-        await reader.cancel();
-      } catch (e) {
-      }
-      throw new Error("That isn't a radio station's playlist (it's too big).");
-    }
-    if (done) return finish();
-  }
-  for (; ; ) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > MAX_PLAYLIST_BYTES) {
-      try {
-        await reader.cancel();
-      } catch (e) {
-      }
-      throw new Error("That isn't a radio station's playlist (it's too big).");
-    }
-    chunks.push(value);
-  }
-  return finish();
-  function finish() {
-    const latin = /charset=iso-8859-1/i.test(type) && !/xspf/i.test(type);
-    const text = Buffer.concat(chunks).toString(latin ? "latin1" : "utf8");
-    const parsed = parsePlaylist(text);
-    if (!parsed.streams.length) {
-      if (!asPlayer && /text\/html/i.test(type)) return readStation(url, true);
-      throw new Error("That link has no radio stream in it.");
-    }
-    const named = parsed.format === "m3u" && new Set(parsed.streams.map((s) => s.title.toLowerCase()).filter(Boolean)).size > 1;
-    return { title: parsed.title, streams: parsed.streams.map((s) => s.url).slice(0, 10), named };
-  }
-}
-function fetchAddress(link, media) {
-  if (media.site === "shoutcast") return `${SHOUTCAST}/sbin/tunein-station.xspf?id=${media.id}`;
-  const u = new URL(link);
-  u.hash = "";
-  return u.href;
-}
-function station(link) {
-  const media = MediaSources.detect(link);
-  if (!media || media.type !== "radio") return Promise.reject(new Error("That isn't a radio station's link."));
-  const key = media.site ? `${media.site}:${media.id}` : `link:${fetchAddress(link, media)}`;
-  return cache.remember(`station:${key}`, STATION_TTL_MS, async () => {
-    try {
-      if (media.site === "radiobrowser") return await radioBrowserStation(media.id);
-      if (media.site === "internetradio" && media.listed) return await readStation(media.id);
-      if (media.site === "internetradio") return await internetRadioStation(media.id);
-      if (!media.site && AUDIO_FILE.test(new URL(link).pathname)) {
-        const stream = fetchAddress(link, media);
-        const named = await readStation(stream).then((st) => st.title, () => "");
-        const title = /^[\w.-]*_[\w.-]*$/.test(named) ? "" : named;
-        return { title, streams: [stream] };
-      }
-      if (media.site === "rcast") return await readStation(`https://stream.rcast.net/${media.id}`);
-      if (media.site === "rmc") return await rmcStation(media.id);
-      if (media.site === "ondacast") return await ondacastStation(media.id);
-      if (media.site === "somafm") {
-        const s = await readStation(`https://api.somafm.com/${media.id}.pls`);
-        return { title: s.title.replace(/\s*\(#\d+\).*$/, ""), streams: s.streams };
-      }
-      return await readStation(fetchAddress(link, media));
-    } catch (e) {
-      const msg = e.message;
-      console.warn(`[RADIO] ${key}: ${msg}`);
-      throw new Error(e instanceof lists().ListError || /station|radio|answered/.test(msg || "") ? msg : "Couldn't reach that radio station. Try again in a moment.");
-    }
-  });
-}
-const stationTitle = (t) => clean(String(t || "").replace(/^\(#\d+\s*-\s*\d+\/\d+\)\s*/, ""), 120);
-async function resolveLink(link) {
-  const media = MediaSources.detect(link);
-  if (!media || media.type !== "radio") return null;
-  const s = await station(link);
-  const keep = media.site === "shoutcast" ? stationLink(media.id) : media.site === "radiobrowser" ? `https://www.radio-browser.info/history/${media.id}` : media.site === "somafm" ? `https://somafm.com/${media.id}/` : media.site === "internetradio" ? media.listed ? `${media.id}#internet-radio` : internetRadioLink(media.id) : media.site === "rcast" ? `https://www.rcast.net/dir/${media.id}` : media.site === "rmc" ? `${RMC}/${media.id}/` : media.site === "ondacast" ? `https://ondacast.com/station/${media.id}` : String(link).trim();
-  return { title: `${stationTitle(s.title) || MediaSources.nameFromLink(keep)} (radio)`, thumbnail: "", duration: 0, link: keep };
-}
-function isStationStream(url) {
-  const m = MediaSources.detect(url);
-  if (!m || m.type === "radio") return true;
-  const p = MediaSources.parseUrl(m.url || url);
-  return m.type === "file" && !!p && AUDIO_FILE.test(p.pathname);
-}
-async function soundStation(link) {
-  const m = MediaSources.detect(link);
-  const u = MediaSources.parseUrl(link);
-  if (!m || m.type !== "file" || m.url || m.archive || m.loc || m.eso || !u || !/^https?:$/.test(u.protocol) || !AUDIO_FILE.test(u.pathname)) return null;
-  const marked = new URL(u.href);
-  marked.hash = "radio";
-  if (marked.href.length > 1e3) return null;
-  const live = await isLive(u.href);
-  if (!live || live === "refused" && u.protocol === "https:") return null;
-  try {
-    const item = await resolveLink(marked.href);
-    return item && live === "refused" ? { ...item, refused: true } : item;
-  } catch (e) {
-    return null;
-  }
-}
-async function isLive(url) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5e3);
-  try {
-    const headers = { "User-Agent": RELAY_UA, "Accept": "*/*", "Accept-Encoding": "identity", "Icy-MetaData": "0" };
-    const res = await lists().fetchPublic(url, { signal: controller.signal, headers });
-    const h = res.headers;
-    try {
-      await res.body?.cancel();
-    } catch (e) {
-    }
-    if ([401, 403, 451].includes(res.status)) return /xml|json/i.test(h.get("content-type") || "") ? false : "refused";
-    if (!res.ok) return false;
-    if (h.get("content-length") && /bytes/i.test(h.get("accept-ranges") || "")) return false;
-    if ([...h.keys()].some((k) => /^icy-/i.test(k))) return true;
-    const type = String(h.get("content-type") || "");
-    if (!AUDIO_TYPE.test(type) || PLAYLIST_TYPE.test(type) || h.get("content-length") || /bytes/i.test(h.get("accept-ranges") || "")) return false;
-    const probe = await lists().fetchPublic(url, { signal: controller.signal, headers: { ...headers, Range: "bytes=0-0" } });
-    try {
-      await probe.body?.cancel();
-    } catch (e) {
-    }
-    const probeType = String(probe.headers.get("content-type") || "");
-    return probe.status === 200 && AUDIO_TYPE.test(probeType) && !PLAYLIST_TYPE.test(probeType);
-  } catch (e) {
-    return false;
-  } finally {
-    clearTimeout(timer);
-    controller.abort();
-  }
-}
-async function sniff(link) {
-  const u = MediaSources.parseUrl(link);
-  if (!u || MediaSources.detect(link)) return null;
-  u.hash = "radio";
-  try {
-    const s = await station(u.href);
-    if (s.named || !s.streams.every(isStationStream)) return null;
-    const addr = fetchAddress(u.href, MediaSources.detect(u.href));
-    const files = s.streams.filter((x) => x !== addr && (MediaSources.detect(x) || {}).type === "file");
-    if (files.length && !(await Promise.all(files.map(isLive))).every(Boolean)) return null;
-    return await resolveLink(u.href);
-  } catch (e) {
-    return null;
-  }
-}
-async function answersWithSound(url, ua = UA, httpsOnly = /^https:/i.test(url), info = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5e3);
-  try {
-    const res = await lists().fetchPublic(url, { signal: controller.signal, httpsOnly, headers: { "User-Agent": ua, "Accept": "*/*", "Accept-Encoding": "identity" } });
-    info.status = res.status;
-    const type = String(res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-    const generic = type === "application/octet-stream";
-    const m3u8 = [url, res.finalUrl || url].some((u) => /\.m3u8($|\?)/i.test(u));
-    if (res.ok && (HLS_TYPE.test(type) || m3u8 || generic)) {
-      let head = "";
-      try {
-        const reader = res.body.getReader();
-        while (head.length < 2048) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          head += Buffer.from(value).toString("latin1");
-        }
-        try {
-          await reader.cancel();
-        } catch (e) {
-        }
-      } catch (e) {
-      }
-      controller.abort();
-      if (/^\s*#EXTM3U[\s\S]*#EXT-X-/.test(head)) return HLS;
-      if (generic && !head) throw new Error("The stream sent nothing in time.");
-      return generic && !startsPlaylist(head) ? type : "";
-    }
-    if (!(res.ok && AUDIO_TYPE.test(type) && !PLAYLIST_TYPE.test(type))) {
-      controller.abort();
-      try {
-        await res.body?.cancel();
-      } catch (e) {
-      }
-      return "";
-    }
-    let got = false;
-    try {
-      const reader = res.body.getReader();
-      for (; ; ) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value && value.length) {
-          got = true;
-          break;
-        }
-      }
-      try {
-        await reader.cancel();
-      } catch (e) {
-      }
-    } catch (e) {
-    }
-    controller.abort();
-    if (!got) throw new Error("The stream sent no sound.");
-    return type;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-async function httpsVersion(url, onUnreachable) {
-  const key = `https:${url}`;
-  try {
-    let fresh = false;
-    const found = await cache.remember(key, HTTPS_TTL_MS, async () => {
-      fresh = true;
-      const u = new URL(url);
-      u.protocol = "https:";
-      if (u.port === "80") u.port = "";
-      const tries = [u.href];
-      if (u.pathname === "/" && !u.search) tries.push(`${u.origin}/;`);
-      let unreachable = null;
-      let refused = null;
-      for (const t of tries) {
-        try {
-          const info = {};
-          const type = await answersWithSound(t, UA, void 0, info);
-          if (type) return { url: t, type };
-          if (!refused && info.status !== void 0 && [401, 403, 451].includes(info.status)) refused = t;
-        } catch (e) {
-          unreachable = e;
-        }
-      }
-      if (refused) return { url: refused, type: "", refused: true };
-      if (unreachable) throw unreachable;
-      return null;
-    });
-    if (!found && fresh) cache.set(key, null, RETRY_TTL_MS);
-    return found;
-  } catch (e) {
-    if (onUnreachable) onUnreachable(e);
-    return null;
-  }
-}
-async function streamFor(link) {
-  const s = await station(link);
-  let unsure = false;
-  let refused = null;
-  for (const url of s.streams.slice(0, 3)) {
-    const m3u8 = /\.m3u8($|\?)/i.test(url);
-    const ownPort = /^http:/i.test(url) && !!new URL(url).port;
-    const https = await httpsVersion(url, () => {
-      if (!ownPort) unsure = true;
-    });
-    if (https && https.refused) {
-      refused = refused || https.url;
-      continue;
-    }
-    if (m3u8 && /^https:/i.test(url)) {
-      if (https) return { url: https.url, live: true };
-      continue;
-    }
-    if (https && https.type === HLS) return { url: https.url, live: true };
-    if (m3u8) continue;
-    if (https) return /^video\/mp2t$/i.test(https.type) ? { url: https.url, live: true, type: "mpegts" } : { url: https.url, live: true, audio: true };
-  }
-  const media = MediaSources.detect(link);
-  if (unsure && !refused && media && !media.site && AUDIO_FILE.test(new URL(link).pathname) && /^https:/i.test(s.streams[0] || "")) {
-    return { url: s.streams[0], live: true, audio: true };
-  }
-  const guess = () => /\.m3u8($|\?)/i.test(refused) ? { url: refused, live: true } : { url: refused, live: true, audio: true };
-  if (refused && !relayOn()) return guess();
-  if (!relayOn() && unsure) throw new Error("Couldn't reach that station over https just now. Try again in a moment.");
-  if (!relayOn()) throw new Error("This station only streams over http, which can't play here (only https streams can). Try another station.");
-  let first = -1, type = "";
-  for (let i = 0; i < Math.min(3, s.streams.length); i++) {
-    const t = await relayType(s.streams[i]);
-    if (t && t !== HLS && AUDIO_TYPE.test(t) && !PLAYLIST_TYPE.test(t)) {
-      first = i;
-      type = t;
-      break;
-    }
-  }
-  if (first < 0 && refused) return guess();
-  if (first < 0) throw new Error("This station's stream couldn't be reached as sound, so it can't play here. Try another station.");
-  const ts = /^video\/mp2t$/i.test(type);
-  const relayed = { url: `/api/radio?link=${encodeURIComponent(link)}&u=${encodeURIComponent(s.streams[first])}&kind=${ts ? "ts" : "audio"}`, live: true };
-  return ts ? { ...relayed, type: "mpegts" } : { ...relayed, audio: true };
-}
+
+// src/server/radio/relay.ts
+var MAX_RELAYS = Number(process.env.RADIO_RELAY_MAX) > 0 ? Number(process.env.RADIO_RELAY_MAX) : 40;
+var MAX_RELAYS_PER_IP = 3;
+var MAX_RELAY_MS = 8 * 60 * 60 * 1e3;
+var ATTEMPT_MS = 6e3;
+var relays = { total: 0, byIp: /* @__PURE__ */ new Map() };
 async function relayType(url) {
   const key = `relaytype:${url}`;
   try {
@@ -611,6 +229,153 @@ async function relay(req, res, allowed) {
   release();
   if (!res.headersSent) res.status(502).json({ error: lastError });
 }
+
+// src/server/radio/streams.ts
+function relayOn() {
+  return /^(on|true|1|yes)$/i.test(String(process.env.RADIO_RELAY || "").trim());
+}
+async function answersWithSound(url, ua = UA, httpsOnly = /^https:/i.test(url), info = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5e3);
+  try {
+    const res = await lists().fetchPublic(url, { signal: controller.signal, httpsOnly, headers: { "User-Agent": ua, "Accept": "*/*", "Accept-Encoding": "identity" } });
+    info.status = res.status;
+    const type = String(res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    const generic = type === "application/octet-stream";
+    const m3u8 = [url, res.finalUrl || url].some((u) => /\.m3u8($|\?)/i.test(u));
+    if (res.ok && (HLS_TYPE.test(type) || m3u8 || generic)) {
+      let head = "";
+      try {
+        const reader = res.body.getReader();
+        while (head.length < 2048) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          head += Buffer.from(value).toString("latin1");
+        }
+        try {
+          await reader.cancel();
+        } catch (e) {
+        }
+      } catch (e) {
+      }
+      controller.abort();
+      if (/^\s*#EXTM3U[\s\S]*#EXT-X-/.test(head)) return HLS;
+      if (generic && !head) throw new Error("The stream sent nothing in time.");
+      return generic && !startsPlaylist(head) ? type : "";
+    }
+    if (!(res.ok && AUDIO_TYPE.test(type) && !PLAYLIST_TYPE.test(type))) {
+      controller.abort();
+      try {
+        await res.body?.cancel();
+      } catch (e) {
+      }
+      return "";
+    }
+    let got = false;
+    try {
+      const reader = res.body.getReader();
+      for (; ; ) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.length) {
+          got = true;
+          break;
+        }
+      }
+      try {
+        await reader.cancel();
+      } catch (e) {
+      }
+    } catch (e) {
+    }
+    controller.abort();
+    if (!got) throw new Error("The stream sent no sound.");
+    return type;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function httpsVersion(url, onUnreachable) {
+  const key = `https:${url}`;
+  try {
+    let fresh = false;
+    const found = await cache.remember(key, HTTPS_TTL_MS, async () => {
+      fresh = true;
+      const u = new URL(url);
+      u.protocol = "https:";
+      if (u.port === "80") u.port = "";
+      const tries = [u.href];
+      if (u.pathname === "/" && !u.search) tries.push(`${u.origin}/;`);
+      let unreachable = null;
+      let refused = null;
+      for (const t of tries) {
+        try {
+          const info = {};
+          const type = await answersWithSound(t, UA, void 0, info);
+          if (type) return { url: t, type };
+          if (!refused && info.status !== void 0 && [401, 403, 451].includes(info.status)) refused = t;
+        } catch (e) {
+          unreachable = e;
+        }
+      }
+      if (refused) return { url: refused, type: "", refused: true };
+      if (unreachable) throw unreachable;
+      return null;
+    });
+    if (!found && fresh) cache.set(key, null, RETRY_TTL_MS);
+    return found;
+  } catch (e) {
+    if (onUnreachable) onUnreachable(e);
+    return null;
+  }
+}
+async function streamFor(link) {
+  const s = await station(link);
+  let unsure = false;
+  let refused = null;
+  for (const url of s.streams.slice(0, 3)) {
+    const m3u8 = /\.m3u8($|\?)/i.test(url);
+    const ownPort = /^http:/i.test(url) && !!new URL(url).port;
+    const https = await httpsVersion(url, () => {
+      if (!ownPort) unsure = true;
+    });
+    if (https && https.refused) {
+      refused = refused || https.url;
+      continue;
+    }
+    if (m3u8 && /^https:/i.test(url)) {
+      if (https) return { url: https.url, live: true };
+      continue;
+    }
+    if (https && https.type === HLS) return { url: https.url, live: true };
+    if (m3u8) continue;
+    if (https) return /^video\/mp2t$/i.test(https.type) ? { url: https.url, live: true, type: "mpegts" } : { url: https.url, live: true, audio: true };
+  }
+  const media = MediaSources.detect(link);
+  if (unsure && !refused && media && !media.site && AUDIO_FILE.test(new URL(link).pathname) && /^https:/i.test(s.streams[0] || "")) {
+    return { url: s.streams[0], live: true, audio: true };
+  }
+  const guess = () => /\.m3u8($|\?)/i.test(refused) ? { url: refused, live: true } : { url: refused, live: true, audio: true };
+  if (refused && !relayOn()) return guess();
+  if (!relayOn() && unsure) throw new Error("Couldn't reach that station over https just now. Try again in a moment.");
+  if (!relayOn()) throw new Error("This station only streams over http, which can't play here (only https streams can). Try another station.");
+  let first = -1, type = "";
+  for (let i = 0; i < Math.min(3, s.streams.length); i++) {
+    const t = await relayType(s.streams[i]);
+    if (t && t !== HLS && AUDIO_TYPE.test(t) && !PLAYLIST_TYPE.test(t)) {
+      first = i;
+      type = t;
+      break;
+    }
+  }
+  if (first < 0 && refused) return guess();
+  if (first < 0) throw new Error("This station's stream couldn't be reached as sound, so it can't play here. Try another station.");
+  const ts = /^video\/mp2t$/i.test(type);
+  const relayed = { url: `/api/radio?link=${encodeURIComponent(link)}&u=${encodeURIComponent(s.streams[first])}&kind=${ts ? "ts" : "audio"}`, live: true };
+  return ts ? { ...relayed, type: "mpegts" } : { ...relayed, audio: true };
+}
+
+// src/server/radio/directories.ts
 function shoutcastItem(st) {
   const bits = [clean(st.Genre, 40), st.Bitrate ? `${st.Bitrate} kbps` : "", st.Listeners ? `${st.Listeners} listening` : ""].filter(Boolean);
   return {
@@ -639,8 +404,8 @@ function searchShoutcast(term) {
     return (Array.isArray(list) ? list : []).filter((st) => st && /^\d{1,12}$/.test(String(st.ID))).slice(0, MAX_RESULTS).map(shoutcastItem);
   });
 }
-const RB_UA = "FireVPlayer/1.0";
-const RB_FALLBACK = ["de1.api.radio-browser.info", "de2.api.radio-browser.info", "fi1.api.radio-browser.info"];
+var RB_UA = "FireVPlayer/1.0";
+var RB_FALLBACK = ["de1.api.radio-browser.info", "de2.api.radio-browser.info", "fi1.api.radio-browser.info"];
 function rbJson(url) {
   return new Promise((resolve, reject) => {
     const deadline = setTimeout(() => req.destroy(new Error("Timed out")), TIMEOUT_MS);
@@ -781,7 +546,7 @@ async function searchSomaFM(term) {
   const text = (c) => [c.title, c.genre, c.description, c.dj, c.id].map((x) => String(x || "").toLowerCase()).join(" ");
   return all.filter((c) => everything || words.every((w) => text(c).includes(w))).sort((a, b) => (Number(b.listeners) || 0) - (Number(a.listeners) || 0)).slice(0, 100).map(somaItem);
 }
-const internetRadioLink = (id) => `${INTERNET_RADIO}/station/${id}/`;
+var internetRadioLink = (id) => `${INTERNET_RADIO}/station/${id}/`;
 async function internetRadioPage(url) {
   const res = await fetch(url, { headers: { "user-agent": UA, accept: "text/html" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (res.status === 404) {
@@ -865,11 +630,325 @@ function searchInternetRadio(term) {
     return items.slice(0, 50);
   });
 }
-const NOW_PLAYING_TTL_MS = 12 * 1e3;
-const NO_SONG_TTL_MS = 5 * 60 * 1e3;
-const NOW_PLAYING_TIMEOUT_MS = 1e4;
-const MAX_METAINT = 128 * 1024;
-const SONG_DATE_SLACK_MS = 3 * 60 * 60 * 1e3;
+
+// src/server/radio/station-sites.ts
+var RMC = "https://www.radiomontecarlo.net";
+var RMC_MAIN_STREAM = "https://icy.unitedradio.it/RMC.aac";
+async function rmcPage(path, exact) {
+  const res = await fetch(`${RMC}/${path}/`, { headers: { "user-agent": UA, accept: "text/html" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!res.ok) {
+    try {
+      await res.body?.cancel();
+    } catch (e) {
+    }
+    if (res.status === 404) return null;
+    throw new Error(`Radio Monte Carlo's site answered ${res.status}.`);
+  }
+  if (exact && res.url && new URL(res.url).pathname.replace(/\/+$/, "") !== `/${path}`) {
+    try {
+      await res.body?.cancel();
+    } catch (e) {
+    }
+    return null;
+  }
+  return (await readLimited(res, 2 * 1024 * 1024, "Radio Monte Carlo's page is too big.")).toString("utf8");
+}
+var rmcStream = (html) => ((/https:\\?\/\\?\/icy\.unitedradio\.it\\?\/[A-Za-z0-9._-]{1,80}/.exec(html || "") || [])[0] || "").replace(/\\/g, "");
+var rmcTitle = (html) => clean(decodeEntities((/<meta property="og:title" content="([^"]*)"/.exec(html || "") || [])[1] || "").replace(/\s*-\s*Radio Monte Carlo\s*$/i, ""), 120);
+async function rmcStation(id) {
+  const [kind, slug] = id.split("/");
+  if (kind === "web-radio" || kind === "playlist") {
+    const html = await rmcPage(`web-radio/${slug}`, true);
+    const stream2 = rmcStream(html);
+    if (stream2) return { title: rmcTitle(html) || "Radio Monte Carlo", streams: [stream2] };
+    if (kind === "web-radio") throw new Error(html ? "That Radio Monte Carlo page has no radio stream in it." : "That Radio Monte Carlo station doesn't exist (any more).");
+  }
+  let stream = "";
+  try {
+    stream = rmcStream(await rmcPage("radio-onair"));
+  } catch (e) {
+  }
+  return { title: "Radio Monte Carlo", streams: [stream || RMC_MAIN_STREAM] };
+}
+async function ondacastStation(slug) {
+  const res = await fetch(
+    `https://ondacast.com/api/v2/stations/${encodeURIComponent(slug)}`,
+    { headers: { "user-agent": UA, accept: "application/json" }, signal: AbortSignal.timeout(15e3) }
+  );
+  if (res.status === 404) {
+    try {
+      await res.body?.cancel();
+    } catch (e) {
+    }
+    throw new Error("That OndaCast station doesn't exist (any more).");
+  }
+  if (!res.ok) {
+    try {
+      await res.body?.cancel();
+    } catch (e) {
+    }
+    throw new Error(`OndaCast answered ${res.status}.`);
+  }
+  const body = JSON.parse((await readLimited(res, 256 * 1024, "OndaCast's answer is too big.")).toString("utf8"));
+  const st = body && body.data;
+  const stream = String(st && st.stream_url || "");
+  if (!/^https?:\/\//i.test(stream)) throw new Error("That OndaCast station has no stream.");
+  return { title: clean(st.name, 120) || "OndaCast station", streams: [stream] };
+}
+
+// src/server/radio/stations.ts
+function stationLink(id) {
+  return `${SHOUTCAST}/sbin/tunein-station.m3u?id=${id}`;
+}
+function parsePlaylist(text) {
+  const body = String(text || "").replace(/^\ufeff/, "");
+  const isUrl = (s) => /^https?:\/\/\S+$/i.test(s);
+  if (/^\s*<\?xml|<playlist[\s>]/i.test(body) && /<location>/i.test(body)) {
+    const streams2 = [];
+    for (const m of body.matchAll(/<track>([\s\S]*?)<\/track>/gi)) {
+      const url = decodeEntities(((/<location>([\s\S]*?)<\/location>/i.exec(m[1]) || [])[1] || "").trim());
+      const title2 = decodeEntities(((/<title>([\s\S]*?)<\/title>/i.exec(m[1]) || [])[1] || "").trim());
+      if (isUrl(url)) streams2.push({ url, title: clean(title2) });
+    }
+    const outside = body.replace(/<trackList>[\s\S]*<\/trackList>/i, "");
+    const title = decodeEntities(((/<title>([\s\S]*?)<\/title>/i.exec(outside) || [])[1] || "").trim());
+    return { title: clean(title) || streams2[0] && streams2[0].title || "", streams: streams2, format: "xspf" };
+  }
+  if (/^\s*\[playlist\]/i.test(body)) {
+    const files = {};
+    const titles = {};
+    for (const raw of body.split(/\r?\n/)) {
+      const m = /^\s*(File|Title)(\d+)\s*=\s*(.*?)\s*$/i.exec(raw);
+      if (!m) continue;
+      (m[1].toLowerCase() === "file" ? files : titles)[m[2]] = m[3];
+    }
+    const streams2 = Object.keys(files).sort((a, b) => Number(a) - Number(b)).filter((n) => isUrl(files[n])).map((n) => ({ url: files[n], title: clean(titles[n]) }));
+    return { title: streams2[0] && streams2[0].title || "", streams: streams2, format: "pls" };
+  }
+  const streams = [];
+  let pending = "";
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith("#")) {
+      const inf = /^#EXTINF:[^,]*,(.*)$/i.exec(line);
+      if (inf) pending = inf[1].trim();
+      continue;
+    }
+    if (isUrl(line)) streams.push({ url: line, title: clean(pending) });
+    pending = "";
+  }
+  return { title: streams[0] && streams[0].title || "", streams, format: "m3u" };
+}
+function looksLikeRadio(text, type) {
+  const parsed = parsePlaylist(text);
+  if (!parsed.streams.length) return false;
+  if (parsed.format !== "m3u") return true;
+  if (new Set(parsed.streams.map((s) => s.title.toLowerCase()).filter(Boolean)).size > 1) return false;
+  if (parsed.streams.some((s) => {
+    const d = MediaSources.detect(s.url);
+    return !!d && d.type !== "radio";
+  })) return false;
+  if (parsed.streams.some((s) => {
+    const l = lists().listSource(s.url);
+    return !!l && l.kind !== "file";
+  })) return false;
+  return /mpegurl|scpls/i.test(type || "") || parsed.streams.length <= 10;
+}
+async function readStation(url, asPlayer) {
+  const res = await lists().fetchPublic(url, { headers: { "User-Agent": asPlayer ? RELAY_UA : UA, "Accept": "*/*" } });
+  const type = String(res.headers.get("content-type") || "").toLowerCase();
+  const cancel = async () => {
+    try {
+      await res.body?.cancel();
+    } catch (e) {
+    }
+  };
+  if (!res.ok) {
+    await cancel();
+    throw new Error(res.status === 404 ? "That station doesn't exist (any more)." : `The station's site answered ${res.status}.`);
+  }
+  const stream = async () => {
+    await cancel();
+    return { title: clean(res.headers.get("icy-name"), 120), streams: [url] };
+  };
+  const sound = AUDIO_TYPE.test(type) && !PLAYLIST_TYPE.test(type);
+  if (sound && !/^application\/octet-stream/i.test(type)) return stream();
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  if (sound) {
+    let done = false;
+    while (total < 512 && !done) {
+      const next = await reader.read();
+      done = next.done;
+      if (next.value) {
+        chunks.push(next.value);
+        total += next.value.length;
+      }
+    }
+    if (!startsPlaylist(Buffer.concat(chunks).toString("latin1", 0, 512))) {
+      try {
+        await reader.cancel();
+      } catch (e) {
+      }
+      return { title: clean(res.headers.get("icy-name"), 120), streams: [url] };
+    }
+    if (total > MAX_PLAYLIST_BYTES) {
+      try {
+        await reader.cancel();
+      } catch (e) {
+      }
+      throw new Error("That isn't a radio station's playlist (it's too big).");
+    }
+    if (done) return finish();
+  }
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > MAX_PLAYLIST_BYTES) {
+      try {
+        await reader.cancel();
+      } catch (e) {
+      }
+      throw new Error("That isn't a radio station's playlist (it's too big).");
+    }
+    chunks.push(value);
+  }
+  return finish();
+  function finish() {
+    const latin = /charset=iso-8859-1/i.test(type) && !/xspf/i.test(type);
+    const text = Buffer.concat(chunks).toString(latin ? "latin1" : "utf8");
+    const parsed = parsePlaylist(text);
+    if (!parsed.streams.length) {
+      if (!asPlayer && /text\/html/i.test(type)) return readStation(url, true);
+      throw new Error("That link has no radio stream in it.");
+    }
+    const named = parsed.format === "m3u" && new Set(parsed.streams.map((s) => s.title.toLowerCase()).filter(Boolean)).size > 1;
+    return { title: parsed.title, streams: parsed.streams.map((s) => s.url).slice(0, 10), named };
+  }
+}
+function fetchAddress(link, media) {
+  if (media.site === "shoutcast") return `${SHOUTCAST}/sbin/tunein-station.xspf?id=${media.id}`;
+  const u = new URL(link);
+  u.hash = "";
+  return u.href;
+}
+function station(link) {
+  const media = MediaSources.detect(link);
+  if (!media || media.type !== "radio") return Promise.reject(new Error("That isn't a radio station's link."));
+  const key = media.site ? `${media.site}:${media.id}` : `link:${fetchAddress(link, media)}`;
+  return cache.remember(`station:${key}`, STATION_TTL_MS, async () => {
+    try {
+      if (media.site === "radiobrowser") return await radioBrowserStation(media.id);
+      if (media.site === "internetradio" && media.listed) return await readStation(media.id);
+      if (media.site === "internetradio") return await internetRadioStation(media.id);
+      if (!media.site && AUDIO_FILE.test(new URL(link).pathname)) {
+        const stream = fetchAddress(link, media);
+        const named = await readStation(stream).then((st) => st.title, () => "");
+        const title = /^[\w.-]*_[\w.-]*$/.test(named) ? "" : named;
+        return { title, streams: [stream] };
+      }
+      if (media.site === "rcast") return await readStation(`https://stream.rcast.net/${media.id}`);
+      if (media.site === "rmc") return await rmcStation(media.id);
+      if (media.site === "ondacast") return await ondacastStation(media.id);
+      if (media.site === "somafm") {
+        const s = await readStation(`https://api.somafm.com/${media.id}.pls`);
+        return { title: s.title.replace(/\s*\(#\d+\).*$/, ""), streams: s.streams };
+      }
+      return await readStation(fetchAddress(link, media));
+    } catch (e) {
+      const msg = e.message;
+      console.warn(`[RADIO] ${key}: ${msg}`);
+      throw new Error(e instanceof lists().ListError || /station|radio|answered/.test(msg || "") ? msg : "Couldn't reach that radio station. Try again in a moment.");
+    }
+  });
+}
+var stationTitle = (t) => clean(String(t || "").replace(/^\(#\d+\s*-\s*\d+\/\d+\)\s*/, ""), 120);
+async function resolveLink(link) {
+  const media = MediaSources.detect(link);
+  if (!media || media.type !== "radio") return null;
+  const s = await station(link);
+  const keep = media.site === "shoutcast" ? stationLink(media.id) : media.site === "radiobrowser" ? `https://www.radio-browser.info/history/${media.id}` : media.site === "somafm" ? `https://somafm.com/${media.id}/` : media.site === "internetradio" ? media.listed ? `${media.id}#internet-radio` : internetRadioLink(media.id) : media.site === "rcast" ? `https://www.rcast.net/dir/${media.id}` : media.site === "rmc" ? `${RMC}/${media.id}/` : media.site === "ondacast" ? `https://ondacast.com/station/${media.id}` : String(link).trim();
+  return { title: `${stationTitle(s.title) || MediaSources.nameFromLink(keep)} (radio)`, thumbnail: "", duration: 0, link: keep };
+}
+function isStationStream(url) {
+  const m = MediaSources.detect(url);
+  if (!m || m.type === "radio") return true;
+  const p = MediaSources.parseUrl(m.url || url);
+  return m.type === "file" && !!p && AUDIO_FILE.test(p.pathname);
+}
+async function soundStation(link) {
+  const m = MediaSources.detect(link);
+  const u = MediaSources.parseUrl(link);
+  if (!m || m.type !== "file" || m.url || m.archive || m.loc || m.eso || !u || !/^https?:$/.test(u.protocol) || !AUDIO_FILE.test(u.pathname)) return null;
+  const marked = new URL(u.href);
+  marked.hash = "radio";
+  if (marked.href.length > 1e3) return null;
+  const live = await isLive(u.href);
+  if (!live || live === "refused" && u.protocol === "https:") return null;
+  try {
+    const item = await resolveLink(marked.href);
+    return item && live === "refused" ? { ...item, refused: true } : item;
+  } catch (e) {
+    return null;
+  }
+}
+async function isLive(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5e3);
+  try {
+    const headers = { "User-Agent": RELAY_UA, "Accept": "*/*", "Accept-Encoding": "identity", "Icy-MetaData": "0" };
+    const res = await lists().fetchPublic(url, { signal: controller.signal, headers });
+    const h = res.headers;
+    try {
+      await res.body?.cancel();
+    } catch (e) {
+    }
+    if ([401, 403, 451].includes(res.status)) return /xml|json/i.test(h.get("content-type") || "") ? false : "refused";
+    if (!res.ok) return false;
+    if (h.get("content-length") && /bytes/i.test(h.get("accept-ranges") || "")) return false;
+    if ([...h.keys()].some((k) => /^icy-/i.test(k))) return true;
+    const type = String(h.get("content-type") || "");
+    if (!AUDIO_TYPE.test(type) || PLAYLIST_TYPE.test(type) || h.get("content-length") || /bytes/i.test(h.get("accept-ranges") || "")) return false;
+    const probe = await lists().fetchPublic(url, { signal: controller.signal, headers: { ...headers, Range: "bytes=0-0" } });
+    try {
+      await probe.body?.cancel();
+    } catch (e) {
+    }
+    const probeType = String(probe.headers.get("content-type") || "");
+    return probe.status === 200 && AUDIO_TYPE.test(probeType) && !PLAYLIST_TYPE.test(probeType);
+  } catch (e) {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+async function sniff(link) {
+  const u = MediaSources.parseUrl(link);
+  if (!u || MediaSources.detect(link)) return null;
+  u.hash = "radio";
+  try {
+    const s = await station(u.href);
+    if (s.named || !s.streams.every(isStationStream)) return null;
+    const addr = fetchAddress(u.href, MediaSources.detect(u.href));
+    const files = s.streams.filter((x) => x !== addr && (MediaSources.detect(x) || {}).type === "file");
+    if (files.length && !(await Promise.all(files.map(isLive))).every(Boolean)) return null;
+    return await resolveLink(u.href);
+  } catch (e) {
+    return null;
+  }
+}
+var REFUSED_NOTE = "That station's server refused this server, so it may only stream in some regions, or none. It was added anyway, so each viewer's device can try it.";
+
+// src/server/radio/now-playing.ts
+var NOW_PLAYING_TTL_MS = 12 * 1e3;
+var NO_SONG_TTL_MS = 5 * 60 * 1e3;
+var NOW_PLAYING_TIMEOUT_MS = 1e4;
+var MAX_METAINT = 128 * 1024;
+var SONG_DATE_SLACK_MS = 3 * 60 * 60 * 1e3;
 function songText(raw) {
   let t = clean(raw, 4080);
   if (/~/.test(t)) {
@@ -931,7 +1010,7 @@ async function icySong(url) {
     controller.abort();
   }
 }
-const SPOON_PLAYERS = {
+var SPOON_PLAYERS = {
   acousticrock: "5fc8fa038291380019741fc3",
   alternativerock: "5fc8f9eeb0791f001a98424f",
   classicrock: "5c48784c1cef2800172ebe69",
@@ -939,7 +1018,7 @@ const SPOON_PLAYERS = {
   modernrock: "5fc8fa66b0791f001a98426b",
   rockballads: "5fc8f8e45ac635001a994dd4"
 };
-const MAX_SONG_INFO_BYTES = 256 * 1024;
+var MAX_SONG_INFO_BYTES = 256 * 1024;
 function spoonPlayer(url) {
   const m = /^spoonradio([a-z]+)\.ice\.infomaniak\.ch$/i.exec((MediaSources.parseUrl(url) || {}).hostname || "");
   return m && Object.prototype.hasOwnProperty.call(SPOON_PLAYERS, m[1].toLowerCase()) ? SPOON_PLAYERS[m[1].toLowerCase()] : "";
@@ -974,7 +1053,7 @@ function nowPlayingKind(link) {
   const u = MediaSources.parseUrl(link);
   return m.type === "file" && !m.url && u && AUDIO_FILE.test(u.pathname) ? "file" : null;
 }
-const nowPlayingLookups = /* @__PURE__ */ new Map();
+var nowPlayingLookups = /* @__PURE__ */ new Map();
 async function nowPlaying(link) {
   const kind = nowPlayingKind(link);
   if (!kind) return null;
@@ -1026,70 +1105,8 @@ async function nowPlaying(link) {
   nowPlayingLookups.set(key, lookup);
   return lookup;
 }
-const RMC = "https://www.radiomontecarlo.net";
-const RMC_MAIN_STREAM = "https://icy.unitedradio.it/RMC.aac";
-async function rmcPage(path, exact) {
-  const res = await fetch(`${RMC}/${path}/`, { headers: { "user-agent": UA, accept: "text/html" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (!res.ok) {
-    try {
-      await res.body?.cancel();
-    } catch (e) {
-    }
-    if (res.status === 404) return null;
-    throw new Error(`Radio Monte Carlo's site answered ${res.status}.`);
-  }
-  if (exact && res.url && new URL(res.url).pathname.replace(/\/+$/, "") !== `/${path}`) {
-    try {
-      await res.body?.cancel();
-    } catch (e) {
-    }
-    return null;
-  }
-  return (await readLimited(res, 2 * 1024 * 1024, "Radio Monte Carlo's page is too big.")).toString("utf8");
-}
-const rmcStream = (html) => ((/https:\\?\/\\?\/icy\.unitedradio\.it\\?\/[A-Za-z0-9._-]{1,80}/.exec(html || "") || [])[0] || "").replace(/\\/g, "");
-const rmcTitle = (html) => clean(decodeEntities((/<meta property="og:title" content="([^"]*)"/.exec(html || "") || [])[1] || "").replace(/\s*-\s*Radio Monte Carlo\s*$/i, ""), 120);
-async function rmcStation(id) {
-  const [kind, slug] = id.split("/");
-  if (kind === "web-radio" || kind === "playlist") {
-    const html = await rmcPage(`web-radio/${slug}`, true);
-    const stream2 = rmcStream(html);
-    if (stream2) return { title: rmcTitle(html) || "Radio Monte Carlo", streams: [stream2] };
-    if (kind === "web-radio") throw new Error(html ? "That Radio Monte Carlo page has no radio stream in it." : "That Radio Monte Carlo station doesn't exist (any more).");
-  }
-  let stream = "";
-  try {
-    stream = rmcStream(await rmcPage("radio-onair"));
-  } catch (e) {
-  }
-  return { title: "Radio Monte Carlo", streams: [stream || RMC_MAIN_STREAM] };
-}
-async function ondacastStation(slug) {
-  const res = await fetch(
-    `https://ondacast.com/api/v2/stations/${encodeURIComponent(slug)}`,
-    { headers: { "user-agent": UA, accept: "application/json" }, signal: AbortSignal.timeout(15e3) }
-  );
-  if (res.status === 404) {
-    try {
-      await res.body?.cancel();
-    } catch (e) {
-    }
-    throw new Error("That OndaCast station doesn't exist (any more).");
-  }
-  if (!res.ok) {
-    try {
-      await res.body?.cancel();
-    } catch (e) {
-    }
-    throw new Error(`OndaCast answered ${res.status}.`);
-  }
-  const body = JSON.parse((await readLimited(res, 256 * 1024, "OndaCast's answer is too big.")).toString("utf8"));
-  const st = body && body.data;
-  const stream = String(st && st.stream_url || "");
-  if (!/^https?:\/\//i.test(stream)) throw new Error("That OndaCast station has no stream.");
-  return { title: clean(st.name, 120) || "OndaCast station", streams: [stream] };
-}
-const REFUSED_NOTE = "That station's server refused this server, so it may only stream in some regions, or none. It was added anyway, so each viewer's device can try it.";
+
+// src/server/radio.ts
 module.exports = {
   REFUSED_NOTE,
   parsePlaylist,

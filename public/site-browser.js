@@ -33,7 +33,26 @@ var FireSiteBrowser = (() => {
     tubi: { url: "https://tubitv.com/", name: "Tubi" },
     internetradio: { url: "https://www.internet-radio.com/", name: "internet-radio.com" },
     soundcloud: { url: "https://soundcloud.com/discover", name: "SoundCloud", search: "https://soundcloud.com/search/sounds?q=" },
-    audiomack: { url: "https://audiomack.com/", name: "Audiomack", search: "https://audiomack.com/search?q=" }
+    audiomack: { url: "https://audiomack.com/", name: "Audiomack", search: "https://audiomack.com/search?q=" },
+    youtube: { url: "https://www.youtube.com/", name: "YouTube" },
+    twitch: { url: "https://www.twitch.tv/directory/all", name: "Twitch", search: "https://www.twitch.tv/search?term=" },
+    vimeo: { url: "https://vimeo.com/watch", name: "Vimeo", search: "https://vimeo.com/search?q=" },
+    archive: { url: "https://archive.org/details/movies", name: "Internet Archive" },
+    archiveaudio: { url: "https://archive.org/details/audio", name: "Internet Archive" },
+    loc: { url: "https://www.loc.gov/film-and-videos/", name: "Library of Congress", search: "https://www.loc.gov/film-and-videos/?q=" },
+    nasa: { url: "https://plus.nasa.gov/", name: "NASA+" },
+    eso: { url: "https://www.eso.org/public/videos/", name: "ESO" },
+    esodome: { url: "https://www.eso.org/public/videos/archive/category/fulldome/", name: "ESO" },
+    bilibili: { url: "https://www.bilibili.com/", name: "Bilibili", search: "https://search.bilibili.com/all?keyword=" },
+    audius: { url: "https://audius.co/trending", name: "Audius" },
+    beatsaver: { url: "https://beatsaver.com/", name: "BeatSaver" },
+    mixcloud: { url: "https://www.mixcloud.com/discover/", name: "Mixcloud" },
+    // Hayasaka's songs are JioSaavn's, and only JioSaavn has a page for each.
+    hayasaka: { url: "https://www.jiosaavn.com/", name: "JioSaavn" },
+    radiobrowser: { url: "https://www.radio-browser.info/", name: "Radio Browser" },
+    somafm: { url: "https://somafm.com/", name: "SomaFM" },
+    rcast: { url: "https://www.rcast.net/dir", name: "Rcast", search: "https://www.rcast.net/dir?q=" },
+    ondacast: { url: "https://ondacast.com/", name: "OndaCast", search: "https://ondacast.com/search?q=" }
   };
   var PAGE_W = 1280;
   var PAGE_H = 800;
@@ -132,13 +151,30 @@ var FireSiteBrowser = (() => {
     }).observe(document.documentElement, { childList: true, subtree: true });
   } catch (e) {}
   document.addEventListener('play', function (e) { if (e.target instanceof HTMLMediaElement) apply(e.target); }, true);
-  // A site that changes page without loading one (Tubi) sets the new title a moment later.
-  var last = '', timer = 0;
+  // A site that changes page without loading one (Tubi, YouTube) sets the new title a moment
+  // later, or a few seconds later on a slow connection, so a title that changes soon after is
+  // sent too.
+  var last = '', timer = 0, moved = 0, told = null;
+  function tellPage() {
+    var href = location.href, msg = { type: 'page', url: href, title: document.title };
+    told = msg.title;
+    // An Internet Archive collection has an address like a film's, so the Archive is asked.
+    var item = /^(www\\.)?archive\\.org$/.test(location.hostname) && /^\\/details\\/([A-Za-z0-9._-]{1,200})/.exec(location.pathname);
+    if (!item || typeof fetch !== 'function') { send(msg); return; }
+    fetch('/metadata/' + item[1] + '/metadata/mediatype').then(function (r) { return r.json(); }).then(function (j) {
+      msg.media = String(j && j.result || '');
+    }).catch(function () {}).then(function () { if (location.href === href) send(msg); });
+  }
   function checkPage() {
-    if (location.href === last) return;
+    if (location.href === last) {
+      if (told !== null && document.title !== told && Date.now() - moved < 10000) tellPage();
+      return;
+    }
     last = location.href;
+    moved = Date.now();
+    told = null;
     clearTimeout(timer);
-    timer = setTimeout(function () { send({ type: 'page', url: location.href, title: document.title }); }, 1200);
+    timer = setTimeout(tellPage, 1200);
   }
   setInterval(checkPage, 700);
   checkPage();

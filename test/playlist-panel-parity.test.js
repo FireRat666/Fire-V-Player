@@ -916,7 +916,7 @@ test('parity: search, cache hit/restore/clear, mature filtering, stale searchId,
     // Repeat same search -> instant cache hit!
     env.panel.doSearch();
     // Tubi local search (with mature filter + series row button + tubi picture proxy thumbUrl)
-    env.change(env.panel.sourceDropdown, 'Tubi');
+    env.panel.pickSource('tubi');
     env.panel.setSearchText('comedy');
     env.panel.doSearch();
     await env.flushMicrotasks();
@@ -928,13 +928,13 @@ test('parity: search, cache hit/restore/clear, mature filtering, stale searchId,
     env.dispatch({ path: env.Commands.ERROR, searchId: env.panel.searchId, data: { message: 'Search busy' } });
     await env.tick(200);
     // Search timeout at 120s
-    env.change(env.panel.sourceDropdown, 'YouTube');
+    env.panel.pickSource('youtube');
     env.panel.setSearchText('never answers');
     env.panel.doSearch();
     await env.tick(121000);
     // Screen Share empty state
     env.panel.clearResults();
-    env.change(env.panel.sourceDropdown, 'Screen Share');
+    env.panel.pickSource('screen');
     env.panel.render();
     // Clear recent & cache
     env.panel.clearRecent();
@@ -1054,10 +1054,11 @@ test('parity: Browse window, radio checks, Tubi offers, and Donate window', asyn
     await env.panel.build();
     await env.panel.open();
     env.panel.openSearch();
-    // Non-browseable source status
+    // A source with no site: a screen share
+    env.panel.pickSource('screen');
     await env.panel.toggleBrowse();
     // Switch to Shoutcast and open Browse (loads site-browser script)
-    env.change(env.panel.sourceDropdown, 'Shoutcast');
+    env.panel.pickSource('shoutcast');
     await env.panel.toggleBrowse();
     // Move browser through right -> left -> front -> right
     env.panel.moveBrowse();
@@ -1077,7 +1078,7 @@ test('parity: Browse window, radio checks, Tubi offers, and Donate window', asyn
     env.panel.onBrowseMessage({ type: 'now', link: env.panel.browseOffer.link, token: env.panel.browseOffer.token });
     await env.flushMicrotasks();
     // Re-open on Tubi, navigate to movie & series season pages
-    env.change(env.panel.sourceDropdown, 'Tubi');
+    env.panel.pickSource('tubi');
     await env.panel.toggleBrowse();
     env.panel.onBrowseMessage({ type: 'page', url: 'https://tubitv.com/series/12345/my-show/season-2', title: 'Watch My Show Streaming Online | Tubi Free TV' });
     env.panel.onBrowseMessage({ type: 'page', url: 'https://tubitv.com/movies/54321/cool-movie', title: 'Cool Movie (2020) - Stream Free | Tubi' });
@@ -1094,6 +1095,41 @@ test('parity: Browse window, radio checks, Tubi offers, and Donate window', asyn
 });
 
 // New since the conversion, so there's no original to compare with.
+test('the button beside the search box opens a grid of the sites, and one is picked from it', async () => {
+  for (const [opts, count] of [[{}, 22], [{ allowUntrusted: true }, 23], [{ karaoke: true }, 7]]) {
+    const env = createEnv(BUILT_SRC, opts);
+    const { panel } = env;
+    const shown = el => panel.cache.get(el).display !== 'none';
+    await panel.build();
+    await panel.open();
+    panel.openSearch();
+    assert.ok(!panel.sourceGrid, 'made only when first opened');
+    env.click(panel.sourceBtn);
+    await env.flushMicrotasks(10);
+    assert.equal(Object.keys(panel.sourceTiles).length, count);
+    assert.deepEqual([shown(panel.sourceGrid), shown(panel.scroller), shown(panel.searchToolsRow)], [true, false, false]);
+    env.click(panel.sourceTiles.audius);
+    assert.equal(panel.searchSource, 'audius');
+    assert.deepEqual([shown(panel.sourceGrid), shown(panel.scroller), shown(panel.searchToolsRow)], [false, true, true]);
+    // Opened again it's the same grid; searching or leaving Search closes it.
+    env.advanceClock(400);
+    const made = panel.sourceGrid;
+    env.click(panel.sourceBtn);
+    await env.flushMicrotasks(10);
+    assert.deepEqual([panel.sourceGrid === made, shown(made)], [true, true]);
+    panel.searchQuery = 'a song';
+    panel.doSearch();
+    assert.equal(shown(made), false);
+    env.advanceClock(400);
+    env.click(panel.sourceBtn);
+    await env.flushMicrotasks(10);
+    panel.setTab('playlist');
+    assert.equal(shown(made), false);
+    assert.equal(shown(panel.scroller), true);
+    panel.destroy();
+  }
+});
+
 test('SoundCloud and Audiomack are searched on their own sites, and offer the song that is open', async () => {
   for (const karaoke of [false, true]) {
     const env = createEnv(BUILT_SRC, { karaoke });
@@ -1101,7 +1137,7 @@ test('SoundCloud and Audiomack are searched on their own sites, and offer the so
     await panel.build();
     await panel.open();
     panel.openSearch();
-    env.change(panel.sourceDropdown, 'SoundCloud');
+    panel.pickSource('soundcloud');
     panel.searchQuery = 'bad guy';
     panel.doSearch();
     await env.flushMicrotasks();
@@ -1116,7 +1152,7 @@ test('SoundCloud and Audiomack are searched on their own sites, and offer the so
     assert.deepEqual([panel.browseOffer.link, panel.browseOffer.title], ['https://soundcloud.com/billieeilish/bad-guy', 'bad guy by Billie Eilish']);
 
     // Another search goes to the window that's open.
-    env.change(panel.sourceDropdown, 'Audiomack');
+    panel.pickSource('audiomack');
     panel.searchQuery = 'ophelia';
     panel.doSearch();
     await env.flushMicrotasks();
@@ -1549,7 +1585,7 @@ test('parity: Browse/Donate failures, internet-radio stations, bad radio checks,
     await env.panel.build();
     await env.panel.open();
     env.panel.openSearch();
-    env.change(env.panel.sourceDropdown, 'Tubi');
+    env.panel.pickSource('tubi');
     await env.panel.toggleBrowse();
     env.panel.setView('info');
     await env.panel.toggleDonate();
@@ -1560,7 +1596,7 @@ test('parity: Browse/Donate failures, internet-radio stations, bad radio checks,
     await env.panel.build();
     await env.panel.open();
     env.panel.openSearch();
-    env.change(env.panel.sourceDropdown, 'Internet Radio');
+    env.panel.pickSource('internetradio');
     await env.panel.toggleBrowse();
     env.panel.setView('info');
     await env.panel.toggleDonate();
@@ -1571,7 +1607,7 @@ test('parity: Browse/Donate failures, internet-radio stations, bad radio checks,
     await env.panel.build();
     await env.panel.open();
     env.panel.openSearch();
-    env.change(env.panel.sourceDropdown, 'Internet Radio');
+    env.panel.pickSource('internetradio');
     await env.panel.toggleBrowse();
     // Hosted station
     env.panel.onBrowseMessage({ type: 'station', site: 'internetradio', id: 'chill_fm-1', name: 'Chill FM' });

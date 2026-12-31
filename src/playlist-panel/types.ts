@@ -38,7 +38,7 @@ export type ViewId = 'main' | 'more' | 'info';
 export type ControlLevel = 'host' | 'everyone' | 'takeover';
 export type ThemeName = 'dark' | 'light';
 export type AccentName = 'teal' | 'violet' | 'amber' | 'rose' | 'red' | 'green' | 'blue';
-export type BrowseSiteKey = 'shoutcast' | 'internetradio' | 'tubi' | 'soundcloud' | 'audiomack';
+export type BrowseSiteKey = Exclude<SearchSourceKey, 'screen'>;
 export type BrowsePlace = 'right' | 'left' | 'front';
 export type SearchSourceKey =
   | 'youtube'
@@ -58,6 +58,12 @@ export type SearchSourceKey =
   | 'archiveaudio'
   | 'mixcloud'
   | 'hayasaka'
+  | 'twitch'
+  | 'vimeo'
+  | 'loc'
+  | 'bilibili'
+  | 'rcast'
+  | 'ondacast'
   | 'screen';
 
 export type PlacementId = 'home' | 'front' | 'singer' | 'moved' | string | null;
@@ -178,7 +184,8 @@ export interface PendingReplacement {
 export interface BrowseOffer {
   link: string;
   title: string;
-  kind: 'station' | 'series' | 'video' | 'song';
+  /** 'video' is a Tubi title, 'link' anything else that plays, 'album' an Archive item of several songs. */
+  kind: 'station' | 'series' | 'video' | 'song' | 'link' | 'album';
   check?: 'checking' | 'ok' | 'bad';
   error?: string;
   token?: string;
@@ -448,7 +455,14 @@ export interface PanelState {
   searchNudgeBtn?: PanelElement;
   searchRow?: PanelElement;
   searchField?: BSUIKitTextField;
-  sourceDropdown?: BSUIKitDropdown;
+  sourceBtn?: PanelElement;
+  sourceBtnIcon?: PanelElement;
+  sourceBtnLabel?: PanelElement;
+  sourceBtnArrow?: BSUIKitIcon;
+  sourceGrid?: PanelElement;
+  sourceGridMade?: boolean;
+  sourceGridOpen?: boolean;
+  sourceTiles?: Partial<Record<SearchSourceKey, PanelElement>>;
   browseBtn?: PanelElement;
   searchSpinner?: BSUIKitSpinner;
   searchGoBtn?: PanelElement;

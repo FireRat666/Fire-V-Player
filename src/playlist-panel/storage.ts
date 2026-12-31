@@ -24,11 +24,12 @@ export function withoutMature<T extends { mature?: boolean } | null | undefined>
   return panel.core.allowMature === true ? items : items.filter(item => !(item && item.mature === true));
 }
 
-// The sources this world can use: a screen share needs links from other sites (untrusted-links).
+// The sources this world can use: a screen share needs links from other sites (untrusted-links),
+// and Bilibili needs titles for adults (mature-links), as its videos have no ratings.
 // Karaoke has the ones with songs.
 export function searchSources(panel: PanelState): SearchSourceKey[] {
   if (panel.karaoke) return ['youtube', 'soundcloud', 'audiomack', 'audius', 'archiveaudio', 'beatsaver', 'hayasaka'];
-  return (Object.keys(SEARCH_SOURCES) as SearchSourceKey[]).filter(k => k !== 'screen' || panel.core.allowUntrusted === true);
+  return (Object.keys(SEARCH_SOURCES) as SearchSourceKey[]).filter(k => (k !== 'screen' || panel.core.allowUntrusted === true) && (k !== 'bilibili' || panel.core.allowMature === true));
 }
 
 export function loadRecent(panel: PanelState): string[] {

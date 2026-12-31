@@ -10,6 +10,15 @@ const path = require('node:path');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 
+/** The part of one of the project's files from `from` up to `to`. */
+function between(file, from, to) {
+  const src = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const at = src.indexOf(from);
+  const end = src.indexOf(to, at);
+  if (at < 0 || end < 0) throw new Error(`${file}: ${JSON.stringify(from)} to ${JSON.stringify(to)} isn't there`);
+  return src.slice(at, end);
+}
+
 // [the original's text, what's there now]: each must be in the original exactly once.
 const ADDED = {
   'commands.orig.txt': [
@@ -23,15 +32,12 @@ const ADDED = {
   'player.orig.txt': [['\n    hideCountdown() {', '\n    updateLyrics() {}\n    hideCountdown() {']],
   'media-players.orig.txt': [['\n  loadStream(opts, el) {', '\n  loadBeatSaver() {}\n  loadStream(opts, el) {']],
   'playlist-panel.orig.txt': [
-    ["  archive: { label: 'Archive Films'", `  soundcloud: { label: 'SoundCloud', status: 'Searching SoundCloud on its own site.' },
-  audiomack: { label: 'Audiomack', status: 'Searching Audiomack on its own site.' },
-  audius: { label: 'Audius', status: 'Searching Audius songs.' },
-  archiveaudio: { label: 'Archive Music', status: "Searching the Internet Archive's music." },
-  beatsaver: { label: 'BeatSaver', status: 'Searching BeatSaver songs.' },
-  mixcloud: { label: 'Mixcloud', status: 'Searching Mixcloud shows.' },
-  hayasaka: { label: 'Hayasaka', status: 'Searching Hayasaka songs.' },
+    ["  archive: { label: 'Archive Films'", `  soundcloud: { label: 'SoundCloud' }, audiomack: { label: 'Audiomack' }, audius: { label: 'Audius' }, archiveaudio: { label: 'Archive Music' },
+  beatsaver: { label: 'BeatSaver' }, mixcloud: { label: 'Mixcloud' }, hayasaka: { label: 'Hayasaka' }, twitch: { label: 'Twitch' }, vimeo: { label: 'Vimeo' },
+  loc: { label: 'Library of Congress' }, bilibili: { label: 'Bilibili' }, rcast: { label: 'Rcast' }, ondacast: { label: 'OndaCast' },
   archive: { label: 'Archive Films'`],
-    ["['shoutcast', 'internetradio', 'tubi'];", `['shoutcast', 'internetradio', 'tubi', 'soundcloud', 'audiomack'];
+    ["['shoutcast', 'internetradio', 'tubi'];", `Object.keys(SEARCH_SOURCES_()).filter(k => k !== 'screen');
+function SEARCH_SOURCES_() { return { youtube: 1, soundcloud: 1, audiomack: 1, audius: 1, archiveaudio: 1, beatsaver: 1, mixcloud: 1, hayasaka: 1, twitch: 1, vimeo: 1, loc: 1, bilibili: 1, rcast: 1, ondacast: 1, archive: 1, tubi: 1, nasa: 1, eso: 1, esodome: 1, shoutcast: 1, radiobrowser: 1, somafm: 1, internetradio: 1 }; }
 // The new words (they're in methods the original has, which music-sites.test.js covers).
 var newWords = panel => {
   panel.setStatus("SoundCloud is open beside the panel. Press a song's name there to open it, then pick it. Most official uploads there are cut short or copy-protected, so pick another.");
@@ -40,6 +46,12 @@ var newWords = panel => {
   panel.tr('Pick This Song');
   panel.tr('Sing "{title}"?', {});
   panel.tr('Song');
+  panel.tr('{site} is open beside the panel. Open something there to add it.', {});
+  panel.tr('Pick songs from "{title}"?', {});
+  panel.setText(null, '♪ Pick Songs');
+  panel.tr('Pick Songs');
+  panel.tr('Video');
+  panel.tr('JioSaavn');
 };`],
     ["    if (!this.karaoke) this.browseBtn = ", "    this.browseBtn = "],
     ["    if (!this.karaoke) {\n      this.moveBrowseBtn = ", "    {\n      this.moveBrowseBtn = "],
@@ -47,7 +59,61 @@ var newWords = panel => {
     ["bo.kind !== 'series' && host);", "bo.kind !== 'series' && host && !this.karaoke);"],
     ["bo.kind !== 'series' && (this.canAdd() || this.addWaits()));", "bo.kind !== 'series' && (!!this.karaoke || this.canAdd() || this.addWaits()));"],
     ["    return Object.keys(SEARCH_SOURCES)", "    if (this.karaoke) return ['youtube', 'soundcloud', 'audiomack', 'audius', 'archiveaudio', 'beatsaver', 'hayasaka'];\n    return Object.keys(SEARCH_SOURCES)"],
-    ['    if (!this.karaoke) {\n      this.sourceDropdown = ', '    {\n      this.sourceDropdown = '],
+// What a search says was never shown.
+    [", status: 'Searching YouTube.'", ''],
+    [", status: 'Searching Internet Archive films and TV.'", ''],
+    [", status: 'Searching Tubi. The first search takes a few seconds.'", ''],
+    [", status: 'Searching NASA+.'", ''],
+    [", status: \"Searching ESO's videos.\"", ''],
+    [", status: \"Searching ESO's fulldome videos, for domes.\"", ''],
+    [", status: \"Searching Shoutcast's radio stations.\"", ''],
+    [", status: \"Searching Radio Browser's radio stations.\"", ''],
+    [", status: \"Searching SomaFM's radio channels. Search somafm to see them all.\"", ''],
+    [", status: \"Searching internet-radio.com's radio stations.\"", ''],
+    [", status: 'Searching screen.sdq.st: type a room code, or paste its link.'", ''],
+    // The button that opens the grid of sites (src/playlist-panel/sources.ts), in the drop-down's place.
+    [`    if (!this.karaoke) {
+      this.sourceDropdown = this.kitDropdown(this.searchRow, [], k => {
+        this.searchSource = k;
+        this.setStatus(this.tr('Search will look on {source}.', { source: SEARCH_SOURCES[k].label }), 4000);
+        // Browse shows for Shoutcast, internet-radio.com and Tubi (and while a window is open, so it can be closed).
+        this.render();
+      }, { width: '200px', marginRight: '6px' });
+      this.fillLookChoices();
+    }
+`, `    this.sourceBtn = await this.button(this.searchRow, '', () => {}, {
+      plain: true, display: 'flex', flexDirection: 'row', alignItems: 'center', width: '230px', height: '48px', backgroundColor: 'rgb(50, 50, 56)',
+      borderRadius: '24px', paddingLeft: '10px', paddingRight: '12px', paddingTop: '0px', paddingBottom: '0px', marginLeft: '0px', marginRight: '6px'
+    });
+    this.sourceBtnIcon = await this.div(this.sourceBtn, { width: '32px', height: '32px', flexShrink: 0, marginRight: '8px' });
+    this.sourceBtnLabel = await this.label(this.sourceBtn, '', {
+      fontSize: '20px', flexGrow: 1, flexShrink: 1, flexBasis: '0px', minWidth: '0px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', textAlign: 'left'
+    });
+    const arrow = this.ui.CreateKitIcon(this.sourceBtn);
+    arrow.size = 'md';
+    arrow.icon = 'chevron-down';
+    arrow.SetStyles({ flexShrink: 0 });
+`],
+    ['    this.setDropdownValue(this.sourceDropdown, this.searchSource);\n  }\n', `    const key = this.searchSource;
+    this.setText(this.sourceBtnLabel, SEARCH_SOURCES[key].label, true);
+    const file = { esodome: 'eso', archiveaudio: 'archive' }[key] || key;
+    const url = \`url("\${this.core.assetUrl(\`source-icons/\${file}.png\`)}?fvp=\${THUMB_VISIT}")\`;
+    if (this.sourceBtnIcon && this._changed(this.sourceBtnIcon, 'backgroundImage', url)) this.sourceBtnIcon.SetStyles({ backgroundImage: url });
+  }
+  toggleSourceGrid() {}
+  pickSource(key) {
+    this.searchSource = key;
+    this.setStatus(this.tr('Search will look on {source}.', { source: SEARCH_SOURCES[key].label }), 4000);
+    this.render();
+  }
+`],
+    ["'Pick Shoutcast, internet-radio.com or Tubi in the drop-down to browse its site.'", "'That one has no site to browse. Pick another.'"],
+    [`this.core.allowUntrusted === true
+        ? 'Search YouTube, Internet Archive, Tubi, NASA+, ESO or a screen share by its room code: pick the source from the drop-down beside the box. Or paste a link.'
+        : 'Search YouTube, Internet Archive, Tubi, NASA+ or ESO: pick the source from the drop-down beside the box. Or paste a link.'`,
+    "'Search YouTube, or press the button beside the box to pick another site. Or paste a link.'"],
+    ['"With Shoutcast, internet-radio.com or Tubi picked, opens its site beside the panel. Play a station, or open a movie or series, and it offers to add it."',
+      "'Opens the picked site beside the panel. Open a video or a song there, or play a station, and it offers to add it.'"],
     ["image: 'Image' })", "beatsaver: 'BeatSaver', soundcloud: 'SoundCloud', audiomack: 'Audiomack', mixcloud: 'Mixcloud', audius: 'Audius', hayasaka: 'Hayasaka', image: 'Image' })"],
     ['for (const option of options) this.kitChip(', 'this.optionChips = [];\n      for (const option of options) this.optionChips[this.optionChips.length] = this.kitChip('],
     ['    // Just for you\n', `    this.lyricsSection = this.kitSurface(col);
@@ -80,9 +146,10 @@ var newWords = panel => {
     ['module.exports = { search, ', 'const searchAudio = async term => [];\nmodule.exports = { search, searchAudio, ']
   ],
   'site-browser.orig.txt': [
-    ["name: 'internet-radio.com' }\n", `name: 'internet-radio.com' },
-    soundcloud: { url: 'https://soundcloud.com/discover', name: 'SoundCloud', search: 'https://soundcloud.com/search/sounds?q=' },
-    audiomack: { url: 'https://audiomack.com/', name: 'Audiomack', search: 'https://audiomack.com/search?q=' }\n`]
+    ["name: 'internet-radio.com' }\n", `name: 'internet-radio.com' },\n${between('src/site-browser/constants.ts', '  soundcloud:', '\n};')}\n`],
+    // How the page says where it is: what it sends is in browse-sites.test.js.
+    [between('test/fixtures/site-browser.orig.txt', '  // A site that changes page without', '  setInterval(checkPage'),
+      between('src/site-browser/page-script.ts', '  // A site that changes page without', '  setInterval(checkPage')]
   ],
   'native-video.orig.txt': [
     ['      this.want = { play: !!play, volume', "      this.script = '';\n      this.want = { play: !!play, volume"]

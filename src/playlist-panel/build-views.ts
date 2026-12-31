@@ -52,7 +52,6 @@ import {
   ROW_CHUNK,
   SEARCH_NUDGE_GLOWS,
   SEARCH_NUDGE_PINKS,
-  SEARCH_SOURCES,
   SETUP_GUIDE_QR,
   SETUP_GUIDE_URL,
   SPEAK_ENABLED,
@@ -81,9 +80,10 @@ import { addGrabHandle, close, fixedPlace } from './placement';
 import { livePercent, progressWidth, setTimeText, updateTime } from './render';
 import { answerListPrompt } from './saved-lists';
 import { clearRecent, clearResults, doSearch, searchOption, setSearchText } from './search';
+import { buildSourceButton } from './sources';
 import { loadSetting } from './storage';
 import { applyTabsLook, setAccent, setTheme } from './theme';
-import type { ControlLevel, PanelState, RowSlot, SearchSourceKey } from './types';
+import type { ControlLevel, PanelState, RowSlot } from './types';
 
 type RowBuilder = (parent: PanelElement, styles?: BSStyleMap) => Promise<PanelElement>;
 
@@ -512,7 +512,10 @@ export async function buildInternal(panel: PanelState): Promise<void> {
     panel,
     panel.browseOfferRow,
     '▼ Episodes',
-    () => showEpisodes(panel, panel.browseOffer && panel.browseOffer.link),
+    () => {
+      if (panel.browseOffer && panel.browseOffer.kind === 'album') addBrowseOffer(panel, false);
+      else showEpisodes(panel, panel.browseOffer && panel.browseOffer.link);
+    },
     { backgroundColor: '#6a1b9a' }
   );
   await button(panel, panel.browseOfferRow, '✕', () => setBrowseOffer(panel, null), { backgroundColor: GREY });
@@ -563,23 +566,10 @@ export async function buildInternal(panel: PanelState): Promise<void> {
   panel.searchField = await textField(panel, panel.searchRow, searchHint, v => {
     panel.searchQuery = v;
   }, () => doSearch(panel), true);
-  // What to search: YouTube, Internet Archive films and TV, Tubi, NASA+, ESO, Shoutcast radio, a
-  // screen share... In karaoke, the ones with songs (see searchSources).
-  panel.sourceDropdown = kitDropdown(
-    panel,
-    panel.searchRow,
-    [],
-    k => {
-      const src = k as SearchSourceKey;
-      panel.searchSource = src;
-      panel.setStatus(panel.tr('Search will look on {source}.', { source: SEARCH_SOURCES[src].label }), 4000);
-      // Browse shows for Shoutcast, internet-radio.com and Tubi (and while a window is open, so it can be closed).
-      panel.render();
-    },
-    { width: '200px', marginRight: '6px' }
-  );
-  fillLookChoices(panel);
-  // Shoutcast's, internet-radio.com's or Tubi's own site in a browser window beside the panel (see toggleBrowse).
+  // What to search: a button showing the picked site, which opens the grid of all of them (see
+  // searchSources). In karaoke, the ones with songs.
+  await buildSourceButton(panel, panel.searchRow);
+  // The picked site itself, in a browser window beside the panel (see toggleBrowse).
   panel.browseBtn = await button(panel, panel.searchRow, '@fvp:web Browse', () => { toggleBrowse(panel); }, { backgroundColor: '#00838f' });
   // Turns while a search is waiting for its results (see render).
   panel.searchSpinner = panel.ui.CreateKitSpinner(panel.searchRow);
@@ -762,13 +752,11 @@ export async function buildInternal(panel: PanelState): Promise<void> {
         // Whole sentences, each its own key, so each is translated as one.
         [
           '+ Search & Add',
-          panel.core.allowUntrusted === true
-            ? 'Search YouTube, Internet Archive, Tubi, NASA+, ESO or a screen share by its room code: pick the source from the drop-down beside the box. Or paste a link.'
-            : 'Search YouTube, Internet Archive, Tubi, NASA+ or ESO: pick the source from the drop-down beside the box. Or paste a link.'
+          'Search YouTube, or press the button beside the box to pick another site. Or paste a link.'
         ],
         [
           'Browse',
-          "With Shoutcast, internet-radio.com or Tubi picked, opens its site beside the panel. Play a station, or open a movie or series, and it offers to add it."
+          'Opens the picked site beside the panel. Open a video or a song there, or play a station, and it offers to add it.'
         ],
         ['☎ Phone', 'Shows a code. Send a link from your phone into your search, no typing in VR.'],
         ['☰ Lists', 'Saved playlists for this room. + All puts a whole list on the end.'],

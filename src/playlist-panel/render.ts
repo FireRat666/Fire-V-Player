@@ -63,7 +63,7 @@ import {
   toggleList,
   unshareList
 } from './saved-lists';
-import { showSearchSource } from './search';
+import { showSearchSource, showSourceGrid } from './sources';
 import type { ControlLevel, ListDataNone, ListEntry, PanelState, PlaylistTabItem, RowButtonDef, RowSlot } from './types';
 
 function isWaitingItem(item: PlaylistTabItem): item is WaitingVideoItem {
@@ -388,7 +388,7 @@ export function render(panel: PanelState): void {
   showSearchSource(panel);
   panel.display(panel.searchSpinner, onSearch && !!panel.searchTimer);
 
-  // What the browser window has open that can be added, and the Browse button (Shoutcast, internet-radio.com and Tubi).
+  // What the browser window has open that can be added, and the Browse button.
   const bo = panel.browseOffer;
   panel.display(panel.browseOfferRow, !!bo);
   if (bo) {
@@ -400,9 +400,10 @@ export function render(panel: PanelState): void {
         : panel.tr(bo.kind === 'series' ? 'In the browser: "{title}" (series)' : 'In the browser: "{title}"', { title: bo.title })
     );
     const ready = !bad && bo.check !== 'checking';
-    panel.display(panel.browseNowBtn, ready && bo.kind !== 'series' && host && !panel.karaoke);
-    panel.display(panel.browseAddBtn, ready && bo.kind !== 'series' && (!!panel.karaoke || canAdd(panel) || addWaits(panel)));
-    panel.display(panel.browseEpisodesBtn, bo.kind === 'series');
+    panel.display(panel.browseNowBtn, ready && bo.kind !== 'series' && bo.kind !== 'album' && host && !panel.karaoke);
+    panel.display(panel.browseAddBtn, ready && bo.kind !== 'series' && bo.kind !== 'album' && (!!panel.karaoke || canAdd(panel) || addWaits(panel)));
+    panel.setText(panel.browseEpisodesBtn, bo.kind === 'album' ? '♪ Pick Songs' : '▼ Episodes');
+    panel.display(panel.browseEpisodesBtn, bo.kind === 'series' || bo.kind === 'album');
   }
   if (panel.browseBtn) {
     // While it's opening too, so the opening can be called off.
@@ -599,6 +600,7 @@ export function render(panel: PanelState): void {
     );
   }
   panel.display(panel.hiddenNote, hidden > 0);
+  showSourceGrid(panel, onSearch);
 }
 
 // YouTube's search thumbnails (e.g. .../hq720.jpg?sqp=...&rs=...) are often WebP despite the

@@ -9,18 +9,19 @@ import {
   DONATE_PAGE_W,
   DONATE_SAFE_HOSTS,
   DONATE_URL,
-  RADIO_CHECK_RETRY_MS
+  RADIO_CHECK_RETRY_MS,
+  SEARCH_SOURCES
 } from './constants';
 import { openLink } from './elements';
-import type { BSBrowserMessageEvent, BSGameObject, BSVector3, SiteBrowserMessage, VideoItem } from './external';
+import type { BSBrowserMessageEvent, BSGameObject, BSVector3, DetectedMedia, SiteBrowserMessage, VideoItem } from './external';
 import { withTimeout } from './math';
 import { browseList } from './saved-lists';
 import { doSearch, setSearchText } from './search';
 import { loadSetting, saveSetting } from './storage';
 import type { BrowseOffer, BrowsePlace, BrowseSiteKey, PanelState } from './types';
 
-// What to do in each site's window.
-const BROWSE_OPENED: Record<BrowseSiteKey, string> = {
+// What to do in each site's window, where there's more to say than openedText's own words.
+const BROWSE_OPENED: Partial<Record<BrowseSiteKey, string>> = {
   tubi: 'Tubi is open beside the panel. Open a movie or a series there to add it.',
   internetradio: "internet-radio.com is open beside the panel. Press Play on a station there, or open a station's page, to add it.",
   shoutcast: 'Shoutcast is open beside the panel. Press Play on a station there to add it.',
@@ -28,12 +29,19 @@ const BROWSE_OPENED: Record<BrowseSiteKey, string> = {
   audiomack: "Audiomack is open beside the panel. Press a song's name there to open it, then pick it."
 };
 
+function openedText(panel: PanelState, site: BrowseSiteKey): string {
+  return BROWSE_OPENED[site] || panel.tr('{site} is open beside the panel. Open something there to add it.', { site: SITE_NAMES[site] || SEARCH_SOURCES[site].label });
+}
+
+// Hayasaka has no pages for its songs, which are JioSaavn's, so Browse opens JioSaavn.
+const SITE_NAMES: Partial<Record<BrowseSiteKey, string>> = { hayasaka: 'JioSaavn' };
+
 // Whether this client can open a site in a browser window (a BS Browser).
 export function canBrowse(panel: PanelState): boolean {
   return typeof BS !== 'undefined' && (typeof BS.Browser === 'function' || typeof BS.BanterBrowser === 'function');
 }
 
-// Opens the picked source's site (Shoutcast, internet-radio.com or Tubi) in a window beside the panel, or closes the
+// Opens the picked source's site in a window beside the panel, or closes the
 // one that's open.
 export async function toggleBrowse(panel: PanelState): Promise<void> {
   if (panel.siteBrowser || panel.browseOpening) {
@@ -42,7 +50,7 @@ export async function toggleBrowse(panel: PanelState): Promise<void> {
   }
   const site = panel.searchSource;
   if (!(BROWSE_SITES as readonly string[]).includes(site)) {
-    panel.setStatus('Pick Shoutcast, internet-radio.com or Tubi in the drop-down to browse its site.');
+    panel.setStatus('That one has no site to browse. Pick another.');
     return;
   }
   await openBrowse(panel, site as BrowseSiteKey);
@@ -54,10 +62,11 @@ export async function openBrowse(panel: PanelState, site: BrowseSiteKey, query?:
     panel.setStatus("This app can't open a browser window here.");
     return;
   }
+  panel.sourceGridOpen = false;
   if (panel.siteBrowser) {
     setBrowseOffer(panel, null);
     panel.siteBrowser.open(site, query).catch(() => {});
-    panel.setStatus(BROWSE_OPENED[site], 8000);
+    panel.setStatus(openedText(panel, site), 8000);
     return;
   }
   if (typeof FireSiteBrowser === 'undefined') {
@@ -104,7 +113,7 @@ export async function openBrowse(panel: PanelState, site: BrowseSiteKey, query?:
     return;
   }
   if (panel.siteBrowser !== browser || panel.destroyed) return;
-  panel.setStatus(BROWSE_OPENED[site], 8000);
+  panel.setStatus(openedText(panel, site), 8000);
   panel.render();
 }
 
@@ -259,7 +268,7 @@ export function onBrowseMessage(panel: PanelState, msg: SiteBrowserMessage): voi
       if (o) panel.setStatus('That offer changed. Press it again.');
       return;
     }
-    if (msg.type === 'extra') showEpisodes(panel, o.link);
+    if (msg.type === 'extra' && o.kind !== 'album') showEpisodes(panel, o.link);
     else addBrowseOffer(panel, msg.type === 'now');
     return;
   }
@@ -316,6 +325,18 @@ export function onBrowseMessage(panel: PanelState, msg: SiteBrowserMessage): voi
     setBrowseOffer(panel, { link, title, kind: 'song' });
     return;
   }
+  const found = media ? pageOffer(panel, media, msg) : null;
+  if (found) {
+    const old = panel.browseOffer;
+    if (old && old.link === found.link) {
+      // The same page, whose title came late (YouTube sets it after the address).
+      if (old.title !== found.title) setBrowseOffer(panel, Object.assign({}, old, { title: found.title }));
+      return;
+    }
+    setBrowseOffer(panel, found);
+    if (found.kind === 'station') askRadioCheck(panel, found.link);
+    return;
+  }
   if (!media || media.type !== 'tubi') {
     // Moving to another page leaves a Shoutcast station's offer up, but not a Tubi title's.
     if (panel.browseOffer && panel.browseOffer.kind !== 'station') setBrowseOffer(panel, null);
@@ -343,6 +364,61 @@ export function onBrowseMessage(panel: PanelState, msg: SiteBrowserMessage): voi
   });
 }
 
+// The sites whose own pages of a video, song or station are offered by their address alone.
+const PAGE_TYPES = ['twitch', 'twitchclip', 'vimeo', 'loc', 'nasa', 'eso', 'bilibili', 'beatsaver', 'audius', 'mixcloud', 'hayasaka'];
+const SONG_TYPES = ['beatsaver', 'audius', 'mixcloud', 'hayasaka'];
+// What sites put round a page's own name in its title.
+const TITLE_EXTRAS = [
+  /^\(\d+\)\s+/, // YouTube's count of notifications
+  /^SomaFM\s*[:|-]\s*/i,
+  /\s+-\s+Song Download.*$/i, // JioSaavn
+  /\s+:\s+Free Download.*$/i, // the Internet Archive
+  /_哔哩哔哩.*$/,
+  /\s+on Vimeo$/i,
+  /\s*[-–|•·@]\s*(YouTube|Twitch|Vimeo|Library of Congress|NASA\+?|ESO|ESA\/Hubble|BeatSaver(\.com)?|Audius|Mixcloud|JioSaavn|radio-browser\.info|SomaFM|Rcast(\.net)?|OndaCast)\s*$/i
+];
+const ONLY_A_SITE = /^(YouTube|Twitch|Vimeo|NASA\+?|ESO|BeatSaver(\.com)?|Audius\b.*|Mixcloud|JioSaavn|radio-browser\.info|SomaFM|Rcast(\.net)?|OndaCast|Internet Archive.*)$/i;
+
+function pageTitle(panel: PanelState, title: unknown, fallback: string): string {
+  let t = String(title || '').trim();
+  for (const extra of TITLE_EXTRAS) t = t.replace(extra, '').trim();
+  return ONLY_A_SITE.test(t) ? panel.tr(fallback) : t.slice(0, 120) || panel.tr(fallback);
+}
+
+// What a page open in Browse offers, on the sites that need nothing special, or null when it isn't
+// a video's, song's or station's own page. The link is the page's address without its extras.
+function pageOffer(panel: PanelState, media: DetectedMedia, msg: SiteBrowserMessage): BrowseOffer | null {
+  const u = MediaSources.parseUrl(String(msg.url || ''));
+  if (!u) return null;
+  const page = u.origin + u.pathname;
+  if (media.type === 'youtube') {
+    const id = MediaSources.youtubeId(u.href);
+    if (!id) return null;
+    const link = `https://www.youtube.com/${/^\/shorts\//.test(u.pathname) ? 'shorts/' : 'watch?v='}${id}`;
+    return { link, title: pageTitle(panel, msg.title, 'Video'), kind: 'link' };
+  }
+  if (media.type === 'radio' && media.site) {
+    return { link: page, title: pageTitle(panel, msg.title, 'Radio station'), kind: 'station', check: 'checking' };
+  }
+  if (media.type === 'archive' && media.id && u.hostname.replace(/^www\./, '') === 'archive.org') {
+    const title = pageTitle(panel, msg.title, 'Video');
+    // A song picked in an album has its file in the address.
+    if (media.file) {
+      const path = String(media.file).split('/').map(encodeURIComponent).join('/');
+      return { link: `https://archive.org/download/${media.id}/${path}`, title, kind: 'link' };
+    }
+    const link = `https://archive.org/details/${media.id}`;
+    if (msg.media === 'audio' || msg.media === 'etree') return { link, title, kind: 'album' };
+    // Not a collection, a book or a picture. (No type came when the page couldn't ask for it.)
+    return !msg.media || msg.media === 'movies' ? { link, title, kind: 'link' } : null;
+  }
+  if (!PAGE_TYPES.includes(media.type)) return null;
+  if (media.type === 'bilibili' && panel.core.allowMature !== true) return null;
+  const song = SONG_TYPES.includes(media.type);
+  const part = media.type === 'bilibili' && Number(media.part) > 1 ? `?p=${media.part}` : '';
+  return { link: page + part, title: pageTitle(panel, msg.title, song ? 'Song' : 'Video'), kind: song ? 'song' : 'link' };
+}
+
 // Asks the server whether a station can play here, and again every RADIO_CHECK_RETRY_MS while
 // its offer still waits: a reply lost with the connection would leave it checking for good.
 // The server keeps its answer a while, so asking again costs it little.
@@ -367,6 +443,11 @@ export function setBrowseOffer(panel: PanelState, offer: BrowseOffer | null): vo
     const bad = !!offer && offer.check === 'bad';
     // A station still being checked shows no buttons yet either.
     const ready = !!offer && !bad && offer.check !== 'checking';
+    // More than one thing to add: they're picked in the panel.
+    const many = !!offer && (offer.kind === 'series' || offer.kind === 'album');
+    let question = panel.karaoke ? 'Sing "{title}"?' : 'Add "{title}" to the playlist?';
+    if (offer && offer.kind === 'series') question = 'Add episodes of "{title}" to the playlist?';
+    if (offer && offer.kind === 'album') question = 'Pick songs from "{title}"?';
     const note =
       !offer || offer.kind !== 'station'
         ? ''
@@ -380,13 +461,10 @@ export function setBrowseOffer(panel: PanelState, offer: BrowseOffer | null): vo
         ? {
             text: bad
               ? panel.tr('"{title}" can\'t play here.', { title: offer.title })
-              : panel.tr(
-                  offer.kind === 'series' ? 'Add episodes of "{title}" to the playlist?' : panel.karaoke ? 'Sing "{title}"?' : 'Add "{title}" to the playlist?',
-                  { title: offer.title }
-                ),
-            now: ready && offer.kind !== 'series' && isHost(panel) && !panel.karaoke ? panel.tr('Play Now') : '',
-            add: !ready || offer.kind === 'series' ? '' : panel.tr(panel.karaoke ? 'Pick This Song' : 'Add to Playlist'),
-            extra: offer.kind === 'series' ? panel.tr('Pick Episodes') : '',
+              : panel.tr(question, { title: offer.title }),
+            now: ready && !many && isHost(panel) && !panel.karaoke ? panel.tr('Play Now') : '',
+            add: !ready || many ? '' : panel.tr(panel.karaoke ? 'Pick This Song' : 'Add to Playlist'),
+            extra: offer.kind === 'series' ? panel.tr('Pick Episodes') : many ? panel.tr('Pick Songs') : '',
             note,
             what: offer.kind,
             link: offer.link,
@@ -408,8 +486,9 @@ export async function addBrowseOffer(panel: PanelState, now: boolean): Promise<v
     showEpisodes(panel, o.link);
     return;
   }
-  // In karaoke the song becomes Search's result, with its Preview and Sing It buttons.
-  if (panel.karaoke) {
+  // In karaoke the song becomes Search's result, with its Preview and Sing It buttons. An
+  // album's songs are Search's results too, to pick from.
+  if (panel.karaoke || o.kind === 'album') {
     closeBrowse(panel);
     setSearchText(panel, o.link);
     doSearch(panel);

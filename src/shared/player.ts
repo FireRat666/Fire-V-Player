@@ -470,6 +470,8 @@ export interface SiteBrowserMessage {
   stream?: string;
   url?: string;
   title?: string;
+  /** An Internet Archive item's mediatype (movies, audio, collection...), with its page. */
+  media?: string;
   what?: string;
   link?: string;
   token?: string;

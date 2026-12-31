@@ -5,7 +5,6 @@ import { canBrowse, openBrowse } from './browse';
 import { resetScroll } from './build-views';
 import { SEARCH_SOURCES, SITE_SEARCHES } from './constants';
 import type { VideoItem } from './external';
-import { setDropdownValue } from './kit';
 import { askAboutList } from './saved-lists';
 import { cachedSearch, keptResults, markShown, saveRecent, searchKey, withoutMature } from './storage';
 import type { BrowseSiteKey, PanelState, SearchSourceKey } from './types';
@@ -14,10 +13,6 @@ export interface SearchRequestData {
   term: string;
   searchId: number;
   source?: SearchSourceKey;
-}
-
-export function showSearchSource(panel: PanelState): void {
-  setDropdownValue(panel, panel.sourceDropdown, panel.searchSource);
 }
 
 // Puts text in the search box (and searchQuery, which normally follows the box's OnChange).
@@ -95,6 +90,7 @@ export function doSearch(panel: PanelState): void {
   if (askAboutList(panel, q)) return;
   saveRecent(panel, q);
   panel.tab = 'search';
+  panel.sourceGridOpen = false; // the results show in its place
   // A search made recently on this device shows its kept results straight away. Links are
   // always looked up again (a stream may have gone live or offline).
   // A screen share room is looked up each time too, as it's a link made from the code.
@@ -105,7 +101,7 @@ export function doSearch(panel: PanelState): void {
     /^(https?|rtspt?):\/\//i.test(q) ||
     (!!panel.core.getId(q) && (!bareId || panel.searchSource === 'youtube')) ||
     panel.searchSource === 'screen';
-  // SoundCloud and Audiomack are searched on their own sites, beside the panel.
+  // SoundCloud, Audiomack, Twitch and some others are searched on their own sites, beside the panel.
   if (!isLink && (SITE_SEARCHES as readonly string[]).includes(panel.searchSource)) {
     if (canBrowse(panel)) openBrowse(panel, panel.searchSource as BrowseSiteKey, q);
     else {

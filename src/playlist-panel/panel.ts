@@ -65,6 +65,7 @@ import * as rendering from './render';
 import * as savedLists from './saved-lists';
 import * as search from './search';
 import type { SearchRequestData } from './search';
+import * as sources from './sources';
 import * as storage from './storage';
 import * as themeMod from './theme';
 import type {
@@ -308,7 +309,14 @@ export class FirePlaylistPanel implements PanelState {
   searchNudgeBtn?: PanelElement;
   searchRow?: PanelElement;
   searchField?: BSUIKitTextField;
-  sourceDropdown?: BSUIKitDropdown;
+  sourceBtn?: PanelElement;
+  sourceBtnIcon?: PanelElement;
+  sourceBtnLabel?: PanelElement;
+  sourceBtnArrow?: BSUIKitIcon;
+  sourceGrid?: PanelElement;
+  sourceGridMade?: boolean;
+  sourceGridOpen?: boolean;
+  sourceTiles?: Partial<Record<SearchSourceKey, PanelElement>>;
   browseBtn?: PanelElement;
   searchSpinner?: BSUIKitSpinner;
   searchGoBtn?: PanelElement;
@@ -718,7 +726,9 @@ export class FirePlaylistPanel implements PanelState {
   showEpisodes(link: string | null | undefined): void { browse.showEpisodes(this, link); }
 
   // ---- search
-  showSearchSource(): void { search.showSearchSource(this); }
+  showSearchSource(): void { sources.showSearchSource(this); }
+  toggleSourceGrid(): Promise<void> { return sources.toggleSourceGrid(this); }
+  pickSource(key: SearchSourceKey): void { sources.pickSource(this, key); }
   setSearchText(text: string): void { search.setSearchText(this, text); }
   searchOption(option: string): void { search.searchOption(this, option); }
   addSearchWord(word: string): void { search.addSearchWord(this, word); }

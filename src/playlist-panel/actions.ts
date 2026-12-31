@@ -163,6 +163,7 @@ export function changeTrack(panel: PanelState, delta: number): void {
 
 export function setTab(panel: PanelState, tab: TabId): void {
   if (tab !== panel.tab) resetScroll(panel);
+  if (tab !== 'search') panel.sourceGridOpen = false;
   panel.tab = tab;
   if (tab === 'lists') loadSavedLists(panel);
   panel.render();

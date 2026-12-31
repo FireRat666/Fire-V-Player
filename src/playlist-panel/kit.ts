@@ -7,7 +7,6 @@ import {
   KIT_SYMBOLS,
   KIT_VARIANTS,
   LIGHT_ROW_TINTS,
-  SEARCH_SOURCES,
   THEME_COLOURS,
   THUMB_VISIT
 } from './constants';
@@ -27,7 +26,6 @@ import type {
 } from './external';
 import { changed, div, label } from './elements';
 import { trText } from './language';
-import { searchSources } from './storage';
 import { themeColour } from './theme';
 import type { PanelState } from './types';
 
@@ -266,9 +264,6 @@ export function fillLookChoices(panel: PanelState): void {
   if (panel.themeDropdown) setDropdownChoices(panel, panel.themeDropdown, [['dark', 'Dark'], ['light', 'Light']]);
   if (panel.accentDropdown) {
     setDropdownChoices(panel, panel.accentDropdown, Object.entries(ACCENTS).map(([k, a]) => [k, a.name] as DropdownChoice));
-  }
-  if (panel.sourceDropdown) {
-    setDropdownChoices(panel, panel.sourceDropdown, searchSources(panel).map(k => [k, SEARCH_SOURCES[k].label, true] as DropdownChoice));
   }
 }
 

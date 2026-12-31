@@ -78,30 +78,62 @@ var __fvpPlaylistPanel = (() => {
     "1000001011100010110001000",
     "1111111001110111111100011"
   ];
-  var BROWSE_SITES = ["shoutcast", "internetradio", "tubi", "soundcloud", "audiomack"];
-  var SITE_SEARCHES = ["soundcloud", "audiomack"];
+  var BROWSE_SITES = [
+    "youtube",
+    "twitch",
+    "vimeo",
+    "tubi",
+    "archive",
+    "loc",
+    "nasa",
+    "eso",
+    "esodome",
+    "bilibili",
+    "soundcloud",
+    "audiomack",
+    "audius",
+    "archiveaudio",
+    "beatsaver",
+    "mixcloud",
+    "hayasaka",
+    "shoutcast",
+    "radiobrowser",
+    "somafm",
+    "internetradio",
+    "rcast",
+    "ondacast"
+  ];
+  var SITE_SEARCHES = ["soundcloud", "audiomack", "twitch", "vimeo", "loc", "bilibili", "rcast", "ondacast"];
   var SEARCH_SOURCES = {
-    youtube: { label: "YouTube", status: "Searching YouTube." },
-    soundcloud: { label: "SoundCloud", status: "Searching SoundCloud on its own site." },
-    audiomack: { label: "Audiomack", status: "Searching Audiomack on its own site." },
-    audius: { label: "Audius", status: "Searching Audius songs." },
-    archiveaudio: { label: "Archive Music", status: "Searching the Internet Archive's music." },
-    beatsaver: { label: "BeatSaver", status: "Searching BeatSaver songs." },
-    mixcloud: { label: "Mixcloud", status: "Searching Mixcloud shows." },
-    hayasaka: { label: "Hayasaka", status: "Searching Hayasaka songs." },
-    archive: { label: "Archive Films", status: "Searching Internet Archive films and TV." },
-    tubi: { label: "Tubi", status: "Searching Tubi. The first search takes a few seconds." },
-    nasa: { label: "NASA+", status: "Searching NASA+." },
-    eso: { label: "ESO", status: "Searching ESO's videos." },
-    esodome: { label: "ESO Fulldome", status: "Searching ESO's fulldome videos, for domes." },
-    shoutcast: { label: "Shoutcast", status: "Searching Shoutcast's radio stations." },
-    radiobrowser: { label: "Radio Browser", status: "Searching Radio Browser's radio stations." },
-    somafm: { label: "SomaFM", status: "Searching SomaFM's radio channels. Search somafm to see them all." },
-    internetradio: { label: "internet-radio.com", status: "Searching internet-radio.com's radio stations." },
+    youtube: { label: "YouTube" },
+    twitch: { label: "Twitch" },
+    vimeo: { label: "Vimeo" },
+    tubi: { label: "Tubi" },
+    archive: { label: "Archive Films" },
+    loc: { label: "Library of Congress" },
+    nasa: { label: "NASA+" },
+    eso: { label: "ESO" },
+    esodome: { label: "ESO Fulldome", icon: "eso" },
+    // Only where titles for adults are allowed, as its videos have no ratings (see searchSources).
+    bilibili: { label: "Bilibili" },
     // A room on screen.sdq.st, by its code or a link to it. Only with untrusted-links, as screen
     // shares can't play without it (see searchSources).
-    screen: { label: "Screen Share", status: "Searching screen.sdq.st: type a room code, or paste its link." }
+    screen: { label: "Screen Share" },
+    soundcloud: { label: "SoundCloud" },
+    audiomack: { label: "Audiomack" },
+    audius: { label: "Audius" },
+    archiveaudio: { label: "Archive Music", icon: "archive" },
+    beatsaver: { label: "BeatSaver" },
+    mixcloud: { label: "Mixcloud" },
+    hayasaka: { label: "Hayasaka" },
+    shoutcast: { label: "Shoutcast" },
+    radiobrowser: { label: "Radio Browser" },
+    somafm: { label: "SomaFM" },
+    internetradio: { label: "internet-radio.com" },
+    rcast: { label: "Rcast" },
+    ondacast: { label: "OndaCast" }
   };
+  var SOURCE_COLUMNS = 6;
   var SCREEN_SHARE_PUBLISH = "https://screen.sdq.st:8443/publish.html?room=YOURNAME&fps=30&width=1920&height=1080";
   var SCREEN_SHARE_WATCH = "https://screen.sdq.st:8443/?room=YOURNAME";
   var BROWSE_PLACES = ["right", "left", "front"];
@@ -493,7 +525,7 @@ var __fvpPlaylistPanel = (() => {
   }
   function searchSources(panel) {
     if (panel.karaoke) return ["youtube", "soundcloud", "audiomack", "audius", "archiveaudio", "beatsaver", "hayasaka"];
-    return Object.keys(SEARCH_SOURCES).filter((k) => k !== "screen" || panel.core.allowUntrusted === true);
+    return Object.keys(SEARCH_SOURCES).filter((k) => (k !== "screen" || panel.core.allowUntrusted === true) && (k !== "bilibili" || panel.core.allowMature === true));
   }
   function loadRecent(panel) {
     try {
@@ -826,9 +858,6 @@ var __fvpPlaylistPanel = (() => {
     if (panel.themeDropdown) setDropdownChoices(panel, panel.themeDropdown, [["dark", "Dark"], ["light", "Light"]]);
     if (panel.accentDropdown) {
       setDropdownChoices(panel, panel.accentDropdown, Object.entries(ACCENTS).map(([k, a]) => [k, a.name]));
-    }
-    if (panel.sourceDropdown) {
-      setDropdownChoices(panel, panel.sourceDropdown, searchSources(panel).map((k) => [k, SEARCH_SOURCES[k].label, true]));
     }
   }
   function bindClick(panel, el, onClick) {
@@ -1531,9 +1560,6 @@ var __fvpPlaylistPanel = (() => {
   }
 
   // src/playlist-panel/search.ts
-  function showSearchSource(panel) {
-    setDropdownValue(panel, panel.sourceDropdown, panel.searchSource);
-  }
   function setSearchText(panel, text) {
     panel.searchQuery = text;
     if (panel.searchField) {
@@ -1600,6 +1626,7 @@ var __fvpPlaylistPanel = (() => {
     if (askAboutList(panel, q)) return;
     saveRecent(panel, q);
     panel.tab = "search";
+    panel.sourceGridOpen = false;
     const bareId = !/[\/.]/.test(q);
     const isLink = /^(https?|rtspt?):\/\//i.test(q) || !!panel.core.getId(q) && (!bareId || panel.searchSource === "youtube") || panel.searchSource === "screen";
     if (!isLink && SITE_SEARCHES.includes(panel.searchSource)) {
@@ -1687,6 +1714,10 @@ var __fvpPlaylistPanel = (() => {
     soundcloud: "SoundCloud is open beside the panel. Press a song's name there to open it, then pick it. Most official uploads there are cut short or copy-protected, so pick another.",
     audiomack: "Audiomack is open beside the panel. Press a song's name there to open it, then pick it."
   };
+  function openedText(panel, site) {
+    return BROWSE_OPENED[site] || panel.tr("{site} is open beside the panel. Open something there to add it.", { site: SITE_NAMES[site] || SEARCH_SOURCES[site].label });
+  }
+  var SITE_NAMES = { hayasaka: "JioSaavn" };
   function canBrowse(panel) {
     return typeof BS !== "undefined" && (typeof BS.Browser === "function" || typeof BS.BanterBrowser === "function");
   }
@@ -1697,7 +1728,7 @@ var __fvpPlaylistPanel = (() => {
     }
     const site = panel.searchSource;
     if (!BROWSE_SITES.includes(site)) {
-      panel.setStatus("Pick Shoutcast, internet-radio.com or Tubi in the drop-down to browse its site.");
+      panel.setStatus("That one has no site to browse. Pick another.");
       return;
     }
     await openBrowse(panel, site);
@@ -1707,11 +1738,12 @@ var __fvpPlaylistPanel = (() => {
       panel.setStatus("This app can't open a browser window here.");
       return;
     }
+    panel.sourceGridOpen = false;
     if (panel.siteBrowser) {
       setBrowseOffer(panel, null);
       panel.siteBrowser.open(site, query).catch(() => {
       });
-      panel.setStatus(BROWSE_OPENED[site], 8e3);
+      panel.setStatus(openedText(panel, site), 8e3);
       return;
     }
     if (typeof FireSiteBrowser === "undefined") {
@@ -1755,7 +1787,7 @@ var __fvpPlaylistPanel = (() => {
       return;
     }
     if (panel.siteBrowser !== browser || panel.destroyed) return;
-    panel.setStatus(BROWSE_OPENED[site], 8e3);
+    panel.setStatus(openedText(panel, site), 8e3);
     panel.render();
   }
   function browsePlace() {
@@ -1891,7 +1923,7 @@ var __fvpPlaylistPanel = (() => {
         if (o) panel.setStatus("That offer changed. Press it again.");
         return;
       }
-      if (msg.type === "extra") showEpisodes(panel, o.link);
+      if (msg.type === "extra" && o.kind !== "album") showEpisodes(panel, o.link);
       else addBrowseOffer(panel, msg.type === "now");
       return;
     }
@@ -1929,6 +1961,17 @@ var __fvpPlaylistPanel = (() => {
       setBrowseOffer(panel, { link: link2, title: title2, kind: "song" });
       return;
     }
+    const found = media ? pageOffer(panel, media, msg) : null;
+    if (found) {
+      const old = panel.browseOffer;
+      if (old && old.link === found.link) {
+        if (old.title !== found.title) setBrowseOffer(panel, Object.assign({}, old, { title: found.title }));
+        return;
+      }
+      setBrowseOffer(panel, found);
+      if (found.kind === "station") askRadioCheck(panel, found.link);
+      return;
+    }
     if (!media || media.type !== "tubi") {
       if (panel.browseOffer && panel.browseOffer.kind !== "station") setBrowseOffer(panel, null);
       return;
@@ -1941,6 +1984,55 @@ var __fvpPlaylistPanel = (() => {
       title: season != null && !/season\s*\d/i.test(title) ? `${title}, ${panel.tr("Season {n}", { n: season })}` : title,
       kind: media.kind === "series" ? "series" : "video"
     });
+  }
+  var PAGE_TYPES = ["twitch", "twitchclip", "vimeo", "loc", "nasa", "eso", "bilibili", "beatsaver", "audius", "mixcloud", "hayasaka"];
+  var SONG_TYPES = ["beatsaver", "audius", "mixcloud", "hayasaka"];
+  var TITLE_EXTRAS = [
+    /^\(\d+\)\s+/,
+    // YouTube's count of notifications
+    /^SomaFM\s*[:|-]\s*/i,
+    /\s+-\s+Song Download.*$/i,
+    // JioSaavn
+    /\s+:\s+Free Download.*$/i,
+    // the Internet Archive
+    /_哔哩哔哩.*$/,
+    /\s+on Vimeo$/i,
+    /\s*[-–|•·@]\s*(YouTube|Twitch|Vimeo|Library of Congress|NASA\+?|ESO|ESA\/Hubble|BeatSaver(\.com)?|Audius|Mixcloud|JioSaavn|radio-browser\.info|SomaFM|Rcast(\.net)?|OndaCast)\s*$/i
+  ];
+  var ONLY_A_SITE = /^(YouTube|Twitch|Vimeo|NASA\+?|ESO|BeatSaver(\.com)?|Audius\b.*|Mixcloud|JioSaavn|radio-browser\.info|SomaFM|Rcast(\.net)?|OndaCast|Internet Archive.*)$/i;
+  function pageTitle(panel, title, fallback) {
+    let t = String(title || "").trim();
+    for (const extra of TITLE_EXTRAS) t = t.replace(extra, "").trim();
+    return ONLY_A_SITE.test(t) ? panel.tr(fallback) : t.slice(0, 120) || panel.tr(fallback);
+  }
+  function pageOffer(panel, media, msg) {
+    const u = MediaSources.parseUrl(String(msg.url || ""));
+    if (!u) return null;
+    const page = u.origin + u.pathname;
+    if (media.type === "youtube") {
+      const id = MediaSources.youtubeId(u.href);
+      if (!id) return null;
+      const link2 = `https://www.youtube.com/${/^\/shorts\//.test(u.pathname) ? "shorts/" : "watch?v="}${id}`;
+      return { link: link2, title: pageTitle(panel, msg.title, "Video"), kind: "link" };
+    }
+    if (media.type === "radio" && media.site) {
+      return { link: page, title: pageTitle(panel, msg.title, "Radio station"), kind: "station", check: "checking" };
+    }
+    if (media.type === "archive" && media.id && u.hostname.replace(/^www\./, "") === "archive.org") {
+      const title = pageTitle(panel, msg.title, "Video");
+      if (media.file) {
+        const path = String(media.file).split("/").map(encodeURIComponent).join("/");
+        return { link: `https://archive.org/download/${media.id}/${path}`, title, kind: "link" };
+      }
+      const link2 = `https://archive.org/details/${media.id}`;
+      if (msg.media === "audio" || msg.media === "etree") return { link: link2, title, kind: "album" };
+      return !msg.media || msg.media === "movies" ? { link: link2, title, kind: "link" } : null;
+    }
+    if (!PAGE_TYPES.includes(media.type)) return null;
+    if (media.type === "bilibili" && panel.core.allowMature !== true) return null;
+    const song = SONG_TYPES.includes(media.type);
+    const part = media.type === "bilibili" && Number(media.part) > 1 ? `?p=${media.part}` : "";
+    return { link: page + part, title: pageTitle(panel, msg.title, song ? "Song" : "Video"), kind: song ? "song" : "link" };
   }
   function askRadioCheck(panel, link2) {
     if (panel.radioCheckTimer) clearTimeout(panel.radioCheckTimer);
@@ -1958,16 +2050,17 @@ var __fvpPlaylistPanel = (() => {
     if (panel.siteBrowser) {
       const bad = !!offer && offer.check === "bad";
       const ready2 = !!offer && !bad && offer.check !== "checking";
+      const many = !!offer && (offer.kind === "series" || offer.kind === "album");
+      let question = panel.karaoke ? 'Sing "{title}"?' : 'Add "{title}" to the playlist?';
+      if (offer && offer.kind === "series") question = 'Add episodes of "{title}" to the playlist?';
+      if (offer && offer.kind === "album") question = 'Pick songs from "{title}"?';
       const note = !offer || offer.kind !== "station" ? "" : bad ? offer.error || panel.tr("That station can't play here.") : offer.check === "ok" ? panel.tr("The website can't play this station itself, but the Fire Player can: add it with the bar above.") : panel.tr("The website can't play this station itself. Checking whether the Fire Player can...");
       panel.siteBrowser.offer(
         offer ? {
-          text: bad ? panel.tr(`"{title}" can't play here.`, { title: offer.title }) : panel.tr(
-            offer.kind === "series" ? 'Add episodes of "{title}" to the playlist?' : panel.karaoke ? 'Sing "{title}"?' : 'Add "{title}" to the playlist?',
-            { title: offer.title }
-          ),
-          now: ready2 && offer.kind !== "series" && isHost(panel) && !panel.karaoke ? panel.tr("Play Now") : "",
-          add: !ready2 || offer.kind === "series" ? "" : panel.tr(panel.karaoke ? "Pick This Song" : "Add to Playlist"),
-          extra: offer.kind === "series" ? panel.tr("Pick Episodes") : "",
+          text: bad ? panel.tr(`"{title}" can't play here.`, { title: offer.title }) : panel.tr(question, { title: offer.title }),
+          now: ready2 && !many && isHost(panel) && !panel.karaoke ? panel.tr("Play Now") : "",
+          add: !ready2 || many ? "" : panel.tr(panel.karaoke ? "Pick This Song" : "Add to Playlist"),
+          extra: offer.kind === "series" ? panel.tr("Pick Episodes") : many ? panel.tr("Pick Songs") : "",
           note,
           what: offer.kind,
           link: offer.link,
@@ -1984,7 +2077,7 @@ var __fvpPlaylistPanel = (() => {
       showEpisodes(panel, o.link);
       return;
     }
-    if (panel.karaoke) {
+    if (panel.karaoke || o.kind === "album") {
       closeBrowse(panel);
       setSearchText(panel, o.link);
       doSearch(panel);
@@ -2234,6 +2327,130 @@ var __fvpPlaylistPanel = (() => {
       }
     }
     for (let k = used; k < boxes.length; k++) boxes[k].SetStyles({ display: "none" });
+  }
+
+  // src/playlist-panel/sources.ts
+  function sourceIcon(panel, key) {
+    const file = SEARCH_SOURCES[key].icon || key;
+    return `url("${panel.core.assetUrl(`source-icons/${file}.png`)}?fvp=${THUMB_VISIT}")`;
+  }
+  async function buildSourceButton(panel, parent) {
+    const btn = panel.sourceBtn = await button(panel, parent, "", () => {
+      toggleSourceGrid(panel).catch((e) => console.warn("[PlaylistPanel] Could not make the grid of sites:", e));
+    }, {
+      plain: true,
+      display: "flex",
+      flexDirection: "row",
+      alignItems: "center",
+      width: "230px",
+      height: "48px",
+      backgroundColor: "rgb(50, 50, 56)",
+      borderRadius: "24px",
+      paddingLeft: "10px",
+      paddingRight: "12px",
+      paddingTop: "0px",
+      paddingBottom: "0px",
+      marginLeft: "0px",
+      marginRight: "6px"
+    });
+    panel.sourceBtnIcon = await div(panel, btn, { width: "32px", height: "32px", flexShrink: 0, marginRight: "8px" });
+    panel.sourceBtnLabel = await label(panel, btn, "", {
+      fontSize: "20px",
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: "0px",
+      minWidth: "0px",
+      whiteSpace: "nowrap",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      textAlign: "left"
+    });
+    panel.sourceBtnArrow = panel.ui.CreateKitIcon(btn);
+    panel.sourceBtnArrow.size = "md";
+    panel.sourceBtnArrow.icon = "chevron-down";
+    panel.sourceBtnArrow.SetStyles({ flexShrink: 0 });
+  }
+  async function toggleSourceGrid(panel) {
+    panel.sourceGridOpen = !panel.sourceGridOpen;
+    if (panel.sourceGridOpen && !panel.sourceGridMade) {
+      panel.sourceGridMade = true;
+      await buildSourceGrid(panel);
+      if (panel.destroyed) return;
+    }
+    panel.render();
+  }
+  async function buildSourceGrid(panel) {
+    const grid = await div(panel, panel.mainView, { display: "none", flexDirection: "column", flexShrink: 0, marginTop: "8px" });
+    const keys = searchSources(panel);
+    const tiles = {};
+    for (let at = 0; at < keys.length; at += SOURCE_COLUMNS) {
+      const line = await div(panel, grid, { display: "flex", flexDirection: "row", flexShrink: 0 });
+      for (let k = at; k < at + SOURCE_COLUMNS; k++) {
+        const key = keys[k];
+        if (!key) {
+          await div(panel, line, { flexGrow: 1, flexShrink: 1, flexBasis: "0px", paddingLeft: "7px", paddingRight: "7px", marginLeft: "4px", marginRight: "4px" });
+          continue;
+        }
+        const tile = await button(panel, line, "", () => pickSource(panel, key), {
+          plain: true,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          flexGrow: 1,
+          flexShrink: 1,
+          flexBasis: "0px",
+          minWidth: "0px",
+          height: "114px",
+          backgroundColor: "rgb(50, 50, 56)",
+          borderRadius: "16px",
+          borderWidth: "3px",
+          borderColor: "rgba(0,0,0,0)",
+          paddingLeft: "4px",
+          paddingRight: "4px"
+        });
+        await div(panel, tile, { width: "60px", height: "60px", flexShrink: 0, backgroundImage: sourceIcon(panel, key) });
+        const name = await label(panel, tile, "", { fontSize: "17px", marginTop: "6px", whiteSpace: "nowrap", textAlign: "center" });
+        panel.setText(name, SEARCH_SOURCES[key].label, true);
+        tiles[key] = tile;
+      }
+    }
+    panel.sourceTiles = tiles;
+    panel.sourceGrid = grid;
+  }
+  function pickSource(panel, key) {
+    panel.searchSource = key;
+    panel.sourceGridOpen = false;
+    panel.setStatus(panel.tr("Search will look on {source}.", { source: SEARCH_SOURCES[key].label }), 4e3);
+    panel.render();
+  }
+  function showSearchSource(panel) {
+    const key = panel.searchSource;
+    panel.setText(panel.sourceBtnLabel, SEARCH_SOURCES[key].label, true);
+    if (panel.sourceBtnIcon) {
+      const url = sourceIcon(panel, key);
+      if (changed(panel, panel.sourceBtnIcon, "backgroundImage", url)) panel.sourceBtnIcon.SetStyles({ backgroundImage: url });
+    }
+    if (!panel.sourceGrid) return;
+    if (panel.sourceBtnArrow) {
+      const icon = panel.sourceGridOpen ? "chevron-up" : "chevron-down";
+      if (changed(panel, panel.sourceBtnArrow, "icon", icon)) panel.sourceBtnArrow.icon = icon;
+    }
+    const tiles = panel.sourceTiles || {};
+    for (const k of Object.keys(tiles)) {
+      panel.setStyle(tiles[k], "borderColor", k === key ? "#ab47bc" : "rgba(0,0,0,0)");
+    }
+  }
+  function showSourceGrid(panel, onSearch) {
+    if (!panel.sourceGrid) return;
+    const open2 = onSearch && !!panel.sourceGridOpen;
+    panel.display(panel.sourceGrid, open2);
+    panel.display(panel.scroller, !open2);
+    if (open2) {
+      panel.display(panel.searchToolsRow, false);
+      panel.display(panel.hiddenNote, false);
+      panel.display(panel.phoneCard, false);
+    }
   }
 
   // src/playlist-panel/render.ts
@@ -2490,9 +2707,10 @@ var __fvpPlaylistPanel = (() => {
         bad ? panel.tr(`"{title}" can't play here.`, { title: bo.title }) : panel.tr(bo.kind === "series" ? 'In the browser: "{title}" (series)' : 'In the browser: "{title}"', { title: bo.title })
       );
       const ready2 = !bad && bo.check !== "checking";
-      panel.display(panel.browseNowBtn, ready2 && bo.kind !== "series" && host && !panel.karaoke);
-      panel.display(panel.browseAddBtn, ready2 && bo.kind !== "series" && (!!panel.karaoke || canAdd(panel) || addWaits(panel)));
-      panel.display(panel.browseEpisodesBtn, bo.kind === "series");
+      panel.display(panel.browseNowBtn, ready2 && bo.kind !== "series" && bo.kind !== "album" && host && !panel.karaoke);
+      panel.display(panel.browseAddBtn, ready2 && bo.kind !== "series" && bo.kind !== "album" && (!!panel.karaoke || canAdd(panel) || addWaits(panel)));
+      panel.setText(panel.browseEpisodesBtn, bo.kind === "album" ? "♪ Pick Songs" : "▼ Episodes");
+      panel.display(panel.browseEpisodesBtn, bo.kind === "series" || bo.kind === "album");
     }
     if (panel.browseBtn) {
       const isOpen = !!panel.siteBrowser || !!panel.browseOpening;
@@ -2647,6 +2865,7 @@ var __fvpPlaylistPanel = (() => {
       );
     }
     panel.display(panel.hiddenNote, hidden > 0);
+    showSourceGrid(panel, onSearch);
   }
   function thumbUrl(panel, url, link2) {
     const fromThumb = /^https?:\/\/i\d*\.ytimg\.com\/vi(?:_webp)?\/([a-zA-Z0-9_-]{11})\//.exec(String(url || ""));
@@ -4235,7 +4454,10 @@ var __fvpPlaylistPanel = (() => {
       panel,
       panel.browseOfferRow,
       "▼ Episodes",
-      () => showEpisodes(panel, panel.browseOffer && panel.browseOffer.link),
+      () => {
+        if (panel.browseOffer && panel.browseOffer.kind === "album") addBrowseOffer(panel, false);
+        else showEpisodes(panel, panel.browseOffer && panel.browseOffer.link);
+      },
       { backgroundColor: "#6a1b9a" }
     );
     await button(panel, panel.browseOfferRow, "✕", () => setBrowseOffer(panel, null), { backgroundColor: GREY });
@@ -4271,19 +4493,7 @@ var __fvpPlaylistPanel = (() => {
     panel.searchField = await textField(panel, panel.searchRow, searchHint, (v) => {
       panel.searchQuery = v;
     }, () => doSearch(panel), true);
-    panel.sourceDropdown = kitDropdown(
-      panel,
-      panel.searchRow,
-      [],
-      (k) => {
-        const src = k;
-        panel.searchSource = src;
-        panel.setStatus(panel.tr("Search will look on {source}.", { source: SEARCH_SOURCES[src].label }), 4e3);
-        panel.render();
-      },
-      { width: "200px", marginRight: "6px" }
-    );
-    fillLookChoices(panel);
+    await buildSourceButton(panel, panel.searchRow);
     panel.browseBtn = await button(panel, panel.searchRow, "@fvp:web Browse", () => {
       toggleBrowse(panel);
     }, { backgroundColor: "#00838f" });
@@ -4435,11 +4645,11 @@ var __fvpPlaylistPanel = (() => {
       // Whole sentences, each its own key, so each is translated as one.
       [
         "+ Search & Add",
-        panel.core.allowUntrusted === true ? "Search YouTube, Internet Archive, Tubi, NASA+, ESO or a screen share by its room code: pick the source from the drop-down beside the box. Or paste a link." : "Search YouTube, Internet Archive, Tubi, NASA+ or ESO: pick the source from the drop-down beside the box. Or paste a link."
+        "Search YouTube, or press the button beside the box to pick another site. Or paste a link."
       ],
       [
         "Browse",
-        "With Shoutcast, internet-radio.com or Tubi picked, opens its site beside the panel. Play a station, or open a movie or series, and it offers to add it."
+        "Opens the picked site beside the panel. Open a video or a song there, or play a station, and it offers to add it."
       ],
       ["☎ Phone", "Shows a code. Send a link from your phone into your search, no typing in VR."],
       ["☰ Lists", "Saved playlists for this room. + All puts a whole list on the end."],
@@ -5302,6 +5512,7 @@ var __fvpPlaylistPanel = (() => {
   }
   function setTab(panel, tab) {
     if (tab !== panel.tab) resetScroll(panel);
+    if (tab !== "search") panel.sourceGridOpen = false;
     panel.tab = tab;
     if (tab === "lists") loadSavedLists(panel);
     panel.render();
@@ -6371,6 +6582,12 @@ var __fvpPlaylistPanel = (() => {
     // ---- search
     showSearchSource() {
       showSearchSource(this);
+    }
+    toggleSourceGrid() {
+      return toggleSourceGrid(this);
+    }
+    pickSource(key) {
+      pickSource(this, key);
     }
     setSearchText(text) {
       setSearchText(this, text);

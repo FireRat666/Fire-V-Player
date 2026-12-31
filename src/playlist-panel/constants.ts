@@ -70,39 +70,55 @@ export const SETUP_GUIDE_QR: readonly string[] = [
   '1000001011100010110001000',
   '1111111001110111111100011'
 ];
-// Sources whose site can be opened in a browser window beside the panel (Browse, site-browser.js).
-export const BROWSE_SITES: readonly BrowseSiteKey[] = ['shoutcast', 'internetradio', 'tubi', 'soundcloud', 'audiomack'];
-// Those searched on their own site, in Browse's window: their search takes a key from anywhere else.
-export const SITE_SEARCHES: readonly BrowseSiteKey[] = ['soundcloud', 'audiomack'];
+// Sources whose site can be opened in a browser window beside the panel (Browse, site-browser.js):
+// all but a screen share, which has no site to look around.
+export const BROWSE_SITES: readonly BrowseSiteKey[] = [
+  'youtube', 'twitch', 'vimeo', 'tubi', 'archive', 'loc', 'nasa', 'eso', 'esodome', 'bilibili',
+  'soundcloud', 'audiomack', 'audius', 'archiveaudio', 'beatsaver', 'mixcloud', 'hayasaka',
+  'shoutcast', 'radiobrowser', 'somafm', 'internetradio', 'rcast', 'ondacast'
+];
+// Those searched on their own site, in Browse's window: the server has no search for them (some
+// need a key for it).
+export const SITE_SEARCHES: readonly BrowseSiteKey[] = ['soundcloud', 'audiomack', 'twitch', 'vimeo', 'loc', 'bilibili', 'rcast', 'ondacast'];
 
 export interface SearchSourceInfo {
   label: string;
-  status: string;
+  /** Its picture in public/assets/source-icons, when that isn't the source's own key. */
+  icon?: string;
 }
 
-// What Search can search, in the order its dropdown lists them.
+// What Search can search, in the order its grid shows them: video, music, then radio.
 export const SEARCH_SOURCES: Record<SearchSourceKey, SearchSourceInfo> = {
-  youtube: { label: 'YouTube', status: 'Searching YouTube.' },
-  soundcloud: { label: 'SoundCloud', status: 'Searching SoundCloud on its own site.' },
-  audiomack: { label: 'Audiomack', status: 'Searching Audiomack on its own site.' },
-  audius: { label: 'Audius', status: 'Searching Audius songs.' },
-  archiveaudio: { label: 'Archive Music', status: "Searching the Internet Archive's music." },
-  beatsaver: { label: 'BeatSaver', status: 'Searching BeatSaver songs.' },
-  mixcloud: { label: 'Mixcloud', status: 'Searching Mixcloud shows.' },
-  hayasaka: { label: 'Hayasaka', status: 'Searching Hayasaka songs.' },
-  archive: { label: 'Archive Films', status: 'Searching Internet Archive films and TV.' },
-  tubi: { label: 'Tubi', status: 'Searching Tubi. The first search takes a few seconds.' },
-  nasa: { label: 'NASA+', status: 'Searching NASA+.' },
-  eso: { label: 'ESO', status: "Searching ESO's videos." },
-  esodome: { label: 'ESO Fulldome', status: "Searching ESO's fulldome videos, for domes." },
-  shoutcast: { label: 'Shoutcast', status: "Searching Shoutcast's radio stations." },
-  radiobrowser: { label: 'Radio Browser', status: "Searching Radio Browser's radio stations." },
-  somafm: { label: 'SomaFM', status: "Searching SomaFM's radio channels. Search somafm to see them all." },
-  internetradio: { label: 'internet-radio.com', status: "Searching internet-radio.com's radio stations." },
+  youtube: { label: 'YouTube' },
+  twitch: { label: 'Twitch' },
+  vimeo: { label: 'Vimeo' },
+  tubi: { label: 'Tubi' },
+  archive: { label: 'Archive Films' },
+  loc: { label: 'Library of Congress' },
+  nasa: { label: 'NASA+' },
+  eso: { label: 'ESO' },
+  esodome: { label: 'ESO Fulldome', icon: 'eso' },
+  // Only where titles for adults are allowed, as its videos have no ratings (see searchSources).
+  bilibili: { label: 'Bilibili' },
   // A room on screen.sdq.st, by its code or a link to it. Only with untrusted-links, as screen
   // shares can't play without it (see searchSources).
-  screen: { label: 'Screen Share', status: 'Searching screen.sdq.st: type a room code, or paste its link.' }
+  screen: { label: 'Screen Share' },
+  soundcloud: { label: 'SoundCloud' },
+  audiomack: { label: 'Audiomack' },
+  audius: { label: 'Audius' },
+  archiveaudio: { label: 'Archive Music', icon: 'archive' },
+  beatsaver: { label: 'BeatSaver' },
+  mixcloud: { label: 'Mixcloud' },
+  hayasaka: { label: 'Hayasaka' },
+  shoutcast: { label: 'Shoutcast' },
+  radiobrowser: { label: 'Radio Browser' },
+  somafm: { label: 'SomaFM' },
+  internetradio: { label: 'internet-radio.com' },
+  rcast: { label: 'Rcast' },
+  ondacast: { label: 'OndaCast' }
 };
+// How many sites are side by side in the grid: all of them fit without scrolling.
+export const SOURCE_COLUMNS = 6;
 // How to share a screen with screen.sdq.st, shown on Search while Screen Share is picked and there
 // are no results: the page to open on the PC, and the link a room's name gives.
 export const SCREEN_SHARE_PUBLISH = 'https://screen.sdq.st:8443/publish.html?room=YOURNAME&fps=30&width=1920&height=1080';

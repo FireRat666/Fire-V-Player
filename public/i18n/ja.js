@@ -62,6 +62,7 @@ FVP_STRINGS["ja"] = {
   "Episodes": "エピソード",
   "Everyone": "全員",
   "Everyone + Take Over": "全員 + 引き継ぎ",
+  "Everyone sees them like this when you sing it.": "あなたが歌うとき、全員にこの状態で表示されます。",
   "Everyone votes videos up or down, the most votes play first, and a video leaves the playlist once it has played": "全員が動画に賛成・反対の投票をし、票の多い動画から再生され、再生が終わった動画はプレイリストから消えます",
   "Fade": "フェード",
   "File": "ファイル",

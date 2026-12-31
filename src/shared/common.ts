@@ -15,6 +15,7 @@ export interface VideoChannel {
 export interface LyricsChoice {
   id?: number;
   offset?: number; // seconds; above 0 the words come later
+  auto?: boolean; // the id is only the match that showed in a preview, not one the singer picked
 }
 
 /** One of the lyrics that fit a song, to pick from (Commands.LYRICS_LIST). */

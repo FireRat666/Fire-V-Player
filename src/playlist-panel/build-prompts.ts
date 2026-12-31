@@ -77,6 +77,21 @@ export async function buildPrompts(panel: PanelState, rootEl: PanelElement, row:
     await button(panel, panel.lyricsBar, 'Later 0.25s', () => setLyrics(panel, { shift: 0.25 }));
     await button(panel, panel.lyricsBar, 'Other lyrics', () => setLyrics(panel, { next: true }), { backgroundColor: '#1565c0' });
     await button(panel, panel.lyricsBar, 'Pick lyrics', pickLyrics, { backgroundColor: '#1565c0' });
+    // While previewing, the bigger steps too: the time to get past a video's intro is before singing.
+    panel.previewLyricsRow = await row(rootEl, {
+      display: 'none',
+      marginTop: '2px',
+      backgroundColor: '#1e3a5f',
+      borderRadius: '10px',
+      paddingLeft: '10px',
+      paddingRight: '6px',
+      paddingTop: '4px',
+      paddingBottom: '4px'
+    });
+    await label(panel, panel.previewLyricsRow, 'Everyone sees them like this when you sing it.', { fontSize: '18px', flexGrow: 1, flexShrink: 1, whiteSpace: 'normal' });
+    await button(panel, panel.previewLyricsRow, 'Sooner 2s', () => setLyrics(panel, { shift: -2 }));
+    await button(panel, panel.previewLyricsRow, 'Later 2s', () => setLyrics(panel, { shift: 2 }));
+    await button(panel, panel.previewLyricsRow, 'Reset', () => setLyrics(panel, { reset: true }));
   }
 
   // A pasted playlist: what to do with it.

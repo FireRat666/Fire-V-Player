@@ -62,6 +62,7 @@ FVP_STRINGS["zh"] = {
   "Episodes": "剧集",
   "Everyone": "所有人",
   "Everyone + Take Over": "所有人 + 接管",
+  "Everyone sees them like this when you sing it.": "你唱这首歌时，所有人看到的歌词就是这样。",
   "Everyone votes videos up or down, the most votes play first, and a video leaves the playlist once it has played": "所有人为视频投赞成或反对票，票数最多的先播放，视频播放完后会离开播放列表",
   "Fade": "淡出",
   "File": "文件",

@@ -135,6 +135,7 @@ export function destroy(panel: PanelState): void {
   panel.built = false;
   panel.visible = false;
   if (panel.core && panel.core.previewVideo && typeof panel.core.stopPreview === 'function') panel.core.stopPreview();
+  if (panel.lyricsFeed) panel.lyricsFeed.stop();
   const timers = [
     panel.tickTimer,
     panel.renderTimer,

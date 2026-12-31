@@ -105,6 +105,12 @@ test('the player page takes the room\'s lyrics for the playing song and its view
   p.playerData = { playlist: [{ link: 'a' }, { link: 'b' }] };
   p.parseMessage(JSON.stringify({ path: Commands.LYRICS_CHANGED, data: { link: 'b', lyrics: { id: 3, offset: -0.5 } } }));
   assert.deepEqual(plain(p.playerData.playlist), [{ link: 'a' }, { link: 'b', lyrics: { id: 3, offset: -0.5 } }]);
+  // A previewed song's are its own, though the room plays the same one; and the other way round.
+  p.previewVideo = { link: 'b' };
+  p.parseMessage(JSON.stringify({ path: Commands.LYRICS_CHANGED, data: { link: 'b', lyrics: { id: 9 }, preview: true } }));
+  assert.deepEqual([plain(p.previewVideo.lyrics), plain(p.playerData.playlist[1].lyrics)], [{ id: 9 }, { id: 3, offset: -0.5 }]);
+  p.parseMessage(JSON.stringify({ path: Commands.LYRICS_CHANGED, data: { link: 'b', lyrics: {} } }));
+  assert.deepEqual([plain(p.previewVideo.lyrics), plain(p.playerData.playlist[1].lyrics)], [{ id: 9 }, {}]);
   p.parseMessage(JSON.stringify({ path: Commands.LYRICS_MODE, data: 'off' }));
   assert.equal(p.core.lyrics, 'off');
   p.parseMessage(JSON.stringify({ path: Commands.LYRICS_MODE, data: 'nonsense' }));

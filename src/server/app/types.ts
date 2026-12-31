@@ -18,6 +18,7 @@ export interface AppSocket extends WebSocket {
   pasteCode?: string | null;
   addTail?: Promise<unknown>;
   listPreviews?: number;
+  lyricsAsks?: number;
 }
 export interface RoomVideoItem extends VideoItem {
   is_youtube_website?: boolean;

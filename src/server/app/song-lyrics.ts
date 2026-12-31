@@ -1,9 +1,60 @@
 // The singer's or host's changes to a song's lyrics.
 
 import { lyrics, Commands } from './deps.js';
-import type { LyricsOption } from '../../shared/common.js';
+import type { LyricsChoice, LyricsOption } from '../../shared/common.js';
 import type { AppSocket } from './types.js';
 import { App } from './app-class.js';
+
+/** Lookups for a preview at once, for each viewer: they go to the lyrics sites, which limit this server. */
+const PREVIEW_ASKS = 2;
+
+/** The lyrics that fit a song, as the panel lists them. */
+async function listOf(title: string, duration: number): Promise<LyricsOption[]> {
+  return (await lyrics.options(title, duration)).map(m => ({
+    id: m.id, track: m.track.slice(0, 120), artist: m.artist.slice(0, 120), duration: Math.round(m.duration), first: m.lines[0][2].slice(0, 120), from: m.from
+  }));
+}
+
+/** The match after the one with this id, or why there's no other. */
+function nextOf(list: Array<{ id: number }>, id: number | undefined): { id: number } | { message: string } {
+  if (list.length < 2) return { message: list.length ? 'There are no other lyrics for this song.' : 'No timed lyrics were found for this song.' };
+  const at = Math.max(0, list.findIndex(m => m.id === id));
+  return { id: list[(at + 1) % list.length].id };
+}
+
+/**
+ * Lyrics for a song only this viewer is previewing. Nothing in the room changes: the answer goes to
+ * them alone, and what they settle on comes with the song when they queue it (see addToPlayers).
+ */
+async function previewLyrics(app: App, ws: AppSocket, link: string, ask: { next?: unknown; list?: unknown; kept?: unknown }, preview: unknown): Promise<void> {
+  const song = preview as { title?: unknown; duration?: unknown; lyrics?: LyricsChoice | null };
+  if (ask.kept === true) {
+    const kept = app.lyricsMemory.get(link);
+    if (kept) app.send(ws, Commands.LYRICS_CHANGED, { link, lyrics: kept, preview: true, kept: true });
+    return;
+  }
+  if (ask.next !== true && ask.list !== true) return;
+  const failed = (message: string): void => {
+    if (ask.list === true) app.send(ws, Commands.LYRICS_LIST, { link, list: [], error: message });
+    else app.send(ws, Commands.ERROR, { message });
+  };
+  if ((ws.lyricsAsks || 0) >= PREVIEW_ASKS) return failed('The lyrics site is busy. Try again in a moment.');
+  ws.lyricsAsks = (ws.lyricsAsks || 0) + 1;
+  try {
+    const list = await listOf(String(song.title || '').slice(0, 300), Number(song.duration) || 0);
+    if (ask.list === true) {
+      app.send(ws, Commands.LYRICS_LIST, { link, list });
+      return;
+    }
+    const next = nextOf(list, song.lyrics ? song.lyrics.id : undefined);
+    if ('message' in next) failed(next.message);
+    else app.send(ws, Commands.LYRICS_CHANGED, { link, lyrics: next, preview: true });
+  } catch (error) {
+    failed((error as Error).message);
+  } finally {
+    ws.lyricsAsks--;
+  }
+}
 
 /**
  * Moves the playing song's lyrics, or takes other ones when they're another song's, for
@@ -17,7 +68,11 @@ import { App } from './app-class.js';
  */
 export async function setLyrics(app: App, ws: AppSocket, data: unknown): Promise<void> {
   const player = app.videoPlayers[ws.i];
-  const ask = (data || {}) as { link?: unknown; shift?: unknown; next?: unknown; id?: unknown; reset?: unknown; list?: unknown };
+  const ask = (data || {}) as { link?: unknown; shift?: unknown; next?: unknown; id?: unknown; reset?: unknown; list?: unknown; kept?: unknown; preview?: unknown };
+  if (ask.preview && typeof ask.preview === 'object') {
+    if (player && ws.u && ws.u.id && typeof ask.link === 'string') await previewLyrics(app, ws, ask.link, ask, ask.preview);
+    return;
+  }
   const current = () => player && player.playlist[player.currentTrack];
   const track = current();
   if (!player || !track || !ws.u || !ws.u.id || track.link !== ask.link) return;
@@ -34,9 +89,7 @@ export async function setLyrics(app: App, ws: AppSocket, data: unknown): Promise
     let list: LyricsOption[] = [];
     let error = '';
     try {
-      list = (await lyrics.options(track.title || '', track.duration || 0)).map(m => ({
-        id: m.id, track: m.track.slice(0, 120), artist: m.artist.slice(0, 120), duration: Math.round(m.duration), first: m.lines[0][2].slice(0, 120), from: m.from
-      }));
+      list = await listOf(track.title || '', track.duration || 0);
     } catch (e) {
       error = (e as Error).message;
     }
@@ -52,12 +105,12 @@ export async function setLyrics(app: App, ws: AppSocket, data: unknown): Promise
         app.send(ws, Commands.ERROR, { message: "Those lyrics aren't there any more. Pick others." });
         return;
       }
-      if (!picked && list.length < 2) {
-        app.send(ws, Commands.ERROR, { message: list.length ? 'There are no other lyrics for this song.' : 'No timed lyrics were found for this song.' });
+      const next = picked || nextOf(list, now.id);
+      if ('message' in next) {
+        app.send(ws, Commands.ERROR, { message: next.message });
         return;
       }
-      const at = Math.max(0, list.findIndex(m => m.id === now.id));
-      track.lyrics = { id: (picked || list[(at + 1) % list.length]).id };
+      track.lyrics = { id: next.id };
     } catch (error) {
       app.send(ws, Commands.ERROR, { message: (error as Error).message });
       return;

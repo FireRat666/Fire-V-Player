@@ -144,6 +144,11 @@ var newWords = panel => {
       await this.button(this.lyricsBar, 'Later 0.25s', () => {});
       await this.button(this.lyricsBar, 'Other lyrics', () => {}, { backgroundColor: '#1565c0' });
       await this.button(this.lyricsBar, 'Pick lyrics', () => {}, { backgroundColor: '#1565c0' });
+      this.previewLyricsRow = await row(rootEl, { display: 'none', marginTop: '2px', backgroundColor: '#1e3a5f', borderRadius: '10px', paddingLeft: '10px', paddingRight: '6px', paddingTop: '4px', paddingBottom: '4px' });
+      await this.label(this.previewLyricsRow, 'Everyone sees them like this when you sing it.', { fontSize: '18px', flexGrow: 1, flexShrink: 1, whiteSpace: 'normal' });
+      await this.button(this.previewLyricsRow, 'Sooner 2s', () => {});
+      await this.button(this.previewLyricsRow, 'Later 2s', () => {});
+      await this.button(this.previewLyricsRow, 'Reset', () => {});
     }
     // A pasted playlist: what to do with it.\n`],
     ['    // ---- Info view: how to use it,', `    this.lyricsView = await this.div(rootEl, { display: 'none', flexDirection: 'column', flexGrow: 1, flexShrink: 1, overflow: 'hidden', marginTop: '6px' });
@@ -155,6 +160,7 @@ var newWords = panel => {
     this.setText(this.lyricsShiftLabel, lyrText, true);
     this.setText(this.lyricsBarLabel, '♪ ' + lyrText, true);
     this.display(this.lyricsBar, false);
+    this.display(this.previewLyricsRow, false);
     // More view: its switches and dropdowns.\n`],
     ['    // Just for you\n', `    this.lyricsSection = this.kitSurface(col);
     this.kitHeading(this.lyricsSection, 'Lyrics (everyone)');

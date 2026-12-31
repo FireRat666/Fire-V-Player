@@ -4657,8 +4657,9 @@ var __fvpCore = (() => {
   }
 
   // src/lyrics/feed.ts
-  function setLyricsOf(items, data) {
+  function setLyricsOf(items, data, preview = false) {
     const d = data || {};
+    if (!!d.preview !== preview) return;
     items.forEach((v) => {
       if (v && d.link && v.link === d.link) v.lyrics = d.lyrics || {};
     });

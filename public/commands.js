@@ -181,9 +181,9 @@ var Commands = (function() {
     ADMIN_TAKE_OVER: "admin-take-over",
     // a space admin taking control, even when locked (see Core.adminTakeOver)
     SET_LYRICS: "set-lyrics",
-    // the singer's UI (the host's outside karaoke) -> server: { link, shift } moves the playing song's lyrics by that many seconds, { link, next: true } takes the next match, { link, id } takes the match with that number, { link, reset: true } goes back to the first, unmoved, { link, list: true } asks for LYRICS_LIST
+    // the singer's UI (the host's outside karaoke) -> server: { link, shift } moves the playing song's lyrics by that many seconds, { link, next: true } takes the next match, { link, id } takes the match with that number, { link, reset: true } goes back to the first, unmoved, { link, list: true } asks for LYRICS_LIST. With preview: { title, duration, lyrics } it's for a song only the sender is previewing: { next }, { list }, or { kept: true } for how it was last corrected
     LYRICS_CHANGED: "lyrics-changed",
-    // server -> everyone in the room: { link, lyrics } the playing song's lyrics after SET_LYRICS (lyrics: { id, offset })
+    // server -> everyone in the room: { link, lyrics } the playing song's lyrics after SET_LYRICS (lyrics: { id, offset }); with preview: true, only to who asked, the song they're previewing's (kept: true: how it was last corrected)
     LYRICS_LIST: "lyrics-list",
     // server -> the UI that asked: { link, list: [{ id, track, artist, duration, first, from }], error } the lyrics that fit the playing song, best first
     LYRICS_MODE: "lyrics-mode"

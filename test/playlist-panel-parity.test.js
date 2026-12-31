@@ -384,6 +384,7 @@ function createEnv(panelSrc, opts = {}) {
     console: fakeConsole,
     localStorage,
     setTimeout: setTimeoutFake,
+    fetch: opts.fetch || (() => new Promise(() => {})),
     clearTimeout: clearTimeoutFake,
     setInterval: setIntervalFake,
     clearInterval: clearIntervalFake,
@@ -1218,6 +1219,92 @@ test('the singer picks the lyrics from a list, which follows the song', async ()
   panel.core.player.playlist = [song(3, 'other')];
   panel.render();
   assert.deepEqual([panel.view, shown(panel.lyricsView), shown(panel.mainView)], ['main', false, true]);
+});
+
+test('whoever previews a song sets its lyrics on their own screen, and sings it with them', async () => {
+  const song = { link: 'https://www.youtube.com/watch?v=aaaaaaaaaa1', title: 'Artist - Song', duration: 200000 };
+  const other = { link: 'https://www.youtube.com/watch?v=aaaaaaaaaa2', title: 'Artist - Other', duration: 100000, user: { id: 'host', name: 'host' } };
+  const asked = [];
+  const env = createEnv(BUILT_SRC, {
+    karaoke: true, user: { id: 'me', name: 'me' },
+    fetch: async url => {
+      asked.push(url);
+      const id = Number((/&id=(-?\d+)/.exec(url) || [])[1]) || 5;
+      return { ok: true, json: async () => (/Nothing/.test(url) ? { found: false } : { found: true, id, track: 'Song', artist: 'Artist', from: id < 0 ? 'lrcmux' : 'LRCLIB', lines: [[0, 1, 'x']] }) };
+    },
+    player: { host: { id: 'host', name: 'host' }, playlist: [other], players: [], currentTrack: 0, currentTime: 5, lastStartTime: 1699999995 }
+  });
+  const { panel } = env;
+  panel.core.lyrics = 'auto';
+  const sent = [];
+  const page = [];
+  panel.core.sendMessage = m => { sent.push(cloneData(m)); return true; };
+  panel.core.sendBrowserMessage = m => { page.push(cloneData(m)); };
+  await panel.build();
+  await panel.open();
+  await env.tick(200);
+  const shown = el => !!el && panel.cache.get(el).display !== 'none';
+  const buttons = row => env.elements.filter(e => e.__parentId === row.__id && e.__kind === 'KitButton');
+  const press = async b => { env.click(b); await env.tick(200); env.advanceClock(400); };
+  assert.deepEqual([shown(panel.lyricsBar), shown(panel.previewLyricsRow)], [false, false]); // someone else sings
+  sent.length = 0;
+  const start = async v => { panel.previewSong(v); await env.tick(200); };
+  const v = { ...song };
+  await start(v);
+  assert.deepEqual(sent, [{ path: 'set-lyrics', data: { link: song.link, preview: { title: song.title, duration: song.duration, lyrics: {} }, kept: true } }]);
+  assert.deepEqual([shown(panel.lyricsBar), shown(panel.previewLyricsRow)], [true, true]);
+  assert.match(panel.lyricsBarLabel.text, /^♪ LRCLIB  ·  .*: 0s$/);
+  // How it was last corrected, unless they've changed it since.
+  panel.onMessage({ path: 'lyrics-changed', data: { link: song.link, lyrics: { offset: 1 }, preview: true, kept: true } });
+  panel.onMessage({ path: 'lyrics-changed', data: { link: song.link, lyrics: { offset: 9 }, preview: true, kept: true } });
+  assert.deepEqual(cloneData(v.lyrics), { offset: 1 });
+  sent.length = 0;
+  page.length = 0;
+  const [sooner, later, next] = buttons(panel.lyricsBar);
+  await press(later);
+  await press(sooner);
+  await press(sooner);
+  await press(buttons(panel.previewLyricsRow)[1]);
+  assert.deepEqual(cloneData(v.lyrics), { offset: 2.75 });
+  assert.match(panel.lyricsBarLabel.text, /\+2\.75s$/);
+  assert.deepEqual(page.at(-1), { path: 'lyrics-changed', data: { link: song.link, lyrics: { offset: 2.75 }, preview: true } });
+  assert.deepEqual(sent, []); // nobody else's
+  await press(next);
+  assert.deepEqual(sent.at(-1).data.preview.lyrics, { offset: 2.75, id: 5 }); // the one after the one showing
+  panel.onMessage({ path: 'lyrics-changed', data: { link: song.link, lyrics: { id: -1 }, preview: true } });
+  await env.tick(200);
+  assert.match(panel.lyricsBarLabel.text, /^♪ lrcmux/);
+  assert.match(asked.at(-1), /^\w+:\/\/player\.example\/api\/lyrics\?.*&id=-1$/);
+  // Picked from the list.
+  await press(buttons(panel.lyricsBar)[3]);
+  assert.equal(panel.view, 'lyrics');
+  assert.equal(sent.at(-1).data.list, true);
+  panel.onMessage({ path: 'lyrics-list', data: { link: song.link, list: [{ id: 5, track: 'Song', artist: 'A', duration: 1, first: 'x', from: 'LRCLIB' }] } });
+  await env.tick(200);
+  await press(panel.lyricsRows[0].row);
+  assert.deepEqual(cloneData(v.lyrics), { id: 5 });
+  await press(sooner);
+  assert.equal(panel.core.player.playlist[0].lyrics, undefined);
+  panel.singIt(v);
+  await env.tick(200);
+  assert.deepEqual(sent.at(-1), { path: 'add-to-players', data: { ...song, lyrics: { id: 5, offset: -0.25 } } });
+  assert.deepEqual([shown(panel.lyricsBar), shown(panel.previewLyricsRow)], [false, false]);
+  // Left as they came: the match that showed goes with the song, but not as a correction.
+  await start({ ...song });
+  panel.singIt(panel.core.previewVideo);
+  assert.deepEqual(sent.at(-1).data.lyrics, { id: 5, auto: true });
+  // Put back: an earlier correction isn't used.
+  await start({ ...song, lyrics: { offset: 1 } });
+  await press(buttons(panel.previewLyricsRow)[2]);
+  panel.singIt(panel.core.previewVideo);
+  assert.deepEqual(sent.at(-1).data.lyrics, {});
+  await start({ ...song, title: 'Artist - Nothing' });
+  assert.equal(panel.lyricsBarLabel.text, '♪ No timed lyrics were found for this song.');
+  panel.singIt(panel.core.previewVideo);
+  assert.equal('lyrics' in sent.at(-1).data, false);
+  // The words are in this one's picture.
+  await start({ ...song, title: 'Artist - Song (Karaoke)' });
+  assert.deepEqual([shown(panel.lyricsBar), shown(panel.previewLyricsRow)], [false, false]);
 });
 
 test('a karaoke channel among the quick options takes the place of another, and keeps the song', async () => {

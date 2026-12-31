@@ -1,6 +1,6 @@
 // The More view as it is now: its switches, dropdowns and host controls.
 
-import { canSetLyrics, controlLevels, modeName, ytVideoNow } from './actions';
+import { controlLevels, lyricsSong, modeName, ytVideoNow } from './actions';
 import { setOnOff } from './elements';
 import type { DropdownChoice, PlayerStateData, YouTubeTrackEntry } from './external';
 import { setDropdownChoices, setDropdownValue } from './kit';
@@ -118,7 +118,7 @@ export function renderMore(panel: PanelState, player: PlayerStateData, host: boo
 
   // Host controls
   panel.display(panel.hostSection, host);
-  panel.display(panel.lyricsSection, canSetLyrics(panel));
+  panel.display(panel.lyricsSection, !!lyricsSong(panel));
   // Karaoke's words to add are for YouTube: BeatSaver's songs don't have them in their names.
   (panel.searchOptionChips || []).forEach(chip => panel.display(chip, panel.searchSource === 'youtube'));
   if (panel.karaoke) {

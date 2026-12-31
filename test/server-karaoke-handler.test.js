@@ -421,3 +421,38 @@ test('parity: playKaraokeTrack, playNextKaraokeSong, restartSong, and toggleAuto
   assert.strictEqual(b.autoAfterOn, true);
   assert.strictEqual(b.autoAfterOff, false);
 });
+
+test('a song starts with the lyrics its singer set in their preview, which are remembered when they chose them', async () => {
+  const { built } = readServerSources(REL, ENV_KEY);
+  const env = loadKaraokeHandler(built, { clock: createFakeClock(1_700_000_000_000), logCapture: createLogCapture() });
+  const play = async (lyrics, kept = null) => {
+    const r = makeKaraokeApp();
+    const settled = [];
+    r.app.lyricsMemory = { get: () => kept, settle: (room, link, choice, still) => settled.push({ choice: JSON.parse(JSON.stringify(choice)), still }) };
+    const link = 'https://www.youtube.com/watch?v=aaaaaaaaaa1';
+    // As the server's own does: a correction kept for the video, and nothing of what was sent.
+    r.app._createVideoObject = (v, user) => ({ link: v.link, title: v.title, user, ...(kept ? { lyrics: kept } : {}) });
+    await env.exports.addToPlayers(r.app, r.s1Ws, { link, title: 'A - B', duration: 1000, ...(lyrics === undefined ? {} : { lyrics }) });
+    await env.exports.playKaraokeTrack(r.app, r.hostWs, {});
+    const track = r.player.playlist[0];
+    const started = r.events.find(e => e[2] === 'track-changed');
+    assert.deepEqual(started[3].track.lyrics, track.lyrics && JSON.parse(JSON.stringify(track.lyrics)));
+    return { lyrics: track.lyrics && JSON.parse(JSON.stringify(track.lyrics)), settled, track, player: r.player };
+  };
+  const chosen = await play({ id: -1, offset: 0.504, junk: 'x' });
+  assert.deepEqual([chosen.lyrics, chosen.settled[0].choice], [{ id: -1, offset: 0.5 }, { id: -1, offset: 0.5 }]);
+  assert.equal(chosen.settled[0].still(), true);
+  chosen.track.lyrics = {}; // changed as it plays: that's the one to remember
+  assert.equal(chosen.settled[0].still(), false);
+  // Only the match that showed: used, not remembered.
+  const auto = await play({ id: 7, auto: true });
+  assert.deepEqual([auto.lyrics, auto.settled.length], [{ id: 7 }, 0]);
+  // As it was already remembered, and one put back over it.
+  assert.equal((await play({ offset: 1 }, { offset: 1 })).settled.length, 0);
+  const reset = await play({}, { offset: 1 });
+  assert.deepEqual([reset.lyrics, reset.settled[0].choice], [{}, {}]);
+  // None set, or nonsense.
+  assert.deepEqual((await play(undefined, { offset: 1 })).lyrics, { offset: 1 });
+  assert.equal((await play('nonsense')).lyrics, undefined);
+  assert.deepEqual((await play({ id: 'x', offset: 1e9 })).lyrics, { offset: 120 });
+});

@@ -943,6 +943,53 @@ test('the singer alone changes the lyrics in karaoke, for the room, and the host
   assert.deepEqual((await ask('host', { shift: -2 }))[1].lyrics, { offset: 0 });
 });
 
+test('lyrics for a previewed song go to who asked alone, and change nothing in the room', async () => {
+  const { built } = readServerSources(REL, ENV_KEY);
+  let fail = false;
+  let hold = null;
+  const { app } = createAppHarness(built, {
+    clock: createFakeClock(1_700_000_000_000),
+    mocks: { './lyrics.js': { options: async title => {
+      if (hold) await hold;
+      if (fail) throw new Error('down');
+      return (title === 'None' ? [] : [4, -1]).map(id => ({ id, track: `T${id}`, artist: 'A', duration: 200, from: id < 0 ? 'lrcmux' : 'LRCLIB', lines: [[0, 1, 'first']] }));
+    } } }
+  });
+  const Commands = require('../public/commands.js');
+  const track = { link: 'L', title: 'Queen - Song', duration: 200000, user: { id: 'singer' } };
+  const player = { host: { id: 'host' }, isKaraoke: true, playlist: [track], currentTrack: 0, sockets: [{ n: 1 }, { n: 2 }] };
+  const sent = [];
+  let saves = 0;
+  Object.assign(app, { videoPlayers: { room: player }, send: (to, path, data) => sent.push([to, path, JSON.parse(JSON.stringify(data))]), savePlayerState: async () => { saves++; } });
+  const ws = { i: 'room', u: { id: 'viewer' } };
+  const ask = async (data, preview = {}, link = 'P') => { sent.length = 0; await app.setLyrics(ws, { link, preview: { title: 'Queen - Other', duration: 1, ...preview }, ...data }); return sent.map(([to, ...rest]) => { assert.equal(to, ws); return rest; }); };
+  assert.deepEqual(await ask({ next: true }, { lyrics: { id: 4, offset: 2 } }), [[Commands.LYRICS_CHANGED, { link: 'P', lyrics: { id: -1 }, preview: true }]]);
+  assert.deepEqual((await ask({ next: true }, { lyrics: { id: -1 } }))[0][1].lyrics, { id: 4 });
+  assert.deepEqual((await ask({ list: true }))[0][1].list.map(o => o.from), ['LRCLIB', 'lrcmux']);
+  assert.deepEqual(await ask({ next: true }, { title: 'None' }), [[Commands.ERROR, { message: 'No timed lyrics were found for this song.' }]]);
+  // The song the room is playing, previewed by someone else: still only theirs.
+  await ask({ next: true }, {}, 'L');
+  await ask({ shift: 1 }, {}, 'L');
+  assert.deepEqual([track.lyrics, saves], [undefined, 0]);
+  // How it was last corrected, when it was.
+  assert.deepEqual(await ask({ kept: true }), []);
+  await app.lyricsMemory.keep('P', { id: -1, offset: 0.5 });
+  assert.deepEqual(await ask({ kept: true }), [[Commands.LYRICS_CHANGED, { link: 'P', lyrics: { id: -1, offset: 0.5 }, preview: true, kept: true }]]);
+  // Two lookups at once at most, and a failed one frees its place.
+  let go;
+  hold = new Promise(resolve => { go = resolve; });
+  sent.length = 0;
+  const all = [1, 2, 3].map(() => app.setLyrics(ws, { link: 'P', list: true, preview: { title: 'x' } }));
+  await all[2];
+  assert.match(sent[0][2].error, /busy/);
+  fail = true;
+  go();
+  await Promise.all(all);
+  assert.deepEqual(sent.map(x => x[2].error).slice(1), ['down', 'down']);
+  fail = false;
+  assert.equal((await ask({ list: true }))[0][1].list.length, 2);
+});
+
 test('a correction left alone while the song plays is there the next time it is played', async () => {
   const { built } = readServerSources(REL, ENV_KEY);
   const { app } = createAppHarness(built, { clock: createFakeClock(1_700_000_000_000) });

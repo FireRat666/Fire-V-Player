@@ -1,12 +1,13 @@
 // Server WebSocket message handling for the playlist panel.
 
-import { pasteFromPhone, showPasteCode } from './actions';
+import { pasteFromPhone, setPreviewLyrics, showPasteCode } from './actions';
 import { setBrowseOffer } from './browse';
 import { resetScroll } from './build-views';
 import type {
   AutoSyncStatePayload,
   ErrorPayloadObject,
   ListPreviewResultPayload,
+  LyricsChoice,
   PasteCodePayload,
   PasteReceivedPayload,
   PlaybackUpdatePayload,
@@ -97,6 +98,14 @@ export function onMessage(panel: PanelState, json: ServerMessage): void {
         o.error = d.ok ? '' : String(d.error || '').slice(0, 200);
         setBrowseOffer(panel, o);
       }
+      break;
+    }
+    case Commands.LYRICS_CHANGED: {
+      // The previewed song's (the playing one's are taken by core). How it was last corrected doesn't
+      // take the place of what they have set meanwhile.
+      const d = json.data as { link?: string; lyrics?: LyricsChoice; preview?: boolean; kept?: boolean } | undefined;
+      const pv = panel.core.previewVideo;
+      if (d && d.preview && d.lyrics && pv && pv.link === d.link && !(d.kept && pv.lyrics)) setPreviewLyrics(panel, d.lyrics);
       break;
     }
     case Commands.LYRICS_LIST:

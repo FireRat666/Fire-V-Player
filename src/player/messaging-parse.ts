@@ -186,6 +186,7 @@ export function parseMessage(p: PlayerState, msg: string): void {
       break;
     case Commands.LYRICS_CHANGED:
       if (p.playerData) setLyricsOf(p.playerData.playlist || [], json.data);
+      setLyricsOf([p.previewVideo], json.data, true);
       break;
     case Commands.CAPTIONS:
       p.core.captions = json.data !== false;

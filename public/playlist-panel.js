@@ -349,6 +349,105 @@ var __fvpPlaylistPanel = (() => {
     ghost: "rgba(0, 0, 0, 0)"
   };
 
+  // src/lyrics/feed.ts
+  var HAS_WORDS = /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
+  var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts", "mixcloud"];
+  var SONG_SITES = ["beatsaver", "soundcloud", "audiomack", "audius", "hayasaka", "monochrome", "amhook"];
+  var SOUND_FILE = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
+  var NEXT_EARLY_MS = 6e3;
+  var RETRY_MS = 15e3;
+  var MAX_TRIES = 4;
+  function wantsLyrics(video, mode, karaoke) {
+    if (!video || !video.link || !video.title || video.live || !mode || mode === "off") return false;
+    const media = window.MediaSources ? window.MediaSources.detect(video.link) : null;
+    const type = media ? media.type || "" : "";
+    if (NOT_SONGS.includes(type)) return false;
+    const sound = type === "file" && SOUND_FILE.test(video.link.split(/[?#]/)[0]);
+    return mode === "on" || SONG_SITES.includes(type) || karaoke && (sound || !HAS_WORDS.test(video.title));
+  }
+  function lyricsAt(song, ms) {
+    const lines = song.lines;
+    let at = -1;
+    while (at + 1 < lines.length && lines[at + 1][0] <= ms) at++;
+    const current = at >= 0 && ms < lines[at][1] ? lines[at] : null;
+    const after = lines[at + 1];
+    const next = after && (current || after[0] - ms <= NEXT_EARLY_MS) ? after[2] : "";
+    const name = song.track.toLowerCase().includes(song.artist.toLowerCase()) ? song.track : `${song.artist} - ${song.track}`;
+    const credit = at < 0 ? `♪ ${name} (lyrics from ${song.from || "LRCLIB"})` : "";
+    if (!current && !next && !credit) return null;
+    let sung = -1;
+    if (current && current[3]) {
+      sung = 0;
+      for (const w of current[3]) if (w[0] <= ms) sung += w[1].length;
+      sung = Math.min(sung, current[2].length);
+    }
+    return { line: current ? current[2] : "", sung, next, credit };
+  }
+  var LyricsFeed = class {
+    /** `base`: the server's address, as the world's own page is on another site. `onLoad`: called once lyrics come, or none do. */
+    constructor(base, onLoad) {
+      this.base = base;
+      this.onLoad = onLoad;
+      this.key = "";
+      this.song = null;
+      this.offset = 0;
+      this.tries = 0;
+      this.looked = false;
+    }
+    /** The video playing now, or null when it shows no lyrics. Looks its lyrics up when it's a new one. */
+    follow(video) {
+      const chosen = video && video.lyrics || {};
+      this.offset = Number(chosen.offset) || 0;
+      const key = video ? JSON.stringify([video.link, video.title, video.duration || 0, chosen.id || 0]) : "";
+      if (key === this.key) return;
+      const same = !!video && !!this.key && JSON.parse(this.key)[0] === video.link;
+      this.key = key;
+      if (!same) this.song = null;
+      this.looked = false;
+      this.tries = 0;
+      clearTimeout(this.timer);
+      if (video) this.load(video, chosen.id);
+    }
+    load(video, id) {
+      const key = this.key;
+      const query = `title=${encodeURIComponent(video.title || "")}&duration=${Math.round(Number(video.duration) || 0)}`;
+      fetch(`${this.base}/api/lyrics?${query}${id ? `&id=${id}` : ""}`).then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      }).then((got) => {
+        if (this.key !== key) return;
+        this.song = got && got.found && Array.isArray(got.lines) ? got : null;
+        this.looked = true;
+        if (this.onLoad) this.onLoad();
+        console.log(this.song ? `[Lyrics] "${got.track}" by ${got.artist} from ${got.from || "LRCLIB"}.` : `[Lyrics] None found for "${video.title}".`);
+      }).catch((e) => {
+        if (this.key !== key) return;
+        console.warn("[Lyrics] Couldn't get the lyrics:", e.message);
+        if (++this.tries < MAX_TRIES) this.timer = setTimeout(() => this.load(video, id), RETRY_MS);
+      });
+    }
+    /** Whether the video has lyrics here to show. */
+    get ready() {
+      return !!this.song;
+    }
+    /** Whose words they are and the site they're from; null when none were found, undefined until that's known. */
+    get source() {
+      if (!this.looked) return void 0;
+      const s = this.song;
+      return s && { id: s.id, track: s.track, artist: s.artist, from: s.from || "LRCLIB" };
+    }
+    /** What to show at `seconds` into the video. */
+    at(seconds) {
+      return this.song && Number.isFinite(seconds) ? lyricsAt(this.song, (seconds - this.offset) * 1e3) : null;
+    }
+    stop() {
+      this.key = "";
+      this.song = null;
+      this.looked = false;
+      clearTimeout(this.timer);
+    }
+  };
+
   // src/playlist-panel/math.ts
   function vec3(str, def) {
     const p = String(str || "").trim().split(/[\s,]+/).filter(Boolean).map(Number);
@@ -2708,24 +2807,10 @@ var __fvpPlaylistPanel = (() => {
     for (let k = used; k < boxes.length; k++) boxes[k].SetStyles({ display: "none" });
   }
 
-  // src/lyrics/feed.ts
-  var HAS_WORDS = /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
-  var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts", "mixcloud"];
-  var SONG_SITES = ["beatsaver", "soundcloud", "audiomack", "audius", "hayasaka", "monochrome", "amhook"];
-  var SOUND_FILE = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
-  function wantsLyrics(video, mode, karaoke) {
-    if (!video || !video.link || !video.title || video.live || !mode || mode === "off") return false;
-    const media = window.MediaSources ? window.MediaSources.detect(video.link) : null;
-    const type = media ? media.type || "" : "";
-    if (NOT_SONGS.includes(type)) return false;
-    const sound = type === "file" && SOUND_FILE.test(video.link.split(/[?#]/)[0]);
-    return mode === "on" || SONG_SITES.includes(type) || karaoke && (sound || !HAS_WORDS.test(video.title));
-  }
-
   // src/playlist-panel/lyrics-list.ts
   var LIST_WAIT_MS = 3e4;
   async function openLyricsList(panel) {
-    if (!canSetLyrics(panel)) return;
+    if (!lyricsSong(panel)) return;
     setView(panel, "lyrics");
     if (!panel.lyricsListMade) {
       panel.lyricsListMade = true;
@@ -2998,7 +3083,7 @@ var __fvpPlaylistPanel = (() => {
     if (panel.hostChip) {
       kitVariant(panel, panel.hostChip, !player.host ? "secondary" : level === "host" ? "primary" : level === "everyone" ? "warning" : "danger");
     }
-    if (panel.view === "lyrics" && !canSetLyrics(panel)) panel.view = "main";
+    if (panel.view === "lyrics" && !lyricsSong(panel)) panel.view = "main";
     const version = panel.core.serverVersion || "";
     const pageName = panel.view === "more" ? "Settings" : panel.view === "info" ? "How to use it" : panel.view === "lyrics" ? "Pick lyrics" : "";
     panel.setText(panel.titleLabel, pageName || !panel.karaoke ? "Fire-V-Player" : "Fire-V-Player Karaoke");
@@ -3123,7 +3208,7 @@ var __fvpPlaylistPanel = (() => {
       host ? "Press one to change it. It shows on the padlock at the top for everyone." : player.canTakeOver ? "Only the host can change this. Press Take Over to become the host." : "Only the host can change this. A space admin can press Admin Take Over to become the host."
     );
     panel.display(panel.hostSection, host);
-    panel.display(panel.lyricsSection, canSetLyrics(panel));
+    panel.display(panel.lyricsSection, !!lyricsSong(panel));
     (panel.searchOptionChips || []).forEach((chip) => panel.display(chip, panel.searchSource === "youtube"));
     if (panel.karaoke) {
       setOnOff(panel, panel.autoAdvanceBtn, !!player.autoAdvance);
@@ -3668,7 +3753,8 @@ var __fvpPlaylistPanel = (() => {
     panel.display(panel.moreView, more);
     panel.display(panel.infoView, info);
     panel.display(panel.lyricsView, picking);
-    showLyricsList(panel, current);
+    const song = lyricsSong(panel);
+    showLyricsList(panel, song);
     panel.display(panel.backBtn, more || info || picking);
     panel.display(panel.moreBtn, !more);
     panel.display(panel.infoBtn, !info);
@@ -3692,11 +3778,17 @@ var __fvpPlaylistPanel = (() => {
         panel.display(panel.previewSingBtn, !isInQueue(panel));
       }
     }
-    const shift = Number(current && current.lyrics && current.lyrics.offset) || 0;
-    const shiftText = panel.tr("Lyrics timing: {seconds}s", { seconds: `${shift > 0 ? "+" : ""}${shift}` });
+    const seen = !!song && wantsLyrics(song, panel.core.lyrics, !!panel.karaoke);
+    const feed = followLyrics(panel, seen ? song : void 0);
+    const source = feed && feed.source;
+    const shown = song || current;
+    const shift = Number(shown && shown.lyrics && shown.lyrics.offset) || 0;
+    const timing = panel.tr("Lyrics timing: {seconds}s", { seconds: `${shift > 0 ? "+" : ""}${shift}` });
+    const shiftText = source ? `${source.from}  ·  ${timing}` : seen && source === null ? panel.tr("No timed lyrics were found for this song.") : timing;
     panel.setText(panel.lyricsShiftLabel, shiftText, true);
     panel.setText(panel.lyricsBarLabel, `♪ ${shiftText}`, true);
-    panel.display(panel.lyricsBar, panel.karaoke && canSetLyrics(panel) && wantsLyrics(current, panel.core.lyrics, true));
+    panel.display(panel.lyricsBar, panel.karaoke && seen);
+    panel.display(panel.previewLyricsRow, !!panel.core.previewVideo && seen);
     renderMore(panel, player, host, hasPlaylist, level);
     if (panel.karaoke && panel.tab === "lists") panel.tab = "playlist";
     const onSearch = panel.tab === "search";
@@ -4720,6 +4812,20 @@ var __fvpPlaylistPanel = (() => {
       await button(panel, panel.lyricsBar, "Later 0.25s", () => setLyrics(panel, { shift: 0.25 }));
       await button(panel, panel.lyricsBar, "Other lyrics", () => setLyrics(panel, { next: true }), { backgroundColor: "#1565c0" });
       await button(panel, panel.lyricsBar, "Pick lyrics", pickLyrics, { backgroundColor: "#1565c0" });
+      panel.previewLyricsRow = await row(rootEl, {
+        display: "none",
+        marginTop: "2px",
+        backgroundColor: "#1e3a5f",
+        borderRadius: "10px",
+        paddingLeft: "10px",
+        paddingRight: "6px",
+        paddingTop: "4px",
+        paddingBottom: "4px"
+      });
+      await label(panel, panel.previewLyricsRow, "Everyone sees them like this when you sing it.", { fontSize: "18px", flexGrow: 1, flexShrink: 1, whiteSpace: "normal" });
+      await button(panel, panel.previewLyricsRow, "Sooner 2s", () => setLyrics(panel, { shift: -2 }));
+      await button(panel, panel.previewLyricsRow, "Later 2s", () => setLyrics(panel, { shift: 2 }));
+      await button(panel, panel.previewLyricsRow, "Reset", () => setLyrics(panel, { reset: true }));
     }
     panel.listPromptRow = await div(panel, rootEl, {
       display: "none",
@@ -5634,6 +5740,7 @@ var __fvpPlaylistPanel = (() => {
     panel.built = false;
     panel.visible = false;
     if (panel.core && panel.core.previewVideo && typeof panel.core.stopPreview === "function") panel.core.stopPreview();
+    if (panel.lyricsFeed) panel.lyricsFeed.stop();
     const timers = [
       panel.tickTimer,
       panel.renderTimer,
@@ -5807,7 +5914,49 @@ var __fvpPlaylistPanel = (() => {
     const singer = panel.karaoke ? currentSinger(panel) : null;
     return singer && singer.id ? !!window.user && singer.id === window.user.id : isHost(panel);
   }
+  function lyricsSong(panel) {
+    const pv = panel.core.previewVideo;
+    if (pv) return wantsLyrics(pv, panel.core.lyrics, true) ? pv : void 0;
+    const p = panel.core.player;
+    return canSetLyrics(panel) ? p.playlist[p.currentTrack || 0] : void 0;
+  }
+  function followLyrics(panel, song) {
+    if (!panel.lyricsFeed) {
+      if (!song) return null;
+      panel.lyricsFeed = new LyricsFeed(`${panel.core.getProtocol()}://${panel.core.hostUrl}`, () => panel.renderSoon());
+    }
+    panel.lyricsFeed.follow(song || null);
+    return panel.lyricsFeed;
+  }
+  function setPreviewLyrics(panel, lyrics) {
+    const pv = panel.core.previewVideo;
+    if (!pv) return;
+    pv.lyrics = lyrics;
+    if (!panel.core.nativeScreen) {
+      Promise.resolve(panel.core.sendBrowserMessage({ path: Commands.LYRICS_CHANGED, data: { link: pv.link, lyrics, preview: true } })).catch(() => {
+      });
+    }
+    panel.renderSoon();
+  }
+  function askPreviewLyrics(panel, pv, ask2) {
+    const lyrics = Object.assign({}, pv.lyrics);
+    const shown = panel.lyricsFeed && panel.lyricsFeed.source;
+    if (!lyrics.id && shown && shown.id) lyrics.id = shown.id;
+    send(panel, Commands.SET_LYRICS, Object.assign({ link: pv.link, preview: { title: pv.title, duration: pv.duration, lyrics } }, ask2));
+  }
   function setLyrics(panel, change) {
+    const pv = panel.core.previewVideo;
+    if (pv) {
+      if (change.next) askPreviewLyrics(panel, pv, { next: true });
+      else if (change.list) askPreviewLyrics(panel, pv, { list: true });
+      else if (change.reset) setPreviewLyrics(panel, {});
+      else if (change.id !== void 0) setPreviewLyrics(panel, { id: change.id });
+      else if (change.shift) {
+        const offset = Math.round(((Number(pv.lyrics && pv.lyrics.offset) || 0) + change.shift) * 100) / 100;
+        setPreviewLyrics(panel, Object.assign({}, pv.lyrics, { offset: Math.max(-120, Math.min(120, offset)) }));
+      }
+      return;
+    }
     const p = panel.core.player;
     const track = p && p.playlist && p.playlist[p.currentTrack || 0];
     if (track && track.link) send(panel, Commands.SET_LYRICS, Object.assign({ link: track.link }, change));
@@ -6088,6 +6237,7 @@ var __fvpPlaylistPanel = (() => {
       return;
     }
     if (typeof panel.core.startPreview === "function") panel.core.startPreview(v);
+    if (!v.lyrics && wantsLyrics(v, panel.core.lyrics, true)) askPreviewLyrics(panel, v, { kept: true });
     panel.setStatus(`Previewing "${v.title || "song"}" on your screen — only you see and hear this.`);
     panel.render();
   }
@@ -6102,8 +6252,10 @@ var __fvpPlaylistPanel = (() => {
       panel.setStatus("You are already in the singer queue.");
       return;
     }
+    const shown = isPreviewing(panel, v) && panel.lyricsFeed ? panel.lyricsFeed.source : null;
+    const song = shown && shown.id && (!v.lyrics || !v.lyrics.id && v.lyrics.offset) ? Object.assign({}, v, { lyrics: Object.assign({ id: shown.id }, v.lyrics, v.lyrics ? {} : { auto: true }) }) : v;
     stopPreview(panel, true);
-    send(panel, Commands.ADD_TO_PLAYERS, v);
+    send(panel, Commands.ADD_TO_PLAYERS, song);
     panel.setStatus(canAdd(panel) ? `You're in the queue to sing "${v.title}"` : `"${v.title}" will be added once the host approves it`);
     setTab(panel, "playlist");
   }
@@ -6224,6 +6376,12 @@ var __fvpPlaylistPanel = (() => {
           o.error = d.ok ? "" : String(d.error || "").slice(0, 200);
           setBrowseOffer(panel, o);
         }
+        break;
+      }
+      case Commands.LYRICS_CHANGED: {
+        const d = json.data;
+        const pv = panel.core.previewVideo;
+        if (d && d.preview && d.lyrics && pv && pv.link === d.link && !(d.kept && pv.lyrics)) setPreviewLyrics(panel, d.lyrics);
         break;
       }
       case Commands.LYRICS_LIST:

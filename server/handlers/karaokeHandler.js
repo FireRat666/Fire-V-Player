@@ -6,6 +6,21 @@ const hostHandler = require("./hostHandler.js");
 const media = require("../media.js");
 const { videoById } = require("../youtube/search.js");
 const isApproved = (singer) => singer.approved !== false;
+function lyricsSet(sent) {
+  if (!sent || typeof sent !== "object") return null;
+  const { id, offset, auto } = sent;
+  const shift = typeof offset === "number" && Number.isFinite(offset) ? Math.max(-120, Math.min(120, Math.round(offset * 100) / 100)) : 0;
+  return { ...Number.isSafeInteger(id) && id ? { id } : {}, ...shift ? { offset: shift } : {}, ...auto === true ? { auto } : {} };
+}
+function useLyricsSet(app, room, player, track, sent) {
+  const set = track.live ? null : lyricsSet(sent);
+  if (!set) return;
+  const { auto, ...choice } = set;
+  track.lyrics = choice;
+  const kept = app.lyricsMemory && app.lyricsMemory.get(track.link);
+  if (!app.lyricsMemory || auto || kept && kept.id === choice.id && (kept.offset || 0) === (choice.offset || 0)) return;
+  app.lyricsMemory.settle(room, track.link, choice, () => app.videoPlayers[room] === player && player.playlist[player.currentTrack] === track && track.lyrics === choice);
+}
 const KARAOKE_COUNTDOWN_S = 3;
 const nextSingerIndex = (player) => player.singers.findIndex(isApproved);
 async function addToPlayers(app, ws, video) {
@@ -16,6 +31,9 @@ async function addToPlayers(app, ws, video) {
   if (song && typeof song === "object") {
     song = { ...song };
     delete song.mature;
+    const set = lyricsSet(song.lyrics);
+    if (set) song.lyrics = set;
+    else delete song.lyrics;
   }
   let link = song && song.link;
   if (!link || !app.getYoutubeId(link) && (!media.detect(link) || !media.allowedFor(ws, link))) {
@@ -126,6 +144,7 @@ async function playNextKaraokeSong(app, instanceId) {
   player.currentTime = -KARAOKE_COUNTDOWN_S;
   player.paused = false;
   const newVideo = app._createVideoObject(videoToPlay, nextSinger.user, "scraper");
+  useLyricsSet(app, instanceId, player, newVideo, videoToPlay.lyrics);
   player.playlist.push(newVideo);
   player.lastStartTime = (/* @__PURE__ */ new Date()).getTime() / 1e3 + KARAOKE_COUNTDOWN_S;
   app.holdForReady(player, KARAOKE_COUNTDOWN_S);

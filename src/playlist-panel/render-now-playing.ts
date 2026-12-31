@@ -1,6 +1,6 @@
 // The header, what plays now, its time and its controls.
 
-import { canSetLyrics, currentSinger, liveRange, trackLength } from './actions';
+import { currentSinger, liveRange, lyricsSong, trackLength } from './actions';
 import { PROGRESS_SPARE, TIME_WIDTH } from './constants';
 import { changed } from './elements';
 import type { LiveRange, PlayerStateData, VideoItem } from './external';
@@ -78,7 +78,7 @@ export function renderHeader(panel: PanelState, player: PlayerStateData, host: b
   if (panel.hostChip) {
     kitVariant(panel, panel.hostChip, !player.host ? 'secondary' : level === 'host' ? 'primary' : level === 'everyone' ? 'warning' : 'danger');
   }
-  if (panel.view === 'lyrics' && !canSetLyrics(panel)) panel.view = 'main'; // the song's over, or not theirs to change now
+  if (panel.view === 'lyrics' && !lyricsSong(panel)) panel.view = 'main'; // the song's over, or not theirs to change now
   const version = panel.core.serverVersion || '';
   const pageName = panel.view === 'more' ? 'Settings' : panel.view === 'info' ? 'How to use it' : panel.view === 'lyrics' ? 'Pick lyrics' : '';
   panel.setText(panel.titleLabel, pageName || !panel.karaoke ? 'Fire-V-Player' : 'Fire-V-Player Karaoke');

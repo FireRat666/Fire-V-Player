@@ -438,6 +438,8 @@ export interface PanelState {
   previewSingBtn?: PanelElement;
   lyricsBar?: PanelElement;
   lyricsBarLabel?: PanelElement;
+  previewLyricsRow?: PanelElement;
+  lyricsFeed?: import('../lyrics/feed').LyricsFeed;
   lyricsShiftLabel?: PanelElement;
   lyricsView?: PanelElement;
   lyricsListMade?: boolean;

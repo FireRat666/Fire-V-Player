@@ -1,7 +1,7 @@
 // The page of lyrics that fit the playing song, to pick the right ones for everyone when it shows
 // another song's (see Commands.SET_LYRICS). For whoever may change them (see canSetLyrics).
 
-import { canSetLyrics, setLyrics, setView } from './actions';
+import { lyricsSong, setLyrics, setView } from './actions';
 import { button, div, label, scrollColumn } from './elements';
 import type { LyricsOption, VideoItem } from './external';
 import { timeCode } from './math';
@@ -12,7 +12,7 @@ const LIST_WAIT_MS = 30000;
 
 /** Opens the page, and asks for the playing song's lyrics. */
 export async function openLyricsList(panel: PanelState): Promise<void> {
-  if (!canSetLyrics(panel)) return;
+  if (!lyricsSong(panel)) return;
   setView(panel, 'lyrics');
   if (!panel.lyricsListMade) {
     panel.lyricsListMade = true; // now, so a second press meanwhile doesn't make another
@@ -82,7 +82,7 @@ export async function onLyricsList(panel: PanelState, data: { link?: string; lis
   panel.renderSoon();
 }
 
-/** Fills the page, asking again when another song has started. Goes back once the song isn't this viewer's to change. */
+/** Fills the page for the playing song, or the one this viewer previews, asking again when it's another. Goes back once the song isn't this viewer's to change. */
 export function showLyricsList(panel: PanelState, current: VideoItem | undefined): void {
   if (panel.view !== 'lyrics' || !panel.lyricsListCol || !current) return;
   if (panel.lyricsListFor !== current.link) ask(panel, current.link);

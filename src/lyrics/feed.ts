@@ -16,6 +16,7 @@ export interface LyricsNow {
 }
 
 interface Song {
+  id?: number;
   track: string;
   artist: string;
   lines: LyricLine[];
@@ -78,9 +79,10 @@ export class LyricsFeed {
   private offset = 0;
   private tries = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private looked = false;
 
-  /** `base`: the server's address, as the world's own page is on another site. */
-  constructor(private readonly base: string) {}
+  /** `base`: the server's address, as the world's own page is on another site. `onLoad`: called once lyrics come, or none do. */
+  constructor(private readonly base: string, private readonly onLoad?: () => void) {}
 
   /** The video playing now, or null when it shows no lyrics. Looks its lyrics up when it's a new one. */
   follow(video: VideoItem | null): void {
@@ -93,6 +95,7 @@ export class LyricsFeed {
     const same = !!video && !!this.key && JSON.parse(this.key)[0] === video.link;
     this.key = key;
     if (!same) this.song = null;
+    this.looked = false;
     this.tries = 0;
     clearTimeout(this.timer);
     if (video) this.load(video, chosen.id);
@@ -109,6 +112,8 @@ export class LyricsFeed {
       .then(got => {
         if (this.key !== key) return;
         this.song = got && got.found && Array.isArray(got.lines) ? got : null;
+        this.looked = true;
+        if (this.onLoad) this.onLoad();
         console.log(this.song ? `[Lyrics] "${got.track}" by ${got.artist} from ${got.from || 'LRCLIB'}.` : `[Lyrics] None found for "${video.title}".`);
       })
       .catch((e: Error) => {
@@ -123,6 +128,13 @@ export class LyricsFeed {
     return !!this.song;
   }
 
+  /** Whose words they are and the site they're from; null when none were found, undefined until that's known. */
+  get source(): { id?: number; track: string; artist: string; from: string } | null | undefined {
+    if (!this.looked) return undefined;
+    const s = this.song;
+    return s && { id: s.id, track: s.track, artist: s.artist, from: s.from || 'LRCLIB' };
+  }
+
   /** What to show at `seconds` into the video. */
   at(seconds: number): LyricsNow | null {
     return this.song && Number.isFinite(seconds) ? lyricsAt(this.song, (seconds - this.offset) * 1000) : null;
@@ -131,13 +143,15 @@ export class LyricsFeed {
   stop(): void {
     this.key = '';
     this.song = null;
+    this.looked = false;
     clearTimeout(this.timer);
   }
 }
 
-/** Takes LYRICS_CHANGED into a copy of the playlist. */
-export function setLyricsOf(items: Array<VideoItem | null | undefined>, data: unknown): void {
-  const d = (data || {}) as { link?: string; lyrics?: VideoItem['lyrics'] };
+/** Takes LYRICS_CHANGED into a copy of the playlist, or with `preview`, into the song being previewed: each only its own. */
+export function setLyricsOf(items: Array<VideoItem | null | undefined>, data: unknown, preview = false): void {
+  const d = (data || {}) as { link?: string; lyrics?: VideoItem['lyrics']; preview?: boolean };
+  if (!!d.preview !== preview) return;
   items.forEach(v => {
     if (v && d.link && v.link === d.link) v.lyrics = d.lyrics || {};
   });

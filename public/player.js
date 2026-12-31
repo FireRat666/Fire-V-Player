@@ -357,13 +357,15 @@ var __fvpPlayer = (() => {
     return { line: current ? current[2] : "", sung, next, credit };
   }
   var LyricsFeed = class {
-    /** `base`: the server's address, as the world's own page is on another site. */
-    constructor(base) {
+    /** `base`: the server's address, as the world's own page is on another site. `onLoad`: called once lyrics come, or none do. */
+    constructor(base, onLoad) {
       this.base = base;
+      this.onLoad = onLoad;
       this.key = "";
       this.song = null;
       this.offset = 0;
       this.tries = 0;
+      this.looked = false;
     }
     /** The video playing now, or null when it shows no lyrics. Looks its lyrics up when it's a new one. */
     follow(video) {
@@ -374,6 +376,7 @@ var __fvpPlayer = (() => {
       const same = !!video && !!this.key && JSON.parse(this.key)[0] === video.link;
       this.key = key;
       if (!same) this.song = null;
+      this.looked = false;
       this.tries = 0;
       clearTimeout(this.timer);
       if (video) this.load(video, chosen.id);
@@ -387,6 +390,8 @@ var __fvpPlayer = (() => {
       }).then((got) => {
         if (this.key !== key) return;
         this.song = got && got.found && Array.isArray(got.lines) ? got : null;
+        this.looked = true;
+        if (this.onLoad) this.onLoad();
         console.log(this.song ? `[Lyrics] "${got.track}" by ${got.artist} from ${got.from || "LRCLIB"}.` : `[Lyrics] None found for "${video.title}".`);
       }).catch((e) => {
         if (this.key !== key) return;
@@ -398,6 +403,12 @@ var __fvpPlayer = (() => {
     get ready() {
       return !!this.song;
     }
+    /** Whose words they are and the site they're from; null when none were found, undefined until that's known. */
+    get source() {
+      if (!this.looked) return void 0;
+      const s = this.song;
+      return s && { id: s.id, track: s.track, artist: s.artist, from: s.from || "LRCLIB" };
+    }
     /** What to show at `seconds` into the video. */
     at(seconds) {
       return this.song && Number.isFinite(seconds) ? lyricsAt(this.song, (seconds - this.offset) * 1e3) : null;
@@ -405,11 +416,13 @@ var __fvpPlayer = (() => {
     stop() {
       this.key = "";
       this.song = null;
+      this.looked = false;
       clearTimeout(this.timer);
     }
   };
-  function setLyricsOf(items, data) {
+  function setLyricsOf(items, data, preview = false) {
     const d = data || {};
+    if (!!d.preview !== preview) return;
     items.forEach((v) => {
       if (v && d.link && v.link === d.link) v.lyrics = d.lyrics || {};
     });
@@ -1095,6 +1108,7 @@ var __fvpPlayer = (() => {
         break;
       case Commands.LYRICS_CHANGED:
         if (p.playerData) setLyricsOf(p.playerData.playlist || [], json.data);
+        setLyricsOf([p.previewVideo], json.data, true);
         break;
       case Commands.CAPTIONS:
         p.core.captions = json.data !== false;

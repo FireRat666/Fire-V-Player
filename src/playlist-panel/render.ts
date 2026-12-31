@@ -1,6 +1,6 @@
 // Panel render loop, progress time updates, thumbnails, and playlist / waiting / singer / search / list row fillers.
 
-import { canSetLyrics, controlLevel, isHost, isInQueue, listItems } from './actions';
+import { controlLevel, followLyrics, isHost, isInQueue, listItems, lyricsSong } from './actions';
 import { wantsLyrics } from '../lyrics/feed';
 import { setBrowseOffer } from './browse';
 import type { PlayerStateData, VideoItem } from './external';
@@ -67,7 +67,8 @@ export function render(panel: PanelState): void {
   panel.display(panel.moreView, more);
   panel.display(panel.infoView, info);
   panel.display(panel.lyricsView, picking);
-  showLyricsList(panel, current);
+  const song = lyricsSong(panel);
+  showLyricsList(panel, song);
   // While one is open, Back goes back, in place of its own round button; the other stays, to go
   // straight there.
   panel.display(panel.backBtn, more || info || picking);
@@ -98,12 +99,19 @@ export function render(panel: PanelState): void {
     }
   }
 
-  // The song's lyrics: how far they're moved, and the singer's bar for it, only when they see them.
-  const shift = Number(current && current.lyrics && current.lyrics.offset) || 0;
-  const shiftText = panel.tr('Lyrics timing: {seconds}s', { seconds: `${shift > 0 ? '+' : ''}${shift}` });
+  // The song's lyrics: the site they're from and how far they're moved, and the bar to change them, for
+  // the singer or whoever previews a song, only when they see them.
+  const seen = !!song && wantsLyrics(song, panel.core.lyrics, !!panel.karaoke);
+  const feed = followLyrics(panel, seen ? song : undefined);
+  const source = feed && feed.source;
+  const shown = song || current;
+  const shift = Number(shown && shown.lyrics && shown.lyrics.offset) || 0;
+  const timing = panel.tr('Lyrics timing: {seconds}s', { seconds: `${shift > 0 ? '+' : ''}${shift}` });
+  const shiftText = source ? `${source.from}  ·  ${timing}` : seen && source === null ? panel.tr('No timed lyrics were found for this song.') : timing;
   panel.setText(panel.lyricsShiftLabel, shiftText, true);
   panel.setText(panel.lyricsBarLabel, `♪ ${shiftText}`, true);
-  panel.display(panel.lyricsBar, panel.karaoke && canSetLyrics(panel) && wantsLyrics(current, panel.core.lyrics, true));
+  panel.display(panel.lyricsBar, panel.karaoke && seen);
+  panel.display(panel.previewLyricsRow, !!panel.core.previewVideo && seen);
 
   renderMore(panel, player, host, hasPlaylist, level);
 

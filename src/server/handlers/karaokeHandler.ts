@@ -10,7 +10,7 @@ const { roomForLog } = require('../room-log.js') as typeof import('../room-log.j
 import hostHandler = require('./hostHandler.js');
 import media = require('../media.js');
 const { videoById } = require('../youtube/search.js') as typeof import('../youtube/search.js');
-import type { PlayerUser, VideoItem } from '../../shared/common.js';
+import type { LyricsChoice, PlayerUser, VideoItem } from '../../shared/common.js';
 
 type HostAppLike = Parameters<typeof hostHandler.internalStop>[0];
 type HostPlayerState = NonNullable<HostAppLike['videoPlayers'][string]>;
@@ -38,6 +38,10 @@ interface KaraokeAppLike extends HostAppLike {
   getYoutubeId(url: string): string | false;
   _createVideoObject(videoData: VideoItem, userObject: PlayerUser, source: string, isYoutubeWebsite?: boolean): VideoItem;
   broadcastSingerList(instanceId: string): void;
+  lyricsMemory?: {
+    get(link: string): LyricsChoice | null;
+    settle(room: string, link: string, choice: LyricsChoice, still: () => boolean): void;
+  };
 }
 
 interface MoveSingerData {
@@ -58,6 +62,29 @@ interface PlayKaraokeTrackData {
  * @returns {boolean}
  */
 const isApproved = (singer: KaraokeSinger): boolean => singer.approved !== false;
+
+/** The lyrics a singer set in their preview, as they came from their panel, or null when they set none. */
+function lyricsSet(sent: unknown): LyricsChoice | null {
+  if (!sent || typeof sent !== 'object') return null;
+  const { id, offset, auto } = sent as LyricsChoice;
+  const shift = typeof offset === 'number' && Number.isFinite(offset) ? Math.max(-120, Math.min(120, Math.round(offset * 100) / 100)) : 0;
+  return { ...(Number.isSafeInteger(id) && id ? { id } : {}), ...(shift ? { offset: shift } : {}), ...(auto === true ? { auto } : {}) };
+}
+
+/**
+ * Starts a song with the lyrics its singer set in their preview. They're remembered for the next time
+ * as a correction made while it plays is, unless they're only how the song comes.
+ */
+function useLyricsSet(app: KaraokeAppLike, room: string, player: KaraokePlayerState, track: VideoItem, sent: unknown): void {
+  const set = track.live ? null : lyricsSet(sent);
+  if (!set) return;
+  const { auto, ...choice } = set;
+  track.lyrics = choice;
+  const kept = app.lyricsMemory && app.lyricsMemory.get(track.link);
+  if (!app.lyricsMemory || auto || (kept && kept.id === choice.id && (kept.offset || 0) === (choice.offset || 0))) return;
+  app.lyricsMemory.settle(room, track.link, choice, () => app.videoPlayers[room] === player && player.playlist[player.currentTrack] === track && track.lyrics === choice);
+}
+
 /**
  * Seconds a karaoke song counts down before it starts. The song is sent with its time at minus
  * this, counting up to 0. The room also waits for everyone's screen to load the song, for up to
@@ -93,6 +120,10 @@ async function addToPlayers(app: KaraokeAppLike, ws: KaraokeSocket, video: unkno
   if (song && typeof song === 'object') {
     song = { ...song };
     delete song.mature;
+    // Kept with the song for when it plays (see useLyricsSet).
+    const set = lyricsSet(song.lyrics);
+    if (set) song.lyrics = set;
+    else delete song.lyrics;
   }
   // Songs from other sites follow the same rules as the playlist (see media.allowedFor).
   let link = song && song.link;
@@ -273,6 +304,7 @@ async function playNextKaraokeSong(app: KaraokeAppLike, instanceId: string): Pro
   // from before (e.g. from playlist mode) loads every song paused, on a black screen.
   player.paused = false;
   const newVideo = app._createVideoObject(videoToPlay, nextSinger.user, 'scraper');
+  useLyricsSet(app, instanceId, player, newVideo, videoToPlay.lyrics);
   player.playlist.push(newVideo);
 
   player.lastStartTime = (new Date().getTime() / 1000) + KARAOKE_COUNTDOWN_S;

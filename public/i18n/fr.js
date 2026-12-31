@@ -62,6 +62,7 @@ FVP_STRINGS["fr"] = {
   "Episodes": "Épisodes",
   "Everyone": "Tous",
   "Everyone + Take Over": "Tous + Prendre le contrôle",
+  "Everyone sees them like this when you sing it.": "Tout le monde les verra ainsi quand tu chanteras.",
   "Everyone votes videos up or down, the most votes play first, and a video leaves the playlist once it has played": "Chacun vote pour ou contre les vidéos, celles qui ont le plus de votes passent en premier, et une vidéo quitte la playlist une fois jouée",
   "Fade": "Atténuation",
   "File": "Fichier",

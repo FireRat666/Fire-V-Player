@@ -6,7 +6,8 @@ import { askAboutList } from './saved-lists';
 import { doSearch, setSearchText } from './search';
 import { saveSetting } from './storage';
 import type { PanelState } from './types';
-import { addWaits, isInQueue, canAdd, send } from './actions-common';
+import { wantsLyrics } from '../lyrics/feed';
+import { addWaits, askPreviewLyrics, isInQueue, canAdd, send } from './actions-common';
 import { setTab } from './actions-pages';
 
 // ---- adding, replacing & search navigation
@@ -146,6 +147,8 @@ export function previewSong(panel: PanelState, v: VideoItem | null | undefined):
     return;
   }
   if (typeof panel.core.startPreview === 'function') panel.core.startPreview(v);
+  // It starts with its lyrics as they were last corrected, as it would when sung.
+  if (!v.lyrics && wantsLyrics(v, panel.core.lyrics, true)) askPreviewLyrics(panel, v, { kept: true });
   panel.setStatus(`Previewing "${v.title || 'song'}" on your screen — only you see and hear this.`);
   panel.render();
 }
@@ -160,8 +163,15 @@ export function singIt(panel: PanelState, v: VideoItem): void {
     panel.setStatus('You are already in the singer queue.');
     return;
   }
+  // With the lyrics they had in the preview: also when none were picked, as the best match can be
+  // another one by the time it's sung.
+  // Lyrics put back with Reset stay as the best match, so an earlier correction is forgotten.
+  const shown = isPreviewing(panel, v) && panel.lyricsFeed ? panel.lyricsFeed.source : null;
+  const song = shown && shown.id && (!v.lyrics || (!v.lyrics.id && v.lyrics.offset))
+    ? Object.assign({}, v, { lyrics: Object.assign({ id: shown.id }, v.lyrics, v.lyrics ? {} : { auto: true }) })
+    : v;
   stopPreview(panel, true);
-  send(panel, Commands.ADD_TO_PLAYERS, v);
+  send(panel, Commands.ADD_TO_PLAYERS, song);
   panel.setStatus(canAdd(panel) ? `You're in the queue to sing "${v.title}"` : `"${v.title}" will be added once the host approves it`);
   setTab(panel, 'playlist');
 }

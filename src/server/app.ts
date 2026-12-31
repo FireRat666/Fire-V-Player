@@ -20,6 +20,7 @@ import eso = require('./eso.js');
 import beatsaver = require('./beatsaver.js');
 import music = require('./music.js');
 import lyrics = require('./lyrics.js');
+import LyricsMemory = require('./lyrics-memory.js');
 import radio = require('./radio.js');
 import media = require('./media.js');
 import MediaSources = require('../public/media-sources.js');
@@ -38,7 +39,7 @@ import buildStamp = require('./build-stamp.js');
 import traffic = require('./traffic.js');
 import type { Express } from 'express';
 import type { WebSocket, WebSocketServer as WsServer } from 'ws';
-import type { PlayerUser, SharedListRecord, SingerItem, VideoItem, WaitingVideoItem } from '../shared/common.js';
+import type { LyricsOption, PlayerUser, SharedListRecord, SingerItem, VideoItem, WaitingVideoItem } from '../shared/common.js';
 
 interface AppSocket extends WebSocket {
   t?: number;
@@ -283,6 +284,7 @@ interface VideoUnavailableData {
 }
 
 type BlacklistModelsArg = ConstructorParameters<typeof Blacklist>[1];
+type LyricsMemoryModelsArg = ConstructorParameters<typeof LyricsMemory>[1];
 type SharedLogsModelsArg = ConstructorParameters<typeof SharedLogs>[1];
 
 /** Seek skip increment in seconds for standard playlist mode. */
@@ -332,6 +334,7 @@ class App {
   blacklist: InstanceType<typeof Blacklist>;
   pasteCodes: InstanceType<typeof PasteCodes>;
   sharedLogs: InstanceType<typeof SharedLogs>;
+  lyricsMemory: InstanceType<typeof LyricsMemory>;
   app!: Express;
   server!: http.Server;
   wss!: WsServer;
@@ -363,6 +366,7 @@ class App {
     this.blacklist = new Blacklist(this, models as BlacklistModelsArg);
     this.pasteCodes = new PasteCodes(this); // paste from your phone (see paste.js)
     this.sharedLogs = new SharedLogs(this, models as SharedLogsModelsArg); // logs viewers share from the panel (see logs.js)
+    this.lyricsMemory = new LyricsMemory(this, models as LyricsMemoryModelsArg); // corrected lyrics, for the next time (see lyrics-memory.js)
   }
 
   /**
@@ -1100,6 +1104,8 @@ class App {
       const n = typeof raw === 'number' || typeof raw === 'string' ? Number(raw) : NaN;
       return Number.isFinite(n) && n >= 0 ? n : 0;
     };
+    // Its lyrics as they were last corrected (see setLyrics).
+    const fixed = this.lyricsMemory.get(videoData.link || videoData.url);
     // Standardizes video objects from different sources (ytfps, scraper)
     if (source === 'ytfps') {
       return {
@@ -1109,7 +1115,8 @@ class App {
         link: videoData.url!,
         votes: 0,
         user: userObject,
-        is_youtube_website: isYoutubeWebsite
+        is_youtube_website: isYoutubeWebsite,
+        ...(fixed ? { lyrics: fixed } : {})
       };
     }
     // Default to 'scraper' source
@@ -1122,7 +1129,7 @@ class App {
       user: userObject,
       is_youtube_website: isYoutubeWebsite,
       // Streaming now: the screens play it from the live point, not the room's time (see player.js).
-      ...(videoData.live === true ? { live: true } : {})
+      ...(videoData.live === true ? { live: true } : fixed ? { lyrics: fixed } : {})
     };
   }
 
@@ -1550,17 +1557,18 @@ class App {
   }
 
   /**
-   * Moves the playing song's lyrics, or takes the next match when they're another song's, for
+   * Moves the playing song's lyrics, or takes other ones when they're another song's, for
    * everyone in the room (see Commands.SET_LYRICS). In karaoke only the singer can, as they hear
    * how the words fit and a change by anyone else would throw them off; otherwise the host can.
+   * The result is kept for the next time the video is played (see lyrics-memory.js).
    *
    * @param {Object} ws - The client asking.
-   * @param {Object} data - { link } and one of { shift }, { next } or { reset }.
+   * @param {Object} data - { link } and one of { shift }, { next }, { id }, { reset } or { list }.
    * @returns {Promise<void>}
    */
   async setLyrics(ws: AppSocket, data: unknown): Promise<void> {
     const player = this.videoPlayers[ws.i];
-    const ask = (data || {}) as { link?: unknown; shift?: unknown; next?: unknown; reset?: unknown };
+    const ask = (data || {}) as { link?: unknown; shift?: unknown; next?: unknown; id?: unknown; reset?: unknown; list?: unknown };
     const current = () => player && player.playlist[player.currentTrack];
     const track = current();
     if (!player || !track || !ws.u || !ws.u.id || track.link !== ask.link) return;
@@ -1573,17 +1581,34 @@ class App {
     const now = track.lyrics || {};
     const shift = Number(ask.shift);
     if (ask.reset === true) track.lyrics = {};
-    else if (ask.next === true) {
+    else if (ask.list === true) {
+      let list: LyricsOption[] = [];
+      let error = '';
       try {
-        const list = await lyrics.matches(track.title || '', track.duration || 0);
+        list = (await lyrics.options(track.title || '', track.duration || 0)).map(m => ({
+          id: m.id, track: m.track.slice(0, 120), artist: m.artist.slice(0, 120), duration: Math.round(m.duration), first: m.lines[0][2].slice(0, 120), from: m.from
+        }));
+      } catch (e) {
+        error = (e as Error).message;
+      }
+      this.send(ws, Commands.LYRICS_LIST, { link: track.link, list, ...(error ? { error } : {}) });
+      return;
+    } else if (ask.next === true || ask.id !== undefined) {
+      try {
+        const list = await lyrics.options(track.title || '', track.duration || 0);
         // Another song, or another host or mode, since it was asked.
         if (current() !== track || !allowed()) return;
-        if (list.length < 2) {
+        const picked = list.find(m => m.id === ask.id);
+        if (ask.next !== true && !picked) {
+          this.send(ws, Commands.ERROR, { message: "Those lyrics aren't there any more. Pick others." });
+          return;
+        }
+        if (!picked && list.length < 2) {
           this.send(ws, Commands.ERROR, { message: list.length ? 'There are no other lyrics for this song.' : 'No timed lyrics were found for this song.' });
           return;
         }
         const at = Math.max(0, list.findIndex(m => m.id === now.id));
-        track.lyrics = { id: list[(at + 1) % list.length].id };
+        track.lyrics = { id: (picked || list[(at + 1) % list.length]).id };
       } catch (error) {
         this.send(ws, Commands.ERROR, { message: (error as Error).message });
         return;
@@ -1593,6 +1618,8 @@ class App {
       track.lyrics = { ...track.lyrics, offset: Math.max(-120, Math.min(120, offset)) };
     } else return;
     player.sockets.forEach(socket => this.send(socket, Commands.LYRICS_CHANGED, { link: track.link, lyrics: track.lyrics }));
+    const set = track.lyrics;
+    this.lyricsMemory.settle(ws.i, track.link, set, () => this.videoPlayers[ws.i] === player && current() === track && track.lyrics === set);
     await this.savePlayerState(ws.i);
   }
 
@@ -2572,6 +2599,7 @@ async function start(): Promise<void> {
     const { dbConnected } = await initializeDatabase();
     app.dbConnected = dbConnected;
     await app.blacklist.load();
+    await app.lyricsMemory.load();
 
     // Schedule the periodic cleanup of old database records.
     const cleanupIntervalMs = 24 * 60 * 60 * 1000; // 24 hours in milliseconds

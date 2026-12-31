@@ -2,6 +2,7 @@
 
 const { TtlCache } = require("./cache.js");
 const API = "https://lrclib.net/api/search";
+const BY_ID = "https://lrclib.net/api/get/";
 const HEADERS = { "user-agent": "Fire-V-Player (https://github.com/FireRat666/Fire-V-Player)", accept: "application/json" };
 const LRCMUX = "https://api.lrcmux.dev/get";
 const LRCMUX_HEADERS = { "user-agent": "karaoke-player/1.0", accept: "application/json" };
@@ -10,9 +11,14 @@ const FOUND_TTL_MS = 24 * 60 * 60 * 1e3;
 const MISSING_TTL_MS = 60 * 60 * 1e3;
 const GAP_MS = 250;
 const MAX_WAITING = 40;
-const MAX_MATCHES = 8;
+const MAX_MATCHES = 10;
+const MAX_SAME_SONG = 4;
+const NO_OTHER_TTL_MS = 5 * 60 * 1e3;
+const LRCMUX_ID = -1;
 const LAST_LINE_MS = 8e3;
 const cache = new TtlCache({ maxEntries: 500 });
+const byId = new TtlCache({ maxEntries: 200 });
+const others = new TtlCache({ maxEntries: 200 });
 const NOISE = /\b(official|video|audio|music video|lyrics?|lyric|karaoke|instrumental|version|visuali[sz]er|hd|hq|4k|1080p|720p|mv|m\/v|remaster(ed)?|sing[ -]?along|with|on[ -]?screen|full|backing track|no (lead )?vocals?|zoom|karafun|sing king|in the style of|made famous by|originally performed by|as made famous)\b/gi;
 function plain(text) {
   return text.normalize("NFKD").replace(new RegExp("\\p{M}+", "gu"), "").toLowerCase().replace(/['’`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -96,26 +102,34 @@ function parseLrc(text) {
   marks.sort((a, b) => a[0] - b[0]);
   return marks.map(([at, words], i) => [at, i + 1 < marks.length ? marks[i + 1][0] : at + LAST_LINE_MS, words]).filter((l) => l[2]);
 }
+function readRecord(r) {
+  if (!r || r.instrumental === true || !Number.isInteger(r.id)) return null;
+  const lines = parseLyricsfile(String(r.lyricsfile || ""));
+  const best = lines.length ? lines : parseLrc(String(r.syncedLyrics || ""));
+  if (!best.length) return null;
+  return { id: r.id, track: String(r.trackName || ""), artist: String(r.artistName || ""), duration: Number(r.duration) || 0, lines: best, from: "LRCLIB" };
+}
 function rank(records, title, length) {
   if (!Array.isArray(records)) return [];
   const inTitle = new Set(plain(title).split(" "));
   const scored = [];
   for (const r of records) {
-    if (!r || r.instrumental === true || !Number.isInteger(r.id)) continue;
-    const track = String(r.trackName || "");
-    const artist = String(r.artistName || "");
-    const named = coverage(plain(track), inTitle);
+    const named = r ? coverage(plain(String(r.trackName || "")), inTitle) : 0;
     if (named < 0.6) continue;
-    const lines = parseLyricsfile(String(r.lyricsfile || ""));
-    const best = lines.length ? lines : parseLrc(String(r.syncedLyrics || ""));
-    if (!best.length) continue;
-    const duration = Number(r.duration) || 0;
+    const match = readRecord(r);
+    if (!match) continue;
+    const duration = match.duration;
     const off = length > 0 && duration > 0 ? Math.abs(length - duration) : 20;
     const fit = off <= 2 ? 3 : off <= 5 ? 2 : off <= 15 ? 1 : off <= 45 ? 0 : -2;
-    const score = named * 3 + coverage(plain(artist), inTitle) * 3 + fit + (best.some((l) => l.length > 3) ? 0.5 : 0);
-    scored.push({ score, match: { id: r.id, track, artist, duration, lines: best, from: "LRCLIB" } });
+    const score = named * 3 + coverage(plain(match.artist), inTitle) * 3 + fit + (match.lines.some((l) => l.length > 3) ? 0.5 : 0);
+    scored.push({ score, match });
   }
-  return scored.sort((a, b) => b.score - a.score).slice(0, MAX_MATCHES).map((s) => s.match);
+  const same = /* @__PURE__ */ new Map();
+  return scored.sort((a, b) => b.score - a.score).map((s) => s.match).filter((m) => {
+    const name = `${plain(m.artist)}|${plain(m.track)}`;
+    same.set(name, (same.get(name) || 0) + 1);
+    return same.get(name) <= MAX_SAME_SONG;
+  }).slice(0, MAX_MATCHES);
 }
 function readLrcmux(answer, title, length) {
   const a = answer || {};
@@ -137,7 +151,7 @@ function readLrcmux(answer, title, length) {
     const timed = words.length > 0 && words.every((w) => Number.isFinite(w[0])) && plain(words.map((w) => w[1]).join("")) === plain(text);
     return timed ? [start, end, text, words] : [start, end, text];
   }).filter((l) => !!l);
-  return lines.length ? { id: -1, track, artist, duration, lines, from: "lrcmux" } : null;
+  return lines.length ? { id: LRCMUX_ID, track, artist, duration, lines, from: "lrcmux" } : null;
 }
 async function askLrcmux(query, length) {
   const [artist, ...rest] = query.split(/\s+[-–—]\s+/);
@@ -159,18 +173,19 @@ let lrcmuxPausedUntil = 0;
 let last = Promise.resolve();
 let waiting = 0;
 let pausedUntil = 0;
-function ask(query) {
+function ask(query, url) {
   if (waiting >= MAX_WAITING || Date.now() < pausedUntil) {
     return Promise.reject(new Error("The lyrics site is busy. Try again in a moment."));
   }
   waiting++;
   const run = last.then(async () => {
     if (Date.now() < pausedUntil) throw new Error("The lyrics site is busy. Try again in a moment.");
-    const res = await fetch(`${API}?q=${encodeURIComponent(query)}`, { headers: HEADERS, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const res = await fetch(url || `${API}?q=${encodeURIComponent(query)}`, { headers: HEADERS, signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (res.status === 429 || res.status === 503) {
       const wait = Math.min(600, Math.max(1, Number(res.headers.get("retry-after")) || 30));
       pausedUntil = Date.now() + wait * 1300;
     }
+    if (url && res.status === 404) return null;
     if (!res.ok) throw new Error(`Couldn't reach the lyrics site (it answered ${res.status}). Try again in a moment.`);
     return res.json();
   }).finally(() => {
@@ -210,9 +225,47 @@ async function matches(title, durationMs) {
     throw e;
   }
 }
+async function options(title, durationMs) {
+  let list = [];
+  let failed = null;
+  try {
+    list = await matches(title, durationMs);
+  } catch (e) {
+    failed = e;
+  }
+  if (!list.some((m) => m.id === LRCMUX_ID)) {
+    const query = cleanTitle(String(title || "").slice(0, 300)).slice(0, 150);
+    const length = Math.round((Number(durationMs) || 0) / 1e3);
+    const key = `${plain(query)}|${length}`;
+    let other = others.get(key);
+    if (other === void 0) {
+      const asked = askLrcmux(query, length);
+      others.set(key, asked, NO_OTHER_TTL_MS);
+      other = others.set(key, await asked, await asked ? FOUND_TTL_MS : NO_OTHER_TTL_MS);
+    }
+    const found = await other;
+    if (found) list = [...list, found];
+  }
+  if (!list.length && failed) throw failed;
+  return list;
+}
+async function record(id) {
+  const hit = byId.get(String(id));
+  if (hit !== void 0) return hit;
+  try {
+    return await byId.set(String(id), ask("", BY_ID + id).then((r) => readRecord(r)), FOUND_TTL_MS);
+  } catch (e) {
+    byId.delete(String(id));
+    throw e;
+  }
+}
 async function find(title, durationMs, id) {
-  const list = await matches(title, durationMs);
+  const list = id === LRCMUX_ID ? await options(title, durationMs) : await matches(title, durationMs);
+  if (id && id > 0 && Number.isInteger(id) && !list.some((m) => m.id === id)) {
+    const picked = await record(id);
+    if (picked) return { found: true, ...picked, index: 0, count: list.length };
+  }
   const at = Math.max(0, list.findIndex((m) => m.id === id));
   return list.length ? { found: true, ...list[at], index: at, count: list.length } : { found: false };
 }
-module.exports = { find, matches, cleanTitle, parseLrc, parseLyricsfile, rank, readLrcmux };
+module.exports = { find, matches, options, cleanTitle, parseLrc, parseLyricsfile, rank, readLrcmux };

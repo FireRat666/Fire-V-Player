@@ -74,6 +74,7 @@ import {
   kitToggle,
   lockIcon
 } from './kit';
+import { openLyricsList } from './lyrics-list';
 import { setLanguage } from './language';
 import { shareLog, showLog, showLogSoon, warnMixedFiles, youtubeTracks } from './logs-qr';
 import { poseOf, qEuler, qRotate, timeCode, toUnityEuler, toUnityPos, vec3, withTimeout } from './math';
@@ -463,6 +464,7 @@ export async function buildInternal(panel: PanelState): Promise<void> {
     await button(panel, panel.previewRow, '■ Stop', () => stopPreview(panel), { backgroundColor: '#c62828' });
   }
 
+  const pickLyrics = (): void => { openLyricsList(panel).catch(e => console.warn('[PlaylistPanel] Could not open the list of lyrics:', e)); };
   // The singer's own bar while they sing a song with lyrics, to put the words in time with it.
   if (panel.karaoke) {
     panel.lyricsBar = await row(rootEl, {
@@ -478,6 +480,8 @@ export async function buildInternal(panel: PanelState): Promise<void> {
     panel.lyricsBarLabel = await label(panel, panel.lyricsBar, '', { fontSize: '20px', flexGrow: 1, flexShrink: 1 });
     await button(panel, panel.lyricsBar, 'Sooner 0.25s', () => setLyrics(panel, { shift: -0.25 }));
     await button(panel, panel.lyricsBar, 'Later 0.25s', () => setLyrics(panel, { shift: 0.25 }));
+    await button(panel, panel.lyricsBar, 'Other lyrics', () => setLyrics(panel, { next: true }), { backgroundColor: '#1565c0' });
+    await button(panel, panel.lyricsBar, 'Pick lyrics', pickLyrics, { backgroundColor: '#1565c0' });
   }
 
   // A pasted playlist: what to do with it.
@@ -734,6 +738,16 @@ export async function buildInternal(panel: PanelState): Promise<void> {
   await label(panel, panel.madeWithRow, 'by FireRat', madeWith);
   panel.rows = [];
   for (let k = 0; k < FIRST_ROWS; k++) panel.rows.push(await makeRow(panel, list));
+
+  // ---- Lyrics view: the lyrics that fit the playing song, filled when it's first opened (see lyrics-list.ts).
+  panel.lyricsView = await div(panel, rootEl, {
+    display: 'none',
+    flexDirection: 'column',
+    flexGrow: 1,
+    flexShrink: 1,
+    overflow: 'hidden',
+    marginTop: '6px'
+  });
 
   // ---- Info view: how to use it, what the symbols mean, who controls the player, and where to
   // get it for a world. It scrolls.
@@ -1158,6 +1172,7 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
   await button(panel, lyricsRow, 'Later 0.25s', () => setLyrics(panel, { shift: 0.25 }));
   await button(panel, lyricsRow, 'Later 2s', () => setLyrics(panel, { shift: 2 }));
   await button(panel, lyricsRow, 'Other lyrics', () => setLyrics(panel, { next: true }), { backgroundColor: '#1565c0' });
+  await button(panel, lyricsRow, 'Pick lyrics', () => { openLyricsList(panel).catch(e => console.warn('[PlaylistPanel] Could not open the list of lyrics:', e)); }, { backgroundColor: '#1565c0' });
   await button(panel, lyricsRow, 'Reset', () => setLyrics(panel, { reset: true }));
 
   // Just for you

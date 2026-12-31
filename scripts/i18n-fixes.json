@@ -67,7 +67,13 @@
     "Later 0.25s": "0,25 s später",
     "Sooner 2s": "2 s früher",
     "Later 2s": "2 s später",
-    "Lyrics timing: {seconds}s": "Liedtext-Timing: {seconds} s"
+    "Lyrics timing: {seconds}s": "Liedtext-Timing: {seconds} s",
+    "Pick lyrics": "Liedtext auswählen",
+    "Looking for lyrics...": "Liedtexte werden gesucht...",
+    "No timed lyrics were found for this song.": "Für dieses Lied wurden keine Texte mit Zeitangaben gefunden.",
+    "Pick the lyrics everyone sees.": "Wähle den Liedtext, den alle sehen.",
+    "Pick the lyrics everyone sees. This video is {length} long.": "Wähle den Liedtext, den alle sehen. Dieses Video dauert {length}.",
+    "Couldn't get the lyrics. Go back and try again.": "Die Liedtexte konnten nicht geladen werden. Geh zurück und versuche es erneut."
   },
   "fr": {
     "Shuffle Playlist": "Mélanger la liste de lecture",
@@ -120,7 +126,13 @@
     "Later 0.25s": "0,25 s plus tard",
     "Sooner 2s": "2 s plus tôt",
     "Later 2s": "2 s plus tard",
-    "Lyrics timing: {seconds}s": "Décalage des paroles : {seconds} s"
+    "Lyrics timing: {seconds}s": "Décalage des paroles : {seconds} s",
+    "Pick lyrics": "Choisir les paroles",
+    "Looking for lyrics...": "Recherche de paroles...",
+    "No timed lyrics were found for this song.": "Aucune parole synchronisée n'a été trouvée pour cette chanson.",
+    "Pick the lyrics everyone sees.": "Choisissez les paroles que tout le monde voit.",
+    "Pick the lyrics everyone sees. This video is {length} long.": "Choisissez les paroles que tout le monde voit. Cette vidéo dure {length}.",
+    "Couldn't get the lyrics. Go back and try again.": "Impossible d'obtenir les paroles. Revenez en arrière et réessayez."
   },
   "ja": {
     "Shuffle Playlist": "プレイリストをシャッフル",
@@ -450,7 +462,13 @@
     "Later 0.25s": "0.25秒遅く",
     "Sooner 2s": "2秒早く",
     "Later 2s": "2秒遅く",
-    "Lyrics timing: {seconds}s": "歌詞のタイミング：{seconds}秒"
+    "Lyrics timing: {seconds}s": "歌詞のタイミング：{seconds}秒",
+    "Pick lyrics": "歌詞を選ぶ",
+    "Looking for lyrics...": "歌詞を探しています…",
+    "No timed lyrics were found for this song.": "この曲のタイミング付き歌詞は見つかりませんでした。",
+    "Pick the lyrics everyone sees.": "全員に表示する歌詞を選んでください。",
+    "Pick the lyrics everyone sees. This video is {length} long.": "全員に表示する歌詞を選んでください。この動画の長さは{length}です。",
+    "Couldn't get the lyrics. Go back and try again.": "歌詞を取得できませんでした。戻ってもう一度お試しください。"
   },
   "es": {
     "Shuffle Playlist": "Mezclar la lista",
@@ -598,7 +616,13 @@
     "Later 0.25s": "0,25 s después",
     "Sooner 2s": "2 s antes",
     "Later 2s": "2 s después",
-    "Lyrics timing: {seconds}s": "Ajuste de la letra: {seconds} s"
+    "Lyrics timing: {seconds}s": "Ajuste de la letra: {seconds} s",
+    "Pick lyrics": "Elegir letra",
+    "Looking for lyrics...": "Buscando letras...",
+    "No timed lyrics were found for this song.": "No se encontró letra sincronizada para esta canción.",
+    "Pick the lyrics everyone sees.": "Elige la letra que ven todos.",
+    "Pick the lyrics everyone sees. This video is {length} long.": "Elige la letra que ven todos. Este vídeo dura {length}.",
+    "Couldn't get the lyrics. Go back and try again.": "No se pudieron obtener las letras. Vuelve atrás e inténtalo de nuevo."
   },
   "pt": {
     "Shuffle Playlist": "Embaralhar lista de reprodução",
@@ -721,7 +745,13 @@
     "Later 0.25s": "0,25 s depois",
     "Sooner 2s": "2 s antes",
     "Later 2s": "2 s depois",
-    "Lyrics timing: {seconds}s": "Ajuste da letra: {seconds} s"
+    "Lyrics timing: {seconds}s": "Ajuste da letra: {seconds} s",
+    "Pick lyrics": "Escolher letra",
+    "Looking for lyrics...": "Procurando letras...",
+    "No timed lyrics were found for this song.": "Nenhuma letra sincronizada foi encontrada para esta música.",
+    "Pick the lyrics everyone sees.": "Escolha a letra que todos veem.",
+    "Pick the lyrics everyone sees. This video is {length} long.": "Escolha a letra que todos veem. Este vídeo dura {length}.",
+    "Couldn't get the lyrics. Go back and try again.": "Não foi possível obter as letras. Volte e tente novamente."
   },
   "zh": {
     "Shuffle Playlist": "随机排列播放列表",
@@ -1051,6 +1081,12 @@
     "Later 0.25s": "延后0.25秒",
     "Sooner 2s": "提前2秒",
     "Later 2s": "延后2秒",
-    "Lyrics timing: {seconds}s": "歌词时间：{seconds}秒"
+    "Lyrics timing: {seconds}s": "歌词时间：{seconds}秒",
+    "Pick lyrics": "选择歌词",
+    "Looking for lyrics...": "正在查找歌词……",
+    "No timed lyrics were found for this song.": "没有找到这首歌的同步歌词。",
+    "Pick the lyrics everyone sees.": "选择所有人看到的歌词。",
+    "Pick the lyrics everyone sees. This video is {length} long.": "选择所有人看到的歌词。此视频时长为{length}。",
+    "Couldn't get the lyrics. Go back and try again.": "无法获取歌词。请返回后重试。"
   }
 }

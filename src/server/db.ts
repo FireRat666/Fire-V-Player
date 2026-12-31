@@ -283,6 +283,7 @@ const initializeDatabase = async (): Promise<{ dbConnected: boolean }> => {
     await applyRlsPolicy('player_state');
     await applyRlsPolicy('blocked_users');
     await applyRlsPolicy('shared_logs');
+    await applyRlsPolicy('lyrics_fixes');
 
     return { dbConnected: true };
 

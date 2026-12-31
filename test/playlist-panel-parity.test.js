@@ -1153,9 +1153,10 @@ test('the singer has a bar to move the lyrics for everyone; the host only has th
   assert.match(singing.panel.lyricsBarLabel.text, /\+0\.25s$/);
   for (const b of singing.env.elements.filter(e => e.__parentId === singing.panel.lyricsBar.__id && e.__kind === 'KitButton')) {
     singing.env.click(b);
+    await singing.env.tick(20);
     singing.env.advanceClock(400);
   }
-  assert.deepEqual(cloneData(singing.sent), [-0.25, 0.25].map(shift => ({ path: 'set-lyrics', data: { link: song.link, shift } })));
+  assert.deepEqual(cloneData(singing.sent), [{ shift: -0.25 }, { shift: 0.25 }, { next: true }, { list: true }].map(c => ({ path: 'set-lyrics', data: { link: song.link, ...c } })));
   assert.deepEqual((await run('host', true, 'singer')).got.section, false);
   assert.deepEqual((await run('host', true, 'host')).got.bar, true);
   assert.deepEqual((await run('viewer', true, 'singer')).got.bar, false);
@@ -1164,6 +1165,52 @@ test('the singer has a bar to move the lyrics for everyone; the host only has th
   const list = await run('host', false, 'viewer');
   assert.deepEqual([list.got.bar, list.got.section], [false, true]);
   assert.equal((await run('viewer', false, 'viewer')).got.section, false);
+});
+
+test('the singer picks the lyrics from a list, which follows the song', async () => {
+  const song = (n, id) => ({ link: `https://www.youtube.com/watch?v=aaaaaaaaaa${n}`, title: `Artist - Song ${n}`, duration: 200000, user: { id, name: id } });
+  const env = createEnv(BUILT_SRC, {
+    karaoke: true, user: { id: 'singer', name: 'singer' },
+    player: { host: { id: 'host', name: 'host' }, playlist: [song(1, 'singer')], players: [], currentTrack: 0, currentTime: 5, lastStartTime: 1699999995 }
+  });
+  const { panel } = env;
+  const sent = [];
+  panel.core.sendMessage = m => sent.push(cloneData(m));
+  await panel.build();
+  await panel.open();
+  await env.tick(200);
+  const shown = el => !!el && panel.cache.get(el).display !== 'none';
+  const press = [...env.elements].filter(e => e.__parentId === panel.lyricsBar.__id && e.__kind === 'KitButton').pop();
+  env.click(press);
+  await env.tick(50);
+  assert.deepEqual([panel.view, shown(panel.lyricsView), shown(panel.mainView), shown(panel.backBtn)], ['lyrics', true, false, true]);
+  assert.equal(panel.lyricsListNote.text, 'Looking for lyrics...');
+  const list = [{ id: 5, track: 'Song', artist: 'Artist', duration: 200, first: 'hello there', from: 'LRCLIB' }, { id: -1, track: 'Song', artist: '', duration: 0, first: 'hi', from: 'lrcmux' }];
+  const answer = async (link, data) => { panel.onMessage({ path: 'lyrics-list', data: { link, ...data } }); await env.tick(200); };
+  await answer('https://x/another', { list });
+  assert.equal(panel.lyricsListNote.text, 'Looking for lyrics...'); // another song's
+  await answer(song(1).link, { list });
+  assert.match(panel.lyricsListNote.text, /3:20/);
+  assert.deepEqual(cloneData(panel.lyricsRows.map(r => [r.name.text, r.about.text])), [['Artist - Song', '3:20  ·  LRCLIB  ·  "hello there"'], ['Song', 'lrcmux  ·  "hi"']]);
+  const marked = () => cloneData(panel.lyricsRows.map(r => panel.cache.get(r.row).borderColor !== 'rgba(0,0,0,0)'));
+  assert.deepEqual(marked(), [true, false]); // the best match until one is picked
+  env.advanceClock(400);
+  env.click(panel.lyricsRows[1].row);
+  assert.deepEqual(sent.at(-1), { path: 'set-lyrics', data: { link: song(1).link, id: -1 } });
+  panel.core.player.playlist[0].lyrics = { id: -1 };
+  panel.render();
+  assert.deepEqual(marked(), [false, true]);
+  // The singer's next song: its own lyrics are asked for.
+  panel.core.player.playlist = [song(2, 'singer')];
+  panel.render();
+  assert.deepEqual(sent.at(-1), { path: 'set-lyrics', data: { link: song(2).link, list: true } });
+  assert.deepEqual(cloneData(panel.lyricsRows.map(r => shown(r.row))), [false, false]);
+  await answer(song(2).link, { list: [] });
+  assert.equal(panel.lyricsListNote.text, 'No timed lyrics were found for this song.');
+  // Someone else's turn.
+  panel.core.player.playlist = [song(3, 'other')];
+  panel.render();
+  assert.deepEqual([panel.view, shown(panel.lyricsView), shown(panel.mainView)], ['main', false, true]);
 });
 
 test('SoundCloud and Audiomack are searched on their own sites, and offer the song that is open', async () => {

@@ -193,6 +193,7 @@ const initializeDatabase = async () => {
     await applyRlsPolicy("player_state");
     await applyRlsPolicy("blocked_users");
     await applyRlsPolicy("shared_logs");
+    await applyRlsPolicy("lyrics_fixes");
     return { dbConnected: true };
   } catch (dbError) {
     const err = dbError;

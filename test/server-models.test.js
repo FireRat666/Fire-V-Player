@@ -139,8 +139,8 @@ test('parity: server/models/index.js discovers the exact same models in server/m
   const bReal = runRealDir(built);
   assertExportParity(bReal.mod, oReal.mod, 'models/index (real dir)');
   assert.deepStrictEqual(bReal.loadedFiles, oReal.loadedFiles);
-  assert.deepStrictEqual(bReal.modelKeys, ['BlockedUser', 'PlayerState', 'Sequelize', 'SharedLog', 'sequelize']);
-  assert.deepStrictEqual(bReal.initTables, ['blocked_users', 'player_state', 'shared_logs']);
+  assert.deepStrictEqual(bReal.modelKeys, ['BlockedUser', 'LyricsFix', 'PlayerState', 'Sequelize', 'SharedLog', 'sequelize']);
+  assert.deepStrictEqual(bReal.initTables, ['blocked_users', 'lyrics_fixes', 'player_state', 'shared_logs']);
 
   // 3. Synthetic directory filtering + associate() ordering before db.sequelize/Sequelize assignment.
   const runSynthetic = source => {

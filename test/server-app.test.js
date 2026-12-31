@@ -292,7 +292,7 @@ test('committed server/app.js matches fresh build and preserves exact export, pr
     describeExports(origMod.exports.constructor),
     'App static/class shape mismatch'
   );
-  assert.strictEqual(builtMod.required.length, 31);
+  assert.strictEqual(builtMod.required.length, 32);
   assert.strictEqual(Object.keys(describeExports(builtMod.exports).protoMethods).length, 42);
 });
 
@@ -904,7 +904,7 @@ test('the singer alone changes the lyrics in karaoke, for the room, and the host
   const { built } = readServerSources(REL, ENV_KEY);
   const { app } = createAppHarness(built, {
     clock: createFakeClock(1_700_000_000_000),
-    mocks: { './lyrics.js': { matches: async () => [{ id: 4 }, { id: 3 }] } }
+    mocks: { './lyrics.js': { options: async () => [4, 3, -1].map(id => ({ id, track: `T${id}`, artist: 'A', duration: 199.6, from: 'LRCLIB', lines: [[0, 1, 'first'], [1, 2, 'second']] })) } }
   });
   const Commands = require('../public/commands.js');
   const track = { link: 'L', title: 'Queen - Song', duration: 200000, user: { id: 'singer' } };
@@ -921,7 +921,15 @@ test('the singer alone changes the lyrics in karaoke, for the room, and the host
   }
   assert.deepEqual(track.lyrics, { offset: 0.5 });
   assert.deepEqual((await ask('singer', { next: true }))[1].lyrics, { id: 3 });
+  assert.deepEqual((await ask('singer', { next: true }))[1].lyrics, { id: -1 });
   assert.deepEqual((await ask('singer', { next: true }))[1].lyrics, { id: 4 });
+  const [path, listed] = await ask('singer', { list: true });
+  assert.equal(path, Commands.LYRICS_LIST);
+  assert.deepEqual([listed.link, listed.list.length, listed.list[0]], ['L', 3, { id: 4, track: 'T4', artist: 'A', duration: 200, first: 'first', from: 'LRCLIB' }]);
+  assert.equal((await ask('host', { list: true }))[0], Commands.ERROR);
+  assert.deepEqual((await ask('singer', { id: 3 }))[1].lyrics, { id: 3 });
+  assert.equal((await ask('singer', { id: 99 }))[0], Commands.ERROR);
+  assert.deepEqual(track.lyrics, { id: 3 });
   assert.deepEqual((await ask('singer', { reset: true }))[1].lyrics, {});
   assert.equal((await ask('viewer', { shift: 1 }))[0], Commands.ERROR);
   assert.equal(await ask('singer', { shift: 1, link: 'gone' }), undefined);
@@ -933,4 +941,26 @@ test('the singer alone changes the lyrics in karaoke, for the room, and the host
   player.isKaraoke = true;
   delete track.user; // nobody's song: the host's again
   assert.deepEqual((await ask('host', { shift: -2 }))[1].lyrics, { offset: 0 });
+});
+
+test('a correction left alone while the song plays is there the next time it is played', async () => {
+  const { built } = readServerSources(REL, ENV_KEY);
+  const { app } = createAppHarness(built, { clock: createFakeClock(1_700_000_000_000) });
+  const link = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+  const waiting = [];
+  app.lyricsMemory.settle = (room, l, choice, still) => waiting.push({ choice, still, keep: () => still() && app.lyricsMemory.keep(l, choice) });
+  const make = () => app._createVideoObject({ link, title: 'A - B', duration: 1000 }, { id: 'singer' }, 'scraper');
+  const track = make();
+  assert.equal('lyrics' in track, false);
+  const player = { host: { id: 'host' }, isKaraoke: true, playlist: [track], currentTrack: 0, sockets: [] };
+  Object.assign(app, { videoPlayers: { room: player }, send() {}, savePlayerState: async () => {} });
+  const shift = by => app.setLyrics({ i: 'room', u: { id: 'singer' } }, { link, shift: by });
+  await shift(0.25);
+  await shift(0.25);
+  assert.deepEqual(waiting.map(w => w.still()), [false, true]); // only the last of them
+  await waiting[1].keep();
+  assert.deepEqual(JSON.parse(JSON.stringify(make().lyrics)), { offset: 0.5 });
+  assert.equal('lyrics' in app._createVideoObject({ link, title: 'A', live: true }, null, 'scraper'), false);
+  player.playlist = [make()];
+  assert.equal(waiting[1].still(), false); // another turn has started
 });

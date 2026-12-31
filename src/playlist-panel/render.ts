@@ -51,6 +51,7 @@ import type {
 } from './external';
 import { kitVariant, setDropdownChoices, setDropdownValue } from './kit';
 import { youtubeTracks } from './logs-qr';
+import { showLyricsList } from './lyrics-list';
 import { sourceName, timeCode } from './math';
 import {
   appendList,
@@ -168,8 +169,9 @@ export function render(panel: PanelState): void {
   if (panel.hostChip) {
     kitVariant(panel, panel.hostChip, !player.host ? 'secondary' : level === 'host' ? 'primary' : level === 'everyone' ? 'warning' : 'danger');
   }
+  if (panel.view === 'lyrics' && !canSetLyrics(panel)) panel.view = 'main'; // the song's over, or not theirs to change now
   const version = panel.core.serverVersion || '';
-  const pageName = panel.view === 'more' ? 'Settings' : panel.view === 'info' ? 'How to use it' : '';
+  const pageName = panel.view === 'more' ? 'Settings' : panel.view === 'info' ? 'How to use it' : panel.view === 'lyrics' ? 'Pick lyrics' : '';
   panel.setText(panel.titleLabel, pageName || !panel.karaoke ? 'Fire-V-Player' : 'Fire-V-Player Karaoke');
   if (pageName) panel.setText(panel.versionLabel, panel.tr(pageName).toLocaleUpperCase(), true);
   else panel.setText(panel.versionLabel, version ? `v${version.split(' ')[0]}` : '');
@@ -224,12 +226,15 @@ export function render(panel: PanelState): void {
   // Views
   const more = panel.view === 'more';
   const info = panel.view === 'info';
-  panel.display(panel.mainView, !more && !info);
+  const picking = panel.view === 'lyrics';
+  panel.display(panel.mainView, !more && !info && !picking);
   panel.display(panel.moreView, more);
   panel.display(panel.infoView, info);
+  panel.display(panel.lyricsView, picking);
+  showLyricsList(panel, current);
   // While one is open, Back goes back, in place of its own round button; the other stays, to go
   // straight there.
-  panel.display(panel.backBtn, more || info);
+  panel.display(panel.backBtn, more || info || picking);
   panel.display(panel.moreBtn, !more);
   panel.display(panel.infoBtn, !info);
 

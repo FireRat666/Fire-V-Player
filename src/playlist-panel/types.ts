@@ -19,6 +19,7 @@ import type {
   CoreInstance,
   FireSiteBrowserInstance,
   FvpI18nInstance,
+  LyricsOption,
   PanelElement,
   ProgressBarTarget,
   QuatTuple,
@@ -34,7 +35,7 @@ import type {
 } from './external';
 
 export type TabId = 'playlist' | 'lists' | 'search';
-export type ViewId = 'main' | 'more' | 'info';
+export type ViewId = 'main' | 'more' | 'info' | 'lyrics';
 export type ControlLevel = 'host' | 'everyone' | 'takeover';
 export type ThemeName = 'dark' | 'light';
 export type AccentName = 'teal' | 'violet' | 'amber' | 'rose' | 'red' | 'green' | 'blue';
@@ -434,6 +435,15 @@ export interface PanelState {
   lyricsBar?: PanelElement;
   lyricsBarLabel?: PanelElement;
   lyricsShiftLabel?: PanelElement;
+  lyricsView?: PanelElement;
+  lyricsListMade?: boolean;
+  lyricsListCol?: PanelElement;
+  lyricsListNote?: PanelElement;
+  lyricsListFor?: string | null;
+  lyricsListError?: string;
+  lyricsListTimer?: ReturnType<typeof setTimeout>;
+  lyricsOptions?: LyricsOption[] | null;
+  lyricsRows?: Array<{ row?: PanelElement; name?: PanelElement; about?: PanelElement }>;
   listPromptRow?: PanelElement;
   listPromptLabel?: PanelElement;
   promptReplaceBtn?: PanelElement;

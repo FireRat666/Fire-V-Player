@@ -81,3 +81,35 @@ test('told to wait, it stops asking, and a failure is not kept', async () => {
   await assert.rejects(lyrics.find('Some Song', 0), /busy/);
   assert.equal(asked.length, 1);
 });
+
+test('the list to pick from has lrcmux\'s too, and not one song over and over', async () => {
+  const many = [1, 2, 3, 4, 5, 6].map(id => record(id, 'Song', 'Queen', 200)).concat(record(7, 'Song', 'Cover Band', 200));
+  const { lyrics } = load(() => many);
+  const lrclib = global.fetch;
+  let mux = 0;
+  global.fetch = async (url, opts) => {
+    if (!String(url).startsWith('https://api.lrcmux.dev/')) return lrclib(url, opts);
+    mux++;
+    return { ok: true, status: 200, headers: new Headers(), json: async () => ({ track: { title: 'Song', artist: 'Queen', duration: 200 }, lines: [{ text: 'other words', start: 0, end: 900 }] }) };
+  };
+  assert.deepEqual((await lyrics.options('Queen - Song', 200000)).map(m => m.id), [1, 2, 3, 4, 7, -1]);
+  assert.equal((await lyrics.find('Queen - Song', 200000)).id, 1);
+  const picked = await lyrics.find('Queen - Song', 200000, -1);
+  assert.deepEqual([picked.id, picked.from, picked.lines[0][2]], [-1, 'lrcmux', 'other words']);
+  assert.equal(mux, 1); // kept
+});
+
+test('picked lyrics are found by their number when they are not among the matches any more', async () => {
+  const { lyrics } = load(() => [record(1, 'Song', 'Queen', 200)]);
+  const search = global.fetch;
+  const urls = [];
+  global.fetch = async (url, opts) => {
+    if (!String(url).includes('/api/get/')) return search(url, opts);
+    urls.push(String(url));
+    return /77$/.test(url) ? { ok: true, status: 200, headers: new Headers(), json: async () => record(77, 'Song', 'Queen', 150) } : { ok: false, status: 404, headers: new Headers() };
+  };
+  const both = await Promise.all([lyrics.find('Queen - Song', 200000, 77), lyrics.find('Queen - Song', 200000, 77)]);
+  assert.deepEqual(both.map(f => f.id), [77, 77]);
+  assert.deepEqual(urls, ['https://lrclib.net/api/get/77']); // once for everyone
+  assert.equal((await lyrics.find('Queen - Song', 200000, 78)).id, 1); // gone: the best match
+});

@@ -17,6 +17,16 @@ export interface LyricsChoice {
   offset?: number; // seconds; above 0 the words come later
 }
 
+/** One of the lyrics that fit a song, to pick from (Commands.LYRICS_LIST). */
+export interface LyricsOption {
+  id: number;
+  track: string;
+  artist: string;
+  duration: number; // seconds, 0 when it isn't known
+  first: string; // the first line
+  from: string; // the site it's from
+}
+
 export type LyricsMode = 'auto' | 'on' | 'off';
 
 export interface VideoItem {
@@ -262,6 +272,7 @@ export interface CommandsMap {
   ADMIN_TAKE_OVER: string;
   SET_LYRICS: string;
   LYRICS_CHANGED: string;
+  LYRICS_LIST: string;
   LYRICS_MODE: string;
 }
 

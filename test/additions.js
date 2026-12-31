@@ -22,7 +22,7 @@ function between(file, from, to) {
 // [the original's text, what's there now]: each must be in the original exactly once.
 const ADDED = {
   'commands.orig.txt': [
-    ["ADMIN_TAKE_OVER: 'admin-take-over' //", "ADMIN_TAKE_OVER: 'admin-take-over', SET_LYRICS: 'set-lyrics', LYRICS_CHANGED: 'lyrics-changed', LYRICS_MODE: 'lyrics-mode' //"]
+    ["ADMIN_TAKE_OVER: 'admin-take-over' //", "ADMIN_TAKE_OVER: 'admin-take-over', SET_LYRICS: 'set-lyrics', LYRICS_CHANGED: 'lyrics-changed', LYRICS_LIST: 'lyrics-list', LYRICS_MODE: 'lyrics-mode' //"]
   ],
   'media-sources.orig.txt': [
     ['Library of Congress, ESO and radio directory', 'Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn) and radio directory']
@@ -52,6 +52,11 @@ var newWords = panel => {
   panel.tr('Pick Songs');
   panel.tr('Video');
   panel.tr('JioSaavn');
+  panel.tr('Looking for lyrics...');
+  panel.tr('No timed lyrics were found for this song.');
+  panel.tr('Pick the lyrics everyone sees.');
+  panel.tr('Pick the lyrics everyone sees. This video is {length} long.', {});
+  panel.tr("Couldn't get the lyrics. Go back and try again.");
 };`],
     ["    if (!this.karaoke) this.browseBtn = ", "    this.browseBtn = "],
     ["    if (!this.karaoke) {\n      this.moveBrowseBtn = ", "    {\n      this.moveBrowseBtn = "],
@@ -121,8 +126,13 @@ var newWords = panel => {
       this.lyricsBarLabel = await this.label(this.lyricsBar, '', { fontSize: '20px', flexGrow: 1, flexShrink: 1 });
       await this.button(this.lyricsBar, 'Sooner 0.25s', () => {});
       await this.button(this.lyricsBar, 'Later 0.25s', () => {});
+      await this.button(this.lyricsBar, 'Other lyrics', () => {}, { backgroundColor: '#1565c0' });
+      await this.button(this.lyricsBar, 'Pick lyrics', () => {}, { backgroundColor: '#1565c0' });
     }
     // A pasted playlist: what to do with it.\n`],
+    ['    // ---- Info view: how to use it,', `    this.lyricsView = await this.div(rootEl, { display: 'none', flexDirection: 'column', flexGrow: 1, flexShrink: 1, overflow: 'hidden', marginTop: '6px' });
+    // ---- Info view: how to use it,`],
+    ['    this.display(this.infoView, info);\n', '    this.display(this.infoView, info);\n    this.display(this.lyricsView, false);\n'],
     // The bar is only up for a viewer with lyrics on, which these runs have none of.
     ["    // More view: its switches and dropdowns.\n", `    const lyr = current && current.lyrics && current.lyrics.offset || 0;
     const lyrText = this.tr('Lyrics timing: {seconds}s', { seconds: (lyr > 0 ? '+' : '') + lyr });
@@ -141,6 +151,7 @@ var newWords = panel => {
     await this.button(lyricsRow, 'Later 0.25s', setLyrics({ shift: 0.25 }));
     await this.button(lyricsRow, 'Later 2s', setLyrics({ shift: 2 }));
     await this.button(lyricsRow, 'Other lyrics', setLyrics({ next: true }), { backgroundColor: '#1565c0' });
+    await this.button(lyricsRow, 'Pick lyrics', () => {}, { backgroundColor: '#1565c0' });
     await this.button(lyricsRow, 'Reset', setLyrics({ reset: true }));
     // Just for you\n`],
     ["    // A YouTube video on the world's video player: which of its sounds", `    this.lyricsDropdown = this.kitDropdown(this.kitOption(mine, 'Lyrics', "The song's words on your screen, from LRCLIB"),
@@ -153,8 +164,12 @@ var newWords = panel => {
     (this.optionChips || []).forEach(chip => this.display(chip, this.searchSource === 'youtube'));\n`]
   ],
   'server/app.orig.txt': [
-    ["const eso = require('./eso.js');\n", "const eso = require('./eso.js');\nrequire('./beatsaver.js');\nrequire('./music.js');\nrequire('./lyrics.js');\n"],
+    ["const eso = require('./eso.js');\n", "const eso = require('./eso.js');\nrequire('./beatsaver.js');\nrequire('./music.js');\nrequire('./lyrics.js');\nconst LyricsMemory = require('./lyrics-memory.js');\n"],
+    ['    this.sharedLogs = new SharedLogs(this, models);', "    this.lyricsMemory = new LyricsMemory(this, models);\n    this.sharedLogs = new SharedLogs(this, models);"],
     ['\n  async search(data, ws) {', '\n  async setLyrics(ws, data) {}\n  async search(data, ws) {']
+  ],
+  'server/db.orig.txt': [
+    ["    await applyRlsPolicy('shared_logs');\n", "    await applyRlsPolicy('shared_logs');\n    await applyRlsPolicy('lyrics_fixes');\n"]
   ],
   'server/media.orig.txt': [
     ["const bilibili = require('./bilibili.js');\n", "const bilibili = require('./bilibili.js');\nrequire('./beatsaver.js');\nrequire('./music.js');\n"]
@@ -172,7 +187,8 @@ var newWords = panel => {
     ['      this.want = { play: !!play, volume', "      this.script = '';\n      this.want = { play: !!play, volume"]
   ],
   'scripts/build.orig.txt': [
-    ["  serverTarget('archive'),\n", "  serverTarget('archive'),\n  serverTarget('beatsaver'),\n  serverTarget('music'),\n  serverTarget('lyrics'),\n"]
+    ["  serverTarget('archive'),\n", "  serverTarget('archive'),\n  serverTarget('beatsaver'),\n  serverTarget('music'),\n  serverTarget('lyrics'),\n  serverTarget('lyrics-memory'),\n"],
+    ["  serverTarget('models/blockedUser'),\n", "  serverTarget('models/blockedUser'),\n  serverTarget('models/lyricsFix'),\n"]
   ]
 };
 

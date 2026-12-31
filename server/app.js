@@ -15,6 +15,7 @@ const eso = require("./eso.js");
 const beatsaver = require("./beatsaver.js");
 const music = require("./music.js");
 const lyrics = require("./lyrics.js");
+const LyricsMemory = require("./lyrics-memory.js");
 const radio = require("./radio.js");
 const media = require("./media.js");
 const MediaSources = require("../public/media-sources.js");
@@ -66,6 +67,7 @@ class App {
     this.blacklist = new Blacklist(this, models);
     this.pasteCodes = new PasteCodes(this);
     this.sharedLogs = new SharedLogs(this, models);
+    this.lyricsMemory = new LyricsMemory(this, models);
   }
   /**
    * Executes the actual database write for an instance's state.
@@ -684,6 +686,7 @@ class App {
       const n = typeof raw === "number" || typeof raw === "string" ? Number(raw) : NaN;
       return Number.isFinite(n) && n >= 0 ? n : 0;
     };
+    const fixed = this.lyricsMemory.get(videoData.link || videoData.url);
     if (source === "ytfps") {
       return {
         title: videoData.title,
@@ -692,7 +695,8 @@ class App {
         link: videoData.url,
         votes: 0,
         user: userObject,
-        is_youtube_website: isYoutubeWebsite
+        is_youtube_website: isYoutubeWebsite,
+        ...fixed ? { lyrics: fixed } : {}
       };
     }
     return {
@@ -704,7 +708,7 @@ class App {
       user: userObject,
       is_youtube_website: isYoutubeWebsite,
       // Streaming now: the screens play it from the live point, not the room's time (see player.js).
-      ...videoData.live === true ? { live: true } : {}
+      ...videoData.live === true ? { live: true } : fixed ? { lyrics: fixed } : {}
     };
   }
   /**
@@ -1077,12 +1081,13 @@ class App {
     await this.savePlayerState(ws.i);
   }
   /**
-   * Moves the playing song's lyrics, or takes the next match when they're another song's, for
+   * Moves the playing song's lyrics, or takes other ones when they're another song's, for
    * everyone in the room (see Commands.SET_LYRICS). In karaoke only the singer can, as they hear
    * how the words fit and a change by anyone else would throw them off; otherwise the host can.
+   * The result is kept for the next time the video is played (see lyrics-memory.js).
    *
    * @param {Object} ws - The client asking.
-   * @param {Object} data - { link } and one of { shift }, { next } or { reset }.
+   * @param {Object} data - { link } and one of { shift }, { next }, { id }, { reset } or { list }.
    * @returns {Promise<void>}
    */
   async setLyrics(ws, data) {
@@ -1100,16 +1105,38 @@ class App {
     const now = track.lyrics || {};
     const shift = Number(ask.shift);
     if (ask.reset === true) track.lyrics = {};
-    else if (ask.next === true) {
+    else if (ask.list === true) {
+      let list = [];
+      let error = "";
       try {
-        const list = await lyrics.matches(track.title || "", track.duration || 0);
+        list = (await lyrics.options(track.title || "", track.duration || 0)).map((m) => ({
+          id: m.id,
+          track: m.track.slice(0, 120),
+          artist: m.artist.slice(0, 120),
+          duration: Math.round(m.duration),
+          first: m.lines[0][2].slice(0, 120),
+          from: m.from
+        }));
+      } catch (e) {
+        error = e.message;
+      }
+      this.send(ws, Commands.LYRICS_LIST, { link: track.link, list, ...error ? { error } : {} });
+      return;
+    } else if (ask.next === true || ask.id !== void 0) {
+      try {
+        const list = await lyrics.options(track.title || "", track.duration || 0);
         if (current() !== track || !allowed()) return;
-        if (list.length < 2) {
+        const picked = list.find((m) => m.id === ask.id);
+        if (ask.next !== true && !picked) {
+          this.send(ws, Commands.ERROR, { message: "Those lyrics aren't there any more. Pick others." });
+          return;
+        }
+        if (!picked && list.length < 2) {
           this.send(ws, Commands.ERROR, { message: list.length ? "There are no other lyrics for this song." : "No timed lyrics were found for this song." });
           return;
         }
         const at = Math.max(0, list.findIndex((m) => m.id === now.id));
-        track.lyrics = { id: list[(at + 1) % list.length].id };
+        track.lyrics = { id: (picked || list[(at + 1) % list.length]).id };
       } catch (error) {
         this.send(ws, Commands.ERROR, { message: error.message });
         return;
@@ -1119,6 +1146,8 @@ class App {
       track.lyrics = { ...track.lyrics, offset: Math.max(-120, Math.min(120, offset)) };
     } else return;
     player.sockets.forEach((socket) => this.send(socket, Commands.LYRICS_CHANGED, { link: track.link, lyrics: track.lyrics }));
+    const set = track.lyrics;
+    this.lyricsMemory.settle(ws.i, track.link, set, () => this.videoPlayers[ws.i] === player && current() === track && track.lyrics === set);
     await this.savePlayerState(ws.i);
   }
   /**
@@ -1921,6 +1950,7 @@ async function start() {
     const { dbConnected } = await initializeDatabase();
     app.dbConnected = dbConnected;
     await app.blacklist.load();
+    await app.lyricsMemory.load();
     const cleanupIntervalMs = 24 * 60 * 60 * 1e3;
     app.cleanupLoop = setInterval(() => app.cleanupInactiveInstances(), cleanupIntervalMs);
     app.setupWebserver();

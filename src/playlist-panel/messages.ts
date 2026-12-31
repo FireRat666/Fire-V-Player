@@ -15,6 +15,7 @@ import type {
   ServerMessage,
   VideoItem
 } from './external';
+import { onLyricsList } from './lyrics-list';
 import { loadSavedLists, onListPreview, pumpLists } from './saved-lists';
 import { saveSearch } from './storage';
 import type { PanelState } from './types';
@@ -98,6 +99,9 @@ export function onMessage(panel: PanelState, json: ServerMessage): void {
       }
       break;
     }
+    case Commands.LYRICS_LIST:
+      onLyricsList(panel, json.data as Parameters<typeof onLyricsList>[1]).catch(e => console.warn('[PlaylistPanel] Could not show the lyrics to pick:', e));
+      break;
     case Commands.LISTS_UPDATED:
       loadSavedLists(panel); // names and sizes of any new ones
       break;

@@ -33,6 +33,7 @@ import type {
   FvpI18nInstance,
   ListPreviewResultPayload,
   LiveRange,
+  LyricsOption,
   PanelElement,
   PasteCodePayload,
   PasteReceivedPayload,
@@ -288,6 +289,15 @@ export class FirePlaylistPanel implements PanelState {
   lyricsBar?: PanelElement;
   lyricsBarLabel?: PanelElement;
   lyricsShiftLabel?: PanelElement;
+  lyricsView?: PanelElement;
+  lyricsListMade?: boolean;
+  lyricsListCol?: PanelElement;
+  lyricsListNote?: PanelElement;
+  lyricsListFor?: string | null;
+  lyricsListError?: string;
+  lyricsListTimer?: ReturnType<typeof setTimeout>;
+  lyricsOptions?: LyricsOption[] | null;
+  lyricsRows?: Array<{ row?: PanelElement; name?: PanelElement; about?: PanelElement }>;
   listPromptRow?: PanelElement;
   listPromptLabel?: PanelElement;
   promptReplaceBtn?: PanelElement;
@@ -452,7 +462,7 @@ export class FirePlaylistPanel implements PanelState {
     this.renderTimer = null;
     this.tickTimer = null;
     this.statusTimer = null;
-    this.view = 'main'; // 'main' | 'more' | 'info'
+    this.view = 'main'; // 'main' | 'more' | 'info' | 'lyrics'
     this.autoSync = false;
     this.seekQuery = '';
     this.linkQuery = '';

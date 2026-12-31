@@ -4,9 +4,26 @@ if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || 
 
 var __fvpPlaylistPanel = (() => {
   var __defProp = Object.defineProperty;
+  var __defProps = Object.defineProperties;
   var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropDescs = Object.getOwnPropertyDescriptors;
   var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __getOwnPropSymbols = Object.getOwnPropertySymbols;
   var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __propIsEnum = Object.prototype.propertyIsEnumerable;
+  var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+  var __spreadValues = (a, b) => {
+    for (var prop in b || (b = {}))
+      if (__hasOwnProp.call(b, prop))
+        __defNormalProp(a, prop, b[prop]);
+    if (__getOwnPropSymbols)
+      for (var prop of __getOwnPropSymbols(b)) {
+        if (__propIsEnum.call(b, prop))
+          __defNormalProp(a, prop, b[prop]);
+      }
+    return a;
+  };
+  var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
   var __export = (target, all) => {
     for (var name in all)
       __defProp(target, name, { get: all[name], enumerable: true });
@@ -2343,6 +2360,94 @@ var __fvpPlaylistPanel = (() => {
     return mode === "on" || SONG_SITES.includes(type) || karaoke && (sound || !HAS_WORDS.test(video.title));
   }
 
+  // src/playlist-panel/lyrics-list.ts
+  var LIST_WAIT_MS = 3e4;
+  async function openLyricsList(panel) {
+    if (!canSetLyrics(panel)) return;
+    setView(panel, "lyrics");
+    if (!panel.lyricsListMade) {
+      panel.lyricsListMade = true;
+      const col = await scrollColumn(panel, panel.lyricsView);
+      panel.lyricsListNote = await label(panel, col, "", { fontSize: "20px", whiteSpace: "normal", marginBottom: "8px" });
+      panel.lyricsListCol = col;
+      if (panel.destroyed) return;
+    }
+    panel.lyricsListFor = null;
+    panel.render();
+  }
+  function ask(panel, link2) {
+    panel.lyricsListFor = link2;
+    panel.lyricsOptions = null;
+    panel.lyricsListError = "";
+    setLyrics(panel, { list: true });
+    clearTimeout(panel.lyricsListTimer);
+    panel.lyricsListTimer = setTimeout(() => {
+      if (panel.lyricsOptions || panel.lyricsListFor !== link2) return;
+      panel.lyricsOptions = [];
+      panel.lyricsListError = "Couldn't get the lyrics. Go back and try again.";
+      panel.renderSoon();
+    }, LIST_WAIT_MS);
+  }
+  async function onLyricsList(panel, data) {
+    if (!data || !data.link || data.link !== panel.lyricsListFor || !panel.lyricsListCol) return;
+    clearTimeout(panel.lyricsListTimer);
+    const list = Array.isArray(data.list) ? data.list : [];
+    const rows = panel.lyricsRows = panel.lyricsRows || [];
+    while (rows.length < list.length) {
+      const n = rows.length;
+      const slot = {};
+      rows.push(slot);
+      slot.row = await button(panel, panel.lyricsListCol, "", () => {
+        const pick = (panel.lyricsOptions || [])[n];
+        if (pick) setLyrics(panel, { id: pick.id });
+      }, {
+        plain: true,
+        display: "none",
+        flexDirection: "column",
+        alignItems: "stretch",
+        flexShrink: 0,
+        marginBottom: "6px",
+        marginLeft: "0px",
+        marginRight: "0px",
+        paddingLeft: "14px",
+        paddingRight: "14px",
+        paddingTop: "8px",
+        paddingBottom: "8px",
+        backgroundColor: "rgb(50, 50, 56)",
+        borderRadius: "14px",
+        borderWidth: "3px",
+        borderColor: "rgba(0,0,0,0)"
+      });
+      const line = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textAlign: "left" };
+      slot.name = await label(panel, slot.row, "", __spreadProps(__spreadValues({}, line), { fontSize: "21px" }));
+      slot.about = await label(panel, slot.row, "", __spreadProps(__spreadValues({}, line), { fontSize: "17px", color: "#b0b4c0", marginTop: "2px" }));
+      if (panel.destroyed) return;
+    }
+    if (data.link !== panel.lyricsListFor) return;
+    panel.lyricsOptions = list;
+    panel.lyricsListError = data.error || "";
+    panel.renderSoon();
+  }
+  function showLyricsList(panel, current) {
+    if (panel.view !== "lyrics" || !panel.lyricsListCol || !current) return;
+    if (panel.lyricsListFor !== current.link) ask(panel, current.link);
+    const list = panel.lyricsOptions;
+    panel.setText(
+      panel.lyricsListNote,
+      !list ? "Looking for lyrics..." : !list.length ? panel.lyricsListError || "No timed lyrics were found for this song." : current.duration ? panel.tr("Pick the lyrics everyone sees. This video is {length} long.", { length: timeCode(current.duration / 1e3) }) : "Pick the lyrics everyone sees."
+    );
+    const picked = current.lyrics && current.lyrics.id;
+    const shown = list && (list.some((o) => o.id === picked) || !list.length ? picked : list[0].id);
+    (panel.lyricsRows || []).forEach((slot, n) => {
+      const o = list && list[n];
+      panel.display(slot.row, !!o);
+      if (!o) return;
+      panel.setText(slot.name, o.artist ? `${o.artist} - ${o.track}` : o.track, true);
+      panel.setText(slot.about, [o.duration ? timeCode(o.duration) : "", o.from, `"${o.first}"`].filter(Boolean).join("  ·  "), true);
+      panel.setStyle(slot.row, "borderColor", o.id === shown ? "#ab47bc" : "rgba(0,0,0,0)");
+    });
+  }
+
   // src/playlist-panel/sources.ts
   function sourceIcon(panel, key) {
     const file = SEARCH_SOURCES[key].icon || key;
@@ -2546,8 +2651,9 @@ var __fvpPlaylistPanel = (() => {
     if (panel.hostChip) {
       kitVariant(panel, panel.hostChip, !player.host ? "secondary" : level === "host" ? "primary" : level === "everyone" ? "warning" : "danger");
     }
+    if (panel.view === "lyrics" && !canSetLyrics(panel)) panel.view = "main";
     const version = panel.core.serverVersion || "";
-    const pageName = panel.view === "more" ? "Settings" : panel.view === "info" ? "How to use it" : "";
+    const pageName = panel.view === "more" ? "Settings" : panel.view === "info" ? "How to use it" : panel.view === "lyrics" ? "Pick lyrics" : "";
     panel.setText(panel.titleLabel, pageName || !panel.karaoke ? "Fire-V-Player" : "Fire-V-Player Karaoke");
     if (pageName) panel.setText(panel.versionLabel, panel.tr(pageName).toLocaleUpperCase(), true);
     else panel.setText(panel.versionLabel, version ? `v${version.split(" ")[0]}` : "");
@@ -2593,10 +2699,13 @@ var __fvpPlaylistPanel = (() => {
     panel.setStyle(panel.muteBtn, "backgroundColor", muted ? "#c62828" : "#455a64");
     const more = panel.view === "more";
     const info = panel.view === "info";
-    panel.display(panel.mainView, !more && !info);
+    const picking = panel.view === "lyrics";
+    panel.display(panel.mainView, !more && !info && !picking);
     panel.display(panel.moreView, more);
     panel.display(panel.infoView, info);
-    panel.display(panel.backBtn, more || info);
+    panel.display(panel.lyricsView, picking);
+    showLyricsList(panel, current);
+    panel.display(panel.backBtn, more || info || picking);
     panel.display(panel.moreBtn, !more);
     panel.display(panel.infoBtn, !info);
     const r = panel.pendingReplacement;
@@ -4421,6 +4530,9 @@ var __fvpPlaylistPanel = (() => {
       );
       await button(panel, panel.previewRow, "■ Stop", () => stopPreview(panel), { backgroundColor: "#c62828" });
     }
+    const pickLyrics = () => {
+      openLyricsList(panel).catch((e) => console.warn("[PlaylistPanel] Could not open the list of lyrics:", e));
+    };
     if (panel.karaoke) {
       panel.lyricsBar = await row(rootEl, {
         display: "none",
@@ -4435,6 +4547,8 @@ var __fvpPlaylistPanel = (() => {
       panel.lyricsBarLabel = await label(panel, panel.lyricsBar, "", { fontSize: "20px", flexGrow: 1, flexShrink: 1 });
       await button(panel, panel.lyricsBar, "Sooner 0.25s", () => setLyrics(panel, { shift: -0.25 }));
       await button(panel, panel.lyricsBar, "Later 0.25s", () => setLyrics(panel, { shift: 0.25 }));
+      await button(panel, panel.lyricsBar, "Other lyrics", () => setLyrics(panel, { next: true }), { backgroundColor: "#1565c0" });
+      await button(panel, panel.lyricsBar, "Pick lyrics", pickLyrics, { backgroundColor: "#1565c0" });
     }
     panel.listPromptRow = await div(panel, rootEl, {
       display: "none",
@@ -4649,6 +4763,14 @@ var __fvpPlaylistPanel = (() => {
     await label(panel, panel.madeWithRow, "by FireRat", madeWith);
     panel.rows = [];
     for (let k = 0; k < FIRST_ROWS; k++) panel.rows.push(await makeRow(panel, list));
+    panel.lyricsView = await div(panel, rootEl, {
+      display: "none",
+      flexDirection: "column",
+      flexGrow: 1,
+      flexShrink: 1,
+      overflow: "hidden",
+      marginTop: "6px"
+    });
     panel.infoView = await div(panel, rootEl, {
       display: "none",
       flexDirection: "column",
@@ -5032,6 +5154,9 @@ var __fvpPlaylistPanel = (() => {
     await button(panel, lyricsRow, "Later 0.25s", () => setLyrics(panel, { shift: 0.25 }));
     await button(panel, lyricsRow, "Later 2s", () => setLyrics(panel, { shift: 2 }));
     await button(panel, lyricsRow, "Other lyrics", () => setLyrics(panel, { next: true }), { backgroundColor: "#1565c0" });
+    await button(panel, lyricsRow, "Pick lyrics", () => {
+      openLyricsList(panel).catch((e) => console.warn("[PlaylistPanel] Could not open the list of lyrics:", e));
+    }, { backgroundColor: "#1565c0" });
     await button(panel, lyricsRow, "Reset", () => setLyrics(panel, { reset: true }));
     const mine = kitSurface(panel, col);
     kitHeading(panel, mine, "Just for you (nobody else's player changes)");
@@ -5941,6 +6066,9 @@ var __fvpPlaylistPanel = (() => {
         }
         break;
       }
+      case Commands.LYRICS_LIST:
+        onLyricsList(panel, json.data).catch((e) => console.warn("[PlaylistPanel] Could not show the lyrics to pick:", e));
+        break;
       case Commands.LISTS_UPDATED:
         loadSavedLists(panel);
         break;

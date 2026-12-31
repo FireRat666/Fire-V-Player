@@ -66,7 +66,7 @@ export function canSetLyrics(panel: PanelState): boolean {
 }
 
 /** Moves the playing song's lyrics for everyone, or picks other ones (see Commands.SET_LYRICS). */
-export function setLyrics(panel: PanelState, change: { shift?: number; next?: true; reset?: true }): void {
+export function setLyrics(panel: PanelState, change: { shift?: number; next?: true; id?: number; reset?: true; list?: true }): void {
   const p = panel.core.player;
   const track = p && p.playlist && p.playlist[p.currentTrack || 0];
   if (track && track.link) send(panel, Commands.SET_LYRICS, Object.assign({ link: track.link }, change));

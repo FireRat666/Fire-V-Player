@@ -2163,6 +2163,356 @@ var __fvpPlaylistPanel = (() => {
     panel.setStatus("The episodes are in Lists: add the ones you want, or + All.", 6e3);
   }
 
+  // src/playlist-panel/placement-handle.ts
+  async function addGrabHandle(panel) {
+    if (!BS.Rigidbody || !(BS.Grababble || BS.GrabHandle) || !BS.BoxCollider) {
+      console.log("[PlaylistPanel] This client has no Rigidbody / Grababble, so the panel is not grabbable.");
+      return;
+    }
+    const T = 15e3;
+    const handle = panel.mover;
+    const radius = 0.045;
+    if (BS.Sphere) {
+      await withTimeout(handle.AddComponent(new BS.Sphere({ radius, widthSegments: 24, heightSegments: 16 })), T, "Adding the handle shape");
+    } else if (BS.Box) {
+      await withTimeout(handle.AddComponent(new BS.Box({ width: radius * 2, height: radius * 2, depth: radius * 2 })), T, "Adding the handle shape");
+    }
+    if (BS.Material) {
+      await withTimeout(
+        handle.AddComponent(new BS.Material({ shaderName: "Unlit/Diffuse", color: new BS.Vector4(0.85, 0.87, 0.9, 1) })),
+        T,
+        "Adding the handle material"
+      );
+    }
+    if (BS.SphereCollider) {
+      await withTimeout(handle.AddComponent(new BS.SphereCollider({ isTrigger: false, radius: radius + 0.015 })), T, "Adding the handle collider");
+    } else {
+      await withTimeout(
+        handle.AddComponent(
+          new BS.BoxCollider({
+            isTrigger: false,
+            size: new BS.Vector3((radius + 0.015) * 2, (radius + 0.015) * 2, (radius + 0.015) * 2)
+          })
+        ),
+        T,
+        "Adding the handle collider"
+      );
+    }
+    checkAlive(panel);
+    panel.body = await withTimeout(
+      handle.AddComponent(
+        new BS.Rigidbody({
+          mass: 1,
+          drag: 2,
+          angularDrag: 10,
+          useGravity: false,
+          isKinematic: true,
+          freezeRotationX: true,
+          freezeRotationZ: true
+        })
+      ),
+      T,
+      "Adding the handle Rigidbody"
+    ) || null;
+    checkAlive(panel);
+    const scene = panel.core.banterScene && panel.core.banterScene();
+    const uid = scene && scene.localUser && scene.localUser.uid || window.user && window.user.id || Math.random().toString(36).slice(2);
+    if (typeof handle.SetNetworkId === "function") {
+      try {
+        await withTimeout(handle.SetNetworkId(`FireVPlayer_PlaylistHandle_${uid}`), T, "Naming the handle");
+      } catch (e) {
+      }
+    }
+    const soft = BS.BSGrabType && BS.BSGrabType.Soft !== void 0 ? BS.BSGrabType.Soft : 3;
+    if (BS.Grababble) {
+      await withTimeout(handle.AddComponent(new BS.Grababble({ grabType: soft, grabRadius: 0.01 })), T, "Making the handle grabbable");
+    } else if (BS.GrabHandle) {
+      if (typeof handle.SetLayer === "function") {
+        await withTimeout(handle.SetLayer(BS.L && BS.L.Grabbable || 20), T, "Moving the handle to the Grabbable layer");
+      }
+      await withTimeout(handle.AddComponent(new BS.GrabHandle({ grabType: soft, grabRadius: 0.01 })), T, "Adding the grab handle");
+    }
+    checkAlive(panel);
+    await withTimeout(watchMover(panel), T, "Watching the handle").catch(
+      (e) => console.warn("[PlaylistPanel] Could not watch the handle, so a drag after carrying it may start from where it was:", e)
+    );
+    handle.On("grab", () => {
+      panel.held = true;
+      panel.grabs = (panel.grabs || 0) + 1;
+      panel.placement = "moved";
+      panel.moverCarried = true;
+      endPanelDrag(panel);
+      setKinematic(panel, false);
+    });
+    handle.On("drop", () => {
+      panel.held = false;
+      stopDrift(panel);
+      setKinematic(panel, true);
+    });
+    console.log("[PlaylistPanel] The ball under the panel can be grabbed to carry it.");
+  }
+  function setKinematic(panel, on) {
+    const b = panel.body;
+    if (!b) return;
+    try {
+      b.isKinematic = on;
+    } catch (e) {
+    }
+  }
+  function watchMover(panel) {
+    const go = panel.mover;
+    const PN = BS.PN || BS.PropertyName;
+    if (!go || typeof go.WatchTransform !== "function" || !PN || panel.watchedMover === go) return Promise.resolve();
+    if (panel.watchingMover && panel.watchingMover.go === go) return panel.watchingMover.p;
+    const watch = go.WatchTransform.bind(go);
+    const p = Promise.resolve().then(
+      () => watch([PN.position, PN.rotation], (t) => {
+        if (panel.mover === go && t && t.position && t.rotation) {
+          panel.moverWorld = { position: t.position, rotation: t.rotation };
+        }
+      })
+    ).then(
+      () => {
+        panel.watchedMover = go;
+      },
+      (e) => {
+        console.warn("[PlaylistPanel] Could not watch the handle, so a drag after carrying it may start from where it was:", e);
+      }
+    ).then(() => {
+      if (panel.watchingMover && panel.watchingMover.p === p) panel.watchingMover = null;
+    });
+    panel.watchingMover = { go, p };
+    return p;
+  }
+  function moverLocalPose(panel) {
+    const m = panel.moverLocal;
+    const w = panel.moverWorld;
+    const r = panel.rootLocal;
+    if (panel.moverCarried && w && r) {
+      const inv = [-r.q[0], -r.q[1], -r.q[2], r.q[3]];
+      const pos = qRotate(inv, [w.position.x - r.pos[0], w.position.y - r.pos[1], w.position.z - r.pos[2]]);
+      const q = qMul(inv, [w.rotation.x, w.rotation.y, w.rotation.z, w.rotation.w]);
+      return { pos, q };
+    }
+    return m ? { pos: m.pos.slice(), q: m.q.slice() } : null;
+  }
+  function stopDrift(panel) {
+    const b = panel.body;
+    if (!b) return;
+    try {
+      b.velocity = new BS.Vector3(0, 0, 0);
+      b.angularVelocity = new BS.Vector3(0, 0, 0);
+    } catch (e) {
+    }
+  }
+
+  // src/playlist-panel/placement-spots.ts
+  function fixedPlace(panel, posAttr, rotAttr, defRot) {
+    const p = panel.core.params;
+    const pos = vec3(p[posAttr], null);
+    if (!pos || pos.every((x) => x === 0) && !panel.core.positionIsSet(posAttr)) return null;
+    const r = vec3(p[rotAttr], null);
+    const moverRot = toUnityEuler(r && r.some((x) => x !== 0) ? r : defRot);
+    const centre = toUnityPos(pos);
+    const down = qRotate(qEuler(moverRot), [0, -(panel.handleDrop || 0), 0]);
+    return { moverPos: new BS.Vector3(centre.x + down[0], centre.y + down[1], centre.z + down[2]), moverRot };
+  }
+  function frontPose(panel, fromHand) {
+    const head = panel.core.headPose();
+    if (!head || !head.position) return null;
+    const p = head.position;
+    let yaw = null;
+    const hand = panel.core.handPose;
+    if (fromHand && head.source !== "marker" && hand && hand.position) {
+      const dx = hand.position.x - p.x;
+      const dz = hand.position.z - p.z;
+      if (Math.hypot(dx, dz) > 0.05) yaw = Math.atan2(dx, dz);
+    }
+    const q = head.rotation;
+    if (yaw === null && q) {
+      const fx = 2 * (q.x * q.z + q.w * q.y);
+      const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+      if (Math.abs(fx) + Math.abs(fz) > 1e-6) yaw = Math.atan2(fx, fz);
+    }
+    if (yaw === null) return null;
+    const d = 0.9;
+    const frontHeight = parseFloat(String(panel.core.params["playlist-panel-front-height"] || ""));
+    const lift = head.source === "pose-update" ? Number.isFinite(frontHeight) ? frontHeight : 1.4 : -0.1;
+    return {
+      yaw: yaw * 180 / Math.PI,
+      source: head.source,
+      position: new BS.Vector3(p.x + Math.sin(yaw) * d, p.y + lift, p.z + Math.cos(yaw) * d)
+    };
+  }
+  function lookedAway(panel) {
+    const now = frontPose(panel, true);
+    if (!now || panel.frontYaw === void 0) return false;
+    const diff = Math.abs(((now.yaw - panel.frontYaw) % 360 + 540) % 360 - 180);
+    return diff > 45;
+  }
+  function singerPose(panel) {
+    const s = panel.core.singerPose || singerPoseFromLayout(panel);
+    if (!s || !s.position) return null;
+    const q = s.rotation;
+    let yaw = 0;
+    if (q) {
+      const fx = 2 * (q.x * q.z + q.w * q.y);
+      const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+      if (Math.abs(fx) + Math.abs(fz) > 1e-6) yaw = Math.atan2(fx, fz) * 180 / Math.PI;
+      const head = panel.core.headPose();
+      if (head && head.position && (head.position.x - s.position.x) * fx + (head.position.z - s.position.z) * fz > 0) yaw += 180;
+    }
+    return { yaw, position: new BS.Vector3(s.position.x, s.position.y, s.position.z) };
+  }
+  function singerPoseFromLayout(panel) {
+    const l = panel.core.singerLayout;
+    if (!l || !l.position) return null;
+    const v = (o) => [o.x, o.y, o.z];
+    let pos = v(l.position);
+    let q = qEuler(l.rotation);
+    if (!l.world && l.parent) {
+      const P = l.parent;
+      const sc = v(P.scale);
+      const pq = qEuler(P.rotation);
+      const r = qRotate(pq, [pos[0] * sc[0], pos[1] * sc[1], pos[2] * sc[2]]);
+      pos = [P.position.x + r[0], P.position.y + r[1], P.position.z + r[2]];
+      q = qMul(pq, q);
+    }
+    return { position: { x: pos[0], y: pos[1], z: pos[2] }, rotation: { x: q[0], y: q[1], z: q[2], w: q[3] } };
+  }
+
+  // src/playlist-panel/placement-move.ts
+  async function moveTo(panel, pos) {
+    const o = panel.panelObj;
+    if (!o || !pos) return;
+    await setLocal(panel, o, pos, null);
+  }
+  async function place(panel, where, fromHand, fresh) {
+    panel.placing = (panel.placing || 0) + 1;
+    try {
+      await placeNow(panel, where, fromHand, fresh);
+    } finally {
+      panel.placing--;
+    }
+  }
+  async function placeNow(panel, where, fromHand, fresh) {
+    const root = panel.root;
+    const mover = panel.mover;
+    if (!root || !mover) return;
+    const grabs = panel.grabs || 0;
+    const gen = panel.placeGen = (panel.placeGen || 0) + 1;
+    const grabbed = () => !!panel.destroyed || (panel.grabs || 0) !== grabs || panel.placeGen !== gen;
+    endPanelDrag(panel);
+    if (panel.dragWrites) await panel.dragWrites.catch(() => {
+    });
+    if (grabbed()) return;
+    const fixed = panel.places && panel.places[where];
+    if (fixed) {
+      if (grabbed() || !await setLocal(panel, root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0))) return;
+      if (grabbed() || !await setLocal(panel, mover, fixed.moverPos, fixed.moverRot)) return;
+    } else if (where === "front") {
+      if (!fresh) await panel.core.freshHeadPose();
+      if (grabbed()) return;
+      const pose = frontPose(panel, fromHand);
+      if (!pose) return;
+      panel.frontYaw = pose.yaw;
+      const f = (n) => Number(n).toFixed(2);
+      const head = panel.core.headPose();
+      const hp = head.position;
+      console.log(
+        `[PlaylistPanel] In front: head (${head.source}) ${f(hp.x)} ${f(hp.y)} ${f(hp.z)}, facing ${Math.round(pose.yaw)} degrees${fromHand && head.source !== "marker" ? " (toward the hand)" : ""}.`
+      );
+      if (panel.core.params["screen-debug"] === "true") {
+        panel.setStatus(`Head (${head.source}) ${f(hp.x)} ${f(hp.y)} ${f(hp.z)}, facing ${Math.round(pose.yaw)}°`, 15e3);
+      }
+      if (grabbed() || !await setLocal(panel, root, pose.position, new BS.Vector3(0, pose.yaw, 0))) return;
+      if (grabbed() || !await setLocal(panel, mover, new BS.Vector3(0, -(panel.handleDrop || 0), 0), new BS.Vector3(0, 0, 0))) return;
+    } else if (where === "singer") {
+      const pose = singerPose(panel);
+      if (!pose) return;
+      if (grabbed() || !await setLocal(panel, root, pose.position, new BS.Vector3(0, pose.yaw, 0))) return;
+      if (grabbed() || !await setLocal(panel, mover, new BS.Vector3(0, 0.3, 0), new BS.Vector3(0, 0, 0))) return;
+    } else {
+      const h = panel.home;
+      if (grabbed() || !await setLocal(panel, root, h.rootLocalPos, h.rootLocalRot)) return;
+      if (grabbed() || !await setLocal(panel, mover, h.moverPos, h.moverRot)) return;
+    }
+    if (grabbed()) return;
+    stopDrift(panel);
+    panel.moverHidden = false;
+    panel.placement = where;
+    await moveTo(panel, panel.visible ? panel.shownPos : panel.hiddenPos);
+  }
+  async function setLocal(panel, o, pos, euler, onPos) {
+    let key = null;
+    let before;
+    let carried = false;
+    let kept = null;
+    let was = null;
+    let grabs = 0;
+    let turn = 0;
+    let turnKey = null;
+    if (o && (o === panel.mover || o === panel.root)) {
+      key = o === panel.mover ? "moverLocal" : "rootLocal";
+      turnKey = key + "Turn";
+      before = panel[key];
+      carried = !!panel.moverCarried;
+      grabs = panel.grabs || 0;
+      was = key === "moverLocal" && panel.moverCarried && moverLocalPose(panel) || panel[key] || poseOf([0, 0, 0], [0, 0, 0]);
+      kept = panel[key] = { pos: pos ? [pos.x, pos.y, pos.z] : was.pos, q: euler ? qEuler(euler) : was.q };
+      if (o === panel.mover && pos) panel.moverCarried = false;
+      if (euler) turn = panel[turnKey] = (panel[turnKey] || 0) + 1;
+    }
+    const unturn = () => {
+      if (key && kept && was) {
+        const current = panel[key];
+        if (current && current.q === kept.q) current.q = was.q;
+        kept.q = was.q;
+      }
+    };
+    let step = "pos";
+    try {
+      if (pos) {
+        if (typeof o.SetLocalPosition === "function") await o.SetLocalPosition(pos);
+        else if (o.transform) o.transform.localPosition = pos;
+        if (onPos) onPos();
+      }
+      step = "euler";
+      if (euler && key && turnKey && ((panel.grabs || 0) !== grabs || panel[turnKey] !== turn)) {
+        unturn();
+        return false;
+      }
+      if (euler) {
+        if (typeof o.SetLocalEulerAngles === "function") await o.SetLocalEulerAngles(euler);
+        else if (o.transform) o.transform.localEulerAngles = euler;
+      }
+      return true;
+    } catch (e) {
+      if (key && kept && was && panel[key] === kept) {
+        if (step === "pos" && pos) {
+          panel[key] = before;
+          if (key === "moverLocal" && (panel.grabs || 0) === grabs) panel.moverCarried = carried;
+        } else if (euler) {
+          panel[key] = { pos: kept.pos, q: was.q };
+        } else {
+          panel[key] = before;
+        }
+      } else if (key && kept && was) {
+        if (step === "pos" && pos) kept.pos = was.pos;
+        if (euler) unturn();
+      }
+      try {
+        if (e && typeof e === "object") e.fvpStep = step;
+      } catch (x) {
+      }
+      throw e;
+    }
+  }
+  function followPlayer(panel) {
+    watchHands(panel);
+    if (typeof panel.core.syncHeadWatch === "function") panel.core.syncHeadWatch();
+  }
+
   // src/playlist-panel/logs-qr.ts
   function youtubeTracks(panel) {
     return typeof panel.core.youtubeTracks === "function" ? panel.core.youtubeTracks() : null;
@@ -3358,148 +3708,7 @@ var __fvpPlaylistPanel = (() => {
     showSourceGrid(panel, onSearch);
   }
 
-  // src/playlist-panel/placement.ts
-  async function addGrabHandle(panel) {
-    if (!BS.Rigidbody || !(BS.Grababble || BS.GrabHandle) || !BS.BoxCollider) {
-      console.log("[PlaylistPanel] This client has no Rigidbody / Grababble, so the panel is not grabbable.");
-      return;
-    }
-    const T = 15e3;
-    const handle = panel.mover;
-    const radius = 0.045;
-    if (BS.Sphere) {
-      await withTimeout(handle.AddComponent(new BS.Sphere({ radius, widthSegments: 24, heightSegments: 16 })), T, "Adding the handle shape");
-    } else if (BS.Box) {
-      await withTimeout(handle.AddComponent(new BS.Box({ width: radius * 2, height: radius * 2, depth: radius * 2 })), T, "Adding the handle shape");
-    }
-    if (BS.Material) {
-      await withTimeout(
-        handle.AddComponent(new BS.Material({ shaderName: "Unlit/Diffuse", color: new BS.Vector4(0.85, 0.87, 0.9, 1) })),
-        T,
-        "Adding the handle material"
-      );
-    }
-    if (BS.SphereCollider) {
-      await withTimeout(handle.AddComponent(new BS.SphereCollider({ isTrigger: false, radius: radius + 0.015 })), T, "Adding the handle collider");
-    } else {
-      await withTimeout(
-        handle.AddComponent(
-          new BS.BoxCollider({
-            isTrigger: false,
-            size: new BS.Vector3((radius + 0.015) * 2, (radius + 0.015) * 2, (radius + 0.015) * 2)
-          })
-        ),
-        T,
-        "Adding the handle collider"
-      );
-    }
-    checkAlive(panel);
-    panel.body = await withTimeout(
-      handle.AddComponent(
-        new BS.Rigidbody({
-          mass: 1,
-          drag: 2,
-          angularDrag: 10,
-          useGravity: false,
-          isKinematic: true,
-          freezeRotationX: true,
-          freezeRotationZ: true
-        })
-      ),
-      T,
-      "Adding the handle Rigidbody"
-    ) || null;
-    checkAlive(panel);
-    const scene = panel.core.banterScene && panel.core.banterScene();
-    const uid = scene && scene.localUser && scene.localUser.uid || window.user && window.user.id || Math.random().toString(36).slice(2);
-    if (typeof handle.SetNetworkId === "function") {
-      try {
-        await withTimeout(handle.SetNetworkId(`FireVPlayer_PlaylistHandle_${uid}`), T, "Naming the handle");
-      } catch (e) {
-      }
-    }
-    const soft = BS.BSGrabType && BS.BSGrabType.Soft !== void 0 ? BS.BSGrabType.Soft : 3;
-    if (BS.Grababble) {
-      await withTimeout(handle.AddComponent(new BS.Grababble({ grabType: soft, grabRadius: 0.01 })), T, "Making the handle grabbable");
-    } else if (BS.GrabHandle) {
-      if (typeof handle.SetLayer === "function") {
-        await withTimeout(handle.SetLayer(BS.L && BS.L.Grabbable || 20), T, "Moving the handle to the Grabbable layer");
-      }
-      await withTimeout(handle.AddComponent(new BS.GrabHandle({ grabType: soft, grabRadius: 0.01 })), T, "Adding the grab handle");
-    }
-    checkAlive(panel);
-    await withTimeout(watchMover(panel), T, "Watching the handle").catch(
-      (e) => console.warn("[PlaylistPanel] Could not watch the handle, so a drag after carrying it may start from where it was:", e)
-    );
-    handle.On("grab", () => {
-      panel.held = true;
-      panel.grabs = (panel.grabs || 0) + 1;
-      panel.placement = "moved";
-      panel.moverCarried = true;
-      endPanelDrag(panel);
-      setKinematic(panel, false);
-    });
-    handle.On("drop", () => {
-      panel.held = false;
-      stopDrift(panel);
-      setKinematic(panel, true);
-    });
-    console.log("[PlaylistPanel] The ball under the panel can be grabbed to carry it.");
-  }
-  function setKinematic(panel, on) {
-    const b = panel.body;
-    if (!b) return;
-    try {
-      b.isKinematic = on;
-    } catch (e) {
-    }
-  }
-  function watchMover(panel) {
-    const go = panel.mover;
-    const PN = BS.PN || BS.PropertyName;
-    if (!go || typeof go.WatchTransform !== "function" || !PN || panel.watchedMover === go) return Promise.resolve();
-    if (panel.watchingMover && panel.watchingMover.go === go) return panel.watchingMover.p;
-    const watch = go.WatchTransform.bind(go);
-    const p = Promise.resolve().then(
-      () => watch([PN.position, PN.rotation], (t) => {
-        if (panel.mover === go && t && t.position && t.rotation) {
-          panel.moverWorld = { position: t.position, rotation: t.rotation };
-        }
-      })
-    ).then(
-      () => {
-        panel.watchedMover = go;
-      },
-      (e) => {
-        console.warn("[PlaylistPanel] Could not watch the handle, so a drag after carrying it may start from where it was:", e);
-      }
-    ).then(() => {
-      if (panel.watchingMover && panel.watchingMover.p === p) panel.watchingMover = null;
-    });
-    panel.watchingMover = { go, p };
-    return p;
-  }
-  function moverLocalPose(panel) {
-    const m = panel.moverLocal;
-    const w = panel.moverWorld;
-    const r = panel.rootLocal;
-    if (panel.moverCarried && w && r) {
-      const inv = [-r.q[0], -r.q[1], -r.q[2], r.q[3]];
-      const pos = qRotate(inv, [w.position.x - r.pos[0], w.position.y - r.pos[1], w.position.z - r.pos[2]]);
-      const q = qMul(inv, [w.rotation.x, w.rotation.y, w.rotation.z, w.rotation.w]);
-      return { pos, q };
-    }
-    return m ? { pos: m.pos.slice(), q: m.q.slice() } : null;
-  }
-  function stopDrift(panel) {
-    const b = panel.body;
-    if (!b) return;
-    try {
-      b.velocity = new BS.Vector3(0, 0, 0);
-      b.angularVelocity = new BS.Vector3(0, 0, 0);
-    } catch (e) {
-    }
-  }
+  // src/playlist-panel/placement-open.ts
   async function toggle(panel, where) {
     if (!panel.built && !panel.failed) console.log("[PlaylistPanel] Still building, will open when ready.");
     await build(panel);
@@ -3532,205 +3741,6 @@ var __fvpPlaylistPanel = (() => {
     if (panel.visible && want === "front" && panel.placement === "front" && !lookedAway(panel)) return close(panel);
     await place(panel, want, true, fresh);
     if (!panel.visible) await open(panel);
-  }
-  async function moveTo(panel, pos) {
-    const o = panel.panelObj;
-    if (!o || !pos) return;
-    await setLocal(panel, o, pos, null);
-  }
-  function fixedPlace(panel, posAttr, rotAttr, defRot) {
-    const p = panel.core.params;
-    const pos = vec3(p[posAttr], null);
-    if (!pos || pos.every((x) => x === 0) && !panel.core.positionIsSet(posAttr)) return null;
-    const r = vec3(p[rotAttr], null);
-    const moverRot = toUnityEuler(r && r.some((x) => x !== 0) ? r : defRot);
-    const centre = toUnityPos(pos);
-    const down = qRotate(qEuler(moverRot), [0, -(panel.handleDrop || 0), 0]);
-    return { moverPos: new BS.Vector3(centre.x + down[0], centre.y + down[1], centre.z + down[2]), moverRot };
-  }
-  function frontPose(panel, fromHand) {
-    const head = panel.core.headPose();
-    if (!head || !head.position) return null;
-    const p = head.position;
-    let yaw = null;
-    const hand = panel.core.handPose;
-    if (fromHand && head.source !== "marker" && hand && hand.position) {
-      const dx = hand.position.x - p.x;
-      const dz = hand.position.z - p.z;
-      if (Math.hypot(dx, dz) > 0.05) yaw = Math.atan2(dx, dz);
-    }
-    const q = head.rotation;
-    if (yaw === null && q) {
-      const fx = 2 * (q.x * q.z + q.w * q.y);
-      const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
-      if (Math.abs(fx) + Math.abs(fz) > 1e-6) yaw = Math.atan2(fx, fz);
-    }
-    if (yaw === null) return null;
-    const d = 0.9;
-    const frontHeight = parseFloat(String(panel.core.params["playlist-panel-front-height"] || ""));
-    const lift = head.source === "pose-update" ? Number.isFinite(frontHeight) ? frontHeight : 1.4 : -0.1;
-    return {
-      yaw: yaw * 180 / Math.PI,
-      source: head.source,
-      position: new BS.Vector3(p.x + Math.sin(yaw) * d, p.y + lift, p.z + Math.cos(yaw) * d)
-    };
-  }
-  function lookedAway(panel) {
-    const now = frontPose(panel, true);
-    if (!now || panel.frontYaw === void 0) return false;
-    const diff = Math.abs(((now.yaw - panel.frontYaw) % 360 + 540) % 360 - 180);
-    return diff > 45;
-  }
-  function singerPose(panel) {
-    const s = panel.core.singerPose || singerPoseFromLayout(panel);
-    if (!s || !s.position) return null;
-    const q = s.rotation;
-    let yaw = 0;
-    if (q) {
-      const fx = 2 * (q.x * q.z + q.w * q.y);
-      const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
-      if (Math.abs(fx) + Math.abs(fz) > 1e-6) yaw = Math.atan2(fx, fz) * 180 / Math.PI;
-      const head = panel.core.headPose();
-      if (head && head.position && (head.position.x - s.position.x) * fx + (head.position.z - s.position.z) * fz > 0) yaw += 180;
-    }
-    return { yaw, position: new BS.Vector3(s.position.x, s.position.y, s.position.z) };
-  }
-  function singerPoseFromLayout(panel) {
-    const l = panel.core.singerLayout;
-    if (!l || !l.position) return null;
-    const v = (o) => [o.x, o.y, o.z];
-    let pos = v(l.position);
-    let q = qEuler(l.rotation);
-    if (!l.world && l.parent) {
-      const P = l.parent;
-      const sc = v(P.scale);
-      const pq = qEuler(P.rotation);
-      const r = qRotate(pq, [pos[0] * sc[0], pos[1] * sc[1], pos[2] * sc[2]]);
-      pos = [P.position.x + r[0], P.position.y + r[1], P.position.z + r[2]];
-      q = qMul(pq, q);
-    }
-    return { position: { x: pos[0], y: pos[1], z: pos[2] }, rotation: { x: q[0], y: q[1], z: q[2], w: q[3] } };
-  }
-  async function place(panel, where, fromHand, fresh) {
-    panel.placing = (panel.placing || 0) + 1;
-    try {
-      await placeNow(panel, where, fromHand, fresh);
-    } finally {
-      panel.placing--;
-    }
-  }
-  async function placeNow(panel, where, fromHand, fresh) {
-    const root = panel.root;
-    const mover = panel.mover;
-    if (!root || !mover) return;
-    const grabs = panel.grabs || 0;
-    const gen = panel.placeGen = (panel.placeGen || 0) + 1;
-    const grabbed = () => !!panel.destroyed || (panel.grabs || 0) !== grabs || panel.placeGen !== gen;
-    endPanelDrag(panel);
-    if (panel.dragWrites) await panel.dragWrites.catch(() => {
-    });
-    if (grabbed()) return;
-    const fixed = panel.places && panel.places[where];
-    if (fixed) {
-      if (grabbed() || !await setLocal(panel, root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0))) return;
-      if (grabbed() || !await setLocal(panel, mover, fixed.moverPos, fixed.moverRot)) return;
-    } else if (where === "front") {
-      if (!fresh) await panel.core.freshHeadPose();
-      if (grabbed()) return;
-      const pose = frontPose(panel, fromHand);
-      if (!pose) return;
-      panel.frontYaw = pose.yaw;
-      const f = (n) => Number(n).toFixed(2);
-      const head = panel.core.headPose();
-      const hp = head.position;
-      console.log(
-        `[PlaylistPanel] In front: head (${head.source}) ${f(hp.x)} ${f(hp.y)} ${f(hp.z)}, facing ${Math.round(pose.yaw)} degrees${fromHand && head.source !== "marker" ? " (toward the hand)" : ""}.`
-      );
-      if (panel.core.params["screen-debug"] === "true") {
-        panel.setStatus(`Head (${head.source}) ${f(hp.x)} ${f(hp.y)} ${f(hp.z)}, facing ${Math.round(pose.yaw)}°`, 15e3);
-      }
-      if (grabbed() || !await setLocal(panel, root, pose.position, new BS.Vector3(0, pose.yaw, 0))) return;
-      if (grabbed() || !await setLocal(panel, mover, new BS.Vector3(0, -(panel.handleDrop || 0), 0), new BS.Vector3(0, 0, 0))) return;
-    } else if (where === "singer") {
-      const pose = singerPose(panel);
-      if (!pose) return;
-      if (grabbed() || !await setLocal(panel, root, pose.position, new BS.Vector3(0, pose.yaw, 0))) return;
-      if (grabbed() || !await setLocal(panel, mover, new BS.Vector3(0, 0.3, 0), new BS.Vector3(0, 0, 0))) return;
-    } else {
-      const h = panel.home;
-      if (grabbed() || !await setLocal(panel, root, h.rootLocalPos, h.rootLocalRot)) return;
-      if (grabbed() || !await setLocal(panel, mover, h.moverPos, h.moverRot)) return;
-    }
-    if (grabbed()) return;
-    stopDrift(panel);
-    panel.moverHidden = false;
-    panel.placement = where;
-    await moveTo(panel, panel.visible ? panel.shownPos : panel.hiddenPos);
-  }
-  async function setLocal(panel, o, pos, euler, onPos) {
-    let key = null;
-    let before;
-    let carried = false;
-    let kept = null;
-    let was = null;
-    let grabs = 0;
-    let turn = 0;
-    let turnKey = null;
-    if (o && (o === panel.mover || o === panel.root)) {
-      key = o === panel.mover ? "moverLocal" : "rootLocal";
-      turnKey = key + "Turn";
-      before = panel[key];
-      carried = !!panel.moverCarried;
-      grabs = panel.grabs || 0;
-      was = key === "moverLocal" && panel.moverCarried && moverLocalPose(panel) || panel[key] || poseOf([0, 0, 0], [0, 0, 0]);
-      kept = panel[key] = { pos: pos ? [pos.x, pos.y, pos.z] : was.pos, q: euler ? qEuler(euler) : was.q };
-      if (o === panel.mover && pos) panel.moverCarried = false;
-      if (euler) turn = panel[turnKey] = (panel[turnKey] || 0) + 1;
-    }
-    const unturn = () => {
-      if (key && kept && was) {
-        const current = panel[key];
-        if (current && current.q === kept.q) current.q = was.q;
-        kept.q = was.q;
-      }
-    };
-    let step = "pos";
-    try {
-      if (pos) {
-        if (typeof o.SetLocalPosition === "function") await o.SetLocalPosition(pos);
-        else if (o.transform) o.transform.localPosition = pos;
-        if (onPos) onPos();
-      }
-      step = "euler";
-      if (euler && key && turnKey && ((panel.grabs || 0) !== grabs || panel[turnKey] !== turn)) {
-        unturn();
-        return false;
-      }
-      if (euler) {
-        if (typeof o.SetLocalEulerAngles === "function") await o.SetLocalEulerAngles(euler);
-        else if (o.transform) o.transform.localEulerAngles = euler;
-      }
-      return true;
-    } catch (e) {
-      if (key && kept && was && panel[key] === kept) {
-        if (step === "pos" && pos) {
-          panel[key] = before;
-          if (key === "moverLocal" && (panel.grabs || 0) === grabs) panel.moverCarried = carried;
-        } else if (euler) {
-          panel[key] = { pos: kept.pos, q: was.q };
-        } else {
-          panel[key] = before;
-        }
-      } else if (key && kept && was) {
-        if (step === "pos" && pos) kept.pos = was.pos;
-        if (euler) unturn();
-      }
-      try {
-        if (e && typeof e === "object") e.fvpStep = step;
-      } catch (x) {
-      }
-      throw e;
-    }
   }
   async function open(panel, keepView) {
     if (panel.destroyed) return;
@@ -3795,10 +3805,6 @@ var __fvpPlaylistPanel = (() => {
     } catch (e) {
       console.warn(`[PlaylistPanel] Could not ${on ? "show" : "hide"} the panel's contents:`, e);
     }
-  }
-  function followPlayer(panel) {
-    watchHands(panel);
-    if (typeof panel.core.syncHeadWatch === "function") panel.core.syncHeadWatch();
   }
 
   // src/playlist-panel/drag-move.ts

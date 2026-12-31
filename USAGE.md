@@ -232,6 +232,7 @@ A song LRCLIB doesn't have, or has only without times, is looked up on [lrcmux](
 
 Songs that don't come from YouTube. Nobody needs to log in to any of these.
 
+- **am-hook and Fantastic** (experimental, in-world screen only) accept pasted song links from `music.zhaarey.cn` and `music.1412520.xyz`. Recognized song links work with both `untrusted-links` and `mature-links` off. Songs can contain explicit lyrics and artwork. Each viewer loads the site's own song page, so availability can vary. There is no iframe or preview fallback.
 - **Audiomack**: has most well-known songs in full, and many karaoke versions. Its songs only play on the screen in a world. A few aren't allowed in every country.
 - **SoundCloud**: anyone's uploads, covers, remixes and karaoke versions included. Most official uploads by record labels either play only 30 seconds (a message says so) or are copy-protected, which only plays where the screen's browser has Widevine (the screen says so when it doesn't). Another upload of the same song usually plays.
 - **Audius**: independent artists, in full.
@@ -376,6 +377,7 @@ These always work, as the sites moderate what's on them:
 | SoundCloud song | `https://soundcloud.com/<artist>/<song>` | Plays in SoundCloud's own player, and stays in sync. Most official uploads don't play in full: see [Music sites](#music-sites). |
 | Audius song | `https://audius.co/<artist>/<song>` | With its cover on the screen. Stays in sync like YouTube. |
 | Hayasaka song | `https://www.jiosaavn.com/song/<name>/<id>` | JioSaavn's song, with its cover on the screen. Stays in sync like YouTube. See [Music sites](#music-sites). |
+| am-hook or Fantastic song | [am-hook example](https://music.zhaarey.cn/https://music.apple.com/us/song/blinding-lights/1499378607) or [Fantastic example](https://music.1412520.xyz/https://music.apple.com/us/album/after-hours/1499378108?i=1499378607) | Paste a song page or an album link with a single `?i=<song ID>`. See [Music sites](#music-sites). |
 | Monochrome song | `https://monochrome.st/track/<id>` | Monochrome's song, with its cover on the screen. See [Music sites](#music-sites). |
 | Mixcloud show | `https://www.mixcloud.com/<name>/<show>/` | Plays in Mixcloud's own player, and stays in sync. |
 | Tubi movie or episode | `https://tubitv.com/movies/<id>/<name>`, `https://tubitv.com/tv-shows/<id>/<name>` | Free films and TV, with Tubi's ads left out. Stays in sync like YouTube. Titles Tubi only offers with copy protection (DRM) or to signed-in viewers say so instead of playing. In a world, each viewer's own device looks up the stream (and a series' episodes), as YouTube's are, so it plays wherever Tubi works for that viewer; the server looks it up when their device can't, and then Tubi's catalogue depends on the country the server is in. |

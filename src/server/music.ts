@@ -1,5 +1,6 @@
 /**
- * @fileoverview Songs from music sites, by their official APIs and players:
+ * @fileoverview Songs from music sites, by their APIs and players:
+ * - am-hook and Fantastic: catalog metadata for pasted links, played on the site's song page.
  * - Audius (https://audius.co): search and streams, with no key.
  * - Mixcloud (https://www.mixcloud.com): search, with no key. Plays in Mixcloud's own player.
  * - Hayasaka (hayasaka.8man.in, a JioSaavn proxy): search, and streams from JioSaavn's CDN.
@@ -15,7 +16,7 @@
 import MediaSources = require('../public/media-sources.js');
 const { TtlCache } = require('./cache.js') as typeof import('./cache.js');
 
-type MusicSite = 'audius' | 'mixcloud' | 'soundcloud' | 'audiomack' | 'hayasaka' | 'monochrome';
+type MusicSite = 'audius' | 'mixcloud' | 'soundcloud' | 'audiomack' | 'hayasaka' | 'monochrome' | 'amhook';
 
 interface MusicItem {
   title: string;
@@ -67,7 +68,7 @@ interface SaavnSong {
 
 const NAMES: Record<MusicSite, string> = {
   audius: 'Audius', mixcloud: 'Mixcloud', soundcloud: 'SoundCloud', audiomack: 'Audiomack',
-  hayasaka: 'Hayasaka', monochrome: 'Monochrome'
+  hayasaka: 'Hayasaka', monochrome: 'Monochrome', amhook: 'am-hook / Fantastic'
 };
 const JUKEBOX = 'https://api.jukebox.work';
 const MONO = 'https://apiv2.monochrome.st';
@@ -255,12 +256,39 @@ async function embedItem(site: 'soundcloud' | 'audiomack', id: string): Promise<
   return item(site, link, songTitle(title, by), by, thumbnail, 0);
 }
 
+/** The site plays the full song on its own page. Catalog audio URLs are previews. */
+async function amHookItem(link: string): Promise<MusicItem> {
+  const media = MediaSources.detect(link);
+  if (!media || media.type !== 'amhook' || !media.url) throw new Error('Invalid song link.');
+  const { site, storefront, id, url } = media;
+  return cache.remember(`amhook|${url}`, ITEM_TTL_MS, async () => {
+    const gone = "That song isn't available in this storefront.";
+    const res = await fetch(`https://${site}/amp/v1/catalog/${storefront}/songs/${id}`, {
+      headers: HEADERS, signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error'
+    });
+    if (res.status === 404) throw new Error(gone);
+    if (!res.ok) throw new Error(`Couldn't reach ${site} (HTTP ${res.status}).`);
+    const body = await res.json() as { data?: Array<{ type?: string; id?: string; attributes?: {
+      name?: string; artistName?: string; durationInMillis?: number; artwork?: { url?: string }
+    } }> };
+    const song = body?.data?.[0];
+    const a = song?.attributes;
+    if (song?.type !== 'songs' || song.id !== id || !a || !text(a.name)) throw new Error(gone);
+    const art = picture(a.artwork?.url);
+    const cover = /^https:\/\/is[0-9]+-ssl\.mzstatic\.com\//.test(art) ? art.replace('{w}', '320').replace('{h}', '320') : '';
+    const duration = Number(a.durationInMillis);
+    return item('amhook', url, songTitle(a.name, a.artistName), a.artistName, cover,
+      Number.isFinite(duration) && duration > 0 ? Math.round(duration) : 0);
+  }) as Promise<MusicItem>;
+}
+
 /**
  * A song's link as a playlist item.
  * @param {string} link
  */
 async function resolveLink(link: string): Promise<MusicItem> {
   const { site, id } = mediaOf(link);
+  if (site === 'amhook') return amHookItem(link);
   if (site === 'monochrome') {
     const found = monochromeItem(await monochromeTrack(id));
     if (!found) throw new Error("That Monochrome song can't be played here.");

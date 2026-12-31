@@ -100,6 +100,7 @@ export function listLabel(core: CoreState, id: string): string {
       bilibili: 'Bilibili video',
       beatsaver: 'BeatSaver song',
       soundcloud: 'SoundCloud song',
+      amhook: 'am-hook / Fantastic song',
       audiomack: 'Audiomack song',
       mixcloud: 'Mixcloud show',
       audius: 'Audius song',

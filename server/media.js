@@ -91,7 +91,7 @@ async function resolveMediaLink(link) {
   }
   if (media.type === "tubi" || media.type === "nasa") return streaming.resolveLink(link);
   if (media.type === "beatsaver") return beatsaver.resolveLink(link);
-  if (["soundcloud", "audiomack", "mixcloud", "audius", "hayasaka", "monochrome"].includes(media.type)) return music.resolveLink(link);
+  if (["soundcloud", "audiomack", "mixcloud", "audius", "hayasaka", "monochrome", "amhook"].includes(media.type)) return music.resolveLink(link);
   if (media.type === "bilibili") return bilibili.resolveLink(link);
   if (media.type === "file" && media.bilibili) return { ...await bilibili.resolveLink(media.bilibili), link: media.url };
   if (media.type === "radio") return radio.resolveLink(link);

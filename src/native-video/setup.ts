@@ -237,8 +237,9 @@ export async function createPage(s: NativeScreenState, go: BSGameObject): Promis
     core.forgetObjects([holder]);
     return;
   }
-  const audiomack = s.bilibili!.type === 'audiomack';
-  const url = audiomack ? audiomackEmbed(s.bilibili!) : bilibiliEmbed(s.bilibili!);
+  const media = s.bilibili!;
+  const url = media.type === 'amhook' ? media.url! :
+    media.type === 'audiomack' ? audiomackEmbed(media) : bilibiliEmbed(media);
   const mips = core.params['mip-maps'];
   const component = await core.addComponent(
     holder,
@@ -264,7 +265,7 @@ export async function createPage(s: NativeScreenState, go: BSGameObject): Promis
   s.startedAt = performance.now();
   s.startPolling();
   core.applyAudio(true);
-  console.log(`[NativeScreen] Playing ${s.link} as the screen's own page (${audiomack ? 'Audiomack' : 'Bilibili'}'s player).`);
+  console.log(`[NativeScreen] Playing ${s.link} as the screen's own page (${media.site || (media.type === 'audiomack' ? 'Audiomack' : 'Bilibili')}'s player).`);
 }
 
 /**

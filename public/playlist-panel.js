@@ -2711,7 +2711,7 @@ var __fvpPlaylistPanel = (() => {
   // src/lyrics/feed.ts
   var HAS_WORDS = /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
   var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts", "mixcloud"];
-  var SONG_SITES = ["beatsaver", "soundcloud", "audiomack", "audius", "hayasaka", "monochrome"];
+  var SONG_SITES = ["beatsaver", "soundcloud", "audiomack", "audius", "hayasaka", "monochrome", "amhook"];
   var SOUND_FILE = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
   function wantsLyrics(video, mode, karaoke) {
     if (!video || !video.link || !video.title || video.live || !mode || mode === "off") return false;

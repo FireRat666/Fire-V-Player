@@ -2,6 +2,7 @@
 // with the same interface as Unity's BanterVideoPlayer (time, volume, PlayToggle, state reads).
 
 import type { BSBrowserComponent, BSBrowserMessageEvent, BSGameObject, DetectedMedia } from '../shared';
+import { AM_HOOK_SCRIPT } from './am-hook';
 import { AUDIOMACK_SCRIPT, BILIBILI_SCRIPT } from './constants';
 import type { PageVideoLike, PageVideoReported, PageVideoWant, StatePropName, TimerHandle } from './types';
 
@@ -52,7 +53,7 @@ export class PageVideo implements PageVideoLike {
   onFresh?: () => void;
 
   constructor(go: BSGameObject, component: BSBrowserComponent, volume: number, play: boolean, type = 'bilibili') {
-    this.script = type === 'audiomack' ? AUDIOMACK_SCRIPT : BILIBILI_SCRIPT;
+    this.script = type === 'amhook' ? AM_HOOK_SCRIPT : type === 'audiomack' ? AUDIOMACK_SCRIPT : BILIBILI_SCRIPT;
     this.go = go;
     this.component = component;
     this.want = { play: !!play, volume: Number(volume) || 0, seek: 0, seekN: 0 };

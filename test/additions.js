@@ -25,7 +25,7 @@ const ADDED = {
     ["ADMIN_TAKE_OVER: 'admin-take-over' //", "ADMIN_TAKE_OVER: 'admin-take-over', SET_LYRICS: 'set-lyrics', LYRICS_CHANGED: 'lyrics-changed', LYRICS_LIST: 'lyrics-list', LYRICS_MODE: 'lyrics-mode' //"]
   ],
   'media-sources.orig.txt': [
-    ['Library of Congress, ESO and radio directory', 'Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome and radio directory']
+    ['Library of Congress, ESO and radio directory', 'Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory']
   ],
   // Only the names: what they do is new.
   'core.orig.txt': [["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"], ['\n  setCaptions(on) {', '\n  setLyrics() {}\n  syncHeadWatch() {}\n  setCaptions(on) {'],

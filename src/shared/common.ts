@@ -117,6 +117,7 @@ export interface ServerMessage {
 }
 
 export interface DetectedMedia {
+  storefront?: string;
   type: string;
   kind?: 'movie' | 'episode' | 'series';
   id?: string;

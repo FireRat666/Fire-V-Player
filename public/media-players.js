@@ -2539,7 +2539,11 @@
       else if (media.type === "sdq") this.source = new SdqSource(opts, media);
       else if (media.type === "soundcloud") this.source = new SoundCloudSource(opts, media);
       else if (media.type === "mixcloud") this.source = new MixcloudSource(opts, media);
-      else if (media.type === "audiomack") {
+      else if (media.type === "amhook") {
+        const message = "am-hook and Fantastic songs require the in-world screen to load the song page.";
+        this.source = new NoticeSource({ container: this.container }, message);
+        this.opts.onError(message, false, link);
+      } else if (media.type === "audiomack") {
         this.source = new NoticeSource({ container: this.container }, AUDIOMACK_MESSAGE);
         this.opts.onError(AUDIOMACK_MESSAGE, false, link);
       } else if (media.type === "image") this.source = new ImageSource(opts);

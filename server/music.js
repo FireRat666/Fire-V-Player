@@ -8,7 +8,8 @@ const NAMES = {
   soundcloud: "SoundCloud",
   audiomack: "Audiomack",
   hayasaka: "Hayasaka",
-  monochrome: "Monochrome"
+  monochrome: "Monochrome",
+  amhook: "am-hook / Fantastic"
 };
 const JUKEBOX = "https://api.jukebox.work";
 const MONO = "https://apiv2.monochrome.st";
@@ -163,8 +164,39 @@ async function embedItem(site, id) {
   if (site === "audiomack" && /^https:\/\/i\.audiomack\.com\/[^?]+$/.test(thumbnail)) thumbnail += "?width=320&format=jpg";
   return item(site, link, songTitle(title, by), by, thumbnail, 0);
 }
+async function amHookItem(link) {
+  const media = MediaSources.detect(link);
+  if (!media || media.type !== "amhook" || !media.url) throw new Error("Invalid song link.");
+  const { site, storefront, id, url } = media;
+  return cache.remember(`amhook|${url}`, ITEM_TTL_MS, async () => {
+    const gone = "That song isn't available in this storefront.";
+    const res = await fetch(`https://${site}/amp/v1/catalog/${storefront}/songs/${id}`, {
+      headers: HEADERS,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      redirect: "error"
+    });
+    if (res.status === 404) throw new Error(gone);
+    if (!res.ok) throw new Error(`Couldn't reach ${site} (HTTP ${res.status}).`);
+    const body = await res.json();
+    const song = body?.data?.[0];
+    const a = song?.attributes;
+    if (song?.type !== "songs" || song.id !== id || !a || !text(a.name)) throw new Error(gone);
+    const art = picture(a.artwork?.url);
+    const cover = /^https:\/\/is[0-9]+-ssl\.mzstatic\.com\//.test(art) ? art.replace("{w}", "320").replace("{h}", "320") : "";
+    const duration = Number(a.durationInMillis);
+    return item(
+      "amhook",
+      url,
+      songTitle(a.name, a.artistName),
+      a.artistName,
+      cover,
+      Number.isFinite(duration) && duration > 0 ? Math.round(duration) : 0
+    );
+  });
+}
 async function resolveLink(link) {
   const { site, id } = mediaOf(link);
+  if (site === "amhook") return amHookItem(link);
   if (site === "monochrome") {
     const found2 = monochromeItem(await monochromeTrack(id));
     if (!found2) throw new Error("That Monochrome song can't be played here.");

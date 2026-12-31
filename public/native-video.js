@@ -167,7 +167,7 @@ var FireNativeScreen = (() => {
   // src/lyrics/feed.ts
   var HAS_WORDS = /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
   var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts", "mixcloud"];
-  var SONG_SITES = ["beatsaver", "soundcloud", "audiomack", "audius", "hayasaka", "monochrome"];
+  var SONG_SITES = ["beatsaver", "soundcloud", "audiomack", "audius", "hayasaka", "monochrome", "amhook"];
   var SOUND_FILE = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
   var NEXT_EARLY_MS = 6e3;
   var RETRY_MS = 15e3;
@@ -917,6 +917,69 @@ ${title}`
     return s.previewed || s.prepared && !s.warming && (s.endedAt != null || s.localTime() > 0.5);
   }
 
+  // src/native-video/am-hook.ts
+  var AM_HOOK_SCRIPT = `(function () {
+  if (window.__fvpBili || !document.body) return;
+  var want, started = false, seekN = 0, toggled = -Infinity, blocked = '';
+  function send(o) {
+    o.from = 'fvp-bili';
+    if (window.O && window.O.sendMessage) window.O.sendMessage('app', JSON.stringify(o));
+  }
+  function update() {
+    if (!want) return;
+    var bar = document.querySelector('#player');
+    if (!bar) return;
+    var volume = bar.querySelector('.volume');
+    var target = want.play ? want.volume : 0;
+    if (volume && Math.abs(Number(volume.value) - target) > 0.005) {
+      volume.value = String(target);
+      volume.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    if (!started) {
+      var start = document.querySelector('#play-best');
+      if (!start || start.disabled) return;
+      started = true;
+      start.click();
+    }
+    var toggle = bar.querySelector('.player-toggle'), slider = bar.querySelector('.seek');
+    if (!toggle || !slider) return;
+    var dur = Number(slider.getAttribute('aria-valuemax'));
+    var state = toggle.getAttribute('data-state');
+    if (!(dur > 0) || (state !== 'pause' && state !== 'play')) return;
+    var fill = slider.querySelector('.seek-fill');
+    var pct = fill && parseFloat(fill.style.width);
+    var t = typeof pct === 'number' && isFinite(pct) ? pct * dur / 100 : Number(slider.getAttribute('aria-valuenow'));
+    var paused = state === 'play';
+    if (want.seekN > seekN) {
+      var box = slider.getBoundingClientRect();
+      if (box.width > 0) {
+        var pos = Math.max(0, Math.min(1, want.seek / dur));
+        ['pointerdown', 'pointerup'].forEach(function (type) {
+          slider.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0,
+            clientX: box.left + box.width * pos, clientY: box.top + box.height / 2 }));
+        });
+        seekN = want.seekN;
+        return;
+      }
+    }
+    var ended = paused && t >= dur - 0.25;
+    if (!paused || !want.play) blocked = '';
+    if (!ended && paused === want.play && performance.now() - toggled > 1500) {
+      toggled = performance.now();
+      toggle.click();
+      if (paused) blocked = 'Play';
+    }
+    send({ type: 'state', ready: true, t: t, dur: dur, paused: paused, ended: ended, seekN: seekN, blocked: blocked });
+  }
+  var cover = document.createElement('div');
+  cover.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:transparent';
+  cover.addEventListener('click', function () { toggled = -Infinity; update(); });
+  document.body.appendChild(cover);
+  window.__fvpBili = { set: function (w) { want = w; update(); } };
+  setInterval(update, 500);
+  send({ type: 'hello' });
+})();`;
+
   // src/native-video/page-video.ts
   function bilibiliEmbed(media) {
     const id = String(media.id || "");
@@ -928,7 +991,7 @@ ${title}`
   }
   var PageVideo = class {
     constructor(go, component, volume, play, type = "bilibili") {
-      this.script = type === "audiomack" ? AUDIOMACK_SCRIPT : BILIBILI_SCRIPT;
+      this.script = type === "amhook" ? AM_HOOK_SCRIPT : type === "audiomack" ? AUDIOMACK_SCRIPT : BILIBILI_SCRIPT;
       this.go = go;
       this.component = component;
       this.want = { play: !!play, volume: Number(volume) || 0, seek: 0, seekN: 0 };
@@ -1232,8 +1295,8 @@ ${title}`
       core.forgetObjects([holder]);
       return;
     }
-    const audiomack = s.bilibili.type === "audiomack";
-    const url = audiomack ? audiomackEmbed(s.bilibili) : bilibiliEmbed(s.bilibili);
+    const media = s.bilibili;
+    const url = media.type === "amhook" ? media.url : media.type === "audiomack" ? audiomackEmbed(media) : bilibiliEmbed(media);
     const mips = core.params["mip-maps"];
     const component = await core.addComponent(
       holder,
@@ -1258,7 +1321,7 @@ ${title}`
     s.startedAt = performance.now();
     s.startPolling();
     core.applyAudio(true);
-    console.log(`[NativeScreen] Playing ${s.link} as the screen's own page (${audiomack ? "Audiomack" : "Bilibili"}'s player).`);
+    console.log(`[NativeScreen] Playing ${s.link} as the screen's own page (${media.site || (media.type === "audiomack" ? "Audiomack" : "Bilibili")}'s player).`);
   }
   function findHome(s) {
     try {
@@ -1865,7 +1928,7 @@ ${title}`
       this.audioOnce = opts && typeof opts.audioOnce === "string" ? opts.audioOnce : null;
       this.youtubeId = typeof MediaSources !== "undefined" ? MediaSources.youtubeId(link) || null : null;
       const detected = typeof MediaSources !== "undefined" ? MediaSources.detect(link) : null;
-      this.bilibili = detected && (detected.type === "bilibili" || detected.type === "audiomack") ? detected : null;
+      this.bilibili = detected && (detected.type === "bilibili" || detected.type === "audiomack" || detected.type === "amhook") ? detected : null;
       this.destroyed = false;
       this.prepared = false;
       this.autoSync = core.autoSync === true;

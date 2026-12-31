@@ -1,5 +1,6 @@
 // URL parsing, media source classification, display-name fallback, and YouTube ID extraction.
 
+import { parseAmHookSong } from './am-hook';
 import type { DetectedMedia } from '../shared';
 import { FILE_EXT, IMAGE_EXT, MUSIC_LISTS, MUSIC_PAGES, SOMAFM_PAGES, TWITCH_PAGES } from './constants';
 
@@ -146,6 +147,14 @@ export function detect(link: string): DetectedMedia | null {
     if (id) return /^[A-Za-z0-9._-]{1,200}$/.test(id) ? { type: 'archive', id, file: '' } : null;
     if (parts[0] === 'movie' && parts[1]) return { type: 'archive', page: `https://publicdomainmovie.net/movie/${encodeURIComponent(parts[1])}` };
     return null;
+  }
+  // Always open a single song, even when the pasted link selected it on an album.
+  if (host === 'music.zhaarey.cn' || host === 'music.1412520.xyz') {
+    const song = parseAmHookSong(link);
+    if (!song) return null;
+    const { host: site, storefront, id } = song;
+    return { type: 'amhook', id, site, storefront,
+      url: `https://${site}/https://music.apple.com/${storefront}/song/_/${id}` };
   }
   // BeatSaver: a map's page (beatsaver.com/maps/<id>, or the old /beatmap/<id>), played as its song.
   if (host === 'beatsaver.com') {

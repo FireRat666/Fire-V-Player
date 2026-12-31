@@ -148,9 +148,10 @@ var MediaSources = (() => {
     "mixcloud",
     "audius",
     "hayasaka",
-    "monochrome"
+    "monochrome",
+    "amhook"
   ]);
-  var UNTRUSTED_MESSAGE = "This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.";
+  var UNTRUSTED_MESSAGE = "This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.";
   var SUITABLE_RATINGS = /* @__PURE__ */ new Set([
     "G",
     "PG",
@@ -164,6 +165,29 @@ var MediaSources = (() => {
   ]);
   var MATURE_MESSAGE = "This video is for adults, and this world doesn't allow those. Its owner can allow them with the mature-links snippet setting.";
   var UNRATED_SITE_MESSAGE = "Bilibili videos have no ratings, so they only play where the world allows titles for adults. Its owner can allow them with the mature-links snippet setting.";
+
+  // src/media-sources/am-hook.ts
+  var SONG = /^song\/[^/]+\/([1-9]\d{0,19})\/?$/;
+  var ALBUM = /^album\/(?:[^/]+\/)?[1-9]\d{0,19}\/?$/;
+  function parseAmHookSong(link) {
+    let url;
+    try {
+      url = new URL(link);
+    } catch (e) {
+      return null;
+    }
+    const host = url.hostname;
+    if (host !== "music.zhaarey.cn" && host !== "music.1412520.xyz") return null;
+    if (url.protocol !== "https:" || url.port || url.username || url.password) return null;
+    const page = /^\/https:\/{1,2}music\.apple\.com\/([a-z]{2})\/(.+)$/.exec(url.pathname);
+    if (!page) return null;
+    const [, storefront, path] = page;
+    const song = SONG.exec(path);
+    if (song) return { host, storefront, id: song[1] };
+    const tracks = url.searchParams.getAll("i");
+    if (!ALBUM.test(path) || tracks.length !== 1 || !/^[1-9]\d{0,19}$/.test(tracks[0])) return null;
+    return { host, storefront, id: tracks[0] };
+  }
 
   // src/media-sources/detect.ts
   function parseUrl(link) {
@@ -272,6 +296,18 @@ var MediaSources = (() => {
       if (id) return /^[A-Za-z0-9._-]{1,200}$/.test(id) ? { type: "archive", id, file: "" } : null;
       if (parts[0] === "movie" && parts[1]) return { type: "archive", page: `https://publicdomainmovie.net/movie/${encodeURIComponent(parts[1])}` };
       return null;
+    }
+    if (host === "music.zhaarey.cn" || host === "music.1412520.xyz") {
+      const song = parseAmHookSong(link);
+      if (!song) return null;
+      const { host: site, storefront, id } = song;
+      return {
+        type: "amhook",
+        id,
+        site,
+        storefront,
+        url: `https://${site}/https://music.apple.com/${storefront}/song/_/${id}`
+      };
     }
     if (host === "beatsaver.com") {
       const id = /^(maps|beatmap)$/.test(parts[0] || "") && parts.length === 2 ? parts[1].toLowerCase() : "";

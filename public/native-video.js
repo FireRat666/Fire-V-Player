@@ -1104,6 +1104,7 @@ ${title}`
     s.overlayTimer = setInterval(() => {
       s.updateOverlay();
       updateLyrics(s);
+      if (lyricsUp(s)) setTimeout(() => updateLyrics(s), OVERLAY_TICK_MS / 2);
       s.updateCaptions();
       s.updateSecondScreens();
     }, OVERLAY_TICK_MS);

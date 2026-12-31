@@ -21,6 +21,7 @@ import {
   send,
   sendMine,
   setControl,
+  setLyrics,
   setTab,
   setView,
   showCurrent,
@@ -460,6 +461,23 @@ export async function buildInternal(panel: PanelState): Promise<void> {
       { backgroundColor: '#2e7d32' }
     );
     await button(panel, panel.previewRow, '■ Stop', () => stopPreview(panel), { backgroundColor: '#c62828' });
+  }
+
+  // The singer's own bar while they sing a song with lyrics, to put the words in time with it.
+  if (panel.karaoke) {
+    panel.lyricsBar = await row(rootEl, {
+      display: 'none',
+      marginTop: '6px',
+      backgroundColor: '#1e3a5f',
+      borderRadius: '10px',
+      paddingLeft: '10px',
+      paddingRight: '6px',
+      paddingTop: '4px',
+      paddingBottom: '4px'
+    });
+    panel.lyricsBarLabel = await label(panel, panel.lyricsBar, '', { fontSize: '20px', flexGrow: 1, flexShrink: 1 });
+    await button(panel, panel.lyricsBar, 'Sooner 0.25s', () => setLyrics(panel, { shift: -0.25 }));
+    await button(panel, panel.lyricsBar, 'Later 0.25s', () => setLyrics(panel, { shift: 0.25 }));
   }
 
   // A pasted playlist: what to do with it.
@@ -1128,21 +1146,19 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
     );
   }
 
-  // The playing song's lyrics, for everyone: the host's, or its singer's.
+  // The playing song's lyrics, for everyone: its singer's in karaoke, otherwise the host's. The
+  // singer has the small steps under the playback buttons too (see lyricsBar).
   panel.lyricsSection = kitSurface(panel, col);
   kitHeading(panel, panel.lyricsSection, 'Lyrics (everyone)');
   await note(panel.lyricsSection as PanelElement, "If the words come too early or too late, or they're another song's.");
+  panel.lyricsShiftLabel = await label(panel, panel.lyricsSection as PanelElement, '', { fontSize: '20px', marginTop: '6px' });
   const lyricsRow = await buttons(panel.lyricsSection as PanelElement);
-  const setLyrics = (change: { shift?: number; next?: true; reset?: true }) => () => {
-    const p = panel.core.player;
-    const track = p && p.playlist && p.playlist[p.currentTrack || 0];
-    const link = track && track.link;
-    if (link) send(panel, Commands.SET_LYRICS, Object.assign({ link }, change));
-  };
-  await button(panel, lyricsRow, 'Sooner 0.5s', setLyrics({ shift: -0.5 }));
-  await button(panel, lyricsRow, 'Later 0.5s', setLyrics({ shift: 0.5 }));
-  await button(panel, lyricsRow, 'Other lyrics', setLyrics({ next: true }), { backgroundColor: '#1565c0' });
-  await button(panel, lyricsRow, 'Reset', setLyrics({ reset: true }));
+  await button(panel, lyricsRow, 'Sooner 2s', () => setLyrics(panel, { shift: -2 }));
+  await button(panel, lyricsRow, 'Sooner 0.25s', () => setLyrics(panel, { shift: -0.25 }));
+  await button(panel, lyricsRow, 'Later 0.25s', () => setLyrics(panel, { shift: 0.25 }));
+  await button(panel, lyricsRow, 'Later 2s', () => setLyrics(panel, { shift: 2 }));
+  await button(panel, lyricsRow, 'Other lyrics', () => setLyrics(panel, { next: true }), { backgroundColor: '#1565c0' });
+  await button(panel, lyricsRow, 'Reset', () => setLyrics(panel, { reset: true }));
 
   // Just for you
   const mine = kitSurface(panel, col);

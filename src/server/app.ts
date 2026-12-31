@@ -1551,7 +1551,8 @@ class App {
 
   /**
    * Moves the playing song's lyrics, or takes the next match when they're another song's, for
-   * everyone in the room (see Commands.SET_LYRICS). For the host, or whoever is singing it.
+   * everyone in the room (see Commands.SET_LYRICS). In karaoke only the singer can, as they hear
+   * how the words fit and a change by anyone else would throw them off; otherwise the host can.
    *
    * @param {Object} ws - The client asking.
    * @param {Object} data - { link } and one of { shift }, { next } or { reset }.
@@ -1563,10 +1564,10 @@ class App {
     const current = () => player && player.playlist[player.currentTrack];
     const track = current();
     if (!player || !track || !ws.u || !ws.u.id || track.link !== ask.link) return;
-    const allowed = (): boolean => player.host.id === ws.u!.id
-      || !!(player.isKaraoke && track.user && track.user.id === ws.u!.id);
+    const singer = () => (player.isKaraoke && track.user && track.user.id) || null;
+    const allowed = (): boolean => (singer() || player.host.id) === ws.u!.id;
     if (!allowed()) {
-      this.send(ws, Commands.ERROR, { message: 'Only the host or the singer can change the lyrics.' });
+      this.send(ws, Commands.ERROR, { message: singer() ? 'Only the singer can change the lyrics.' : 'Only the host can change the lyrics.' });
       return;
     }
     const now = track.lyrics || {};
@@ -1575,7 +1576,7 @@ class App {
     else if (ask.next === true) {
       try {
         const list = await lyrics.matches(track.title || '', track.duration || 0);
-        // Another song, or another host, since it was asked.
+        // Another song, or another host or mode, since it was asked.
         if (current() !== track || !allowed()) return;
         if (list.length < 2) {
           this.send(ws, Commands.ERROR, { message: list.length ? 'There are no other lyrics for this song.' : 'No timed lyrics were found for this song.' });

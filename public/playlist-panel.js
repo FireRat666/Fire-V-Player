@@ -2329,6 +2329,20 @@ var __fvpPlaylistPanel = (() => {
     for (let k = used; k < boxes.length; k++) boxes[k].SetStyles({ display: "none" });
   }
 
+  // src/lyrics/feed.ts
+  var HAS_WORDS = /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
+  var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts", "mixcloud"];
+  var SONG_SITES = ["beatsaver", "soundcloud", "audiomack", "audius", "hayasaka"];
+  var SOUND_FILE = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
+  function wantsLyrics(video, mode, karaoke) {
+    if (!video || !video.link || !video.title || video.live || !mode || mode === "off") return false;
+    const media = window.MediaSources ? window.MediaSources.detect(video.link) : null;
+    const type = media ? media.type || "" : "";
+    if (NOT_SONGS.includes(type)) return false;
+    const sound = type === "file" && SOUND_FILE.test(video.link.split(/[?#]/)[0]);
+    return mode === "on" || SONG_SITES.includes(type) || karaoke && (sound || !HAS_WORDS.test(video.title));
+  }
+
   // src/playlist-panel/sources.ts
   function sourceIcon(panel, key) {
     const file = SEARCH_SOURCES[key].icon || key;
@@ -2605,6 +2619,11 @@ var __fvpPlaylistPanel = (() => {
         panel.display(panel.previewSingBtn, !isInQueue(panel));
       }
     }
+    const shift = Number(current && current.lyrics && current.lyrics.offset) || 0;
+    const shiftText = panel.tr("Lyrics timing: {seconds}s", { seconds: `${shift > 0 ? "+" : ""}${shift}` });
+    panel.setText(panel.lyricsShiftLabel, shiftText, true);
+    panel.setText(panel.lyricsBarLabel, `♪ ${shiftText}`, true);
+    panel.display(panel.lyricsBar, panel.karaoke && canSetLyrics(panel) && wantsLyrics(current, panel.core.lyrics, true));
     setOnOff(panel, panel.autoSyncBtn, panel.autoSync);
     setOnOff(panel, panel.captionsBtn, panel.core.captions !== false);
     setDropdownValue(panel, panel.lyricsDropdown, panel.core.lyrics || "auto");
@@ -2679,8 +2698,7 @@ var __fvpPlaylistPanel = (() => {
       host ? "Press one to change it. It shows on the padlock at the top for everyone." : player.canTakeOver ? "Only the host can change this. Press Take Over to become the host." : "Only the host can change this. A space admin can press Admin Take Over to become the host."
     );
     panel.display(panel.hostSection, host);
-    const singing = panel.karaoke && current && current.user;
-    panel.display(panel.lyricsSection, !!current && !current.live && (host || !!(singing && window.user && singing.id === window.user.id)));
+    panel.display(panel.lyricsSection, canSetLyrics(panel));
     (panel.searchOptionChips || []).forEach((chip) => panel.display(chip, panel.searchSource === "youtube"));
     if (panel.karaoke) {
       setOnOff(panel, panel.autoAdvanceBtn, !!player.autoAdvance);
@@ -4403,6 +4421,21 @@ var __fvpPlaylistPanel = (() => {
       );
       await button(panel, panel.previewRow, "■ Stop", () => stopPreview(panel), { backgroundColor: "#c62828" });
     }
+    if (panel.karaoke) {
+      panel.lyricsBar = await row(rootEl, {
+        display: "none",
+        marginTop: "6px",
+        backgroundColor: "#1e3a5f",
+        borderRadius: "10px",
+        paddingLeft: "10px",
+        paddingRight: "6px",
+        paddingTop: "4px",
+        paddingBottom: "4px"
+      });
+      panel.lyricsBarLabel = await label(panel, panel.lyricsBar, "", { fontSize: "20px", flexGrow: 1, flexShrink: 1 });
+      await button(panel, panel.lyricsBar, "Sooner 0.25s", () => setLyrics(panel, { shift: -0.25 }));
+      await button(panel, panel.lyricsBar, "Later 0.25s", () => setLyrics(panel, { shift: 0.25 }));
+    }
     panel.listPromptRow = await div(panel, rootEl, {
       display: "none",
       flexDirection: "column",
@@ -4992,17 +5025,14 @@ var __fvpPlaylistPanel = (() => {
     panel.lyricsSection = kitSurface(panel, col);
     kitHeading(panel, panel.lyricsSection, "Lyrics (everyone)");
     await note(panel.lyricsSection, "If the words come too early or too late, or they're another song's.");
+    panel.lyricsShiftLabel = await label(panel, panel.lyricsSection, "", { fontSize: "20px", marginTop: "6px" });
     const lyricsRow = await buttons(panel.lyricsSection);
-    const setLyrics = (change) => () => {
-      const p = panel.core.player;
-      const track = p && p.playlist && p.playlist[p.currentTrack || 0];
-      const link2 = track && track.link;
-      if (link2) send(panel, Commands.SET_LYRICS, Object.assign({ link: link2 }, change));
-    };
-    await button(panel, lyricsRow, "Sooner 0.5s", setLyrics({ shift: -0.5 }));
-    await button(panel, lyricsRow, "Later 0.5s", setLyrics({ shift: 0.5 }));
-    await button(panel, lyricsRow, "Other lyrics", setLyrics({ next: true }), { backgroundColor: "#1565c0" });
-    await button(panel, lyricsRow, "Reset", setLyrics({ reset: true }));
+    await button(panel, lyricsRow, "Sooner 2s", () => setLyrics(panel, { shift: -2 }));
+    await button(panel, lyricsRow, "Sooner 0.25s", () => setLyrics(panel, { shift: -0.25 }));
+    await button(panel, lyricsRow, "Later 0.25s", () => setLyrics(panel, { shift: 0.25 }));
+    await button(panel, lyricsRow, "Later 2s", () => setLyrics(panel, { shift: 2 }));
+    await button(panel, lyricsRow, "Other lyrics", () => setLyrics(panel, { next: true }), { backgroundColor: "#1565c0" });
+    await button(panel, lyricsRow, "Reset", () => setLyrics(panel, { reset: true }));
     const mine = kitSurface(panel, col);
     kitHeading(panel, mine, "Just for you (nobody else's player changes)");
     const mineRow = await buttons(mine);
@@ -5434,6 +5464,18 @@ var __fvpPlaylistPanel = (() => {
     const p = panel.core.player;
     const track = p && p.playlist && typeof p.currentTrack === "number" ? p.playlist[p.currentTrack] : void 0;
     return track && track.user ? track.user : null;
+  }
+  function canSetLyrics(panel) {
+    const p = panel.core.player;
+    const track = p && p.playlist && p.playlist[p.currentTrack || 0];
+    if (!track || track.live) return false;
+    const singer = panel.karaoke ? currentSinger(panel) : null;
+    return singer && singer.id ? !!window.user && singer.id === window.user.id : isHost(panel);
+  }
+  function setLyrics(panel, change) {
+    const p = panel.core.player;
+    const track = p && p.playlist && p.playlist[p.currentTrack || 0];
+    if (track && track.link) send(panel, Commands.SET_LYRICS, Object.assign({ link: track.link }, change));
   }
   function canAdd(panel) {
     const p = panel.core.player;

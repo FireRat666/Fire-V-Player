@@ -1,6 +1,6 @@
 // Screen setup, Bilibili page creation, world video home lookup, startup tracing, and teardown.
 
-import { updateLyrics } from './lyrics';
+import { lyricsUp, updateLyrics } from './lyrics';
 import type { BSGameObject } from '../shared';
 import {
   HOME_NAME,
@@ -70,6 +70,8 @@ export async function create(s: NativeScreenState): Promise<void> {
   s.overlayTimer = setInterval(() => {
     s.updateOverlay();
     updateLyrics(s);
+    // Twice as often while a song has lyrics, so a line isn't late by most of a 0.25s timing step.
+    if (lyricsUp(s)) setTimeout(() => updateLyrics(s), OVERLAY_TICK_MS / 2);
     s.updateCaptions();
     s.updateSecondScreens();
   }, OVERLAY_TICK_MS);

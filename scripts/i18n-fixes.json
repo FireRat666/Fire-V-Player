@@ -38,8 +38,6 @@
     "BeatSaver": "BeatSaver",
     "If the words come too early or too late, or they're another song's.": "Wenn der Text zu früh oder zu spät kommt oder zu einem anderen Lied gehört.",
     "Karaoke only": "Nur bei Karaoke",
-    "Later 0.5s": "0,5 s später",
-    "Sooner 0.5s": "0,5 s früher",
     "Lyrics": "Liedtext",
     "Lyrics (everyone)": "Liedtext (für alle)",
     "Off": "Aus",
@@ -64,7 +62,12 @@
     "Search YouTube, or press the button beside the box to pick another site. Or paste a link.": "Suche auf YouTube oder drücke die Taste neben dem Feld, um eine andere Website zu wählen. Oder füge einen Link ein.",
     "{site} is open beside the panel. Open something there to add it.": "{site} ist neben dem Panel geöffnet. Öffne dort etwas, um es hinzuzufügen.",
     "That one has no site to browse. Pick another.": "Dafür gibt es keine Website zum Durchsuchen. Wähle eine andere.",
-    "Video": "Video"
+    "Video": "Video",
+    "Sooner 0.25s": "0,25 s früher",
+    "Later 0.25s": "0,25 s später",
+    "Sooner 2s": "2 s früher",
+    "Later 2s": "2 s später",
+    "Lyrics timing: {seconds}s": "Liedtext-Timing: {seconds} s"
   },
   "fr": {
     "Shuffle Playlist": "Mélanger la liste de lecture",
@@ -88,8 +91,6 @@
     "BeatSaver": "BeatSaver",
     "If the words come too early or too late, or they're another song's.": "Si les paroles arrivent trop tôt ou trop tard, ou sont celles d'une autre chanson.",
     "Karaoke only": "Karaoké seulement",
-    "Later 0.5s": "0,5 s plus tard",
-    "Sooner 0.5s": "0,5 s plus tôt",
     "Lyrics": "Paroles",
     "Lyrics (everyone)": "Paroles (pour tous)",
     "Off": "Désactivé",
@@ -114,7 +115,12 @@
     "Search YouTube, or press the button beside the box to pick another site. Or paste a link.": "Cherchez sur YouTube, ou appuyez sur le bouton à côté du champ pour choisir un autre site. Ou collez un lien.",
     "{site} is open beside the panel. Open something there to add it.": "{site} est ouvert à côté du panneau. Ouvrez-y quelque chose pour l'ajouter.",
     "That one has no site to browse. Pick another.": "Celui-ci n'a pas de site à parcourir. Choisissez-en un autre.",
-    "Video": "Vidéo"
+    "Video": "Vidéo",
+    "Sooner 0.25s": "0,25 s plus tôt",
+    "Later 0.25s": "0,25 s plus tard",
+    "Sooner 2s": "2 s plus tôt",
+    "Later 2s": "2 s plus tard",
+    "Lyrics timing: {seconds}s": "Décalage des paroles : {seconds} s"
   },
   "ja": {
     "Shuffle Playlist": "プレイリストをシャッフル",
@@ -415,8 +421,6 @@
     "BeatSaver": "BeatSaver",
     "If the words come too early or too late, or they're another song's.": "歌詞が早すぎる・遅すぎるとき、または別の曲の歌詞のとき。",
     "Karaoke only": "カラオケのみ",
-    "Later 0.5s": "0.5秒遅く",
-    "Sooner 0.5s": "0.5秒早く",
     "Lyrics": "歌詞",
     "Lyrics (everyone)": "歌詞（全員）",
     "Off": "オフ",
@@ -441,7 +445,12 @@
     "Search YouTube, or press the button beside the box to pick another site. Or paste a link.": "YouTubeを検索するか、検索欄の横のボタンで別のサイトを選んでください。リンクの貼り付けもできます。",
     "{site} is open beside the panel. Open something there to add it.": "パネルの横に{site}を開きました。追加したいものをそこで開いてください。",
     "That one has no site to browse. Pick another.": "これには閲覧できるサイトがありません。別のものを選んでください。",
-    "Video": "動画"
+    "Video": "動画",
+    "Sooner 0.25s": "0.25秒早く",
+    "Later 0.25s": "0.25秒遅く",
+    "Sooner 2s": "2秒早く",
+    "Later 2s": "2秒遅く",
+    "Lyrics timing: {seconds}s": "歌詞のタイミング：{seconds}秒"
   },
   "es": {
     "Shuffle Playlist": "Mezclar la lista",
@@ -560,8 +569,6 @@
     "BeatSaver": "BeatSaver",
     "If the words come too early or too late, or they're another song's.": "Si la letra llega demasiado pronto o tarde, o es de otra canción.",
     "Karaoke only": "Solo en karaoke",
-    "Later 0.5s": "0,5 s después",
-    "Sooner 0.5s": "0,5 s antes",
     "Lyrics": "Letra",
     "Lyrics (everyone)": "Letra (para todos)",
     "Off": "Desactivado",
@@ -586,7 +593,12 @@
     "Search YouTube, or press the button beside the box to pick another site. Or paste a link.": "Busca en YouTube, o pulsa el botón junto al cuadro para elegir otro sitio. O pega un enlace.",
     "{site} is open beside the panel. Open something there to add it.": "{site} está abierto junto al panel. Abre algo allí para añadirlo.",
     "That one has no site to browse. Pick another.": "Ese no tiene un sitio que explorar. Elige otro.",
-    "Video": "Video"
+    "Video": "Video",
+    "Sooner 0.25s": "0,25 s antes",
+    "Later 0.25s": "0,25 s después",
+    "Sooner 2s": "2 s antes",
+    "Later 2s": "2 s después",
+    "Lyrics timing: {seconds}s": "Ajuste de la letra: {seconds} s"
   },
   "pt": {
     "Shuffle Playlist": "Embaralhar lista de reprodução",
@@ -680,8 +692,6 @@
     "BeatSaver": "BeatSaver",
     "If the words come too early or too late, or they're another song's.": "Se a letra vier cedo ou tarde demais, ou for de outra música.",
     "Karaoke only": "Só no karaokê",
-    "Later 0.5s": "0,5 s depois",
-    "Sooner 0.5s": "0,5 s antes",
     "Lyrics": "Letra",
     "Lyrics (everyone)": "Letra (para todos)",
     "Off": "Desligado",
@@ -706,7 +716,12 @@
     "Search YouTube, or press the button beside the box to pick another site. Or paste a link.": "Pesquise no YouTube, ou pressione o botão ao lado da caixa para escolher outro site. Ou cole um link.",
     "{site} is open beside the panel. Open something there to add it.": "{site} está aberto ao lado do painel. Abra algo lá para adicionar.",
     "That one has no site to browse. Pick another.": "Esse não tem um site para navegar. Escolha outro.",
-    "Video": "Vídeo"
+    "Video": "Vídeo",
+    "Sooner 0.25s": "0,25 s antes",
+    "Later 0.25s": "0,25 s depois",
+    "Sooner 2s": "2 s antes",
+    "Later 2s": "2 s depois",
+    "Lyrics timing: {seconds}s": "Ajuste da letra: {seconds} s"
   },
   "zh": {
     "Shuffle Playlist": "随机排列播放列表",
@@ -1007,8 +1022,6 @@
     "BeatSaver": "BeatSaver",
     "If the words come too early or too late, or they're another song's.": "如果歌词出现得太早或太晚，或者是另一首歌的歌词。",
     "Karaoke only": "仅卡拉OK",
-    "Later 0.5s": "延后0.5秒",
-    "Sooner 0.5s": "提前0.5秒",
     "Lyrics": "歌词",
     "Lyrics (everyone)": "歌词（所有人）",
     "Off": "关",
@@ -1033,6 +1046,11 @@
     "Search YouTube, or press the button beside the box to pick another site. Or paste a link.": "搜索 YouTube，或按搜索框旁的按钮选择其他网站。也可以粘贴链接。",
     "{site} is open beside the panel. Open something there to add it.": "{site} 已在面板旁打开。在那里打开内容即可添加。",
     "That one has no site to browse. Pick another.": "该来源没有可浏览的网站。请选择其他来源。",
-    "Video": "视频"
+    "Video": "视频",
+    "Sooner 0.25s": "提前0.25秒",
+    "Later 0.25s": "延后0.25秒",
+    "Sooner 2s": "提前2秒",
+    "Later 2s": "延后2秒",
+    "Lyrics timing: {seconds}s": "歌词时间：{seconds}秒"
   }
 }

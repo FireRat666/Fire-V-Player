@@ -55,6 +55,23 @@ export function currentSinger(panel: PanelState): PlayerUser | null {
   return track && track.user ? track.user : null;
 }
 
+// Whether this user may change the playing song's lyrics for everyone: in karaoke its singer alone,
+// otherwise the host (as the server checks in setLyrics).
+export function canSetLyrics(panel: PanelState): boolean {
+  const p = panel.core.player;
+  const track = p && p.playlist && p.playlist[p.currentTrack || 0];
+  if (!track || track.live) return false;
+  const singer = panel.karaoke ? currentSinger(panel) : null;
+  return singer && singer.id ? !!window.user && singer.id === window.user.id : isHost(panel);
+}
+
+/** Moves the playing song's lyrics for everyone, or picks other ones (see Commands.SET_LYRICS). */
+export function setLyrics(panel: PanelState, change: { shift?: number; next?: true; reset?: true }): void {
+  const p = panel.core.player;
+  const track = p && p.playlist && p.playlist[p.currentTrack || 0];
+  if (track && track.link) send(panel, Commands.SET_LYRICS, Object.assign({ link: track.link }, change));
+}
+
 // Whether this user may add to the playlist: the host, or anyone while it's unlocked (as the
 // server checks in addToPlaylist).
 export function canAdd(panel: PanelState): boolean {

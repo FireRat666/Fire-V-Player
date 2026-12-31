@@ -181,7 +181,7 @@ var Commands = (function() {
     ADMIN_TAKE_OVER: "admin-take-over",
     // a space admin taking control, even when locked (see Core.adminTakeOver)
     SET_LYRICS: "set-lyrics",
-    // the host's or the singer's UI -> server: { link, shift } moves the playing song's lyrics by that many seconds, { link, next: true } takes the next match, { link, reset: true } goes back to the first, unmoved
+    // the singer's UI (the host's outside karaoke) -> server: { link, shift } moves the playing song's lyrics by that many seconds, { link, next: true } takes the next match, { link, reset: true } goes back to the first, unmoved
     LYRICS_CHANGED: "lyrics-changed",
     // server -> everyone in the room: { link, lyrics } the playing song's lyrics after SET_LYRICS (lyrics: { id, offset })
     LYRICS_MODE: "lyrics-mode"

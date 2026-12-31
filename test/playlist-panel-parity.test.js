@@ -1130,6 +1130,42 @@ test('the button beside the search box opens a grid of the sites, and one is pic
   }
 });
 
+test('the singer has a bar to move the lyrics for everyone; the host only has them outside karaoke', async () => {
+  const song = { link: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'Artist - Song', duration: 200000 };
+  const run = async (me, karaoke, singer, title = song.title) => {
+    const env = createEnv(BUILT_SRC, {
+      karaoke, user: { id: me, name: me },
+      player: { host: { id: 'host', name: 'host' }, playlist: [{ ...song, title, user: { id: singer, name: singer }, lyrics: { offset: 0.25 } }], players: [], currentTrack: 0, currentTime: 5, lastStartTime: 1699999995 }
+    });
+    const { panel } = env;
+    panel.core.lyrics = 'auto';
+    await panel.build();
+    await panel.open();
+    await env.tick(200);
+    const shown = el => !!el && panel.cache.get(el).display !== 'none';
+    const got = { bar: shown(panel.lyricsBar), section: shown(panel.lyricsSection) };
+    const sent = [];
+    panel.core.sendMessage = m => sent.push(m);
+    return { env, panel, got, sent };
+  };
+  const singing = await run('singer', true, 'singer');
+  assert.deepEqual([singing.got.bar, singing.got.section], [true, true]);
+  assert.match(singing.panel.lyricsBarLabel.text, /\+0\.25s$/);
+  for (const b of singing.env.elements.filter(e => e.__parentId === singing.panel.lyricsBar.__id && e.__kind === 'KitButton')) {
+    singing.env.click(b);
+    singing.env.advanceClock(400);
+  }
+  assert.deepEqual(cloneData(singing.sent), [-0.25, 0.25].map(shift => ({ path: 'set-lyrics', data: { link: song.link, shift } })));
+  assert.deepEqual((await run('host', true, 'singer')).got.section, false);
+  assert.deepEqual((await run('host', true, 'host')).got.bar, true);
+  assert.deepEqual((await run('viewer', true, 'singer')).got.bar, false);
+  // A video with the words in its picture shows no lyrics to move.
+  assert.deepEqual((await run('singer', true, 'singer', 'Artist - Song (Karaoke)')).got.bar, false);
+  const list = await run('host', false, 'viewer');
+  assert.deepEqual([list.got.bar, list.got.section], [false, true]);
+  assert.equal((await run('viewer', false, 'viewer')).got.section, false);
+});
+
 test('SoundCloud and Audiomack are searched on their own sites, and offer the song that is open', async () => {
   for (const karaoke of [false, true]) {
     const env = createEnv(BUILT_SRC, { karaoke });

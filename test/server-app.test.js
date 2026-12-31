@@ -900,7 +900,7 @@ test('parity: search across all sources, mature filtering, 500-char URL limit, r
   assert.strictEqual(b.ranAllowed, true);
 });
 
-test('the host and the singer change the lyrics for the room; nobody else does', async () => {
+test('the singer alone changes the lyrics in karaoke, for the room, and the host outside it', async () => {
   const { built } = readServerSources(REL, ENV_KEY);
   const { app } = createAppHarness(built, {
     clock: createFakeClock(1_700_000_000_000),
@@ -914,15 +914,23 @@ test('the host and the singer change the lyrics for the room; nobody else does',
     videoPlayers: { room: player }, send: (to, path, data) => sent.push([path, JSON.parse(JSON.stringify(data))]), savePlayerState: async () => {}
   });
   const ask = async (id, data) => { sent.length = 0; await app.setLyrics({ i: 'room', u: { id } }, { link: 'L', ...data }); return sent[0]; };
-  assert.deepEqual(await ask('host', { shift: -0.5 }), [Commands.LYRICS_CHANGED, { link: 'L', lyrics: { offset: -0.5 } }]);
-  assert.deepEqual((await ask('singer', { shift: 1 }))[1].lyrics, { offset: 0.5 });
+  assert.deepEqual(await ask('singer', { shift: -0.25 }), [Commands.LYRICS_CHANGED, { link: 'L', lyrics: { offset: -0.25 } }]);
+  assert.deepEqual((await ask('singer', { shift: 0.75 }))[1].lyrics, { offset: 0.5 });
+  for (const change of [{ shift: 1 }, { next: true }, { reset: true }]) {
+    assert.deepEqual(await ask('host', change), [Commands.ERROR, { message: 'Only the singer can change the lyrics.' }]);
+  }
+  assert.deepEqual(track.lyrics, { offset: 0.5 });
   assert.deepEqual((await ask('singer', { next: true }))[1].lyrics, { id: 3 });
-  assert.deepEqual((await ask('host', { next: true }))[1].lyrics, { id: 4 });
-  assert.deepEqual((await ask('host', { reset: true }))[1].lyrics, {});
+  assert.deepEqual((await ask('singer', { next: true }))[1].lyrics, { id: 4 });
+  assert.deepEqual((await ask('singer', { reset: true }))[1].lyrics, {});
   assert.equal((await ask('viewer', { shift: 1 }))[0], Commands.ERROR);
-  assert.equal(await ask('host', { shift: 1, link: 'gone' }), undefined);
-  assert.equal(await ask('host', { shift: 'x' }), undefined);
+  assert.equal(await ask('singer', { shift: 1, link: 'gone' }), undefined);
+  assert.equal(await ask('singer', { shift: 'x' }), undefined);
   player.isKaraoke = false; // outside karaoke, whoever added it is not the singer
-  assert.equal((await ask('singer', { shift: 1 }))[0], Commands.ERROR);
+  assert.deepEqual(await ask('singer', { shift: 1 }), [Commands.ERROR, { message: 'Only the host can change the lyrics.' }]);
   assert.deepEqual(track.lyrics, {});
+  assert.deepEqual((await ask('host', { shift: 2 }))[1].lyrics, { offset: 2 });
+  player.isKaraoke = true;
+  delete track.user; // nobody's song: the host's again
+  assert.deepEqual((await ask('host', { shift: -2 }))[1].lyrics, { offset: 0 });
 });

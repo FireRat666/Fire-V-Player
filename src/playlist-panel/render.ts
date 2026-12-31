@@ -4,6 +4,7 @@ import {
   addVideo,
   addWaits,
   canAdd,
+  canSetLyrics,
   controlLevel,
   controlLevels,
   currentSinger,
@@ -26,6 +27,7 @@ import {
   trackLength,
   ytVideoNow
 } from './actions';
+import { wantsLyrics } from '../lyrics/feed';
 import { canBrowse, setBrowseOffer, showEpisodes } from './browse';
 import { setRowLines } from './build-views';
 import {
@@ -255,6 +257,13 @@ export function render(panel: PanelState): void {
     }
   }
 
+  // The song's lyrics: how far they're moved, and the singer's bar for it, only when they see them.
+  const shift = Number(current && current.lyrics && current.lyrics.offset) || 0;
+  const shiftText = panel.tr('Lyrics timing: {seconds}s', { seconds: `${shift > 0 ? '+' : ''}${shift}` });
+  panel.setText(panel.lyricsShiftLabel, shiftText, true);
+  panel.setText(panel.lyricsBarLabel, `♪ ${shiftText}`, true);
+  panel.display(panel.lyricsBar, panel.karaoke && canSetLyrics(panel) && wantsLyrics(current, panel.core.lyrics, true));
+
   // More view: its switches and dropdowns.
   setOnOff(panel, panel.autoSyncBtn, panel.autoSync);
   setOnOff(panel, panel.captionsBtn, panel.core.captions !== false);
@@ -364,8 +373,7 @@ export function render(panel: PanelState): void {
 
   // Host controls
   panel.display(panel.hostSection, host);
-  const singing = panel.karaoke && current && current.user;
-  panel.display(panel.lyricsSection, !!current && !current.live && (host || !!(singing && window.user && singing.id === window.user.id)));
+  panel.display(panel.lyricsSection, canSetLyrics(panel));
   // Karaoke's words to add are for YouTube: BeatSaver's songs don't have them in their names.
   (panel.searchOptionChips || []).forEach(chip => panel.display(chip, panel.searchSource === 'youtube'));
   if (panel.karaoke) {

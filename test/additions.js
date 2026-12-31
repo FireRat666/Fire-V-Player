@@ -116,13 +116,30 @@ var newWords = panel => {
       "'Opens the picked site beside the panel. Open a video or a song there, or play a station, and it offers to add it.'"],
     ["image: 'Image' })", "beatsaver: 'BeatSaver', soundcloud: 'SoundCloud', audiomack: 'Audiomack', mixcloud: 'Mixcloud', audius: 'Audius', hayasaka: 'Hayasaka', image: 'Image' })"],
     ['for (const option of options) this.kitChip(', 'this.optionChips = [];\n      for (const option of options) this.optionChips[this.optionChips.length] = this.kitChip('],
+    ["    // A pasted playlist: what to do with it.\n", `    if (this.karaoke) {
+      this.lyricsBar = await row(rootEl, { display: 'none', marginTop: '6px', backgroundColor: '#1e3a5f', borderRadius: '10px', paddingLeft: '10px', paddingRight: '6px', paddingTop: '4px', paddingBottom: '4px' });
+      this.lyricsBarLabel = await this.label(this.lyricsBar, '', { fontSize: '20px', flexGrow: 1, flexShrink: 1 });
+      await this.button(this.lyricsBar, 'Sooner 0.25s', () => {});
+      await this.button(this.lyricsBar, 'Later 0.25s', () => {});
+    }
+    // A pasted playlist: what to do with it.\n`],
+    // The bar is only up for a viewer with lyrics on, which these runs have none of.
+    ["    // More view: its switches and dropdowns.\n", `    const lyr = current && current.lyrics && current.lyrics.offset || 0;
+    const lyrText = this.tr('Lyrics timing: {seconds}s', { seconds: (lyr > 0 ? '+' : '') + lyr });
+    this.setText(this.lyricsShiftLabel, lyrText, true);
+    this.setText(this.lyricsBarLabel, '♪ ' + lyrText, true);
+    this.display(this.lyricsBar, false);
+    // More view: its switches and dropdowns.\n`],
     ['    // Just for you\n', `    this.lyricsSection = this.kitSurface(col);
     this.kitHeading(this.lyricsSection, 'Lyrics (everyone)');
     await note(this.lyricsSection, "If the words come too early or too late, or they're another song's.");
+    this.lyricsShiftLabel = await this.label(this.lyricsSection, '', { fontSize: '20px', marginTop: '6px' });
     const lyricsRow = await buttons(this.lyricsSection);
     const setLyrics = change => () => this.send(Commands.SET_LYRICS, Object.assign({ link: this.core.player.playlist[this.core.player.currentTrack].link }, change));
-    await this.button(lyricsRow, 'Sooner 0.5s', setLyrics({ shift: -0.5 }));
-    await this.button(lyricsRow, 'Later 0.5s', setLyrics({ shift: 0.5 }));
+    await this.button(lyricsRow, 'Sooner 2s', setLyrics({ shift: -2 }));
+    await this.button(lyricsRow, 'Sooner 0.25s', setLyrics({ shift: -0.25 }));
+    await this.button(lyricsRow, 'Later 0.25s', setLyrics({ shift: 0.25 }));
+    await this.button(lyricsRow, 'Later 2s', setLyrics({ shift: 2 }));
     await this.button(lyricsRow, 'Other lyrics', setLyrics({ next: true }), { backgroundColor: '#1565c0' });
     await this.button(lyricsRow, 'Reset', setLyrics({ reset: true }));
     // Just for you\n`],
@@ -132,7 +149,7 @@ var newWords = panel => {
     ['    this.setOnOff(this.captionsBtn, this.core.captions !== false);\n', "    this.setOnOff(this.captionsBtn, this.core.captions !== false);\n    this.setDropdownValue(this.lyricsDropdown, this.core.lyrics || 'auto');\n"],
     ['    this.display(this.hostSection, host);\n', `    this.display(this.hostSection, host);
     const singer = this.karaoke && current && current.user;
-    this.display(this.lyricsSection, !!current && !current.live && (host || !!(singer && window.user && singer.id === window.user.id)));
+    this.display(this.lyricsSection, !!current && !current.live && (singer && singer.id ? !!window.user && singer.id === window.user.id : host));
     (this.optionChips || []).forEach(chip => this.display(chip, this.searchSource === 'youtube'));\n`]
   ],
   'server/app.orig.txt': [

@@ -431,6 +431,9 @@ export interface PanelState {
   previewRow?: PanelElement;
   previewLabel?: PanelElement;
   previewSingBtn?: PanelElement;
+  lyricsBar?: PanelElement;
+  lyricsBarLabel?: PanelElement;
+  lyricsShiftLabel?: PanelElement;
   listPromptRow?: PanelElement;
   listPromptLabel?: PanelElement;
   promptReplaceBtn?: PanelElement;

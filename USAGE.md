@@ -221,7 +221,8 @@ Songs get timed lyrics from [LRCLIB](https://lrclib.net/), a free lyrics databas
 
 - By themselves, they show in **karaoke**, unless the video's title says it has the words in it already ("karaoke", "lyrics", "sing along"), and on songs from **BeatSaver**, **SoundCloud**, **Audiomack**, **Audius** and **Hayasaka** everywhere. In karaoke they show on any sound file too, whatever its title says, as it has no picture for words to be in.
 - **☰ > Just for you > Lyrics** changes that for you, for this visit: **Karaoke only**, **On** (any song) or **Off**.
-- **☰ > Lyrics (everyone)** is for the host and whoever is singing: **Sooner 0.5s** and **Later 0.5s** move the words when the video starts with an intro the song doesn't have, **Other lyrics** takes the next match when they're another song's, and **Reset** goes back.
+- When the words come ahead of or behind the voice, whoever is **singing** can move them for everyone: **Sooner 0.25s** and **Later 0.25s** are on a bar under the playback buttons while they sing, with how far the words are moved.
+- **☰ > Lyrics (everyone)** has the same, with **2s** steps for a video that starts with an intro the song doesn't have. In karaoke only the singer has it, not the host, so nobody else can throw their words off. Outside karaoke it's the host's. **Other lyrics** takes the next match when they're another song's, and **Reset** goes back.
 
 A song LRCLIB doesn't have, or has only without times, is looked up on [lrcmux](https://lrcmux.dev/), which searches several other lyrics sites. That needs a title of the form "Artist - Song". The name shown as a song starts says which of the two its words are from. A song neither has shows none. Mixcloud's shows never have any, as they're hours of mixed songs.
 

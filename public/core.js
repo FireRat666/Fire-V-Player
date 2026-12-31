@@ -790,6 +790,540 @@ var __fvpCore = (() => {
     return t && typeof t.SetPosition === "function" ? t : null;
   }
 
+  // src/core/buttons-screen.ts
+  function screenButtonLayout(core) {
+    const playPause = core.params["play-pause-button"] !== "false";
+    const reload = core.params["reload-button"] !== "false";
+    if (!playPause && !reload) {
+      return { Playlist: -0.633, SkipBack: -0.332, SkipForward: -0.081, Mute: 0.23, VolumeDown: 0.471, VolumeUp: 0.693 };
+    }
+    const groups = [
+      ["Playlist", reload && "Reload"],
+      [playPause && "PlayPause", "SkipBack", "SkipForward"],
+      ["Mute", "VolumeDown", "VolumeUp"]
+    ].map((g) => g.filter((item) => Boolean(item)));
+    const STEP = 0.24;
+    const GAP = 0.31;
+    const CENTRE = 0.03;
+    const layout = {};
+    let x = 0;
+    groups.forEach((group, i) => {
+      if (i) x += GAP - STEP;
+      group.forEach((name) => {
+        layout[name] = x;
+        x += STEP;
+      });
+    });
+    const shift = CENTRE - (x - STEP) / 2;
+    Object.keys(layout).forEach((name) => {
+      layout[name] = Math.round((layout[name] + shift) * 1e3) / 1e3;
+    });
+    return layout;
+  }
+  async function setupBrowserUi(core) {
+    const p = core.params;
+    const screenPos = core.vec3(p.position, [0, 0, 0]);
+    const yScale = core.vec3(p.scale, [1, 1, 1])[1];
+    const under = [screenPos[0], screenPos[1] - yScale * 0.335, screenPos[2]];
+    const position = p["button-position"] === "0 0 0" && !core.positionIsSet("button-position") ? under : core.vec3(p["button-position"], under);
+    const rotation = core.vec3(p["button-rotation"] === "0 0 0" ? p.rotation : p["button-rotation"], [0, 0, 0]);
+    core.buttonsTransform = {
+      position: core.toUnityPos(position),
+      rotation: core.toUnityEuler(rotation),
+      scale: core.toVector3(core.vec3(p["button-scale"], [1, 1, 1]))
+    };
+    core.playlistContainer = await core.makeObject("FireVPlayer_Buttons", core.buttonsTransform);
+    const row = await core.fillButtonRow(core.playlistContainer);
+    core.playlistButtonHolder = row.playlistHolder;
+    core.playlistButtonText = row.playlistLabel;
+    core.playlistLabelKaraoke = row.labelKaraoke;
+    core.muteButton = row.muteButton;
+    core.playPauseButton = row.playPauseButton;
+    core.extraButtonRows = [];
+    for (const n of core.extraButtonRowNumbers || []) {
+      try {
+        const rot = p[`button-${n}-rotation`];
+        const container = await core.makeObject(`FireVPlayer_Buttons${n}`, {
+          position: core.toUnityPos(core.vec3(p[`button-${n}-position`], under)),
+          rotation: core.toUnityEuler(core.vec3(!rot || rot === "0 0 0" ? p.rotation : rot, [0, 0, 0])),
+          scale: core.toVector3(core.vec3(p[`button-${n}-scale`], [1, 1, 1]))
+        });
+        core.extraButtonRows.push(__spreadValues({ container }, await core.fillButtonRow(container, n)));
+      } catch (e) {
+        console.error(`[Core] Could not create button row ${n}:`, e);
+      }
+    }
+    const labelled = [row, ...core.extraButtonRows].filter((r) => r.playlistHolder);
+    if (labelled.some((r) => r.labelKaraoke !== !!core.isKaraoke)) {
+      core.setPlaylistLabel(!!core.isKaraoke).catch((e) => console.error("[Core] Could not change the Playlist button label:", e));
+    }
+    core.updateScreenButtons();
+  }
+  async function fillButtonRow(core, container, n = "") {
+    const layout = core.screenButtonLayout();
+    const labelKaraoke = !!core.isKaraoke;
+    const playlist = core.hasPlaylistButton(n) ? await core.setupPlaylistButton(container, n) : { holder: null, label: null };
+    await core.setupVolButton(true, container, n);
+    await core.setupVolButton(false, container, n);
+    const muteButton = await core.setupMuteButton(container, n);
+    await core.setupSkipButton(true, container, n);
+    await core.setupSkipButton(false, container, n);
+    if (layout.Reload !== void 0) {
+      await core.setupButton(
+        container,
+        `Reload${n}`,
+        layout.Reload,
+        core.params["data-reload-icon-url"],
+        () => core.reloadScreen()
+      );
+    }
+    let playPauseButton = null;
+    if (layout.PlayPause !== void 0) {
+      playPauseButton = await core.setupSwapButton(
+        container,
+        `ButtonPlayPause${n}`,
+        new BS.Vector3(layout.PlayPause, 0, 0),
+        {
+          pause: core.params["data-pause-icon-url"],
+          play: core.params["data-play-icon-url"]
+        },
+        () => core.sendMessage({ path: Commands.TOGGLE_PAUSE })
+      );
+    }
+    return {
+      playlistHolder: playlist.holder,
+      playlistLabel: playlist.label,
+      labelKaraoke,
+      muteButton,
+      playPauseButton
+    };
+  }
+  function hasPlaylistButton(core, n = "") {
+    return core.params[n ? `button-${n}-playlist` : "button-playlist"] !== "false";
+  }
+  async function setupSwapButton(core, parent, name, position, icons, callback, size = 0.2, alive) {
+    const holder = await core.makeObject(`FireVPlayer_${name}`, { parent, position });
+    if (alive && !alive()) return null;
+    const button = { holder, icons: {}, state: null, shown: true };
+    for (const state of Object.keys(icons)) {
+      const go = await core.makeIconButton(
+        `FireVPlayer_${name}_${state}`,
+        holder,
+        new BS.Vector3(0, 0, 0),
+        size,
+        icons[state],
+        callback,
+        void 0,
+        alive
+      );
+      if (alive && !alive()) return null;
+      button.icons[state] = go;
+      core.setActive(go, false);
+    }
+    const group = Object.values(button.icons);
+    group.forEach((go) => {
+      go.fvpPressGroup = group;
+    });
+    return button;
+  }
+  function showSwapButton(core, button, state, shown = true) {
+    if (!button) return;
+    if (button.shown !== shown) {
+      button.shown = shown;
+      core.setActive(button.holder, shown);
+    }
+    if (button.state === state) return;
+    button.state = state;
+    Object.keys(button.icons).forEach((key) => core.setActive(button.icons[key], key === state));
+  }
+  function isHost(core) {
+    const p = core.player;
+    return !!(p && p.host && window.user && p.host.id === window.user.id);
+  }
+  function updateScreenButtons(core) {
+    const mute2 = core.params.mute === "true" ? "unmute" : "mute";
+    const p = core.player;
+    const play = p && p.paused ? "play" : "pause";
+    const host = core.isHost();
+    core.showSwapButton(core.muteButton, mute2);
+    core.showSwapButton(core.handMuteButton, mute2);
+    core.updateHandVolume();
+    core.showSwapButton(core.playPauseButton, play, host);
+    (core.extraButtonRows || []).forEach((row) => {
+      core.showSwapButton(row.muteButton, mute2);
+      core.showSwapButton(row.playPauseButton, play, host);
+    });
+  }
+  async function setupButton(core, playlistContainer, name, xOffset, iconUrl, callback, text) {
+    const holder = await core.makeObject(`FireVPlayer_Button${name}`, {
+      parent: playlistContainer,
+      position: new BS.Vector3(xOffset, 0, 0)
+    });
+    await core.makeIconButton(`FireVPlayer_Button${name}Icon`, holder, new BS.Vector3(0, 0, 0), 0.2, iconUrl, callback);
+    const label = text ? await core.makeButtonLabel(name, holder, text) : null;
+    return { holder, label };
+  }
+  async function setupPlaylistButton(core, playlistContainer, n = "") {
+    const playlistIconUrl = core.params["data-playlist-icon-url"];
+    const buttonText = core.isKaraoke ? "Singers" : "Playlist";
+    return core.setupButton(
+      playlistContainer,
+      `Playlist${n}`,
+      core.screenButtonLayout().Playlist,
+      playlistIconUrl,
+      () => core.openPlaylist(n ? `row${n}` : void 0),
+      buttonText
+    );
+  }
+  function makeButtonLabel(core, name, holder, text) {
+    return core.makeImage(
+      `FireVPlayer_Button${name}Text`,
+      holder,
+      new BS.Vector3(0, -0.15, -5e-3),
+      0.32,
+      0.08,
+      core.assetUrl(`${text}Label.png`)
+    );
+  }
+  async function setPlaylistLabel(core, karaoke) {
+    if (!core.playlistContainer) return;
+    const token = core.playlistLabelToken = {};
+    const text = karaoke ? "Singers" : "Playlist";
+    if (core.playlistButtonHolder) {
+      const old = core.playlistButtonText;
+      const label = await core.makeButtonLabel("Playlist", core.playlistButtonHolder, text);
+      if (token !== core.playlistLabelToken || !core.playlistButtonHolder) {
+        core.destroyObject(label);
+        return;
+      }
+      core.playlistButtonText = label;
+      core.playlistLabelKaraoke = !!karaoke;
+      core.destroyObject(old);
+    }
+    for (const row of core.extraButtonRows || []) {
+      if (!row.playlistHolder) continue;
+      const was = row.playlistLabel;
+      const made = await core.makeButtonLabel("Playlist", row.playlistHolder, text);
+      if (token !== core.playlistLabelToken || !core.extraButtonRows || !core.extraButtonRows.includes(row)) {
+        core.destroyObject(made);
+        return;
+      }
+      row.playlistLabel = made;
+      row.labelKaraoke = !!karaoke;
+      core.destroyObject(was);
+    }
+  }
+  function setupVolButton(core, isUp, playlistContainer, n = "") {
+    const volIconUrl = isUp ? core.params["data-vol-up-icon-url"] : core.params["data-vol-down-icon-url"];
+    const name = isUp ? "VolumeUp" : "VolumeDown";
+    return core.setupButton(
+      playlistContainer,
+      `${name}${n}`,
+      core.screenButtonLayout()[name],
+      volIconUrl,
+      () => core.volume(isUp)
+    );
+  }
+  function setupSkipButton(core, isBack, playlistContainer, n = "") {
+    const skipIconUrl = isBack ? core.params["data-skip-backward-icon-url"] : core.params["data-skip-forward-icon-url"];
+    const name = isBack ? "SkipBack" : "SkipForward";
+    return core.setupButton(
+      playlistContainer,
+      `${name}${n}`,
+      core.screenButtonLayout()[name],
+      skipIconUrl,
+      () => isBack ? core.back() : core.forward()
+    );
+  }
+  function setupMuteButton(core, playlistContainer, n = "") {
+    return core.setupSwapButton(
+      playlistContainer,
+      `ButtonMute${n}`,
+      new BS.Vector3(core.screenButtonLayout().Mute, 0, 0),
+      {
+        mute: core.params["data-mute-icon-url"],
+        unmute: core.params["data-unmute-icon-url"]
+      },
+      () => core.mute()
+    );
+  }
+  function hasUiKit() {
+    const UIClass = typeof window !== "undefined" && window.BS && (BS.UI || BS.BanterUI);
+    return !!(UIClass && UIClass.prototype && typeof UIClass.prototype.CreateKitButton === "function");
+  }
+
+  // src/core/buttons-playlist.ts
+  function playlistUnavailable(core, reason = "failed") {
+    const what = core.isKaraoke ? "Singers" : "playlist";
+    let logMsg;
+    let screenMsg;
+    switch (reason) {
+      case "no-kit":
+        logMsg = `[Core] Cannot open the ${what} panel: this client does not have the UI Kit.`;
+        screenMsg = `This client can't open the ${what} panel.`;
+        break;
+      case "not-in-world":
+        logMsg = `[Core] Cannot open the ${what} panel: not in a world with the BS SDK.`;
+        screenMsg = `The ${what} panel only works in a world.`;
+        break;
+      case "not-ready":
+        logMsg = `[Core] Cannot open the ${what} panel: the panel is still loading.`;
+        screenMsg = `The ${what} panel is still loading.`;
+        break;
+      default:
+        logMsg = `[Core] Cannot open the ${what} panel: the panel failed to build.`;
+        screenMsg = `Couldn't open the ${what} panel.`;
+        break;
+    }
+    console.warn(logMsg);
+    try {
+      core.notice(screenMsg);
+    } catch (e) {
+      console.error("[Core] Could not show playlist notice:", e);
+    }
+    try {
+      if (core.browser && !core.nativeScreen && typeof Commands !== "undefined" && Commands.SCREEN_NOTICE) {
+        Promise.resolve(core.sendBrowserMessage({ path: Commands.SCREEN_NOTICE, data: { text: screenMsg } }, true)).catch(
+          () => {
+          }
+        );
+      }
+    } catch (e) {
+    }
+  }
+  function openPlaylist(core, where) {
+    if (core.blocked) return;
+    if (core.destroyed) {
+      console.warn("[Core] Cannot open the playlist panel: the player was destroyed.");
+      return;
+    }
+    const now = Date.now();
+    if (core._lastPlaylistToggle && now - core._lastPlaylistToggle < 600) return;
+    core._lastPlaylistToggle = now;
+    if (core.playlistPanel) {
+      console.log("[Core] Playlist button pressed (toggling the in-world panel).");
+      try {
+        Promise.resolve(core.playlistPanel.toggle(where)).catch((e) => {
+          console.error("[Core] Could not open the playlist panel:", e);
+          core.playlistUnavailable("failed");
+        });
+      } catch (e) {
+        console.error("[Core] Could not open the playlist panel:", e);
+        core.playlistUnavailable("failed");
+      }
+      return;
+    }
+    const reason = core.playlistPanelFailed ? "failed" : !core.inWorld() ? "not-in-world" : !hasUiKit() ? "no-kit" : "not-ready";
+    core.playlistUnavailable(reason);
+  }
+  function openPage(core, url) {
+    const shown = core.urlForLog(url);
+    try {
+      if (typeof window.openPage === "function") {
+        console.log("[Core] Opening page with window.openPage:", shown);
+        window.openPage(url);
+        return true;
+      }
+      if (window.banter && typeof window.banter.openPage === "function") {
+        console.log("[Core] Opening page with banter.openPage:", shown);
+        window.banter.openPage(url);
+        return true;
+      }
+      const scene = core.banterScene();
+      if (scene && typeof scene.OpenPage === "function") {
+        console.log("[Core] Opening page with the scene's OpenPage:", shown);
+        scene.OpenPage(url);
+        return true;
+      }
+    } catch (e) {
+      console.error("[Core] Failed to open page:", e);
+      return false;
+    }
+    console.warn(`[Core] No openPage API available. URL: ${shown}`);
+    return false;
+  }
+  function shouldUsePlaylistPanel(core) {
+    if (!window.isBanter) return false;
+    const hasKit = hasUiKit();
+    const mode = String(core.params["playlist-ui"] || "auto").toLowerCase();
+    if (mode === "page") {
+      console.log('[Core] playlist-ui="page" is no longer supported; using the in-world panel instead.');
+    }
+    console.log(
+      `[Core] UI Kit ${hasKit ? "found" : "missing"}: ${hasKit ? "using the in-world panel" : "the in-world playlist panel is unavailable in this client"}.`
+    );
+    return hasKit;
+  }
+  async function setupPlaylistPanel(core) {
+    core.playlistPanelFailed = false;
+    try {
+      if (typeof FvpI18n === "undefined") {
+        let timer;
+        const waited = await Promise.race([
+          core.setupScript(null, "i18n").then(() => true),
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve(false), 8e3);
+          })
+        ]);
+        clearTimeout(timer);
+        if (!waited) console.warn("[Core] i18n.js took over 8s to load: the panel stays in English.");
+      }
+      if (core.destroyed) return;
+      if (typeof FirePlaylistPanel === "undefined") {
+        await core.setupScript(null, "playlist-panel");
+        if (core.destroyed) return;
+      }
+      if (typeof FirePlaylistPanel === "undefined") {
+        throw new Error("FirePlaylistPanel did not load.");
+      }
+      console.log("[Core] Creating the in-world playlist panel.");
+      core.playlistPanel = new FirePlaylistPanel(core);
+      core.playlistPanel.build();
+      markPlaylistReady(core);
+    } catch (e) {
+      console.error("[Core] Could not create the in-world playlist panel:", e);
+      core.playlistPanel = null;
+      core.playlistPanelFailed = true;
+      if (!core.destroyed) markPlaylistReady(core);
+    }
+  }
+
+  // src/core/buttons-singer.ts
+  async function setupJoinLeaveButton(core) {
+    if (!core.playlistContainer || !core.inWorld()) return;
+    core.removeJoinLeaveButton();
+    const token = core.singerToken = {};
+    const made = core.singerButtonElements = [];
+    const alive = () => {
+      if (token === core.singerToken) return true;
+      made.forEach((go) => core.destroyObject(go));
+      return false;
+    };
+    const p = core.params;
+    const world = p["singer-button-space"] === "world";
+    const position = core.toUnityPos(core.vec3(p["singer-button-position"], [0, 0, 0]));
+    const rotation = core.toUnityEuler(core.vec3(p["singer-button-rotation"], [0, 0, 0]));
+    const button = await core.makeObject("FireVPlayer_SingerButton", {
+      parent: world ? null : core.playlistContainer,
+      position,
+      rotation,
+      layer: LAYER_UI
+    });
+    made.push(button);
+    if (!alive()) return;
+    const url = core.assetUrl("SingersButton.png");
+    const front = await core.makeImage("FireVPlayer_SingerButtonFront", button, new BS.Vector3(0, 0, -5e-3), 1, 0.3, url, {
+      made,
+      layer: LAYER_UI
+    });
+    if (!alive()) return;
+    const back2 = await core.makeImage("FireVPlayer_SingerButtonBack", button, new BS.Vector3(0, 0, 5e-3), 1, 0.3, url, {
+      made,
+      layer: LAYER_UI,
+      rotation: new BS.Vector3(0, 180, 0)
+    });
+    if (!alive()) return;
+    await core.addColliderBox(button, new BS.Vector3(1, 0.3, 0.05), true);
+    button.On("click", () => {
+      if (core.blocked) return;
+      core.pressLook(front);
+      core.pressLook(back2);
+      core.openPlaylist("singer");
+    });
+    core.singerLayout = { world, position, rotation, parent: core.buttonsTransform };
+    core.watchSingerButton(button, token);
+    const triggerEnter = p["box-trigger-enter-enabled"] === "true";
+    const triggerExit = p["box-trigger-exit-enabled"] === "true";
+    if (triggerEnter || triggerExit) {
+      const boxTrigger = await core.makeObject("FireVPlayer_BoxTrigger", {
+        parent: core.playlistContainer,
+        position: core.toUnityPos(core.vec3(p["box-trigger-position"], [0, 0, 0])),
+        rotation: core.toUnityEuler(core.vec3(p["box-trigger-rotation"], [0, 0, 0])),
+        scale: core.toVector3(core.vec3(p["box-trigger-scale"], [1, 1, 1])),
+        layer: LAYER_TRIGGER
+      });
+      made.push(boxTrigger);
+      if (!alive()) return;
+      await core.addColliderBox(boxTrigger, new BS.Vector3(1, 1, 1), true);
+      if (core.modernSdk() && typeof BS.ColliderEvents === "function") await core.addComponent(boxTrigger, new BS.ColliderEvents());
+      else if (typeof BS.BanterColliderEvents === "function") await core.addComponent(boxTrigger, new BS.BanterColliderEvents());
+      if (!alive()) return;
+      core.watchBoxTrigger(boxTrigger, triggerEnter, triggerExit);
+    }
+  }
+  function watchBoxTrigger(core, boxTrigger, triggerEnter, triggerExit) {
+    const inside = /* @__PURE__ */ new Set();
+    const isLocal = (d) => {
+      const user = d && d.user;
+      if (!user) return false;
+      const scene = core.banterScene();
+      return user.isLocal === true || !!(scene && scene.localUser && user.uid === scene.localUser.uid);
+    };
+    const part = (d) => {
+      const c = d.collider;
+      return String(c && typeof c === "object" ? c.id || c.name : c != null ? c : d.name);
+    };
+    let hasStarted = false;
+    let hasStartedTimeout;
+    boxTrigger.On("trigger-enter", (e) => {
+      const d = e && e.detail;
+      if (!isLocal(d)) return;
+      const wasOutside = inside.size === 0;
+      inside.add(part(d));
+      if (!wasOutside) return;
+      clearTimeout(hasStartedTimeout);
+      const next = core.nextSinger();
+      if (triggerEnter && next && window.user && next.id === window.user.id && !hasStarted) {
+        if (core.player && core.player.locked) {
+          core.showToast("Player is locked! The host needs to unlock it first!");
+        } else if (core.player && core.player.playlist && core.player.playlist.length) {
+          core.showToast("Wait for the current song to finish!");
+        } else {
+          core.sendMessage({ path: Commands.PLAY_KARAOKE_TRACK });
+          hasStarted = true;
+        }
+      }
+    });
+    boxTrigger.On("trigger-exit", (e) => {
+      const d = e && e.detail;
+      if (!isLocal(d)) return;
+      inside.delete(part(d));
+      if (inside.size > 0) return;
+      clearTimeout(hasStartedTimeout);
+      hasStartedTimeout = setTimeout(() => {
+        if (!hasStarted) return;
+        hasStarted = false;
+        if (!triggerExit) return;
+        const song = core.player && core.player.playlist && core.player.playlist[0];
+        if (song && song.user && window.user && song.user.id === window.user.id) {
+          core.sendMessage({ path: Commands.REMOVE_FROM_PLAYERS, data: window.user.id });
+        }
+      }, 5e3);
+    });
+  }
+  async function watchSingerButton(core, button, token) {
+    const PN = BS.PN || BS.PropertyName;
+    if (typeof button.WatchTransform !== "function" || !PN) return;
+    try {
+      await button.WatchTransform([PN.position, PN.rotation], (t) => {
+        if (token === core.singerToken && t && t.position) core.singerPose = { position: t.position, rotation: t.rotation };
+      });
+    } catch (e) {
+      console.warn("[Core] Could not watch the Singers button:", e);
+    }
+  }
+  function removeJoinLeaveButton(core) {
+    core.singerToken = null;
+    core.singerPose = null;
+    core.singerLayout = null;
+    (core.singerButtonElements || []).forEach((go) => core.destroyObject(go));
+    core.singerButtonElements = [];
+  }
+  function nextSinger(core) {
+    const list = core.player && Array.isArray(core.player.players) ? core.player.players : [];
+    return list.find((p) => p.a !== false) || null;
+  }
+
   // src/core/world.ts
   function volumeShare() {
     return window.__fvpVolume || (window.__fvpVolume = { scale: 1, used: false, cores: /* @__PURE__ */ new Set() });
@@ -1110,535 +1644,7 @@ var __fvpCore = (() => {
     });
   }
 
-  // src/core/buttons.ts
-  function screenButtonLayout(core) {
-    const playPause = core.params["play-pause-button"] !== "false";
-    const reload = core.params["reload-button"] !== "false";
-    if (!playPause && !reload) {
-      return { Playlist: -0.633, SkipBack: -0.332, SkipForward: -0.081, Mute: 0.23, VolumeDown: 0.471, VolumeUp: 0.693 };
-    }
-    const groups = [
-      ["Playlist", reload && "Reload"],
-      [playPause && "PlayPause", "SkipBack", "SkipForward"],
-      ["Mute", "VolumeDown", "VolumeUp"]
-    ].map((g) => g.filter((item) => Boolean(item)));
-    const STEP = 0.24;
-    const GAP = 0.31;
-    const CENTRE = 0.03;
-    const layout = {};
-    let x = 0;
-    groups.forEach((group, i) => {
-      if (i) x += GAP - STEP;
-      group.forEach((name) => {
-        layout[name] = x;
-        x += STEP;
-      });
-    });
-    const shift = CENTRE - (x - STEP) / 2;
-    Object.keys(layout).forEach((name) => {
-      layout[name] = Math.round((layout[name] + shift) * 1e3) / 1e3;
-    });
-    return layout;
-  }
-  async function setupBrowserUi(core) {
-    const p = core.params;
-    const screenPos = core.vec3(p.position, [0, 0, 0]);
-    const yScale = core.vec3(p.scale, [1, 1, 1])[1];
-    const under = [screenPos[0], screenPos[1] - yScale * 0.335, screenPos[2]];
-    const position = p["button-position"] === "0 0 0" && !core.positionIsSet("button-position") ? under : core.vec3(p["button-position"], under);
-    const rotation = core.vec3(p["button-rotation"] === "0 0 0" ? p.rotation : p["button-rotation"], [0, 0, 0]);
-    core.buttonsTransform = {
-      position: core.toUnityPos(position),
-      rotation: core.toUnityEuler(rotation),
-      scale: core.toVector3(core.vec3(p["button-scale"], [1, 1, 1]))
-    };
-    core.playlistContainer = await core.makeObject("FireVPlayer_Buttons", core.buttonsTransform);
-    const row = await core.fillButtonRow(core.playlistContainer);
-    core.playlistButtonHolder = row.playlistHolder;
-    core.playlistButtonText = row.playlistLabel;
-    core.playlistLabelKaraoke = row.labelKaraoke;
-    core.muteButton = row.muteButton;
-    core.playPauseButton = row.playPauseButton;
-    core.extraButtonRows = [];
-    for (const n of core.extraButtonRowNumbers || []) {
-      try {
-        const rot = p[`button-${n}-rotation`];
-        const container = await core.makeObject(`FireVPlayer_Buttons${n}`, {
-          position: core.toUnityPos(core.vec3(p[`button-${n}-position`], under)),
-          rotation: core.toUnityEuler(core.vec3(!rot || rot === "0 0 0" ? p.rotation : rot, [0, 0, 0])),
-          scale: core.toVector3(core.vec3(p[`button-${n}-scale`], [1, 1, 1]))
-        });
-        core.extraButtonRows.push(__spreadValues({ container }, await core.fillButtonRow(container, n)));
-      } catch (e) {
-        console.error(`[Core] Could not create button row ${n}:`, e);
-      }
-    }
-    const labelled = [row, ...core.extraButtonRows].filter((r) => r.playlistHolder);
-    if (labelled.some((r) => r.labelKaraoke !== !!core.isKaraoke)) {
-      core.setPlaylistLabel(!!core.isKaraoke).catch((e) => console.error("[Core] Could not change the Playlist button label:", e));
-    }
-    core.updateScreenButtons();
-  }
-  async function fillButtonRow(core, container, n = "") {
-    const layout = core.screenButtonLayout();
-    const labelKaraoke = !!core.isKaraoke;
-    const playlist = core.hasPlaylistButton(n) ? await core.setupPlaylistButton(container, n) : { holder: null, label: null };
-    await core.setupVolButton(true, container, n);
-    await core.setupVolButton(false, container, n);
-    const muteButton = await core.setupMuteButton(container, n);
-    await core.setupSkipButton(true, container, n);
-    await core.setupSkipButton(false, container, n);
-    if (layout.Reload !== void 0) {
-      await core.setupButton(
-        container,
-        `Reload${n}`,
-        layout.Reload,
-        core.params["data-reload-icon-url"],
-        () => core.reloadScreen()
-      );
-    }
-    let playPauseButton = null;
-    if (layout.PlayPause !== void 0) {
-      playPauseButton = await core.setupSwapButton(
-        container,
-        `ButtonPlayPause${n}`,
-        new BS.Vector3(layout.PlayPause, 0, 0),
-        {
-          pause: core.params["data-pause-icon-url"],
-          play: core.params["data-play-icon-url"]
-        },
-        () => core.sendMessage({ path: Commands.TOGGLE_PAUSE })
-      );
-    }
-    return {
-      playlistHolder: playlist.holder,
-      playlistLabel: playlist.label,
-      labelKaraoke,
-      muteButton,
-      playPauseButton
-    };
-  }
-  function hasPlaylistButton(core, n = "") {
-    return core.params[n ? `button-${n}-playlist` : "button-playlist"] !== "false";
-  }
-  async function setupSwapButton(core, parent, name, position, icons, callback, size = 0.2, alive) {
-    const holder = await core.makeObject(`FireVPlayer_${name}`, { parent, position });
-    if (alive && !alive()) return null;
-    const button = { holder, icons: {}, state: null, shown: true };
-    for (const state of Object.keys(icons)) {
-      const go = await core.makeIconButton(
-        `FireVPlayer_${name}_${state}`,
-        holder,
-        new BS.Vector3(0, 0, 0),
-        size,
-        icons[state],
-        callback,
-        void 0,
-        alive
-      );
-      if (alive && !alive()) return null;
-      button.icons[state] = go;
-      core.setActive(go, false);
-    }
-    const group = Object.values(button.icons);
-    group.forEach((go) => {
-      go.fvpPressGroup = group;
-    });
-    return button;
-  }
-  function showSwapButton(core, button, state, shown = true) {
-    if (!button) return;
-    if (button.shown !== shown) {
-      button.shown = shown;
-      core.setActive(button.holder, shown);
-    }
-    if (button.state === state) return;
-    button.state = state;
-    Object.keys(button.icons).forEach((key) => core.setActive(button.icons[key], key === state));
-  }
-  function isHost(core) {
-    const p = core.player;
-    return !!(p && p.host && window.user && p.host.id === window.user.id);
-  }
-  function updateScreenButtons(core) {
-    const mute2 = core.params.mute === "true" ? "unmute" : "mute";
-    const p = core.player;
-    const play = p && p.paused ? "play" : "pause";
-    const host = core.isHost();
-    core.showSwapButton(core.muteButton, mute2);
-    core.showSwapButton(core.handMuteButton, mute2);
-    core.updateHandVolume();
-    core.showSwapButton(core.playPauseButton, play, host);
-    (core.extraButtonRows || []).forEach((row) => {
-      core.showSwapButton(row.muteButton, mute2);
-      core.showSwapButton(row.playPauseButton, play, host);
-    });
-  }
-  async function setupButton(core, playlistContainer, name, xOffset, iconUrl, callback, text) {
-    const holder = await core.makeObject(`FireVPlayer_Button${name}`, {
-      parent: playlistContainer,
-      position: new BS.Vector3(xOffset, 0, 0)
-    });
-    await core.makeIconButton(`FireVPlayer_Button${name}Icon`, holder, new BS.Vector3(0, 0, 0), 0.2, iconUrl, callback);
-    const label = text ? await core.makeButtonLabel(name, holder, text) : null;
-    return { holder, label };
-  }
-  async function setupPlaylistButton(core, playlistContainer, n = "") {
-    const playlistIconUrl = core.params["data-playlist-icon-url"];
-    const buttonText = core.isKaraoke ? "Singers" : "Playlist";
-    return core.setupButton(
-      playlistContainer,
-      `Playlist${n}`,
-      core.screenButtonLayout().Playlist,
-      playlistIconUrl,
-      () => core.openPlaylist(n ? `row${n}` : void 0),
-      buttonText
-    );
-  }
-  function makeButtonLabel(core, name, holder, text) {
-    return core.makeImage(
-      `FireVPlayer_Button${name}Text`,
-      holder,
-      new BS.Vector3(0, -0.15, -5e-3),
-      0.32,
-      0.08,
-      core.assetUrl(`${text}Label.png`)
-    );
-  }
-  async function setPlaylistLabel(core, karaoke) {
-    if (!core.playlistContainer) return;
-    const token = core.playlistLabelToken = {};
-    const text = karaoke ? "Singers" : "Playlist";
-    if (core.playlistButtonHolder) {
-      const old = core.playlistButtonText;
-      const label = await core.makeButtonLabel("Playlist", core.playlistButtonHolder, text);
-      if (token !== core.playlistLabelToken || !core.playlistButtonHolder) {
-        core.destroyObject(label);
-        return;
-      }
-      core.playlistButtonText = label;
-      core.playlistLabelKaraoke = !!karaoke;
-      core.destroyObject(old);
-    }
-    for (const row of core.extraButtonRows || []) {
-      if (!row.playlistHolder) continue;
-      const was = row.playlistLabel;
-      const made = await core.makeButtonLabel("Playlist", row.playlistHolder, text);
-      if (token !== core.playlistLabelToken || !core.extraButtonRows || !core.extraButtonRows.includes(row)) {
-        core.destroyObject(made);
-        return;
-      }
-      row.playlistLabel = made;
-      row.labelKaraoke = !!karaoke;
-      core.destroyObject(was);
-    }
-  }
-  function setupVolButton(core, isUp, playlistContainer, n = "") {
-    const volIconUrl = isUp ? core.params["data-vol-up-icon-url"] : core.params["data-vol-down-icon-url"];
-    const name = isUp ? "VolumeUp" : "VolumeDown";
-    return core.setupButton(
-      playlistContainer,
-      `${name}${n}`,
-      core.screenButtonLayout()[name],
-      volIconUrl,
-      () => core.volume(isUp)
-    );
-  }
-  function setupSkipButton(core, isBack, playlistContainer, n = "") {
-    const skipIconUrl = isBack ? core.params["data-skip-backward-icon-url"] : core.params["data-skip-forward-icon-url"];
-    const name = isBack ? "SkipBack" : "SkipForward";
-    return core.setupButton(
-      playlistContainer,
-      `${name}${n}`,
-      core.screenButtonLayout()[name],
-      skipIconUrl,
-      () => isBack ? core.back() : core.forward()
-    );
-  }
-  function setupMuteButton(core, playlistContainer, n = "") {
-    return core.setupSwapButton(
-      playlistContainer,
-      `ButtonMute${n}`,
-      new BS.Vector3(core.screenButtonLayout().Mute, 0, 0),
-      {
-        mute: core.params["data-mute-icon-url"],
-        unmute: core.params["data-unmute-icon-url"]
-      },
-      () => core.mute()
-    );
-  }
-  function hasUiKit() {
-    const UIClass = typeof window !== "undefined" && window.BS && (BS.UI || BS.BanterUI);
-    return !!(UIClass && UIClass.prototype && typeof UIClass.prototype.CreateKitButton === "function");
-  }
-  function playlistUnavailable(core, reason = "failed") {
-    const what = core.isKaraoke ? "Singers" : "playlist";
-    let logMsg;
-    let screenMsg;
-    switch (reason) {
-      case "no-kit":
-        logMsg = `[Core] Cannot open the ${what} panel: this client does not have the UI Kit.`;
-        screenMsg = `This client can't open the ${what} panel.`;
-        break;
-      case "not-in-world":
-        logMsg = `[Core] Cannot open the ${what} panel: not in a world with the BS SDK.`;
-        screenMsg = `The ${what} panel only works in a world.`;
-        break;
-      case "not-ready":
-        logMsg = `[Core] Cannot open the ${what} panel: the panel is still loading.`;
-        screenMsg = `The ${what} panel is still loading.`;
-        break;
-      default:
-        logMsg = `[Core] Cannot open the ${what} panel: the panel failed to build.`;
-        screenMsg = `Couldn't open the ${what} panel.`;
-        break;
-    }
-    console.warn(logMsg);
-    try {
-      core.notice(screenMsg);
-    } catch (e) {
-      console.error("[Core] Could not show playlist notice:", e);
-    }
-    try {
-      if (core.browser && !core.nativeScreen && typeof Commands !== "undefined" && Commands.SCREEN_NOTICE) {
-        Promise.resolve(core.sendBrowserMessage({ path: Commands.SCREEN_NOTICE, data: { text: screenMsg } }, true)).catch(
-          () => {
-          }
-        );
-      }
-    } catch (e) {
-    }
-  }
-  function openPlaylist(core, where) {
-    if (core.blocked) return;
-    if (core.destroyed) {
-      console.warn("[Core] Cannot open the playlist panel: the player was destroyed.");
-      return;
-    }
-    const now = Date.now();
-    if (core._lastPlaylistToggle && now - core._lastPlaylistToggle < 600) return;
-    core._lastPlaylistToggle = now;
-    if (core.playlistPanel) {
-      console.log("[Core] Playlist button pressed (toggling the in-world panel).");
-      try {
-        Promise.resolve(core.playlistPanel.toggle(where)).catch((e) => {
-          console.error("[Core] Could not open the playlist panel:", e);
-          core.playlistUnavailable("failed");
-        });
-      } catch (e) {
-        console.error("[Core] Could not open the playlist panel:", e);
-        core.playlistUnavailable("failed");
-      }
-      return;
-    }
-    const reason = core.playlistPanelFailed ? "failed" : !core.inWorld() ? "not-in-world" : !hasUiKit() ? "no-kit" : "not-ready";
-    core.playlistUnavailable(reason);
-  }
-  function openPage(core, url) {
-    const shown = core.urlForLog(url);
-    try {
-      if (typeof window.openPage === "function") {
-        console.log("[Core] Opening page with window.openPage:", shown);
-        window.openPage(url);
-        return true;
-      }
-      if (window.banter && typeof window.banter.openPage === "function") {
-        console.log("[Core] Opening page with banter.openPage:", shown);
-        window.banter.openPage(url);
-        return true;
-      }
-      const scene = core.banterScene();
-      if (scene && typeof scene.OpenPage === "function") {
-        console.log("[Core] Opening page with the scene's OpenPage:", shown);
-        scene.OpenPage(url);
-        return true;
-      }
-    } catch (e) {
-      console.error("[Core] Failed to open page:", e);
-      return false;
-    }
-    console.warn(`[Core] No openPage API available. URL: ${shown}`);
-    return false;
-  }
-  function shouldUsePlaylistPanel(core) {
-    if (!window.isBanter) return false;
-    const hasKit = hasUiKit();
-    const mode = String(core.params["playlist-ui"] || "auto").toLowerCase();
-    if (mode === "page") {
-      console.log('[Core] playlist-ui="page" is no longer supported; using the in-world panel instead.');
-    }
-    console.log(
-      `[Core] UI Kit ${hasKit ? "found" : "missing"}: ${hasKit ? "using the in-world panel" : "the in-world playlist panel is unavailable in this client"}.`
-    );
-    return hasKit;
-  }
-  async function setupPlaylistPanel(core) {
-    core.playlistPanelFailed = false;
-    try {
-      if (typeof FvpI18n === "undefined") {
-        let timer;
-        const waited = await Promise.race([
-          core.setupScript(null, "i18n").then(() => true),
-          new Promise((resolve) => {
-            timer = setTimeout(() => resolve(false), 8e3);
-          })
-        ]);
-        clearTimeout(timer);
-        if (!waited) console.warn("[Core] i18n.js took over 8s to load: the panel stays in English.");
-      }
-      if (core.destroyed) return;
-      if (typeof FirePlaylistPanel === "undefined") {
-        await core.setupScript(null, "playlist-panel");
-        if (core.destroyed) return;
-      }
-      if (typeof FirePlaylistPanel === "undefined") {
-        throw new Error("FirePlaylistPanel did not load.");
-      }
-      console.log("[Core] Creating the in-world playlist panel.");
-      core.playlistPanel = new FirePlaylistPanel(core);
-      core.playlistPanel.build();
-      markPlaylistReady(core);
-    } catch (e) {
-      console.error("[Core] Could not create the in-world playlist panel:", e);
-      core.playlistPanel = null;
-      core.playlistPanelFailed = true;
-      if (!core.destroyed) markPlaylistReady(core);
-    }
-  }
-  async function setupJoinLeaveButton(core) {
-    if (!core.playlistContainer || !core.inWorld()) return;
-    core.removeJoinLeaveButton();
-    const token = core.singerToken = {};
-    const made = core.singerButtonElements = [];
-    const alive = () => {
-      if (token === core.singerToken) return true;
-      made.forEach((go) => core.destroyObject(go));
-      return false;
-    };
-    const p = core.params;
-    const world = p["singer-button-space"] === "world";
-    const position = core.toUnityPos(core.vec3(p["singer-button-position"], [0, 0, 0]));
-    const rotation = core.toUnityEuler(core.vec3(p["singer-button-rotation"], [0, 0, 0]));
-    const button = await core.makeObject("FireVPlayer_SingerButton", {
-      parent: world ? null : core.playlistContainer,
-      position,
-      rotation,
-      layer: LAYER_UI
-    });
-    made.push(button);
-    if (!alive()) return;
-    const url = core.assetUrl("SingersButton.png");
-    const front = await core.makeImage("FireVPlayer_SingerButtonFront", button, new BS.Vector3(0, 0, -5e-3), 1, 0.3, url, {
-      made,
-      layer: LAYER_UI
-    });
-    if (!alive()) return;
-    const back2 = await core.makeImage("FireVPlayer_SingerButtonBack", button, new BS.Vector3(0, 0, 5e-3), 1, 0.3, url, {
-      made,
-      layer: LAYER_UI,
-      rotation: new BS.Vector3(0, 180, 0)
-    });
-    if (!alive()) return;
-    await core.addColliderBox(button, new BS.Vector3(1, 0.3, 0.05), true);
-    button.On("click", () => {
-      if (core.blocked) return;
-      core.pressLook(front);
-      core.pressLook(back2);
-      core.openPlaylist("singer");
-    });
-    core.singerLayout = { world, position, rotation, parent: core.buttonsTransform };
-    core.watchSingerButton(button, token);
-    const triggerEnter = p["box-trigger-enter-enabled"] === "true";
-    const triggerExit = p["box-trigger-exit-enabled"] === "true";
-    if (triggerEnter || triggerExit) {
-      const boxTrigger = await core.makeObject("FireVPlayer_BoxTrigger", {
-        parent: core.playlistContainer,
-        position: core.toUnityPos(core.vec3(p["box-trigger-position"], [0, 0, 0])),
-        rotation: core.toUnityEuler(core.vec3(p["box-trigger-rotation"], [0, 0, 0])),
-        scale: core.toVector3(core.vec3(p["box-trigger-scale"], [1, 1, 1])),
-        layer: LAYER_TRIGGER
-      });
-      made.push(boxTrigger);
-      if (!alive()) return;
-      await core.addColliderBox(boxTrigger, new BS.Vector3(1, 1, 1), true);
-      if (core.modernSdk() && typeof BS.ColliderEvents === "function") await core.addComponent(boxTrigger, new BS.ColliderEvents());
-      else if (typeof BS.BanterColliderEvents === "function") await core.addComponent(boxTrigger, new BS.BanterColliderEvents());
-      if (!alive()) return;
-      core.watchBoxTrigger(boxTrigger, triggerEnter, triggerExit);
-    }
-  }
-  function watchBoxTrigger(core, boxTrigger, triggerEnter, triggerExit) {
-    const inside = /* @__PURE__ */ new Set();
-    const isLocal = (d) => {
-      const user = d && d.user;
-      if (!user) return false;
-      const scene = core.banterScene();
-      return user.isLocal === true || !!(scene && scene.localUser && user.uid === scene.localUser.uid);
-    };
-    const part = (d) => {
-      const c = d.collider;
-      return String(c && typeof c === "object" ? c.id || c.name : c != null ? c : d.name);
-    };
-    let hasStarted = false;
-    let hasStartedTimeout;
-    boxTrigger.On("trigger-enter", (e) => {
-      const d = e && e.detail;
-      if (!isLocal(d)) return;
-      const wasOutside = inside.size === 0;
-      inside.add(part(d));
-      if (!wasOutside) return;
-      clearTimeout(hasStartedTimeout);
-      const next = core.nextSinger();
-      if (triggerEnter && next && window.user && next.id === window.user.id && !hasStarted) {
-        if (core.player && core.player.locked) {
-          core.showToast("Player is locked! The host needs to unlock it first!");
-        } else if (core.player && core.player.playlist && core.player.playlist.length) {
-          core.showToast("Wait for the current song to finish!");
-        } else {
-          core.sendMessage({ path: Commands.PLAY_KARAOKE_TRACK });
-          hasStarted = true;
-        }
-      }
-    });
-    boxTrigger.On("trigger-exit", (e) => {
-      const d = e && e.detail;
-      if (!isLocal(d)) return;
-      inside.delete(part(d));
-      if (inside.size > 0) return;
-      clearTimeout(hasStartedTimeout);
-      hasStartedTimeout = setTimeout(() => {
-        if (!hasStarted) return;
-        hasStarted = false;
-        if (!triggerExit) return;
-        const song = core.player && core.player.playlist && core.player.playlist[0];
-        if (song && song.user && window.user && song.user.id === window.user.id) {
-          core.sendMessage({ path: Commands.REMOVE_FROM_PLAYERS, data: window.user.id });
-        }
-      }, 5e3);
-    });
-  }
-  async function watchSingerButton(core, button, token) {
-    const PN = BS.PN || BS.PropertyName;
-    if (typeof button.WatchTransform !== "function" || !PN) return;
-    try {
-      await button.WatchTransform([PN.position, PN.rotation], (t) => {
-        if (token === core.singerToken && t && t.position) core.singerPose = { position: t.position, rotation: t.rotation };
-      });
-    } catch (e) {
-      console.warn("[Core] Could not watch the Singers button:", e);
-    }
-  }
-  function removeJoinLeaveButton(core) {
-    core.singerToken = null;
-    core.singerPose = null;
-    core.singerLayout = null;
-    (core.singerButtonElements || []).forEach((go) => core.destroyObject(go));
-    core.singerButtonElements = [];
-  }
-  function nextSinger(core) {
-    const list = core.player && Array.isArray(core.player.players) ? core.player.players : [];
-    return list.find((p) => p.a !== false) || null;
-  }
+  // src/core/buttons-volume.ts
   function setVolume(core, isUp, amount) {
     if (isUp) {
       core.params.volume += amount || 1;

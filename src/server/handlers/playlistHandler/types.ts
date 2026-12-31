@@ -1,8 +1,6 @@
 // Types for the playlist handler.
 
-import { lists } from './deps.js';
 import type { PlayerUser, SharedListRecord, VideoItem } from '../../../shared/common.js';
-import { updateVotes } from './votes.js';
 
 export interface PlaylistSocket {
   i: string;

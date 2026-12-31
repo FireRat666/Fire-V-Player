@@ -1,23 +1,16 @@
 // Generated from src/server/streaming.ts by `npm run build`. Do not edit directly.
 
-const { TtlCache } = require("./cache.js");
-const MediaSources = require("../public/media-sources.js");
-const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
-const TIMEOUT_MS = 12e3;
-const PAGE_TTL_MS = 3 * 60 * 60 * 1e3;
-const CATALOG_TTL_MS = 6 * 60 * 60 * 1e3;
-const CATALOG_RETRY_MS = 5 * 60 * 1e3;
-const NASA_TTL_MS = 60 * 60 * 1e3;
-const MAX_EPISODES = 300;
-const EPISODES_AT_ONCE = 4;
-const SERIES_DEADLINE_MS = 6e4;
-const PARTIAL_TTL_MS = 60 * 1e3;
-const MAX_RESULTS = 40;
-const SKIP_CATEGORIES = /* @__PURE__ */ new Set(["recommended_for_you", "continue_watching", "queue", "weekly_watchlist"]);
-const cache = new TtlCache({ maxEntries: 400 });
-const episodeCache = new TtlCache({ maxEntries: 3e3 });
-const clean = (s, max = 200) => String(s || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
-const decodeEntities = (s) => String(s || "").replace(/&#(\d+);/g, (m, n) => Number(n) > 0 && Number(n) <= 1114111 ? String.fromCodePoint(Number(n)) : m).replace(/&#x([0-9a-f]+);/gi, (m, n) => parseInt(n, 16) > 0 && parseInt(n, 16) <= 1114111 ? String.fromCodePoint(parseInt(n, 16)) : m).replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+// src/server/streaming/deps.ts
+var { TtlCache } = require("./cache.js");
+var MediaSources = require("../public/media-sources.js");
+
+// src/server/streaming/common.ts
+var UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+var TIMEOUT_MS = 12e3;
+var MAX_RESULTS = 40;
+var cache = new TtlCache({ maxEntries: 400 });
+var clean = (s, max = 200) => String(s || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+var decodeEntities = (s) => String(s || "").replace(/&#(\d+);/g, (m, n) => Number(n) > 0 && Number(n) <= 1114111 ? String.fromCodePoint(Number(n)) : m).replace(/&#x([0-9a-f]+);/gi, (m, n) => parseInt(n, 16) > 0 && parseInt(n, 16) <= 1114111 ? String.fromCodePoint(parseInt(n, 16)) : m).replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
 async function readLimited(res, max, tooBig) {
   const reader = res.body.getReader();
   const chunks = [];
@@ -37,7 +30,7 @@ async function readLimited(res, max, tooBig) {
   }
   return Buffer.concat(chunks);
 }
-const https = (url) => String(url || "").startsWith("//") ? `https:${url}` : String(url || "");
+var https = (url) => String(url || "").startsWith("//") ? `https:${url}` : String(url || "");
 async function fetchText(url, info) {
   const res = await fetch(url, { headers: { "user-agent": UA, "accept-language": "en" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (info) {
@@ -47,17 +40,21 @@ async function fetchText(url, info) {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.text();
 }
+
+// src/server/streaming/tubi-pages.ts
+var PAGE_TTL_MS = 3 * 60 * 60 * 1e3;
+var episodeCache = new TtlCache({ maxEntries: 3e3 });
 function parseTubiData(html) {
   const start = html.indexOf("window.__data=");
   if (start < 0) throw new Error("Couldn't read that Tubi page.");
-  const end = html.indexOf("<\/script>", start);
+  const end = html.indexOf("</script>", start);
   const body = html.slice(start + "window.__data=".length, end).trim().replace(/;\s*$/, "").replace(/:undefined(?=[,}\]])/g, ":null");
   return JSON.parse(body);
 }
 function parseTubiSeasons(html) {
   const start = html.indexOf("window.__REACT_QUERY_STATE__=");
   if (start < 0) return null;
-  const end = html.indexOf("<\/script>", start);
+  const end = html.indexOf("</script>", start);
   try {
     const body = html.slice(start + "window.__REACT_QUERY_STATE__=".length, end).trim().replace(/;\s*$/, "").replace(/([:[,])undefined(?=[,}\]])/g, "$1null");
     const parsed = JSON.parse(body);
@@ -98,9 +95,9 @@ function tubiPicture(c) {
   const list = c && (c.thumbnails || c.landscape_images || c.posterarts) || [];
   return https(list[0] || "");
 }
-const TUBI_PICTURES = /^https:\/\/canvas-lb\.tubitv\.com\/[A-Za-z0-9_=\/.-]{1,400}$/;
-const MAX_PICTURE_BYTES = 3 * 1024 * 1024;
-const pictureCache = new TtlCache({ maxEntries: 400 });
+var TUBI_PICTURES = /^https:\/\/canvas-lb\.tubitv\.com\/[A-Za-z0-9_=\/.-]{1,400}$/;
+var MAX_PICTURE_BYTES = 3 * 1024 * 1024;
+var pictureCache = new TtlCache({ maxEntries: 400 });
 function tubiPictureFile(url) {
   const strUrl = String(url || "");
   if (!TUBI_PICTURES.test(strUrl)) return Promise.reject(new Error("That isn't a Tubi picture."));
@@ -167,6 +164,15 @@ function tubiEpisode(id) {
     return tubiItem(c, "episode");
   });
 }
+
+// src/server/streaming/tubi-lists.ts
+var CATALOG_TTL_MS = 6 * 60 * 60 * 1e3;
+var CATALOG_RETRY_MS = 5 * 60 * 1e3;
+var MAX_EPISODES = 300;
+var EPISODES_AT_ONCE = 4;
+var SERIES_DEADLINE_MS = 6e4;
+var PARTIAL_TTL_MS = 60 * 1e3;
+var SKIP_CATEGORIES = /* @__PURE__ */ new Set(["recommended_for_you", "continue_watching", "queue", "weekly_watchlist"]);
 async function tubiSeries(id, season, limit) {
   const key = `tubi:series:${id}:${season != null && season !== "" ? season : "all"}${limit ? `:${limit}` : ""}`;
   const list = await cache.remember(key, PAGE_TTL_MS, () => readTubiSeries(id, season, limit));
@@ -273,7 +279,7 @@ function tubiCategory(slug) {
     return { title: clean(info.title ? `Tubi: ${info.title}` : `Tubi: ${slug}`, 120), items };
   });
 }
-const MENU_PAGES = ["featured", "most_popular", "action"];
+var MENU_PAGES = ["featured", "most_popular", "action"];
 function tubiCategories() {
   return cache.remember("tubi:categories", CATALOG_TTL_MS, async () => {
     let lastError;
@@ -331,8 +337,11 @@ async function searchTubi(term) {
   };
   return catalog.map((e) => ({ e, s: score(e) })).filter((x) => x.s >= 0).sort((a, b) => b.s - a.s).slice(0, MAX_RESULTS).map((x) => x.e.item);
 }
-const NASA_API = "https://plus.nasa.gov/wp-json/wp/v2";
-const NASA_FIELDS = "_fields=id,link,title,meta,featured_image,date";
+
+// src/server/streaming/nasa.ts
+var NASA_TTL_MS = 60 * 60 * 1e3;
+var NASA_API = "https://plus.nasa.gov/wp-json/wp/v2";
+var NASA_FIELDS = "_fields=id,link,title,meta,featured_image,date";
 async function nasaApi(path) {
   const res = await fetch(`${NASA_API}/${path}`, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!res.ok) throw new Error("Couldn't reach NASA+. Try again in a moment.");
@@ -392,6 +401,8 @@ function nasaSeries(slug) {
     return { title: clean(`NASA+: ${decodeEntities(first.name)}`, 120), items };
   });
 }
+
+// src/server/streaming/links.ts
 async function resolveLink(link) {
   const media = MediaSources.detect(link);
   if (!media) return null;
@@ -452,6 +463,8 @@ async function loadList(source) {
   const videos = list.items.filter((item) => !/^https:\/\/tubitv\.com\/series\//.test(item.link));
   return { title: list.title, items: videos.map(strip), partial: !!list.partial, truncated: !!list.truncated };
 }
+
+// src/server/streaming.ts
 module.exports = {
   resolveLink,
   resolveLinks,

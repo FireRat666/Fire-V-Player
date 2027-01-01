@@ -27,16 +27,31 @@ export function updateAvailable(core: CoreState): string {
 }
 
 /**
- * Waits for the new player to start, or for UPDATE_START_MS once its core.js is here: it then goes
- * on starting by itself (connecting again until it can).
+ * Waits for the new player to start (true), or for UPDATE_START_MS once its core.js is here (false):
+ * it then goes on starting by itself (connecting again until it can).
  */
-async function started(ready: Promise<void>): Promise<void> {
+async function started(ready: Promise<void>): Promise<boolean> {
   let done = false;
   ready.then(() => { done = true; }, () => { done = true; });
   for (let waited = 0; ; waited += 250) {
     await new Promise(resolve => setTimeout(resolve, 250));
-    if (done || (window.videoPlayerCore && waited >= UPDATE_START_MS)) return;
+    if (done || (window.videoPlayerCore && waited >= UPDATE_START_MS)) return done;
   }
+}
+
+/**
+ * Opens the panel again once the new player has started, however long that takes: a press kept for
+ * it (see openPlaylist in src/shared/open-playlist.ts) only lasts 15 seconds. Not if that player
+ * has gone by then, or the viewer has opened the panel already (the same press would close it).
+ */
+async function reopenPanel(FVP: FireVPlayerBuildInfo, ready: Promise<void>): Promise<void> {
+  const core = window.videoPlayerCore as unknown as CoreState | null | undefined;
+  try {
+    await ready;
+  } catch (e) {}
+  if (!core || core.destroyed || (window.videoPlayerCore as unknown) !== core) return;
+  if (core.playlistPanel && core.playlistPanel.visible) return;
+  if (FVP.openPlaylist) FVP.openPlaylist();
 }
 
 /**
@@ -84,10 +99,13 @@ export async function updatePlayer(core: CoreState): Promise<boolean> {
     globals[name] = undefined;
   });
   FVP.staleFiles = [];
+  let ready: Promise<void> = Promise.resolve();
+  let done = true;
   for (let i = 0; i < UPDATE_TRIES; i++) {
     FVP.keep = keep;
     const player = (await FVP.startPlayer!(source, mode)) as { ready?: Promise<void> } | undefined;
-    if (player && player.ready) await started(player.ready);
+    ready = (player && player.ready) || Promise.resolve();
+    done = await started(ready);
     if (window.videoPlayerCore) break;
     // core.js didn't load (the connection dropped just now): nothing is running, so start afresh.
     window.playlistPlayerInstance = window.karaokePlayerInstance = null;
@@ -95,6 +113,7 @@ export async function updatePlayer(core: CoreState): Promise<boolean> {
     await new Promise(resolve => setTimeout(resolve, UPDATE_TRY_EVERY_MS));
   }
   delete FVP.keep;
-  if (window.videoPlayerCore && FVP.openPlaylist) FVP.openPlaylist();
+  const reopened = reopenPanel(FVP, ready);
+  if (done) await reopened;
   return true;
 }

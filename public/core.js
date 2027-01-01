@@ -4678,8 +4678,18 @@ var __fvpCore = (() => {
     });
     for (let waited = 0; ; waited += 250) {
       await new Promise((resolve) => setTimeout(resolve, 250));
-      if (done || window.videoPlayerCore && waited >= UPDATE_START_MS) return;
+      if (done || window.videoPlayerCore && waited >= UPDATE_START_MS) return done;
     }
+  }
+  async function reopenPanel(FVP, ready) {
+    const core = window.videoPlayerCore;
+    try {
+      await ready;
+    } catch (e) {
+    }
+    if (!core || core.destroyed || window.videoPlayerCore !== core) return;
+    if (core.playlistPanel && core.playlistPanel.visible) return;
+    if (FVP.openPlaylist) FVP.openPlaylist();
   }
   async function updatePlayer(core) {
     const want = core.updateAvailable();
@@ -4719,17 +4729,21 @@ var __fvpCore = (() => {
       globals[name] = void 0;
     });
     FVP.staleFiles = [];
+    let ready = Promise.resolve();
+    let done = true;
     for (let i = 0; i < UPDATE_TRIES; i++) {
       FVP.keep = keep;
       const player = await FVP.startPlayer(source, mode);
-      if (player && player.ready) await started(player.ready);
+      ready = player && player.ready || Promise.resolve();
+      done = await started(ready);
       if (window.videoPlayerCore) break;
       window.playlistPlayerInstance = window.karaokePlayerInstance = null;
       console.warn(`[Core] The updated player did not start (try ${i + 1} of ${UPDATE_TRIES}).`);
       await new Promise((resolve) => setTimeout(resolve, UPDATE_TRY_EVERY_MS));
     }
     delete FVP.keep;
-    if (window.videoPlayerCore && FVP.openPlaylist) FVP.openPlaylist();
+    const reopened = reopenPanel(FVP, ready);
+    if (done) await reopened;
     return true;
   }
 

@@ -167,3 +167,32 @@ test('a connection that fails as the new player starts does not hold it up', asy
   assert.equal(site.down, 0);
   assert.equal(type().again, true, 'the same visit');
 });
+
+test('a new player that takes longer to start than the update waits still opens its panel, once it has started', async () => {
+  const site = { build: OLD };
+  const { win } = await page(site);
+  win.videoPlayerCore.serverVersion = NEW;
+  site.build = NEW;
+  let opened = 0;
+  Object.defineProperty(win.FireVPlayer, 'openPlaylist', { get: () => () => { opened++; }, set() {}, configurable: true });
+  // Its core.js is here, but it isn't ready until the test says so.
+  let begin;
+  const startPlayer = win.FireVPlayer.startPlayer;
+  const slow = starts => async (...args) => Object.defineProperty(await starts(...args), 'ready', { value: new Promise(r => { begin = r; }) });
+  let starts = startPlayer;
+  Object.defineProperty(win.FireVPlayer, 'startPlayer', { get: () => slow(starts), set: fn => { starts = fn; }, configurable: true });
+  assert.equal(await win.videoPlayerCore.updatePlayer(), true);
+  assert.equal(opened, 0, 'not before it has started');
+  begin();
+  await wait(() => opened);
+  assert.equal(opened, 1);
+
+  // Opened by the viewer meanwhile: the same press would close it.
+  win.videoPlayerCore.serverVersion = '2027-01-03 (ccccccc)';
+  site.build = '2027-01-03 (ccccccc)';
+  assert.equal(await win.videoPlayerCore.updatePlayer(), true);
+  win.videoPlayerCore.playlistPanel = { visible: true, destroy() {} };
+  begin();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(opened, 1);
+});

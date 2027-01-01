@@ -1,5 +1,6 @@
 // The More view as it is now: its switches, dropdowns and host controls.
 
+import { RESOLUTION_SLOW } from './constants';
 import { controlLevels, lyricsSong, modeName, ytVideoNow } from './actions';
 import { setOnOff } from './elements';
 import type { DropdownChoice, PlayerStateData, YouTubeTrackEntry } from './external';
@@ -55,8 +56,11 @@ export function renderMore(panel: PanelState, player: PlayerStateData, host: boo
   if (panel.audioDropdown) setDropdownValue(panel, panel.audioDropdown, panel.core.audioMode());
   if (panel.resolutionDropdown) {
     const [dw, dh] = [panel.core.defaultResolution(), Math.round((panel.core.defaultResolution() * 9) / 16)];
+    const widths = panel.core.screenResolutionChoices();
+    // Only where 4K can be picked (or is the world's own): a standalone headset stops below it.
+    panel.display(panel.resolutionNote, Math.max(dw, ...widths) >= RESOLUTION_SLOW);
     const opts: DropdownChoice[] = ([['default', `${panel.tr('Default')} (${dw} × ${dh})`, true]] as DropdownChoice[]).concat(
-      panel.core.screenResolutionChoices().map(w => [String(w), `${w} × ${Math.round((w * 9) / 16)}`, true] as DropdownChoice)
+      widths.map(w => [String(w), `${w} × ${Math.round((w * 9) / 16)}`, true] as DropdownChoice)
     );
     setDropdownChoices(panel, panel.resolutionDropdown, opts);
     // A saved width that is now the world's default is the Default choice (it isn't in the list).

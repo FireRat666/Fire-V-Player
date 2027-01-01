@@ -1097,6 +1097,19 @@ test('parity: Browse window, radio checks, Tubi offers, and Donate window', asyn
 });
 
 // New since the conversion, so there's no original to compare with.
+test('the resolution setting says 4K can be slow, only where 4K can be picked or is the world\'s own', async () => {
+  for (const [choices, world, says] of [[[1280, 2560], 1600, false], [[1280, 2560, 3840], 1600, true], [[1280, 2560], 3840, true]]) {
+    const env = createEnv(BUILT_SRC, {});
+    env.core.screenResolutionChoices = () => choices;
+    env.core.defaultResolution = () => world;
+    await env.panel.build();
+    await env.panel.open();
+    env.panel.setView('more');
+    assert.equal(env.panel.cache.get(env.panel.resolutionNote).display !== 'none', says);
+  }
+});
+
+// New since the conversion, so there's no original to compare with.
 test('the button beside the search box opens a grid of the sites, and one is picked from it', async () => {
   for (const [opts, count, lines] of [[{}, 27, 5], [{ allowUntrusted: true }, 28, 5], [{ allowUntrusted: true, allowMature: true }, 29, 6], [{ karaoke: true }, 8, 3]]) {
     const env = createEnv(BUILT_SRC, opts);

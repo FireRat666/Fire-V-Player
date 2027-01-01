@@ -4,6 +4,7 @@ var FVP_STRINGS = typeof FVP_STRINGS === 'undefined' ? {} : FVP_STRINGS;
 FVP_STRINGS["zh"] = {
   "\"{title}\" can't play here.": "“{title}”无法在这里播放。",
   "(toward the hand)": "（朝向手的一侧）",
+  "3840 × 2160 (4K) can make the space run slower for you, mostly with videos that aren't from YouTube.": "3840 × 2160（4K）可能会让你的空间运行变慢，尤其是播放非 YouTube 视频时。",
   "A live video: everyone to where it is live now (host)": "直播视频：让所有人回到当前直播进度（主持人）",
   "Accent": "强调色",
   "Add": "添加",

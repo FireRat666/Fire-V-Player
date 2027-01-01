@@ -4,6 +4,7 @@ var FVP_STRINGS = typeof FVP_STRINGS === 'undefined' ? {} : FVP_STRINGS;
 FVP_STRINGS["ja"] = {
   "\"{title}\" can't play here.": "「{title}」はここでは再生できません。",
   "(toward the hand)": "（手の側）",
+  "3840 × 2160 (4K) can make the space run slower for you, mostly with videos that aren't from YouTube.": "3840 × 2160（4K）にすると、特に YouTube 以外の動画で、自分のスペースの動作が遅くなることがあります。",
   "A live video: everyone to where it is live now (host)": "ライブ動画：全員を現在のライブ位置へ（ホスト）",
   "Accent": "アクセントカラー",
   "Add": "追加",

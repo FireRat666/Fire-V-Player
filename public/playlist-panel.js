@@ -47,6 +47,7 @@ var __fvpPlaylistPanel = (() => {
 
   // src/playlist-panel/constants.ts
   var LIST_WINDOW = 20;
+  var RESOLUTION_SLOW = 3840;
   var DRAG_BAR_W = 440;
   var DRAG_BAR_H = 44;
   var DRAG_GRIP_IDLE = "#9a9aa0";
@@ -3352,8 +3353,10 @@ var __fvpPlaylistPanel = (() => {
     if (panel.audioDropdown) setDropdownValue(panel, panel.audioDropdown, panel.core.audioMode());
     if (panel.resolutionDropdown) {
       const [dw, dh] = [panel.core.defaultResolution(), Math.round(panel.core.defaultResolution() * 9 / 16)];
+      const widths = panel.core.screenResolutionChoices();
+      panel.display(panel.resolutionNote, Math.max(dw, ...widths) >= RESOLUTION_SLOW);
       const opts = [["default", `${panel.tr("Default")} (${dw} × ${dh})`, true]].concat(
-        panel.core.screenResolutionChoices().map((w2) => [String(w2), `${w2} × ${Math.round(w2 * 9 / 16)}`, true])
+        widths.map((w2) => [String(w2), `${w2} × ${Math.round(w2 * 9 / 16)}`, true])
       );
       setDropdownChoices(panel, panel.resolutionDropdown, opts);
       const w = panel.core.viewerResolution;
@@ -5849,6 +5852,12 @@ var __fvpPlaylistPanel = (() => {
         panel.render();
       },
       { width: "300px" }
+    );
+    panel.resolutionNote = await label(
+      panel,
+      mine,
+      "3840 × 2160 (4K) can make the space run slower for you, mostly with videos that aren't from YouTube.",
+      { fontSize: "16px", color: "#ffd54f", marginTop: "2px", marginBottom: "6px", whiteSpace: "normal", flexShrink: 0, display: "none" }
     );
     const sound = kitOption(panel, mine, "Sound", "Your sound: all round you (2D) or from the screen (3D)");
     panel.audioDropdown = kitDropdown(

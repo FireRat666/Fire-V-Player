@@ -243,6 +243,12 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
     },
     { width: '300px' }
   );
+  panel.resolutionNote = await label(
+    panel,
+    mine as PanelElement,
+    "3840 × 2160 (4K) can make the space run slower for you, mostly with videos that aren't from YouTube.",
+    { fontSize: '16px', color: '#ffd54f', marginTop: '2px', marginBottom: '6px', whiteSpace: 'normal', flexShrink: 0, display: 'none' }
+  );
   const sound = kitOption(panel, mine, 'Sound', 'Your sound: all round you (2D) or from the screen (3D)');
   panel.audioDropdown = kitDropdown(
     panel,

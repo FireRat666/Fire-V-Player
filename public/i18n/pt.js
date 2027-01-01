@@ -4,6 +4,7 @@ var FVP_STRINGS = typeof FVP_STRINGS === 'undefined' ? {} : FVP_STRINGS;
 FVP_STRINGS["pt"] = {
   "\"{title}\" can't play here.": "\"{title}\" não pode ser reproduzido aqui.",
   "(toward the hand)": "(para a mão)",
+  "3840 × 2160 (4K) can make the space run slower for you, mostly with videos that aren't from YouTube.": "3840 × 2160 (4K) pode deixar o espaço mais lento para você, principalmente com vídeos que não são do YouTube.",
   "A live video: everyone to where it is live now (host)": "Um vídeo ao vivo: todos para o ponto ao vivo agora (anfitrião)",
   "Accent": "Cor de destaque",
   "Add": "Adicionar",

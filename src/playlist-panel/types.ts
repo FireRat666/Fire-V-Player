@@ -569,6 +569,7 @@ export interface PanelState {
   ytCaptionOption?: PanelElement;
   ytCaptionDropdown?: BSUIKitDropdown;
   resolutionDropdown?: BSUIKitDropdown;
+  resolutionNote?: PanelElement;
   audioDropdown?: BSUIKitDropdown;
   fadeToggle?: BSUIKitToggle;
   handBtn?: PanelElement;

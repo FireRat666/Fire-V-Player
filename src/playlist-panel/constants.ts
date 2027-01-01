@@ -7,6 +7,8 @@ import type { AccentName, BrowsePlace, BrowseSiteKey, SearchSourceKey, ThemeName
 // make hundreds of them, so the rows are a fixed pool, built a few at a time after the panel
 // opens, and refilled as the window moves.
 export const LIST_WINDOW = 20;
+/** A screen this wide or wider can slow the space down while the browser plays (109 frames a second instead of 120 on a fast PC), so the panel says so. */
+export const RESOLUTION_SLOW = 3840;
 // The drag bar under the panel (see buildDragBar), in its UI's pixels, and its grip's colour when
 // it isn't being dragged (it's the accent while it is).
 export const DRAG_BAR_W = 440;

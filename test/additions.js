@@ -100,6 +100,9 @@ const ADDED = {
       this.savePlaylistNote = await note(this.hostSection, "Saving puts a copy in Lists, for this room only. It's temporary: any host can remove it, and it goes when nobody has used this room for a week.");\n`],
     ['      this.display(this.shuffleBtn, host && hasPlaylist);\n', '      this.display(this.shuffleBtn, host && hasPlaylist);\n      this.display(this.savePlaylistBtn, host && hasPlaylist);\n      this.display(this.savePlaylistNote, host && hasPlaylist);\n'],
     ["      ['↻', 'Reload the video, for you only, if it froze'],\n", "      ['↻', 'Reload the video, for you only, if it froze'],\n      ...(this.karaoke ? [] : [['@fvp:repeat-one', 'Repeat the playing video until you turn it off (host)'], ['@search', 'Find a video in the playlist'], ['▶|', 'On a video in the list: play it next (host)']]),\n"],
+    // 4K can be slow (playlist-panel-parity.test.js).
+    ["    const sound = this.kitOption(mine, 'Sound',", `    this.resolutionNote = await this.label(mine, "3840 × 2160 (4K) can make the space run slower for you, mostly with videos that aren't from YouTube.", { fontSize: '16px', color: '#ffd54f', marginTop: '2px', marginBottom: '6px', whiteSpace: 'normal', flexShrink: 0, display: 'none' });\n    const sound = this.kitOption(mine, 'Sound',`],
+    ["      const opts = [['default',", "      this.display(this.resolutionNote, Math.max(dw, ...this.core.screenResolutionChoices()) >= 3840);\n      const opts = [['default',"],
     // The default playlist's button on the empty list (clear-playlist.test.js).
     ["    this.emptyLabel.SetStyles({ flexShrink: 0, marginTop: '12px' });\n", `    this.emptyLabel.SetStyles({ flexShrink: 0, marginTop: '12px' });
     if (!this.karaoke) this.emptyDefaultBtn = await this.button(list, '↻ Load Default Playlist', () => {}, { display: 'none', alignSelf: 'center', marginTop: '16px', backgroundColor: '#2e7d32' });\n`],

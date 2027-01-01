@@ -111,6 +111,10 @@ function makeDbHarness(opts = {}) {
           if (opts.findAllErrors && opts.findAllErrors[dataKey]) throw opts.findAllErrors[dataKey];
           return (opts.sourceData && opts.sourceData[dataKey]) || [];
         },
+        async count() {
+          events.push(['count', name, seq._id]);
+          return (opts.destinationCounts && opts.destinationCounts[dataKey]) || 0;
+        },
         async destroy(q) {
           events.push(['destroy', name, seq._id, { where: q.where, truncate: q.truncate, tx: q.transaction.id }]);
         },
@@ -135,7 +139,8 @@ function makeDbHarness(opts = {}) {
       pg: fakePg,
       './models/playerState': makeFakeModelFactory('PlayerState', 'states'),
       './models/blockedUser': makeFakeModelFactory('BlockedUser', 'blocked'),
-      './models/sharedLog': makeFakeModelFactory('SharedLog', 'logs')
+      './models/sharedLog': makeFakeModelFactory('SharedLog', 'logs'),
+      './models/lyricsFix': makeFakeModelFactory('LyricsFix', 'lyrics')
     }
   };
 }
@@ -183,6 +188,8 @@ test('parity: URL SSL rewriting, initialization, RLS policies, and error handlin
         }
       }
     },
+    { name: 'the same NEW_DATABASE_URL copies nothing', env: { DATABASE_URL: 'postgres://u:p@host/db', NEW_DATABASE_URL: 'postgres://u:p@host/db' } },
+    { name: 'a blank NEW_DATABASE_URL copies nothing', env: { DATABASE_URL: 'postgres://u:p@host/db', NEW_DATABASE_URL: '   ' } },
     {
       name: 'authenticate error falls back to in-memory',
       env: { DATABASE_URL: 'postgres://u:p@host/db' },
@@ -216,78 +223,77 @@ test('parity: URL SSL rewriting, initialization, RLS policies, and error handlin
   }
 });
 
-test('parity: one-time data migration (full, missing source tables, empty, rollback, same/blank URL)', async () => {
-  const { orig, built, virtualFilename } = readServerSources(REL, 'FVP_TEST_DB_PATH');
-  const OLD_URL = 'postgres://user:pass@old-host.example.com:5432/old_database_name';
-  const NEW_URL = 'postgres://user:pass@new-host.example.com:5432/new_database_name';
+const OLD_URL = 'postgres://user:hunter2@old-host.example.com:5432/old_database_name';
+const NEW_URL = 'postgres://user:hunter2@new-host.example.com:5432/new_database_name';
+const missingTable = () => Object.assign(new Error('missing'), { original: { code: '42P01' } });
+const ALL_DATA = {
+  states: [{ instanceId: 'room1', playerData: {} }],
+  blocked: [{ userId: 'u1', name: 'Bad' }],
+  logs: [{ code: 'ABC1234', text: 'log text' }],
+  lyrics: [{ song: 'abc', matchId: 5, shift: 2 }]
+};
 
-  const scenarios = [
-    {
-      name: 'full migration of all three tables',
-      env: { DATABASE_URL: OLD_URL, NEW_DATABASE_URL: NEW_URL },
-      sourceData: {
-        states: [{ instanceId: 'room1', playerData: {} }],
-        blocked: [{ userId: 'u1', name: 'Bad' }],
-        logs: [{ code: 'ABC1234', text: 'log text' }]
-      }
-    },
-    {
-      name: 'source missing blocked_users and shared_logs tables (42P01)',
-      env: { DATABASE_URL: OLD_URL, NEW_DATABASE_URL: NEW_URL },
-      sourceData: { states: [{ instanceId: 'room1', playerData: {} }] },
-      findAllErrors: {
-        blocked: Object.assign(new Error('missing'), { original: { code: '42P01' } }),
-        logs: Object.assign(new Error('missing'), { original: { code: '42P01' } })
-      }
-    },
-    {
-      name: 'source blocked_users fails with non-42P01 error',
-      env: { DATABASE_URL: OLD_URL, NEW_DATABASE_URL: NEW_URL },
-      sourceData: { states: [] },
-      findAllErrors: { blocked: Object.assign(new Error('timeout'), { original: { code: '57014' } }) }
-    },
-    {
-      name: 'all tables empty skips transaction but closes oldSequelize',
-      env: { DATABASE_URL: OLD_URL, NEW_DATABASE_URL: NEW_URL },
-      sourceData: { states: [], blocked: [], logs: [] }
-    },
-    {
-      name: 'transaction failure rolls back and falls back to in-memory',
-      env: { DATABASE_URL: OLD_URL, NEW_DATABASE_URL: NEW_URL },
-      sourceData: { states: [{ instanceId: 'r', playerData: {} }], blocked: [{ userId: 'u1' }] },
-      bulkCreateError: { model: 'BlockedUser', error: new Error('constraint violation') }
-    },
-    {
-      name: 'same URL skips migration',
-      env: { DATABASE_URL: OLD_URL, NEW_DATABASE_URL: OLD_URL }
-    },
-    {
-      name: 'whitespace NEW_DATABASE_URL skips migration',
-      env: { DATABASE_URL: OLD_URL, NEW_DATABASE_URL: '   ' }
-    }
-  ];
+// Starts the built server/db.js with an old and a new database, and says what it did.
+async function move(opts) {
+  const { built, virtualFilename } = readServerSources(REL, 'FVP_TEST_DB_PATH');
+  const h = makeDbHarness(opts);
+  const mod = loadCjsModule(built, {
+    filename: virtualFilename,
+    mocks: h.mocks,
+    globals: { process: { env: { DATABASE_URL: OLD_URL, NEW_DATABASE_URL: NEW_URL } }, console: h.logs.console, Date: h.clock.Date, URL }
+  });
+  const result = await mod.exports.initializeDatabase();
+  const named = name => h.events.filter(e => e[0] === name);
+  return {
+    dbConnected: result.dbConnected,
+    log: JSON.stringify(h.logs.entries),
+    copied: named('bulkCreate').map(e => e[1]),
+    intoNew: named('bulkCreate').every(e => e[2] === 1),
+    emptied: named('destroy').length,
+    committed: named('transaction.commit').length,
+    rolledBack: named('transaction.rollback').length,
+    closedOld: named('close').some(e => e[1] === 2)
+  };
+}
 
-  for (const sc of scenarios) {
-    const run = async source => {
-      const h = makeDbHarness(sc);
-      const mod = loadCjsModule(source, {
-        filename: virtualFilename,
-        mocks: h.mocks,
-        globals: { process: { env: { ...sc.env } }, console: h.logs.console, Date: h.clock.Date }
-      });
-      const result = await mod.exports.initializeDatabase();
-      return {
-        result,
-        required: mod.required,
-        sequelizeCalls: h.sequelizeCalls,
-        umzugCalls: h.umzugCalls,
-        events: h.events,
-        logs: h.logs.entries
-      };
-    };
+test('moving to a new database copies every table into it, and the log has no password', async () => {
+  const r = await move({ sourceData: ALL_DATA });
+  assert.deepStrictEqual(r.copied, ['PlayerState', 'BlockedUser', 'SharedLog', 'LyricsFix']);
+  assert.ok(r.intoNew && r.dbConnected && r.closedOld);
+  assert.equal(r.committed, 1);
+  assert.equal(r.emptied, 0);
+  assert.ok(!r.log.includes('hunter2') && !r.log.includes('user:'));
+  assert.ok(r.log.includes('old-host.example.com:5432') && r.log.includes('new-host.example.com:5432'));
+});
 
-    const b = await run(built);
-    const o = await run(orig);
-    assert.deepStrictEqual(b, o, sc.name);
+test('a later start with both addresses still set leaves the new database as it is', async () => {
+  for (const destinationCounts of [{ states: 3 }, { blocked: 1 }]) {
+    const r = await move({ sourceData: ALL_DATA, destinationCounts });
+    assert.deepStrictEqual(r.copied, []);
+    assert.equal(r.emptied, 0);
+    assert.ok(r.dbConnected && r.closedOld);
   }
+});
+
+test('an old database without the newer tables still moves, and an empty one copies nothing', async () => {
+  const older = await move({
+    sourceData: { states: ALL_DATA.states },
+    findAllErrors: { blocked: missingTable(), logs: missingTable(), lyrics: missingTable() }
+  });
+  assert.deepStrictEqual(older.copied, ['PlayerState']);
+  assert.ok(older.dbConnected);
+  const empty = await move({});
+  assert.deepStrictEqual(empty.copied, []);
+  assert.equal(empty.committed, 0);
+  assert.ok(empty.dbConnected && empty.closedOld);
+});
+
+test('a move that fails is undone, and nothing is saved that visit', async () => {
+  const failed = await move({ sourceData: ALL_DATA, bulkCreateError: { model: 'BlockedUser', error: new Error('constraint violation') } });
+  assert.equal(failed.rolledBack, 1);
+  assert.equal(failed.committed, 0);
+  assert.equal(failed.dbConnected, false);
+  const unread = await move({ findAllErrors: { blocked: Object.assign(new Error('timeout'), { original: { code: '57014' } }) } });
+  assert.equal(unread.dbConnected, false);
+  assert.deepStrictEqual(unread.copied, []);
 });

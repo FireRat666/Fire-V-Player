@@ -101,6 +101,13 @@ const runMigrations = async () => {
   await umzug.up();
   console.log("Migrations are up to date.");
 };
+const databaseHost = (dbUrl) => {
+  try {
+    return new URL(dbUrl).host;
+  } catch {
+    return "(an address that could not be read)";
+  }
+};
 const runOneTimeMigration = async () => {
   const oldDbUrl = process.env.DATABASE_URL;
   const newDbUrl = process.env.NEW_DATABASE_URL;
@@ -108,8 +115,8 @@ const runOneTimeMigration = async () => {
     return;
   }
   console.log("!!! New database URL detected. Starting automated data migration. !!!");
-  console.log(`Source:      ${oldDbUrl.substring(0, 40)}...`);
-  console.log(`Destination: ${newDbUrl.substring(0, 40)}...`);
+  console.log(`Source:      ${databaseHost(oldDbUrl)}`);
+  console.log(`Destination: ${databaseHost(newDbUrl)}`);
   const oldSequelize = createSequelizeInstance(oldDbUrl);
   if (!oldSequelize) {
     console.error("Could not create connection to the old database. Aborting migration.");
@@ -124,8 +131,16 @@ const runOneTimeMigration = async () => {
   const SharedLogModel = require("./models/sharedLog");
   const OldSharedLog = SharedLogModel(oldSequelize, DataTypes);
   const NewSharedLog = SharedLogModel(sequelize, DataTypes);
+  const LyricsFixModel = require("./models/lyricsFix");
+  const OldLyricsFix = LyricsFixModel(oldSequelize, DataTypes);
+  const NewLyricsFix = LyricsFixModel(sequelize, DataTypes);
   console.log("Applying the schema to the destination database...");
   await runMigrations();
+  if (await NewPlayerState.count() > 0 || await NewBlockedUser.count() > 0) {
+    await oldSequelize.close();
+    console.log("The new database already has data, so nothing is copied into it. DATABASE_URL can be set to it now, and NEW_DATABASE_URL removed.");
+    return;
+  }
   console.log("Fetching all data from the source database...");
   const allStates = await OldPlayerState.findAll({ raw: true });
   console.log(`Found ${allStates.length} player state records to migrate.`);
@@ -147,24 +162,34 @@ const runOneTimeMigration = async () => {
     if (e.original && e.original.code === "42P01") console.log("The source database has no shared logs table, so there are no shared logs to migrate.");
     else throw err;
   }
-  if (allStates.length > 0 || blockedUsers.length > 0 || sharedLogs.length > 0) {
+  let lyricsFixes = [];
+  try {
+    lyricsFixes = await OldLyricsFix.findAll({ raw: true });
+    console.log(`Found ${lyricsFixes.length} lyrics corrections to migrate.`);
+  } catch (err) {
+    const e = err;
+    if (e.original && e.original.code === "42P01") console.log("The source database has no lyrics corrections table, so there are none to migrate.");
+    else throw err;
+  }
+  if (allStates.length > 0 || blockedUsers.length > 0 || sharedLogs.length > 0 || lyricsFixes.length > 0) {
     const transaction = await sequelize.transaction();
     try {
       console.log("Starting transaction on destination database...");
       if (allStates.length > 0) {
-        await NewPlayerState.destroy({ where: {}, truncate: true, transaction });
-        console.log("Destination player state table truncated.");
         await NewPlayerState.bulkCreate(allStates, { transaction });
         console.log("All player state records inserted into destination database.");
       }
       if (blockedUsers.length > 0) {
-        await NewBlockedUser.destroy({ where: {}, truncate: true, transaction });
         await NewBlockedUser.bulkCreate(blockedUsers, { transaction });
         console.log("All blocked users inserted into destination database.");
       }
       if (sharedLogs.length > 0) {
         await NewSharedLog.bulkCreate(sharedLogs, { transaction, ignoreDuplicates: true });
         console.log("All shared logs inserted into destination database.");
+      }
+      if (lyricsFixes.length > 0) {
+        await NewLyricsFix.bulkCreate(lyricsFixes, { transaction, ignoreDuplicates: true });
+        console.log("All lyrics corrections inserted into destination database.");
       }
       await transaction.commit();
       console.log("Transaction committed.");

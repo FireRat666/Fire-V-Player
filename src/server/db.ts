@@ -155,10 +155,21 @@ const runMigrations = async (): Promise<void> => {
   console.log('Migrations are up to date.');
 };
 
+/** Where a database is, for the log: its address without the user name and password in it. */
+const databaseHost = (dbUrl: string): string => {
+  try {
+    return new URL(dbUrl).host;
+  } catch {
+    return '(an address that could not be read)';
+  }
+};
+
 /**
  * Performs a one-time automated data migration from `DATABASE_URL` to `NEW_DATABASE_URL`
  * if both environment variables are set and differ.
- * Migrates all records in a single database transaction.
+ * Migrates all records in a single database transaction. Only into a database without any rooms or
+ * blocked users yet: this runs at every start while both addresses are set, and copying again would
+ * put the rooms back as they were and lose anyone blocked since.
  *
  * @returns {Promise<void>}
  */
@@ -171,8 +182,8 @@ const runOneTimeMigration = async (): Promise<void> => {
   }
 
   console.log('!!! New database URL detected. Starting automated data migration. !!!');
-  console.log(`Source:      ${oldDbUrl.substring(0, 40)}...`);
-  console.log(`Destination: ${newDbUrl.substring(0, 40)}...`);
+  console.log(`Source:      ${databaseHost(oldDbUrl)}`);
+  console.log(`Destination: ${databaseHost(newDbUrl)}`);
 
   const oldSequelize = createSequelizeInstance(oldDbUrl);
   if (!oldSequelize) {
@@ -189,11 +200,20 @@ const runOneTimeMigration = async (): Promise<void> => {
   const SharedLogModel = require('./models/sharedLog') as typeof import('./models/sharedLog');
   const OldSharedLog = SharedLogModel(oldSequelize, DataTypes);
   const NewSharedLog = SharedLogModel(sequelize!, DataTypes);
+  const LyricsFixModel = require('./models/lyricsFix') as typeof import('./models/lyricsFix');
+  const OldLyricsFix = LyricsFixModel(oldSequelize, DataTypes);
+  const NewLyricsFix = LyricsFixModel(sequelize!, DataTypes);
 
   // The destination needs every table before anything is copied into it (this is a no-op for
   // tables it already has; the usual run after this finds nothing left to do).
   console.log('Applying the schema to the destination database...');
   await runMigrations();
+
+  if (await NewPlayerState.count() > 0 || await NewBlockedUser.count() > 0) {
+    await oldSequelize.close();
+    console.log('The new database already has data, so nothing is copied into it. DATABASE_URL can be set to it now, and NEW_DATABASE_URL removed.');
+    return;
+  }
 
   console.log('Fetching all data from the source database...');
   const allStates = await OldPlayerState.findAll({ raw: true });
@@ -220,28 +240,40 @@ const runOneTimeMigration = async (): Promise<void> => {
     else throw err;
   }
 
-  if (allStates.length > 0 || blockedUsers.length > 0 || sharedLogs.length > 0) {
+  // Songs' lyrics as people corrected them (see server/lyrics-memory.js). A source database from
+  // before them has no table yet.
+  let lyricsFixes: Array<InstanceType<typeof OldLyricsFix>> = [];
+  try {
+    lyricsFixes = await OldLyricsFix.findAll({ raw: true });
+    console.log(`Found ${lyricsFixes.length} lyrics corrections to migrate.`);
+  } catch (err) {
+    const e = err as PgDatabaseError;
+    if (e.original && e.original.code === '42P01') console.log('The source database has no lyrics corrections table, so there are none to migrate.');
+    else throw err;
+  }
+
+  if (allStates.length > 0 || blockedUsers.length > 0 || sharedLogs.length > 0 || lyricsFixes.length > 0) {
     const transaction = await sequelize!.transaction();
     try {
       console.log('Starting transaction on destination database...');
       if (allStates.length > 0) {
-        await NewPlayerState.destroy({ where: {}, truncate: true, transaction });
-        console.log('Destination player state table truncated.');
         await NewPlayerState.bulkCreate(allStates, { transaction });
         console.log('All player state records inserted into destination database.');
       }
       if (blockedUsers.length > 0) {
         // Keeps each entry's original dates (bulkCreate only fills in missing ones).
-        await NewBlockedUser.destroy({ where: {}, truncate: true, transaction });
         await NewBlockedUser.bulkCreate(blockedUsers, { transaction });
         console.log('All blocked users inserted into destination database.');
       }
       if (sharedLogs.length > 0) {
-        // Keeps each log's original date, so it still goes a week after it was shared. Added to
-        // those already there (this runs at each start while both addresses are set, and logs
-        // shared since on the new database stay); one whose code is there already is kept as it is.
+        // Keeps each log's original date, so it still goes a week after it was shared. One whose
+        // code is there already is kept as it is.
         await NewSharedLog.bulkCreate(sharedLogs, { transaction, ignoreDuplicates: true });
         console.log('All shared logs inserted into destination database.');
+      }
+      if (lyricsFixes.length > 0) {
+        await NewLyricsFix.bulkCreate(lyricsFixes, { transaction, ignoreDuplicates: true });
+        console.log('All lyrics corrections inserted into destination database.');
       }
       await transaction.commit();
       console.log('Transaction committed.');

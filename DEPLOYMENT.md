@@ -125,7 +125,7 @@ The migration is triggered by setting both a `DATABASE_URL` (for the old DB) and
 
 3.  **Trigger the Migration:**
     -   From the Render dashboard, manually restart your web service by going to the "Manual Deploy" menu and selecting "Restart service".
-    -   On startup, the application will detect both database URLs, apply the schema to the new database, and copy all data (player state and the blacklist) from the old `DATABASE_URL` to the `NEW_DATABASE_URL`. A source database from before the blacklist existed just has no blocked users to copy.
+    -   On startup, the application will detect both database URLs, apply the schema to the new database, and copy all data (player state, the blacklist, shared logs and lyrics corrections) from the old `DATABASE_URL` to the `NEW_DATABASE_URL`. A source database from before the blacklist existed just has no blocked users to copy. This happens once: when the new database already has rooms or blocked users in it, nothing is copied, so a restart before step 5 doesn't undo what changed since.
 
 4.  **Verify Success:**
     -   Go to the "Logs" tab for your service. You should see log messages like `!!! New database URL detected...` followed by `✔✔✔ Application will now use the new database. ✔✔✔`.

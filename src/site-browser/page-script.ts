@@ -126,7 +126,8 @@ export const PAGE_SCRIPT = `(function () {
     for (var i = -1; i < as.length; i++) {
       var a = i < 0 ? el : as[i];
       if (i < 0 && !(a.matches && a.matches('a[href]'))) continue;
-      if (!/^https?:/.test(a.href)) continue;
+      // A button made as a link goes nowhere.
+      if (!/^https?:/.test(a.href) || /^(#|$)/.test(a.getAttribute('href'))) continue;
       var url = a.href, name = String(a.getAttribute('title') || a.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 200);
       if (!seen[url]) {
         if (list.length >= most) return [];
@@ -136,12 +137,23 @@ export const PAGE_SCRIPT = `(function () {
     }
     return list;
   }
+  // Each link once, where it first is, with the first name it has.
+  function once(list) {
+    var seen = {};
+    return list.filter(function (l) {
+      var had = seen[l.url];
+      if (!had) { seen[l.url] = l; return true; }
+      if (!had.title) had.title = l.title;
+      if (!l.weak) had.weak = undefined;
+      return false;
+    });
+  }
   // The nearest links round an element: its card's.
   function linksRound(el) {
     for (var i = 0; el && el !== document.body && i < 9; i++, el = el.parentElement) {
       if (!el.querySelectorAll) continue;
       var list = linksIn(el, 12);
-      if (list.length) return list.concat(el.parentElement && el.parentElement !== document.body ? linksIn(el.parentElement, 12) : []);
+      if (list.length) return once(list.concat(el.parentElement && el.parentElement !== document.body ? linksIn(el.parentElement, 12) : []));
     }
     return [];
   }
@@ -149,9 +161,9 @@ export const PAGE_SCRIPT = `(function () {
     var el = e.target;
     if (!el || (bar && bar.contains(el))) return;
     clicked = { at: Date.now(), href: location.href, links: linksRound(el) };
-    // SoundCloud and JioSaavn ask a visitor to sign in instead of playing a song from a list. The
+    // These ask a visitor to sign in instead of playing a song from a list. The
     // Fire Player needs no account for it, so the song whose play button was pressed is offered.
-    var press = /(soundcloud|jiosaavn)\\.com$/.test(location.hostname) && el.closest && el.closest('a,button,[role="button"],.o-snippet__action');
+    var press = /(soundcloud|jiosaavn|mixcloud)\\.com$/.test(location.hostname) && el.closest && el.closest('a,button,[role="button"],.o-snippet__action');
     if (press && clicked.links.length && /(^|[^a-z])play([^a-z]|$)|playButton|o-snippet__action/i.test([press.getAttribute('aria-label'), press.title, press.className].join(' '))) {
       send({ type: 'playing', links: weak(clicked.links) });
       nowTold = 'pressed';
@@ -204,7 +216,7 @@ export const PAGE_SCRIPT = `(function () {
     }
     bars.forEach(function (b) { links = links.concat(linksIn(b, 40)); });
     // A bar that names the song without a link to it (Audius): the link on the page of that name,
-    // the one whose card has the bar's other words (who it's by) first.
+    // the one nearest the bar's other words (who it's by) first.
     if (meta && meta.title) texts.push(String(meta.title).trim());
     bars.forEach(function (b) {
       var w = document.createTreeWalker(b, 4), n;
@@ -219,8 +231,11 @@ export const PAGE_SCRIPT = `(function () {
         var at = texts.indexOf(as[i].textContent.replace(/\\s+/g, ' ').trim());
         if (at < 0 || !/^https?:/.test(as[i].href)) continue;
         var card = as[i], score = 0;
-        for (var up = 0; up < 5 && card.parentElement; up++) card = card.parentElement;
-        texts.forEach(function (t, k) { if (k !== at && card.textContent.indexOf(t) >= 0) score++; });
+        // Nearer words count for more: a card's own, rather than the next card's.
+        for (var up = 6; up > 0 && card.parentElement && card.parentElement !== document.body; up--) {
+          card = card.parentElement;
+          texts.forEach(function (t, k) { if (k !== at && t !== texts[at] && card.textContent.indexOf(t) >= 0) score += up; });
+        }
         named.push({ url: as[i].href, title: texts[at], at: at, score: score });
       }
       named.sort(function (a, b) { return a.at - b.at || b.score - a.score; });
@@ -250,7 +265,7 @@ export const PAGE_SCRIPT = `(function () {
     var now = null;
     try { now = playingLinks(media); } catch (e) {}
     if (!now || !now.links.length) return;
-    now.links = now.links.slice(0, 40);
+    now.links = once(now.links).slice(0, 40);
     var key = JSON.stringify(now.links.map(function (l) { return l.url; }));
     if (key === nowTold) return;
     nowTold = key;

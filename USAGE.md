@@ -357,12 +357,12 @@ In the panel, Tubi is searched from your own device, as Tubi's own site searches
 
 A Tubi series in the panel's results has **▼ Episodes**, which opens its episodes in the Lists tab, season 1 first, each titled with its season and number (`S01:E03 - ...`): add the ones you want, play one now or next, or add them all with **+ All**. Episodes are listed across all the seasons, up to 300 in all, when Tubi's page lists every season; when it doesn't, only the first season is listed, at most its first 20 episodes, and the list says it's incomplete. Some episodes may show without their details (a title from their season and number) until they're looked up.
 
-**Browse** (in the panel, beside the search box) opens the picked site in a browser window beside the panel, to look around it as you would on a computer. Every site in the grid has it except **Screen Share**. Open a video's, song's, film's or station's own page, and a bar on the page and the panel offer to add it. On Shoutcast and internet-radio.com, pressing Play on a station does it too, as do Shoutcast's download links. A few work a little differently:
+**Browse** (in the panel, beside the search box) opens the picked site in a browser window beside the panel, to look around it as you would on a computer. Every site in the grid has it except **Screen Share**. Open a video's, song's, film's or station's own page, and a bar on the page and the panel offer to add it. So does playing something from a list: whatever plays aloud on the page is offered, without opening its own page, and the offer follows the site on to its next song. (SoundCloud, Mixcloud and JioSaavn may ask you to sign in instead of playing a song; pressing its play button offers it all the same, as the player needs no account.) On Shoutcast and internet-radio.com, pressing Play on a station does it too, as do Shoutcast's download links. A few work a little differently:
 
 - A **Tubi** series opens its episodes in Lists.
 - An **Internet Archive** item with several songs has **Pick Songs**, which lists them in Search. Collections aren't offered, only what's in them.
 - **Hayasaka** opens JioSaavn's site, as its songs are JioSaavn's and only JioSaavn has a page for each.
-- Some sites may ask you to accept cookies, or check that you're not a robot, first.
+- Some sites may ask you to accept cookies, or check that you're not a robot, first. The player's own screen does the same for YouTube, Twitch, SoundCloud, Mixcloud and Vimeo: when one doesn't start, your screen becomes one you can click, to answer what the site asks.
 
 The window moves with the panel, and closes when the panel does or with **✕ Close Browser**. The site's own player plays in the window too, so pause it there if you only wanted to look.
 

@@ -101,6 +101,11 @@ export class VideoElementSource extends BaseMediaSource {
     }
     this.pendingSeek = opts.start > 0 ? opts.start : null; // a seek waiting until the file can go there
 
+    // A BeatSaver map marked as for adults is checked first too, as an Internet Archive file is below.
+    if (media.type === 'beatsaver' && !this.matureAllowed(opts)) {
+      this.checkRating(opts, () => this.loadStream(opts, el));
+      return;
+    }
     if (media.stream) {
       this.loadStream(opts, el);
       return;

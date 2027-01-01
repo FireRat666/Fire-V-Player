@@ -2505,3 +2505,26 @@ test('parity: NoReferrerLoader default 20s timeout exact boundary (19999ms vs 20
     return snapshots;
   });
 });
+
+test('a BeatSaver song is checked before it plays where titles for adults are not allowed', async () => {
+  const link = 'https://beatsaver.com/maps/1a2b';
+  const play = async (allowMature, rating) => {
+    const asked = [];
+    const env = createEnv(BUILT_SRC, { allowMature });
+    env.setFetchHandler(url => {
+      asked.push(String(url).replace(/\?.*/, ''));
+      if (/rating/.test(url)) return rating();
+      return Promise.resolve({ ok: false, json: async () => ({ error: 'enough' }) });
+    });
+    env.ms.loadMedia(link, 0);
+    await env.flushMicrotasks();
+    await env.flushMicrotasks();
+    env.ms.stopSource();
+    return asked;
+  };
+  const says = mature => () => Promise.resolve({ ok: true, json: async () => ({ mature }) });
+  assert.deepEqual(await play(false, says(true)), ['/api/rating']);
+  assert.deepEqual(await play(false, () => Promise.reject(new Error('down'))), ['/api/rating']);
+  assert.deepEqual(await play(false, says(false)), ['/api/rating', '/api/stream']);
+  assert.deepEqual(await play(true, says(true)), ['/api/stream']);
+});

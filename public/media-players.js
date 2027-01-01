@@ -1954,6 +1954,10 @@
         el.textTracks.addEventListener("addtrack", () => this.applyCaptions());
       }
       this.pendingSeek = opts.start > 0 ? opts.start : null;
+      if (media.type === "beatsaver" && !this.matureAllowed(opts)) {
+        this.checkRating(opts, () => this.loadStream(opts, el));
+        return;
+      }
       if (media.stream) {
         this.loadStream(opts, el);
         return;

@@ -96,6 +96,8 @@ export const PAGE_SCRIPT = `(function () {
   var last = '', timer = 0, moved = 0, told = null;
   function tellPage() {
     var href = location.href, msg = { type: 'page', url: href, title: document.title };
+    // An Owncast stream's own site, which only its page tells from any other: its address is marked.
+    if (location.pathname === '/' && /Owncast v\\d/.test(String(window.configHydration || ''))) msg.url = location.origin + '/#owncast';
     told = msg.title;
     // An Internet Archive collection has an address like a film's, so the Archive is asked.
     var item = /^(www\\.)?archive\\.org$/.test(location.hostname) && /^\\/details\\/([A-Za-z0-9._-]{1,200})/.exec(location.pathname);
@@ -312,6 +314,15 @@ export const PAGE_SCRIPT = `(function () {
       var row = a.closest('tr');
       var name = row && row.querySelector('td.radio-name');
       send({ type: 'station', id: m[1], name: name ? String(name.textContent || '').trim() : '', genre: '' });
+    }, true);
+  }
+  // Owncast's directory opens each stream in a new tab, which there are none of here.
+  if (/^(owncast\\.directory|directory\\.owncast\\.online)$/.test(location.hostname)) {
+    document.addEventListener('click', function (e) {
+      var a = e.target && e.target.closest && e.target.closest('a[target="_blank"]');
+      if (!a || !/^https?:/.test(a.href)) return;
+      e.preventDefault(); e.stopPropagation();
+      location.href = a.href;
     }, true);
   }
   // internet-radio.com plays a station from its Play button, which holds the stream. Its own player

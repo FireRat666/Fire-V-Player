@@ -1659,7 +1659,7 @@
       })
     ).then((body) => {
       if (source.destroyed) return;
-      if (media && (media.type === "tubi" || media.type === "peertube") && body.mature !== false && !source.matureAllowed(opts)) {
+      if (media && (media.type === "tubi" || media.type === "peertube" || media.type === "owncast") && body.mature !== false && !source.matureAllowed(opts)) {
         source.refuseMature(opts);
         return;
       }
@@ -2363,6 +2363,83 @@
     }
   };
 
+  // src/media-players/streamable-source.ts
+  var SITE = "https://streamable.com";
+  var ASK_EVERY_MS = 1e3;
+  var END_S = 0.5;
+  var StreamableSource = class extends WidgetSource {
+    constructor(opts, media) {
+      super(opts, `${SITE}/e/${media.id}`);
+      this.length = 0;
+      this.onMessage = (e) => {
+        if (this.destroyed || e.origin !== SITE || e.source !== this.frame.contentWindow) return;
+        let msg = null;
+        try {
+          msg = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+        } catch (err) {
+        }
+        if (msg && msg.context === "player.js") this.heardBack(msg);
+      };
+      window.addEventListener("message", this.onMessage);
+      this.waitForLoad("Streamable");
+    }
+    tell(method, value) {
+      const frame = this.frame.contentWindow;
+      if (frame) frame.postMessage(JSON.stringify({ context: "player.js", version: "0.0.11", method, value, listener: method }), SITE);
+    }
+    heardBack(msg) {
+      if (msg.event === "ready") {
+        if (this.ready) return;
+        this.tell("addEventListener", "timeupdate");
+        this.tell("setLoop", false);
+        this.begin();
+        this.askTimer = setInterval(() => {
+          if (!this.reported) this.tell("getDuration");
+          this.tell("getPaused");
+        }, ASK_EVERY_MS);
+      } else if (msg.event === "timeupdate") {
+        const v = msg.value || {};
+        const seconds = Number(v.seconds);
+        this.setLength(v.duration);
+        if (!isFinite(seconds)) return;
+        if (!this.playing && !this.wantPaused && this.at !== void 0 && seconds > this.at && seconds - this.at < 2) this.setState(true);
+        this.at = seconds;
+        this.progress(seconds);
+      } else if (msg.event === "getDuration") {
+        this.setLength(msg.value);
+      } else if (msg.event === "getPaused" && msg.value === true) {
+        const ended = this.length > 0 && this.at !== void 0 && this.at >= this.length - END_S;
+        if (this.playing || ended !== !!this.ended) this.setState(false, ended);
+      }
+    }
+    setLength(seconds) {
+      const n = Number(seconds);
+      if (!(n > 0) || !isFinite(n)) return;
+      this.length = n;
+      this.reportDuration(n);
+    }
+    start() {
+      this.tell("play");
+    }
+    stop() {
+      this.tell("pause");
+    }
+    goTo(seconds) {
+      this.at = void 0;
+      this.tell("setCurrentTime", seconds);
+    }
+    applyVolume() {
+      const v = this.heard();
+      this.tell("setVolume", v);
+      this.tell(v > 0 ? "unmute" : "mute");
+    }
+    destroy() {
+      clearInterval(this.askTimer);
+      window.removeEventListener("message", this.onMessage);
+      super.destroy();
+    }
+  };
+
   // src/media-players/vimeo-source.ts
   var SHOW_AFTER_MS2 = 15e3;
   var VimeoSource = class extends BaseMediaSource {
@@ -2574,6 +2651,7 @@
       else if (media.type === "sdq") this.source = new SdqSource(opts, media);
       else if (media.type === "soundcloud") this.source = new SoundCloudSource(opts, media);
       else if (media.type === "mixcloud") this.source = new MixcloudSource(opts, media);
+      else if (media.type === "streamable") this.source = new StreamableSource(opts, media);
       else if (media.type === "amhook") {
         const message = "am-hook and Fantastic songs require the in-world screen to load the song page.";
         this.source = new NoticeSource({ container: this.container }, message);

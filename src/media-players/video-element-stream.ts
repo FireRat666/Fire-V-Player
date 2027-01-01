@@ -101,8 +101,8 @@ export function loadServerStream(source: VideoElementSource, opts: MediaSourceOp
     )
     .then(body => {
       if (source.destroyed) return;
-      // A Tubi or PeerTube title for adults, where this viewer's world doesn't allow them.
-      if (media && (media.type === 'tubi' || media.type === 'peertube') && body.mature !== false && !source.matureAllowed(opts)) {
+      // A Tubi, PeerTube or Owncast title for adults, where this viewer's world doesn't allow them.
+      if (media && (media.type === 'tubi' || media.type === 'peertube' || media.type === 'owncast') && body.mature !== false && !source.matureAllowed(opts)) {
         source.refuseMature(opts);
         return;
       }

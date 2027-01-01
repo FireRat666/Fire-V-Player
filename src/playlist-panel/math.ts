@@ -138,6 +138,8 @@ export function sourceName(link: string | null | undefined): string {
     tubi: 'Tubi',
     bilibili: 'Bilibili',
     peertube: 'PeerTube',
+    owncast: 'Owncast',
+    streamable: 'Streamable',
     beatsaver: 'BeatSaver',
     soundcloud: 'SoundCloud',
     audiomack: 'Audiomack',

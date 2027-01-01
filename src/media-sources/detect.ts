@@ -2,7 +2,7 @@
 
 import { parseAmHookSong } from './am-hook';
 import type { DetectedMedia } from '../shared';
-import { FILE_EXT, IMAGE_EXT, MUSIC_LISTS, MUSIC_PAGES, SOMAFM_PAGES, TWITCH_PAGES } from './constants';
+import { FILE_EXT, IMAGE_EXT, MUSIC_LISTS, MUSIC_PAGES, SOMAFM_PAGES, STREAMABLE_PAGES, TWITCH_PAGES } from './constants';
 
 /**
  * Safely parses a string into an HTTP/HTTPS URL instance.
@@ -245,6 +245,17 @@ export function detect(link: string): DetectedMedia | null {
   const tube = /^\/(?:w|videos\/(?:watch|embed))\/([1-9A-HJ-NP-Za-km-z]{22}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/.exec(u.pathname);
   if (tube && u.protocol === 'https:' && !u.port && host.includes('.')) {
     return { type: 'peertube', site: u.hostname.toLowerCase(), id: tube[1], stream: true };
+  }
+  // An Owncast stream: its site's address, marked by the server (#owncast) once it has found the site
+  // in Owncast's directory, as nothing else tells the address from any other (server/owncast.js).
+  if (u.hash === '#owncast') {
+    return u.protocol === 'https:' && !u.port && !parts.length && !u.search && host.includes('.')
+      ? { type: 'owncast', site: u.hostname.toLowerCase(), live: true, stream: true } : null;
+  }
+  // A Streamable clip: streamable.com/<code>, or its embedded player (/e/<code> or /o/<code>).
+  if (host === 'streamable.com') {
+    const code = (/^[eos]$/.test(parts[0] || '') ? parts[1] : parts.length === 1 ? parts[0] : '') || '';
+    return /^[a-z0-9]{3,12}$/.test(code) && !STREAMABLE_PAGES.has(code) ? { type: 'streamable', id: code } : null;
   }
   // A Google Drive file shared with anyone who has the link: played from its download address.
   // confirm=t skips the page Drive shows instead of a big file ("can't scan for viruses").

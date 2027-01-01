@@ -32,6 +32,13 @@ export const TWITCH_PAGES = new Set([
   'store', 'login', 'signup'
 ]);
 
+/** streamable.com's pages that aren't clips. */
+export const STREAMABLE_PAGES = new Set([
+  'login', 'logout', 'signup', 'pricing', 'upload', 'terms', 'privacy', 'about', 'contact', 'help', 'settings', 'videos',
+  'support', 'blog', 'jobs', 'press', 'tools', 'faq', 'features', 'enterprise', 'business', 'copyright', 'dmca', 'account',
+  'library', 'labels', 'discover', 'guidelines'
+]);
+
 /**
  * Set of media source types considered trusted by default. The Internet Archive is trusted too
  * (its links and its files): it is a well-known library hosting public-domain and Creative
@@ -48,15 +55,16 @@ export const TWITCH_PAGES = new Set([
  * which plays JioSaavn's songs through its own proxy. am-hook and Fantastic are limited
  * to individual catalog songs on the two recognized hosts. PeerTube's videos are on many sites, and
  * only their links' shape is known here: the server gives streams only from the sites in PeerTube's
- * own directory (server/peertube.js).
+ * own directory (server/peertube.js). Owncast's live streams are checked the same way, against its
+ * directory (server/owncast.js). Streamable moderates its clips, which play in its own player.
  */
 export const TRUSTED = new Set([
   'youtube', 'twitch', 'twitchclip', 'vimeo', 'archive', 'loc', 'tubi', 'nasa', 'eso', 'bilibili', 'beatsaver',
-  'soundcloud', 'audiomack', 'mixcloud', 'audius', 'hayasaka', 'monochrome', 'amhook', 'peertube'
+  'soundcloud', 'audiomack', 'mixcloud', 'audius', 'hayasaka', 'monochrome', 'amhook', 'peertube', 'owncast', 'streamable'
 ]);
 
 /** Rejection message displayed when untrusted direct media links are queued in restricted rooms. */
-export const UNTRUSTED_MESSAGE = 'This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, PeerTube, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.';
+export const UNTRUSTED_MESSAGE = 'This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, PeerTube, Owncast, Streamable, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.';
 
 /**
  * The US film and TV ratings that play without the mature-links setting: up to PG-13 and TV-14.

@@ -1098,7 +1098,7 @@ test('parity: Browse window, radio checks, Tubi offers, and Donate window', asyn
 
 // New since the conversion, so there's no original to compare with.
 test('the button beside the search box opens a grid of the sites, and one is picked from it', async () => {
-  for (const [opts, count] of [[{}, 26], [{ allowUntrusted: true }, 27], [{ karaoke: true }, 8]]) {
+  for (const [opts, count, lines] of [[{}, 27, 5], [{ allowUntrusted: true }, 28, 5], [{ allowUntrusted: true, allowMature: true }, 29, 6], [{ karaoke: true }, 8, 3]]) {
     const env = createEnv(BUILT_SRC, opts);
     const { panel } = env;
     const shown = el => panel.cache.get(el).display !== 'none';
@@ -1113,6 +1113,11 @@ test('the button beside the search box opens a grid of the sites, and one is pic
     const names = el => env.elements.filter(e => e.__parentId === el.__id);
     const heads = names(panel.sourceGrid).filter(e => e.__kind === 'Label').map(e => e.text);
     assert.deepEqual(cloneData(heads), opts.karaoke ? ['Video', 'Music'] : ['Video', 'Music', 'Radio']);
+    // All of it fits: six lines of tiles take no more room than five did.
+    const rows = names(panel.sourceGrid).filter(e => e.__kind !== 'Label');
+    const height = parseInt(panel.sourceTiles.youtube.__snapshot().styles.height, 10) + 8;
+    assert.equal(rows.length, lines);
+    assert.ok(rows.length * height <= 504, `${rows.length} lines of ${height}px`);
     const radio = ['internetradio', 'ondacast', 'radiobrowser', 'rcast', 'shoutcast', 'somafm'];
     if (!opts.karaoke) assert.deepEqual(cloneData(Object.keys(panel.sourceTiles).slice(-6)), radio);
     assert.deepEqual([shown(panel.sourceGrid), shown(panel.scroller), shown(panel.searchToolsRow)], [true, false, false]);

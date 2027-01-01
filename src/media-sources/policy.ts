@@ -33,11 +33,11 @@ export function tubiMature(ratings: unknown): boolean {
 
 /**
  * Whether a detected link is from a site with adult titles among the rest (Tubi, the Internet
- * Archive, BeatSaver's and PeerTube's marked ones), whose rating is looked up before it's added or played. Bilibili's videos have no
+ * Archive, BeatSaver's, PeerTube's and Owncast's marked ones), whose rating is looked up before it's added or played. Bilibili's videos have no
  * rating, so they count as for adults.
  */
 export function needsRating(media: DetectedMedia | null): boolean {
-  return !!media && (media.type === 'tubi' || media.type === 'archive' || media.type === 'bilibili' || media.type === 'beatsaver' || media.type === 'peertube' || (media.type === 'file' && (!!media.archive || !!media.bilibili)));
+  return !!media && (media.type === 'tubi' || media.type === 'archive' || media.type === 'bilibili' || media.type === 'beatsaver' || media.type === 'peertube' || media.type === 'owncast' || (media.type === 'file' && (!!media.archive || !!media.bilibili)));
 }
 
 /**

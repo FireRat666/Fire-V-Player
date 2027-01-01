@@ -131,6 +131,36 @@ var MediaSources = (() => {
     "login",
     "signup"
   ]);
+  var STREAMABLE_PAGES = /* @__PURE__ */ new Set([
+    "login",
+    "logout",
+    "signup",
+    "pricing",
+    "upload",
+    "terms",
+    "privacy",
+    "about",
+    "contact",
+    "help",
+    "settings",
+    "videos",
+    "support",
+    "blog",
+    "jobs",
+    "press",
+    "tools",
+    "faq",
+    "features",
+    "enterprise",
+    "business",
+    "copyright",
+    "dmca",
+    "account",
+    "library",
+    "labels",
+    "discover",
+    "guidelines"
+  ]);
   var TRUSTED = /* @__PURE__ */ new Set([
     "youtube",
     "twitch",
@@ -150,9 +180,11 @@ var MediaSources = (() => {
     "hayasaka",
     "monochrome",
     "amhook",
-    "peertube"
+    "peertube",
+    "owncast",
+    "streamable"
   ]);
-  var UNTRUSTED_MESSAGE = "This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, PeerTube, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.";
+  var UNTRUSTED_MESSAGE = "This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, PeerTube, Owncast, Streamable, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.";
   var SUITABLE_RATINGS = /* @__PURE__ */ new Set([
     "G",
     "PG",
@@ -376,6 +408,13 @@ var MediaSources = (() => {
     if (tube && u.protocol === "https:" && !u.port && host.includes(".")) {
       return { type: "peertube", site: u.hostname.toLowerCase(), id: tube[1], stream: true };
     }
+    if (u.hash === "#owncast") {
+      return u.protocol === "https:" && !u.port && !parts.length && !u.search && host.includes(".") ? { type: "owncast", site: u.hostname.toLowerCase(), live: true, stream: true } : null;
+    }
+    if (host === "streamable.com") {
+      const code = (/^[eos]$/.test(parts[0] || "") ? parts[1] : parts.length === 1 ? parts[0] : "") || "";
+      return /^[a-z0-9]{3,12}$/.test(code) && !STREAMABLE_PAGES.has(code) ? { type: "streamable", id: code } : null;
+    }
     if (host === "drive.google.com") {
       const id = parts[0] === "file" && parts[1] === "d" ? parts[2] : /^(open|uc)$/.test(parts[0] || "") ? u.searchParams.get("id") : "";
       return id && /^[A-Za-z0-9_-]{10,}$/.test(id) ? { type: "file", drive: true, url: `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t` } : null;
@@ -473,7 +512,7 @@ var MediaSources = (() => {
     return !list.length || list.some((r) => !SUITABLE_RATINGS.has(r));
   }
   function needsRating(media) {
-    return !!media && (media.type === "tubi" || media.type === "archive" || media.type === "bilibili" || media.type === "beatsaver" || media.type === "peertube" || media.type === "file" && (!!media.archive || !!media.bilibili));
+    return !!media && (media.type === "tubi" || media.type === "archive" || media.type === "bilibili" || media.type === "beatsaver" || media.type === "peertube" || media.type === "owncast" || media.type === "file" && (!!media.archive || !!media.bilibili));
   }
   function matureMessage(media) {
     const m = typeof media === "string" ? detect(media) : media;

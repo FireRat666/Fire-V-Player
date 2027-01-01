@@ -21,6 +21,7 @@ import { VdoNinjaSource } from './vdo-ninja-source';
 import { VideoElementSource } from './video-element-source';
 import { AUDIOMACK_MESSAGE } from './constants';
 import { MixcloudSource, SoundCloudSource } from './music-widgets';
+import { StreamableSource } from './streamable-source';
 import { VimeoSource } from './vimeo-source';
 
 /**
@@ -112,6 +113,7 @@ export class MediaSwitch implements ActivePlayer {
     else if (media.type === 'sdq') this.source = new SdqSource(opts, media);
     else if (media.type === 'soundcloud') this.source = new SoundCloudSource(opts, media);
     else if (media.type === 'mixcloud') this.source = new MixcloudSource(opts, media);
+    else if (media.type === 'streamable') this.source = new StreamableSource(opts, media);
     else if (media.type === 'amhook') {
       const message = "am-hook and Fantastic songs require the in-world screen to load the song page.";
       this.source = new NoticeSource({ container: this.container }, message);

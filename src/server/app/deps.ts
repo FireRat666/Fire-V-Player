@@ -15,6 +15,7 @@ import eso = require('../eso.js');
 import beatsaver = require('../beatsaver.js');
 import music = require('../music.js');
 import peertube = require('../peertube.js');
+import owncast = require('../owncast.js');
 import lyrics = require('../lyrics.js');
 import LyricsMemory = require('../lyrics-memory.js');
 import radio = require('../radio.js');
@@ -52,6 +53,7 @@ export {
   beatsaver,
   music,
   peertube,
+  owncast,
   lyrics,
   LyricsMemory,
   radio,

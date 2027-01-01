@@ -71,9 +71,10 @@ async function resolveVideoLink(app: PlaylistAppLike, ws: PlaylistSocket, v: unk
       if (!media.allowedFor(ws, link)) throw new Error(media.UNTRUSTED_MESSAGE);
       // An Internet Archive search result links to the item's page: play one of its files. A Tubi
       // series (a search result) plays its first episode, and a Library of Congress page its film's
-      // file: their pages aren't videos. A PeerTube page offered by Browse gets its length and its own title.
+      // file: their pages aren't videos. A PeerTube or Streamable page
+      // offered by Browse gets its length and its own title, and an Owncast stream its name.
       const kind = media.detect(link)!;
-      if (kind.type === 'archive' || kind.type === 'loc' || kind.type === 'eso' || (kind.type === 'peertube' && !(Number(obj.duration) > 0)) || (kind.type === 'tubi' && kind.kind === 'series')) {
+      if (kind.type === 'archive' || kind.type === 'loc' || kind.type === 'eso' || ((kind.type === 'peertube' || kind.type === 'streamable') && !(Number(obj.duration) > 0)) || kind.type === 'owncast' || (kind.type === 'tubi' && kind.kind === 'series')) {
         const file = await media.resolveMediaLink(link);
         return { ...obj, ...file, duration: file!.duration || (Number(obj.duration) > 0 ? Number(obj.duration) : 0) } as ResolvedVideoItem;
       }

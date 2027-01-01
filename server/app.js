@@ -16,6 +16,7 @@ var eso = require("./eso.js");
 var beatsaver = require("./beatsaver.js");
 var music = require("./music.js");
 var peertube = require("./peertube.js");
+var owncast = require("./owncast.js");
 var lyrics = require("./lyrics.js");
 var LyricsMemory = require("./lyrics-memory.js");
 var radio = require("./radio.js");
@@ -84,7 +85,7 @@ function setupWebserver(app2) {
     }
     try {
       const kind = media.detect(link);
-      res.set("Cache-Control", "no-store").json(await (kind && kind.type === "radio" ? radio.streamFor(link) : kind && kind.type === "beatsaver" ? beatsaver.streamFor(link) : kind && kind.type === "peertube" ? peertube.streamFor(link) : kind && (kind.type === "audius" || kind.type === "hayasaka" || kind.type === "monochrome") ? music.streamFor(link) : streaming.streamFor(link)));
+      res.set("Cache-Control", "no-store").json(await (kind && kind.type === "radio" ? radio.streamFor(link) : kind && kind.type === "beatsaver" ? beatsaver.streamFor(link) : kind && kind.type === "peertube" ? peertube.streamFor(link) : kind && kind.type === "owncast" ? owncast.streamFor(link) : kind && (kind.type === "audius" || kind.type === "hayasaka" || kind.type === "monochrome") ? music.streamFor(link) : streaming.streamFor(link)));
     } catch (e) {
       res.status(422).json({ error: e.message || "Couldn't find that video's stream." });
     }
@@ -1533,7 +1534,7 @@ async function search(app2, data, ws) {
   const queryObj = isObject ? data : null;
   const raw = String((queryObj ? queryObj.term : data) || "").trim();
   let term = raw.slice(0, 500);
-  const source = queryObj && typeof queryObj.source === "string" && ["archive", "tubi", "nasa", "eso", "esodome", "shoutcast", "radiobrowser", "somafm", "internetradio", "screen", "beatsaver", "archiveaudio", "audius", "mixcloud", "hayasaka", "monochrome", "amhook", "fantastic", "peertube"].includes(queryObj.source) ? queryObj.source : "youtube";
+  const source = queryObj && typeof queryObj.source === "string" && ["archive", "tubi", "nasa", "eso", "esodome", "shoutcast", "radiobrowser", "somafm", "internetradio", "screen", "beatsaver", "archiveaudio", "audius", "mixcloud", "hayasaka", "monochrome", "amhook", "fantastic", "peertube", "owncast"].includes(queryObj.source) ? queryObj.source : "youtube";
   if (source === "screen" && term && !/^(https?:\/\/|www\.)/i.test(term)) {
     term = `https://screen.sdq.st:8443/?room=${encodeURIComponent(term.slice(0, 100))}`;
   }
@@ -1584,8 +1585,11 @@ async function search(app2, data, ws) {
   if (/^(https?:\/\/|www\.)/i.test(term)) {
     const station = /^https?:\/\//i.test(term) ? await media.sniffRadio(term) : null;
     if (station) {
-      if (media.allowedFor(ws, station.link)) results([station]);
-      else fail(media.UNTRUSTED_MESSAGE);
+      if (!media.allowedFor(ws, station.link)) fail(media.UNTRUSTED_MESSAGE);
+      else {
+        results([station]);
+        if (station.mature && !media.allowsMature(ws)) app2.send(ws, Commands.ERROR, { message: media.MATURE_MESSAGE }, tag);
+      }
       return;
     }
     fail("I can't play that link. Try YouTube, Twitch, Vimeo, Internet Archive, Library of Congress, a radio station (.pls, .m3u, Shoutcast), or a direct video link (.mp4, .m3u8, .mpd, VRCDN .live.ts).");
@@ -1642,6 +1646,17 @@ async function search(app2, data, ws) {
     } catch (error) {
       console.error(`Error searching BeatSaver for ${JSON.stringify(term)}:`, error.message);
       fail("BeatSaver search failed. Try again in a moment.");
+    }
+    return;
+  }
+  if (source === "owncast") {
+    try {
+      const streams = await owncast.search(term);
+      console.log(`[SEARCH] owncast ${JSON.stringify(term)}: ${streams.length} results in ${Date.now() - started}ms (socket type: ${ws.type || "N/A"}).`);
+      results(streams);
+    } catch (error) {
+      console.error(`Error searching Owncast for ${JSON.stringify(term)}:`, error.message);
+      fail("Owncast search failed. Try again in a moment.");
     }
     return;
   }

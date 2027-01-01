@@ -18,7 +18,7 @@ const LOAD_TIMEOUT_MS = 60000;
 const MIXCLOUD_PLAYER = 'https://player-widget.mixcloud.com';
 
 /** What both have in common: a frame, and the time the site's player last said. */
-abstract class WidgetSource extends BaseMediaSource {
+export abstract class WidgetSource extends BaseMediaSource {
   frame: HTMLIFrameElement;
   cover: HTMLDivElement;
   t: number;

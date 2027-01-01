@@ -106,6 +106,7 @@ var __fvpPlaylistPanel = (() => {
     "eso",
     "esodome",
     "bilibili",
+    "owncast",
     "peertube",
     "soundcloud",
     "audiomack",
@@ -134,6 +135,7 @@ var __fvpPlaylistPanel = (() => {
     esodome: { label: "ESO Fulldome", icon: "eso", group: "Video" },
     loc: { label: "Library of Congress", group: "Video" },
     nasa: { label: "NASA+", group: "Video" },
+    owncast: { label: "Owncast", group: "Video" },
     peertube: { label: "PeerTube", group: "Video" },
     // A room on screen.sdq.st, by its code or a link to it. Only with untrusted-links, as screen
     // shares can't play without it (see searchSources).
@@ -160,6 +162,7 @@ var __fvpPlaylistPanel = (() => {
   };
   var SOURCE_GROUPS = ["Video", "Music", "Radio"];
   var SOURCE_COLUMNS = 6;
+  var SOURCE_LINES = 5;
   var SCREEN_SHARE_PUBLISH = "https://screen.sdq.st:8443/publish.html?room=YOURNAME&fps=30&width=1920&height=1080";
   var SCREEN_SHARE_WATCH = "https://screen.sdq.st:8443/?room=YOURNAME";
   var BROWSE_PLACES = ["right", "left", "front"];
@@ -357,7 +360,7 @@ var __fvpPlaylistPanel = (() => {
 
   // src/lyrics/feed.ts
   var HAS_WORDS = /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
-  var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts", "mixcloud"];
+  var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts", "mixcloud", "owncast"];
   var SONG_SITES = ["beatsaver", "soundcloud", "audiomack", "audius", "hayasaka", "monochrome", "amhook"];
   var SOUND_FILE = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
   var NEXT_EARLY_MS = 6e3;
@@ -560,6 +563,8 @@ var __fvpPlaylistPanel = (() => {
       tubi: "Tubi",
       bilibili: "Bilibili",
       peertube: "PeerTube",
+      owncast: "Owncast",
+      streamable: "Streamable",
       beatsaver: "BeatSaver",
       soundcloud: "SoundCloud",
       audiomack: "Audiomack",
@@ -1307,7 +1312,7 @@ var __fvpPlaylistPanel = (() => {
     });
     return true;
   }
-  var PAGE_TYPES = ["twitch", "twitchclip", "vimeo", "loc", "nasa", "eso", "bilibili", "beatsaver", "audius", "mixcloud", "hayasaka", "monochrome", "peertube"];
+  var PAGE_TYPES = ["twitch", "twitchclip", "vimeo", "loc", "nasa", "eso", "bilibili", "beatsaver", "audius", "mixcloud", "hayasaka", "monochrome", "peertube", "owncast", "streamable"];
   var SONG_TYPES = ["beatsaver", "audius", "mixcloud", "hayasaka", "monochrome"];
   var TITLE_EXTRAS = [
     /^\(\d+\)\s+/,
@@ -1358,6 +1363,9 @@ var __fvpPlaylistPanel = (() => {
     }
     if (media.type === "peertube") {
       return { link: page, title: pageTitle(panel, String(msg.title || "").replace(/\s+-\s+(?:(?!\s-\s).)+$/, ""), "Video"), kind: "link" };
+    }
+    if (media.type === "owncast") {
+      return { link: `${page}#owncast`, title: pageTitle(panel, msg.title, "Live stream"), kind: "link" };
     }
     const part = media.type === "bilibili" && Number(media.part) > 1 ? `?p=${media.part}` : "";
     return { link: page + part, title: pageTitle(panel, msg.title, song ? "Song" : "Video"), kind: song ? "song" : "link" };
@@ -3121,16 +3129,17 @@ var __fvpPlaylistPanel = (() => {
   async function buildSourceGrid(panel) {
     const grid = await div(panel, panel.mainView, { display: "none", flexDirection: "column", flexShrink: 0, marginTop: "8px" });
     const tiles = {};
-    for (const group of SOURCE_GROUPS) {
-      const keys = searchSources(panel).filter((k) => SEARCH_SOURCES[k].group === group);
-      if (!keys.length) continue;
+    const groups = SOURCE_GROUPS.map((group) => ({ group, keys: searchSources(panel).filter((k) => SEARCH_SOURCES[k].group === group) })).filter((g) => g.keys.length);
+    const small = groups.reduce((lines, g) => lines + Math.ceil(g.keys.length / SOURCE_COLUMNS), 0) > SOURCE_LINES;
+    for (const { group, keys } of groups) {
       await label(panel, grid, group, { fontSize: "18px", fontWeight: "bold", color: "#80deea", flexShrink: 0, marginTop: "2px", marginBottom: "2px", marginLeft: "8px" });
-      await buildSourceTiles(panel, grid, keys, tiles);
+      await buildSourceTiles(panel, grid, keys, tiles, small);
     }
     panel.sourceTiles = tiles;
     panel.sourceGrid = grid;
   }
-  async function buildSourceTiles(panel, grid, keys, tiles) {
+  async function buildSourceTiles(panel, grid, keys, tiles, small) {
+    const icon = small ? "40px" : "48px";
     for (let at = 0; at < keys.length; at += SOURCE_COLUMNS) {
       const line = await div(panel, grid, { display: "flex", flexDirection: "row", flexShrink: 0 });
       for (let k = at; k < at + SOURCE_COLUMNS; k++) {
@@ -3149,7 +3158,7 @@ var __fvpPlaylistPanel = (() => {
           flexShrink: 1,
           flexBasis: "0px",
           minWidth: "0px",
-          height: "92px",
+          height: small ? "76px" : "92px",
           backgroundColor: "rgb(50, 50, 56)",
           borderRadius: "16px",
           borderWidth: "3px",
@@ -3157,8 +3166,8 @@ var __fvpPlaylistPanel = (() => {
           paddingLeft: "4px",
           paddingRight: "4px"
         });
-        await div(panel, tile, { width: "48px", height: "48px", flexShrink: 0, backgroundImage: sourceIcon(panel, key) });
-        const name = await label(panel, tile, "", { fontSize: "17px", marginTop: "4px", whiteSpace: "nowrap", textAlign: "center" });
+        await div(panel, tile, { width: icon, height: icon, flexShrink: 0, backgroundImage: sourceIcon(panel, key) });
+        const name = await label(panel, tile, "", { fontSize: "17px", marginTop: small ? "2px" : "4px", whiteSpace: "nowrap", textAlign: "center" });
         panel.setText(name, SEARCH_SOURCES[key].label, true);
         tiles[key] = tile;
       }

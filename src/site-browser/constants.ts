@@ -20,6 +20,8 @@ export const SITES: Record<string, SiteDef> = {
   bilibili: { url: 'https://www.bilibili.com/', name: 'Bilibili', search: 'https://search.bilibili.com/all?keyword=' },
   // Every site's videos are searched here, and open on their own sites.
   peertube: { url: 'https://sepiasearch.org/', name: 'PeerTube', search: 'https://sepiasearch.org/search?search=' },
+  // Lists what's live now, each on its own site (see PAGE_SCRIPT for how those are told).
+  owncast: { url: 'https://owncast.directory/', name: 'Owncast' },
   audius: { url: 'https://audius.co/trending', name: 'Audius' },
   beatsaver: { url: 'https://beatsaver.com/', name: 'BeatSaver' },
   mixcloud: { url: 'https://www.mixcloud.com/discover/', name: 'Mixcloud' },

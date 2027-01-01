@@ -15,6 +15,8 @@ import bilibili = require('./bilibili.js');
 import beatsaver = require('./beatsaver.js');
 import music = require('./music.js');
 import peertube = require('./peertube.js');
+import owncast = require('./owncast.js');
+import streamable = require('./streamable.js');
 
 interface MediaClient {
   allowUntrusted?: boolean;
@@ -167,6 +169,10 @@ async function resolveMediaLink(link: string): Promise<PlaylistItem | null> {
   // A PeerTube video keeps its page link too; the player asks for its stream.
   if (media.type === 'peertube') return peertube.resolveLink(link);
 
+  // So does a live Owncast stream, and a Streamable clip plays in Streamable's own player.
+  if (media.type === 'owncast') return owncast.resolveLink(link);
+  if (media.type === 'streamable') return streamable.resolveLink(link);
+
   // A Bilibili video plays in Bilibili's own embed player; its page gives its title and length.
   if (media.type === 'bilibili') return bilibili.resolveLink(link);
   // A biliplayer.91vrchat.com or btv.rspark.cn link plays the video's .mp4 it redirects to; the
@@ -250,6 +256,7 @@ async function isMature(link: string): Promise<boolean> {
   if (m!.type === 'bilibili' || m!.bilibili) return true;
   if (m!.type === 'beatsaver') return beatsaver.isMature(link);
   if (m!.type === 'peertube') return peertube.isMature(link);
+  if (m!.type === 'owncast') return owncast.isMature(link);
   return m!.type === 'tubi' ? streaming.isMature(link) : archive.isMature(link);
 }
 
@@ -329,12 +336,14 @@ function filterMature(
 /**
  * A link the player doesn't know (detect gives null) that is a radio station after all, found by
  * what it sends (a radio .m3u, or the stream itself), as a playlist item whose link is marked
- * #radio, or null. Such a link isn't trusted: check allowedFor on the item's link.
+ * #radio, or null. Such a link isn't trusted: check allowedFor on the item's link. An Owncast
+ * stream's own address is found here too, in Owncast's directory (marked #owncast).
  * @param {string} link
  * @returns {Promise<PlaylistItem|null>}
  */
-function sniffRadio(link: unknown): Promise<PlaylistItem | null> {
-  return radio.sniff(String(link || '').trim()) as Promise<PlaylistItem | null>;
+async function sniffRadio(link: unknown): Promise<PlaylistItem | null> {
+  const url = String(link || '').trim();
+  return (await owncast.find(url)) || (await radio.sniff(url)) as PlaylistItem | null;
 }
 
 /** Whether a link is one whose rating is checked (Tubi, or the Internet Archive). */

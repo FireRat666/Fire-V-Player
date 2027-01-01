@@ -101,6 +101,7 @@ FVP_STRINGS["es"] = {
   "Light": "Claro",
   "Listening... press Stop when you have said it.": "Escuchando... presionar Para cuando lo hayas dicho.",
   "Lists": "Listas",
+  "Live stream": "Emisión en directo",
   "Load Default Playlist": "Cargar la lista predeterminada",
   "Loading playlist...": "Cargando lista de reproducción...",
   "Loading the browser": "Cargando el navegador",

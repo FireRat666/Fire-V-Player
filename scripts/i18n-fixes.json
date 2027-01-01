@@ -102,7 +102,8 @@
     "Saving the playlist...": "Die Playlist wird gespeichert ...",
     "★ Save Playlist for Now": "★ Playlist vorerst speichern",
     "Saving puts a copy in Lists, for this room only. It's temporary: any host can remove it, and it goes when nobody has used this room for a week.": "Beim Speichern kommt eine Kopie in die Listen, nur für diesen Raum. Sie ist vorübergehend: Jeder Host kann sie entfernen, und sie verschwindet, wenn eine Woche lang niemand diesen Raum genutzt hat.",
-    "Saved to Lists, for now: any host can remove it, and it goes when this room hasn't been used for a week.": "Vorerst in den Listen gespeichert: Jeder Host kann sie entfernen, und sie verschwindet, wenn dieser Raum eine Woche lang nicht genutzt wurde."
+    "Saved to Lists, for now: any host can remove it, and it goes when this room hasn't been used for a week.": "Vorerst in den Listen gespeichert: Jeder Host kann sie entfernen, und sie verschwindet, wenn dieser Raum eine Woche lang nicht genutzt wurde.",
+    "Live stream": "Livestream"
   },
   "fr": {
     "Shuffle Playlist": "Mélanger la liste de lecture",
@@ -187,7 +188,8 @@
     "Saving the playlist...": "Enregistrement de la playlist...",
     "★ Save Playlist for Now": "★ Enregistrer la playlist pour le moment",
     "Saving puts a copy in Lists, for this room only. It's temporary: any host can remove it, and it goes when nobody has used this room for a week.": "L'enregistrement place une copie dans Listes, pour cette salle uniquement. Elle est temporaire : n'importe quel hôte peut la supprimer, et elle disparaît si personne n'utilise cette salle pendant une semaine.",
-    "Saved to Lists, for now: any host can remove it, and it goes when this room hasn't been used for a week.": "Enregistrée dans Listes, pour le moment : n'importe quel hôte peut la supprimer, et elle disparaît si cette salle n'est pas utilisée pendant une semaine."
+    "Saved to Lists, for now: any host can remove it, and it goes when this room hasn't been used for a week.": "Enregistrée dans Listes, pour le moment : n'importe quel hôte peut la supprimer, et elle disparaît si cette salle n'est pas utilisée pendant une semaine.",
+    "Live stream": "Diffusion en direct"
   },
   "ja": {
     "Shuffle Playlist": "プレイリストをシャッフル",
@@ -546,7 +548,8 @@
     "Saving the playlist...": "プレイリストを保存しています...",
     "★ Save Playlist for Now": "★ プレイリストを一時保存",
     "Saving puts a copy in Lists, for this room only. It's temporary: any host can remove it, and it goes when nobody has used this room for a week.": "保存すると、このルーム専用のコピーが「リスト」に入ります。一時的なもので、どのホストでも削除でき、1 週間だれもこのルームを使わないと消えます。",
-    "Saved to Lists, for now: any host can remove it, and it goes when this room hasn't been used for a week.": "「リスト」に一時保存しました。どのホストでも削除でき、このルームが 1 週間使われないと消えます。"
+    "Saved to Lists, for now: any host can remove it, and it goes when this room hasn't been used for a week.": "「リスト」に一時保存しました。どのホストでも削除でき、このルームが 1 週間使われないと消えます。",
+    "Live stream": "ライブ配信"
   },
   "es": {
     "Shuffle Playlist": "Mezclar la lista",
@@ -726,7 +729,8 @@
     "Saving the playlist...": "Guardando la lista...",
     "★ Save Playlist for Now": "★ Guardar la lista por ahora",
     "Saving puts a copy in Lists, for this room only. It's temporary: any host can remove it, and it goes when nobody has used this room for a week.": "Al guardar se pone una copia en Listas, solo para esta sala. Es temporal: cualquier anfitrión puede quitarla, y desaparece cuando nadie ha usado esta sala durante una semana.",
-    "Saved to Lists, for now: any host can remove it, and it goes when this room hasn't been used for a week.": "Guardada en Listas, por ahora: cualquier anfitrión puede quitarla, y desaparece si esta sala no se usa durante una semana."
+    "Saved to Lists, for now: any host can remove it, and it goes when this room hasn't been used for a week.": "Guardada en Listas, por ahora: cualquier anfitrión puede quitarla, y desaparece si esta sala no se usa durante una semana.",
+    "Live stream": "Emisión en directo"
   },
   "pt": {
     "Shuffle Playlist": "Embaralhar lista de reprodução",
@@ -879,7 +883,8 @@
     "Saving the playlist...": "Salvando a playlist...",
     "★ Save Playlist for Now": "★ Salvar a playlist por enquanto",
     "Saving puts a copy in Lists, for this room only. It's temporary: any host can remove it, and it goes when nobody has used this room for a week.": "Salvar coloca uma cópia em Listas, só para esta sala. Ela é temporária: qualquer anfitrião pode removê-la, e ela some quando ninguém usa esta sala por uma semana.",
-    "Saved to Lists, for now: any host can remove it, and it goes when this room hasn't been used for a week.": "Salva em Listas, por enquanto: qualquer anfitrião pode removê-la, e ela some quando esta sala fica uma semana sem uso."
+    "Saved to Lists, for now: any host can remove it, and it goes when this room hasn't been used for a week.": "Salva em Listas, por enquanto: qualquer anfitrião pode removê-la, e ela some quando esta sala fica uma semana sem uso.",
+    "Live stream": "Transmissão ao vivo"
   },
   "zh": {
     "Shuffle Playlist": "随机排列播放列表",
@@ -1238,6 +1243,7 @@
     "Saving the playlist...": "正在保存播放列表...",
     "★ Save Playlist for Now": "★ 暂时保存播放列表",
     "Saving puts a copy in Lists, for this room only. It's temporary: any host can remove it, and it goes when nobody has used this room for a week.": "保存会在“列表”中放入一份副本，仅限此房间。它是临时的：任何主持人都可以移除它，如果一周内没有人使用此房间，它也会消失。",
-    "Saved to Lists, for now: any host can remove it, and it goes when this room hasn't been used for a week.": "已暂时保存到“列表”：任何主持人都可以移除它，如果此房间一周未使用，它也会消失。"
+    "Saved to Lists, for now: any host can remove it, and it goes when this room hasn't been used for a week.": "已暂时保存到“列表”：任何主持人都可以移除它，如果此房间一周未使用，它也会消失。",
+    "Live stream": "直播"
   }
 }

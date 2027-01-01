@@ -101,6 +101,7 @@ FVP_STRINGS["zh"] = {
   "Light": "浅色",
   "Listening... press Stop when you have said it.": "正在聆听……说完后请按“停止”。",
   "Lists": "列表",
+  "Live stream": "直播",
   "Load Default Playlist": "加载默认播放列表",
   "Loading playlist...": "正在加载播放列表……",
   "Loading the browser": "正在加载浏览器",

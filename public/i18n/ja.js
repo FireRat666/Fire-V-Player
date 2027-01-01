@@ -101,6 +101,7 @@ FVP_STRINGS["ja"] = {
   "Light": "ライト",
   "Listening... press Stop when you have said it.": "聞き取り中… 話し終えたら「停止」を押してください。",
   "Lists": "リスト",
+  "Live stream": "ライブ配信",
   "Load Default Playlist": "デフォルトのプレイリストを読み込む",
   "Loading playlist...": "プレイリストを読み込み中…",
   "Loading the browser": "ブラウザを読み込み中",

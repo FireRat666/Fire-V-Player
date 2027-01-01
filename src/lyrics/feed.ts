@@ -27,7 +27,7 @@ interface Song {
 const HAS_WORDS =
   /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
 /** What has no song to look up: calls, screens, pictures, streams, and Mixcloud's hours of DJ sets. */
-const NOT_SONGS = ['sdq', 'vdoninja', 'image', 'radio', 'twitch', 'mpegts', 'mixcloud'];
+const NOT_SONGS = ['sdq', 'vdoninja', 'image', 'radio', 'twitch', 'mpegts', 'mixcloud', 'owncast'];
 /** Sites of songs, which have no words in a picture. */
 const SONG_SITES = ['beatsaver', 'soundcloud', 'audiomack', 'audius', 'hayasaka', 'monochrome', 'amhook'];
 const SOUND_FILE = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;

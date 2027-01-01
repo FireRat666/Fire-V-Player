@@ -73,7 +73,7 @@ export const SETUP_GUIDE_QR: readonly string[] = [
 // Sources whose site can be opened in a browser window beside the panel (Browse, site-browser.js):
 // all but a screen share, which has no site to look around.
 export const BROWSE_SITES: readonly BrowseSiteKey[] = [
-  'youtube', 'twitch', 'vimeo', 'tubi', 'archive', 'loc', 'nasa', 'eso', 'esodome', 'bilibili', 'peertube',
+  'youtube', 'twitch', 'vimeo', 'tubi', 'archive', 'loc', 'nasa', 'eso', 'esodome', 'bilibili', 'owncast', 'peertube',
   'soundcloud', 'audiomack', 'audius', 'archiveaudio', 'beatsaver', 'mixcloud', 'hayasaka', 'monochrome', 'amhook', 'fantastic',
   'shoutcast', 'radiobrowser', 'somafm', 'internetradio', 'rcast', 'ondacast'
 ];
@@ -101,6 +101,7 @@ export const SEARCH_SOURCES: Record<SearchSourceKey, SearchSourceInfo> = {
   esodome: { label: 'ESO Fulldome', icon: 'eso', group: 'Video' },
   loc: { label: 'Library of Congress', group: 'Video' },
   nasa: { label: 'NASA+', group: 'Video' },
+  owncast: { label: 'Owncast', group: 'Video' },
   peertube: { label: 'PeerTube', group: 'Video' },
   // A room on screen.sdq.st, by its code or a link to it. Only with untrusted-links, as screen
   // shares can't play without it (see searchSources).
@@ -129,6 +130,8 @@ export const SEARCH_SOURCES: Record<SearchSourceKey, SearchSourceInfo> = {
 export const SOURCE_GROUPS = ['Video', 'Music', 'Radio'] as const;
 // How many sites are side by side in the grid: all of them fit without scrolling.
 export const SOURCE_COLUMNS = 6;
+// The most lines of full-size tiles the panel has room for. With more, the tiles are smaller.
+export const SOURCE_LINES = 5;
 // How to share a screen with screen.sdq.st, shown on Search while Screen Share is picked and there
 // are no results: the page to open on the PC, and the link a room's name gives.
 export const SCREEN_SHARE_PUBLISH = 'https://screen.sdq.st:8443/publish.html?room=YOURNAME&fps=30&width=1920&height=1080';

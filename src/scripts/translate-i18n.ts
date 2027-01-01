@@ -78,7 +78,7 @@ function doubt(en: string, out: string): string | null {
 // Strings that are names, not words to translate.
 const KEEP = new Set<string>(['Fire-V-Player', 'Fire-V-Player Karaoke', 'YouTube', 'Archive Films', 'Tubi', 'NASA+', 'ESO', 'ESO Fulldome', 'Shoutcast', 'Radio Browser', 'SomaFM', 'internet-radio.com',
   'Screen Share', 'Go Live', 'LIVE', 'CC', 'FireRat', 'English', 'Français', 'Deutsch', 'Español', 'Português', '日本語', '简体中文',
-  'Dropbox', 'Twitch', 'Vimeo', 'VDO.Ninja', 'Google Drive', 'Bilibili', 'PeerTube',
+  'Dropbox', 'Twitch', 'Vimeo', 'VDO.Ninja', 'Google Drive', 'Bilibili', 'PeerTube', 'Owncast', 'Streamable',
   // Not shown in the panel: log lines, timeout names, words added to a search, a key name.
   'Panel destroyed during build', 'Loading the panel language', 'This app has no UI Kit', 'Using the UI Kit', 'No UI Kit in this app, using the plain look',
   '(scrolling list)', 'zoom karaoke', 'edkara', 'Enter']);

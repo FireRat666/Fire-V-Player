@@ -370,6 +370,8 @@ const SERVER_TARGETS: NodeTarget[] = [
   serverTarget('beatsaver'),
   serverTarget('music'),
   serverTarget('peertube'),
+  serverTarget('owncast'),
+  serverTarget('streamable'),
   serverTarget('lyrics'),
   serverTarget('lyrics-memory'),
   serverTarget('streaming'),

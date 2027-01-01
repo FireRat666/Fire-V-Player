@@ -99,6 +99,8 @@ export function listLabel(core: CoreState, id: string): string {
       radio: 'Radio station',
       bilibili: 'Bilibili video',
       peertube: 'PeerTube video',
+      owncast: 'Owncast stream',
+      streamable: 'Streamable clip',
       beatsaver: 'BeatSaver song',
       soundcloud: 'SoundCloud song',
       amhook: 'am-hook / Fantastic song',

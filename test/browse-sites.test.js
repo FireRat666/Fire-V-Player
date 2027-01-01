@@ -63,6 +63,8 @@ test("a video's, song's or station's own page is offered on every site", () => {
     ['https://plus.nasa.gov/video/moon-base/#fullscreen-player', 'Moon Base | NASA+', 'https://plus.nasa.gov/video/moon-base/', 'Moon Base', 'link'],
     ['https://www.eso.org/public/videos/eso2110a/?lang', 'Fireworks | ESO', 'https://www.eso.org/public/videos/eso2110a/', 'Fireworks', 'link'],
     ['https://video.example.org/w/pAQiVCgv2CsLg79KKXUoMw?start=1s', 'Big - Buck Bunny - Blender Video', 'https://video.example.org/w/pAQiVCgv2CsLg79KKXUoMw', 'Big - Buck Bunny', 'link'],
+    ['https://live.example.org/#owncast', 'Example TV', 'https://live.example.org/#owncast', 'Example TV', 'link'],
+    ['https://streamable.com/moo?src=player', 'A Cow', 'https://streamable.com/moo', 'A Cow', 'link'],
     ['https://beatsaver.com/maps/1a2b', 'BeatSaver.com', 'https://beatsaver.com/maps/1a2b', 'Song', 'song'],
     ['https://audius.co/dj/a-song-1', 'A Song by DJ • Audius', 'https://audius.co/dj/a-song-1', 'A Song by DJ', 'song'],
     ['https://www.mixcloud.com/dj/a-show/', 'A Show by DJ | Mixcloud', 'https://www.mixcloud.com/dj/a-show/', 'A Show by DJ', 'song'],

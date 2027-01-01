@@ -26,7 +26,7 @@ const ADDED = {
     ["  TOGGLE_VOTE: 'toggle-vote',", "  TOGGLE_VOTE: 'toggle-vote', SET_REPEAT: 'set-repeat', REPEAT_CHANGED: 'repeat-changed',"]
   ],
   'media-sources.orig.txt': [
-    ['Library of Congress, ESO and radio directory', 'Library of Congress, ESO, PeerTube, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory']
+    ['Library of Congress, ESO and radio directory', 'Library of Congress, ESO, PeerTube, Owncast, Streamable, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory']
   ],
   // Only the names: what they do is new.
   'core.orig.txt': [
@@ -114,7 +114,7 @@ const ADDED = {
     ["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"],
     ["  archive: { label: 'Archive Films'", `  soundcloud: { label: 'SoundCloud' }, audiomack: { label: 'Audiomack' }, audius: { label: 'Audius' }, archiveaudio: { label: 'Archive Music' },
   beatsaver: { label: 'BeatSaver' }, mixcloud: { label: 'Mixcloud' }, hayasaka: { label: 'Hayasaka' }, amhook: { label: 'am-hook' }, fantastic: { label: 'Fantastic' }, twitch: { label: 'Twitch' }, vimeo: { label: 'Vimeo' },
-  loc: { label: 'Library of Congress' }, bilibili: { label: 'Bilibili' }, peertube: { label: 'PeerTube' }, rcast: { label: 'Rcast' }, ondacast: { label: 'OndaCast' },
+  loc: { label: 'Library of Congress' }, bilibili: { label: 'Bilibili' }, peertube: { label: 'PeerTube' }, owncast: { label: 'Owncast' }, rcast: { label: 'Rcast' }, ondacast: { label: 'OndaCast' },
   archive: { label: 'Archive Films'`],
     ["['shoutcast', 'internetradio', 'tubi'];", `Object.keys(SEARCH_SOURCES_()).filter(k => k !== 'screen');
 function SEARCH_SOURCES_() { return { youtube: 1, soundcloud: 1, audiomack: 1, audius: 1, archiveaudio: 1, beatsaver: 1, mixcloud: 1, hayasaka: 1, twitch: 1, vimeo: 1, loc: 1, bilibili: 1, rcast: 1, ondacast: 1, archive: 1, tubi: 1, nasa: 1, eso: 1, esodome: 1, shoutcast: 1, radiobrowser: 1, somafm: 1, internetradio: 1 }; }
@@ -134,6 +134,7 @@ var newWords = panel => {
   panel.setText(null, '♪ Pick Songs');
   panel.tr('Pick Songs');
   panel.tr('Video');
+  panel.tr('Live stream');
   panel.tr('JioSaavn');
   panel.tr('Music');
   panel.tr("{site} is unreliable and may not be working right now. If a song doesn't play, try another site.", {});
@@ -263,7 +264,7 @@ var newWords = panel => {
     (this.optionChips || []).forEach(chip => this.display(chip, this.searchSource === 'youtube'));\n`]
   ],
   'server/app.orig.txt': [
-    ["const eso = require('./eso.js');\n", "const eso = require('./eso.js');\nrequire('./beatsaver.js');\nrequire('./music.js');\nrequire('./peertube.js');\nrequire('./lyrics.js');\nconst LyricsMemory = require('./lyrics-memory.js');\n"],
+    ["const eso = require('./eso.js');\n", "const eso = require('./eso.js');\nrequire('./beatsaver.js');\nrequire('./music.js');\nrequire('./peertube.js');\nrequire('./owncast.js');\nrequire('./lyrics.js');\nconst LyricsMemory = require('./lyrics-memory.js');\n"],
     ['    this.sharedLogs = new SharedLogs(this, models);', "    this.lyricsMemory = new LyricsMemory(this, models);\n    this.sharedLogs = new SharedLogs(this, models);"],
     ['\n  async search(data, ws) {', '\n  async setLyrics(ws, data) {}\n  async search(data, ws) {'],
     // Repeat, off (playlist-tools.test.js).
@@ -276,12 +277,13 @@ var newWords = panel => {
     ["    await applyRlsPolicy('shared_logs');\n", "    await applyRlsPolicy('shared_logs');\n    await applyRlsPolicy('lyrics_fixes');\n"]
   ],
   'server/media.orig.txt': [
-    ["const bilibili = require('./bilibili.js');\n", "const bilibili = require('./bilibili.js');\nrequire('./beatsaver.js');\nrequire('./music.js');\nrequire('./peertube.js');\n"]
+    ["const bilibili = require('./bilibili.js');\n", "const bilibili = require('./bilibili.js');\nrequire('./beatsaver.js');\nrequire('./music.js');\nrequire('./peertube.js');\nrequire('./owncast.js');\nrequire('./streamable.js');\n"]
   ],
   'server/archive.orig.txt': [
     ['module.exports = { search, ', 'const searchAudio = async term => [];\nmodule.exports = { search, searchAudio, ']
   ],
   'site-browser.orig.txt': [
+    ['  // internet-radio.com plays a station', `${between('src/site-browser/page-script.ts', "  // Owncast's directory opens", '  // internet-radio.com plays a station')}  // internet-radio.com plays a station`],
     ["name: 'internet-radio.com' }\n", `name: 'internet-radio.com' },\n${between('src/site-browser/constants.ts', '  soundcloud:', '\n};')}\n`],
     // How the page says where it is: what it sends is in browse-sites.test.js.
     [between('test/fixtures/site-browser.orig.txt', '  // A site that changes page without', '  setInterval(checkPage'),
@@ -294,9 +296,9 @@ var newWords = panel => {
   'native-video.orig.txt': [
     ['      this.want = { play: !!play, volume', "      this.script = '';\n      this.want = { play: !!play, volume"]
   ],
-  'scripts/translate-i18n.orig.txt': [["'zoom karaoke', 'Enter'", "'zoom karaoke', 'edkara', 'Enter'"], ["'Google Drive', 'Bilibili',", "'Google Drive', 'Bilibili', 'PeerTube',"]],
+  'scripts/translate-i18n.orig.txt': [["'zoom karaoke', 'Enter'", "'zoom karaoke', 'edkara', 'Enter'"], ["'Google Drive', 'Bilibili',", "'Google Drive', 'Bilibili', 'PeerTube', 'Owncast', 'Streamable',"]],
   'scripts/build.orig.txt': [
-    ["  serverTarget('archive'),\n", "  serverTarget('archive'),\n  serverTarget('beatsaver'),\n  serverTarget('music'),\n  serverTarget('peertube'),\n  serverTarget('lyrics'),\n  serverTarget('lyrics-memory'),\n"],
+    ["  serverTarget('archive'),\n", "  serverTarget('archive'),\n  serverTarget('beatsaver'),\n  serverTarget('music'),\n  serverTarget('peertube'),\n  serverTarget('owncast'),\n  serverTarget('streamable'),\n  serverTarget('lyrics'),\n  serverTarget('lyrics-memory'),\n"],
     ["  serverTarget('models/blockedUser'),\n", "  serverTarget('models/blockedUser'),\n  serverTarget('models/lyricsFix'),\n"],
     // A large server file is in parts, built into its one file.
     ['async function buildServerTarget(', `${between('scripts/build.js', 'function partsDirOf(', 'async function buildServerTarget(')}async function buildServerTarget(`],

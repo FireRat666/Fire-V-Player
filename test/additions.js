@@ -29,6 +29,8 @@ const ADDED = {
   ],
   // Only the names: what they do is new.
   'core.orig.txt': [
+    // Words only: the app isn't named (what the warning leaves out is in update.test.js).
+    ['restarting Banter, should', 'restarting the app, should'],
     // The same visit connecting again says so (clear-playlist.test.js).
     ['this.sendMessage({path: Commands.SET_WS_TYPE, data: type})', "this.sendMessage(Object.assign({path: Commands.SET_WS_TYPE, data: type}, this.connectedOnce ? { again: true } : {})); this.connectedOnce = true;"],
     ["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"], ['\n  setCaptions(on) {', '\n  updateAvailable() {}\n  updatePlayer() {}\n  setLyrics() {}\n  syncHeadWatch() {}\n  setCaptions(on) {'],
@@ -48,6 +50,7 @@ const ADDED = {
     // A site that often doesn't work says so while it's picked (source-warning.test.js).
     ["    for (const chip of [...this.recentBtns, this.clearRecentBtn", "    this.sourceWarning = await this.label(this.mainView, '', { display: 'none', color: '#ffd54f', fontSize: '18px', textAlign: 'center', whiteSpace: 'normal', flexShrink: 0, marginTop: '4px' });\n    for (const chip of [...this.recentBtns, this.clearRecentBtn"],
     ['    this.display(this.searchToolsRow, onSearch);\n', '    this.display(this.searchToolsRow, onSearch);\n    this.display(this.sourceWarning, false);\n'],
+    ['restarting Banter, should', 'restarting the app, should'],
     // Not connected is said after the words of whatever was pressed (panel-disconnected.test.js).
     ['    return this.core.sendMessage(msg);\n  }', `    const sent = this.core.sendMessage(msg);
     if (sent === false) Promise.resolve().then(() => { if (!this.destroyed) this.setStatus('Not connected to the server. Reconnecting...', 4000); });

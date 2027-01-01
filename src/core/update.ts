@@ -98,6 +98,10 @@ export async function updatePlayer(core: CoreState): Promise<boolean> {
   LOADED_ONCE.forEach(name => {
     globals[name] = undefined;
   });
+  // Nor do their marks stay: a file only loaded when it's needed (Browse's) would count as out of date.
+  Object.keys(FVP.builds!).forEach(name => {
+    if (name !== 'base-player' && name !== 'playlist-player') delete FVP.builds![name];
+  });
   FVP.staleFiles = [];
   let ready: Promise<void> = Promise.resolve();
   let done = true;

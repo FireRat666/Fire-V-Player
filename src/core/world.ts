@@ -56,13 +56,14 @@ export function checkBuildMarks(core: CoreState): void {
 export function staleFilesText(): string {
   const list = ((window.FireVPlayer || {}).staleFiles || []).map(x => `${x.name}.js`);
   if (!list.length) return '';
-  return `Parts of the player on this device are out of date (${list.join(', ')}), so some things may not work. Rejoining, or restarting Banter, should fix it.`;
+  return `Parts of the player on this device are out of date (${list.join(', ')}), so some things may not work. Rejoining, or restarting the app, should fix it.`;
 }
 
 /** Tells the viewer about files from another build (on the panel, the screen and a toast), once for each new list. */
 export function warnStaleFiles(core: CoreState): void {
   const text = core.staleFilesText();
-  if (!text || text === core.staleWarned) return;
+  // A file loaded after the server was updated is newer than the rest: the panel offers Update Now.
+  if (!text || text === core.staleWarned || core.updateAvailable()) return;
   core.staleWarned = text;
   core.notice(text, STALE_NOTICE_MS);
 }

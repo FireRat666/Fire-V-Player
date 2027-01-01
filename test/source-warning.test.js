@@ -11,9 +11,9 @@ const mod = { exports: {} };
 vm.runInNewContext(outputFiles[0].text, { module: mod, exports: mod.exports, console, window: {}, localStorage: { getItem: () => null }, URL });
 
 test('Monochrome warns while it is picked on Search, and the other sites do not', () => {
-  const shown = (searchSource, tab) => {
+  const shown = (searchSource, tab, sourceGridOpen) => {
     const panel = {
-      tab, searchSource, sourceWarning: {}, tr: (t, v) => t.replace('{site}', v.site),
+      tab, searchSource, sourceGridOpen, sourceWarning: {}, tr: (t, v) => t.replace('{site}', v.site),
       setText(el, text) { if (el) el.text = text; }, display(el, on) { if (el) el.on = on; }, setStyle() {}
     };
     mod.exports.showSearchSource(panel);
@@ -23,5 +23,6 @@ test('Monochrome warns while it is picked on Search, and the other sites do not'
   assert.equal(warned.on, true);
   assert.match(warned.text, /^⚠ Monochrome is unreliable/);
   assert.equal(shown('monochrome', 'playlist').on, false, 'not on the other tabs');
+  assert.equal(shown('monochrome', 'search', true).on, false, 'nor over the grid of sites, which needs the room');
   assert.equal(shown('audius', 'search').on, false);
 });

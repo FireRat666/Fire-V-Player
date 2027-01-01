@@ -6,6 +6,7 @@ import { div } from './elements';
 import type { CoreInstance, PanelElement, PlayerStateData, YouTubeTracksInfo } from './external';
 import { timeCode } from './math';
 import type { PanelState, QrBoxes } from './types';
+import { updateOffered } from './update';
 
 /** The playing YouTube video's tracks (core.youtubeTracks), or null; null too beside a core.js from before it had them (see mixedFiles). */
 export function youtubeTracks(panel: PanelState): YouTubeTracksInfo | null {
@@ -36,8 +37,8 @@ export function mixedFiles(): string[] {
 /** Puts the warning about files from another build on the panel's status line, where it stays. */
 export function warnMixedFiles(panel: PanelState): void {
   const names = mixedFiles();
-  if (!names.length) return;
-  const text = `Parts of the player on this device are out of date (${names.map(n => `${n}.js`).join(', ')}), so some things may not work. Rejoining, or restarting Banter, should fix it.`;
+  if (!names.length || updateOffered(panel)) return;
+  const text = `Parts of the player on this device are out of date (${names.map(n => `${n}.js`).join(', ')}), so some things may not work. Rejoining, or restarting the app, should fix it.`;
   console.error(`[PlaylistPanel] ${text}`);
   panel.setStatus(text, 0);
 }

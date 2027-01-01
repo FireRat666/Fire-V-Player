@@ -94,6 +94,18 @@ test('a server with another build is offered, and the update starts the player a
   old.serverVersion = NEW;
   assert.equal(old.updateAvailable(), NEW);
 
+  // Browse's file, loaded since the server was updated, isn't out of date: Update Now is offered.
+  win.FireVPlayer.staleFiles = [{ name: 'site-browser', build: NEW }];
+  const notices = [];
+  old.notice = text => notices.push(text);
+  old.warnStaleFiles();
+  assert.deepEqual(notices, []);
+  old.serverVersion = OLD;
+  old.warnStaleFiles();
+  assert.match(notices[0], /site-browser\.js/);
+  old.serverVersion = NEW;
+  win.FireVPlayer.builds['site-browser'] = OLD;
+
   site.build = NEW;
   Object.assign(old.params, { volume: 7, mute: 'true' });
   Object.assign(old, { captions: false, lyrics: 'on', autoSync: true });
@@ -114,6 +126,7 @@ test('a server with another build is offered, and the update starts the player a
   assert.equal(win.FireVPlayer.builds.core, NEW);
   assert.deepEqual([now.params.volume, now.params.mute, now.captions, now.lyrics, now.autoSync], [7, 'true', false, 'on', true]);
   assert.equal(win.FireVPlayer.keep, undefined);
+  assert.equal(win.FireVPlayer.builds['site-browser'], undefined, 'what went with the old player is no longer out of date');
   assert.deepEqual([win.FirePlaylistPanel, win.FvpI18n, win.FireSiteBrowser], [undefined, undefined, undefined], 'loaded again when needed');
   assert.equal(opened, 1, 'the panel is opened again');
   assert.deepEqual(loads.slice(0, 2), ['base-player.js', 'playlist-player.js'], 'the launcher comes before the old player goes');

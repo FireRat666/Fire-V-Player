@@ -2669,6 +2669,22 @@ var __fvpPlaylistPanel = (() => {
     if (typeof panel.core.syncHeadWatch === "function") panel.core.syncHeadWatch();
   }
 
+  // src/playlist-panel/update.ts
+  function updateOffered(panel) {
+    const build2 = panel.core.updateAvailable ? panel.core.updateAvailable() : "";
+    return !!build2 && build2 !== panel.updatePutOff;
+  }
+  function updateLater(panel) {
+    panel.updatePutOff = panel.core.updateAvailable();
+    panel.setStatus("You get the new version the next time you join.", 4e3);
+    panel.render();
+  }
+  async function updateNow(panel) {
+    panel.setStatus("Updating the player...", 3e4);
+    const ok = await panel.core.updatePlayer();
+    if (!ok && !panel.destroyed) panel.setStatus("Couldn't load the new version. Try again in a minute.", 6e3);
+  }
+
   // src/playlist-panel/logs-qr.ts
   function youtubeTracks(panel) {
     return typeof panel.core.youtubeTracks === "function" ? panel.core.youtubeTracks() : null;
@@ -2690,8 +2706,8 @@ var __fvpPlaylistPanel = (() => {
   }
   function warnMixedFiles(panel) {
     const names = mixedFiles();
-    if (!names.length) return;
-    const text = `Parts of the player on this device are out of date (${names.map((n) => `${n}.js`).join(", ")}), so some things may not work. Rejoining, or restarting Banter, should fix it.`;
+    if (!names.length || updateOffered(panel)) return;
+    const text = `Parts of the player on this device are out of date (${names.map((n) => `${n}.js`).join(", ")}), so some things may not work. Rejoining, or restarting the app, should fix it.`;
     console.error(`[PlaylistPanel] ${text}`);
     panel.setStatus(text, 0);
   }
@@ -3054,7 +3070,7 @@ var __fvpPlaylistPanel = (() => {
       const url = sourceIcon(panel, key);
       if (changed(panel, panel.sourceBtnIcon, "backgroundImage", url)) panel.sourceBtnIcon.SetStyles({ backgroundImage: url });
     }
-    const unreliable = panel.tab === "search" && !!SEARCH_SOURCES[key].unreliable;
+    const unreliable = panel.tab === "search" && !panel.sourceGridOpen && !!SEARCH_SOURCES[key].unreliable;
     if (unreliable) {
       const warning = panel.tr("{site} is unreliable and may not be working right now. If a song doesn't play, try another site.", { site: SEARCH_SOURCES[key].label });
       panel.setText(panel.sourceWarning, `⚠ ${warning}`, true);
@@ -3323,22 +3339,6 @@ var __fvpPlaylistPanel = (() => {
       panel.display(panel.promptSaveBtn, !failed);
       panel.display(panel.promptVideoBtn, pl.video && (canAdd(panel) || addWaits(panel)));
     }
-  }
-
-  // src/playlist-panel/update.ts
-  function updateOffered(panel) {
-    const build2 = panel.core.updateAvailable ? panel.core.updateAvailable() : "";
-    return !!build2 && build2 !== panel.updatePutOff;
-  }
-  function updateLater(panel) {
-    panel.updatePutOff = panel.core.updateAvailable();
-    panel.setStatus("You get the new version the next time you join.", 4e3);
-    panel.render();
-  }
-  async function updateNow(panel) {
-    panel.setStatus("Updating the player...", 3e4);
-    const ok = await panel.core.updatePlayer();
-    if (!ok && !panel.destroyed) panel.setStatus("Couldn't load the new version. Try again in a minute.", 6e3);
   }
 
   // src/playlist-panel/render-rows.ts

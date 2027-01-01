@@ -1360,11 +1360,11 @@ var __fvpCore = (() => {
   function staleFilesText() {
     const list = ((window.FireVPlayer || {}).staleFiles || []).map((x) => `${x.name}.js`);
     if (!list.length) return "";
-    return `Parts of the player on this device are out of date (${list.join(", ")}), so some things may not work. Rejoining, or restarting Banter, should fix it.`;
+    return `Parts of the player on this device are out of date (${list.join(", ")}), so some things may not work. Rejoining, or restarting the app, should fix it.`;
   }
   function warnStaleFiles(core) {
     const text = core.staleFilesText();
-    if (!text || text === core.staleWarned) return;
+    if (!text || text === core.staleWarned || core.updateAvailable()) return;
     core.staleWarned = text;
     core.notice(text, STALE_NOTICE_MS);
   }
@@ -4727,6 +4727,9 @@ var __fvpCore = (() => {
     const globals = window;
     LOADED_ONCE.forEach((name) => {
       globals[name] = void 0;
+    });
+    Object.keys(FVP.builds).forEach((name) => {
+      if (name !== "base-player" && name !== "playlist-player") delete FVP.builds[name];
     });
     FVP.staleFiles = [];
     let ready = Promise.resolve();

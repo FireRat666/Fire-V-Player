@@ -12,9 +12,11 @@ import type { PlaylistSocket, PlaylistAppLike, MovePlaylistItemData, RemovePlayl
  * @param {Object} params - Movement parameters.
  * @param {string} params.url - URL link of the item to move.
  * @param {number} params.index - Destination index in the playlist.
+ * @param {boolean} [params.next] - To right after the playing video, wherever that is by now, in
+ *   place of an index.
  * @returns {Promise<void>}
  */
-export async function movePlaylistItem(app: PlaylistAppLike, ws: PlaylistSocket, { url, index }: MovePlaylistItemData): Promise<void> {
+export async function movePlaylistItem(app: PlaylistAppLike, ws: PlaylistSocket, { url, index, next }: MovePlaylistItemData): Promise<void> {
   if (app.videoPlayers[ws.i]) {
     app.onlyIfHost(ws, async () => {
       const player = app.videoPlayers[ws.i]!;
@@ -22,7 +24,10 @@ export async function movePlaylistItem(app: PlaylistAppLike, ws: PlaylistSocket,
       const oldIndex = playlist.findIndex(d => d.link === url);
 
       if (oldIndex > -1) {
-        const newIndex = Math.floor(Number(index));
+        // Out of its old place first, so one from before the playing video moves that down by one.
+        const after = player.currentTrack + (oldIndex > player.currentTrack ? 1 : 0);
+        if (next === true && oldIndex === player.currentTrack) return;
+        const newIndex = next === true ? Math.min(after, playlist.length - 1) : Math.floor(Number(index));
         if (!(newIndex >= 0 && newIndex < playlist.length)) return;
         // None when the playing video was the last one and was just removed (see shufflePlaylist).
         const current = playlist[player.currentTrack];

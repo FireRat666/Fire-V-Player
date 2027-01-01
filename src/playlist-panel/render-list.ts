@@ -1,6 +1,6 @@
 // The tabs, the rows of the open one, and what an empty list says.
 
-import { canAdd, maxStart, pageSize, pulseSearchNudge, setTabStart, tabStart } from './actions';
+import { canAdd, finding, maxStart, pageSize, pulseSearchNudge, setTabStart, tabStart } from './actions';
 import { SCREEN_SHARE_PUBLISH, SCREEN_SHARE_WATCH, SEARCH_SOURCES } from './constants';
 import { changed } from './elements';
 import type { PlayerStateData, SingerItem, VideoItem, WaitingVideoItem } from './external';
@@ -47,8 +47,14 @@ export function renderTabs(panel: PanelState, playlist: VideoItem[], list: Playl
     const v = onSearch ? 'search' : onLists ? 'lists' : 'playlist';
     if (panel.kitTabs && changed(panel, panel.kitTabs, 'value', v)) panel.kitTabs.value = v;
   }
+  // Find's box, in place of the tabs.
+  const find = finding(panel);
+  panel.display(panel.kitTabs, !find);
+  panel.display(panel.tabsSpacer, !find);
+  panel.display(panel.findRow, find);
+  panel.display(panel.findBtn, !find && !onSearch && !onLists && hasPlaylist);
   if (panel.nowBtn) {
-    panel.display(panel.nowBtn, !!(!onSearch && hasPlaylist && (panel.tab !== 'playlist' || list.length > pageSize())));
+    panel.display(panel.nowBtn, !!(!find && !onSearch && hasPlaylist && (panel.tab !== 'playlist' || list.length > pageSize())));
   }
   panel.display(panel.searchRow, onSearch);
   const nudge = !panel.searchFound && !onSearch;
@@ -91,6 +97,7 @@ export function renderRows(panel: PanelState, player: PlayerStateData, playlist:
   const inPlaylist = onLists || onSearch ? new Set(playlist.map(v => v.link)) : null;
   panel.waitingLinks = new Set(list.filter(isWaitingItem).map(v => v.v && v.v.link));
   const rows = panel.rows || [];
+  const find = finding(panel);
   for (let k = 0; k < rows.length; k++) {
     const slot = rows[k];
     const i = start + k;
@@ -111,7 +118,8 @@ export function renderRows(panel: PanelState, player: PlayerStateData, playlist:
     } else if (isWait) {
       fillWaitingRow(panel, slot, v as WaitingVideoItem, host);
     } else {
-      fillPlaylistRow(panel, slot, v as VideoItem, i, player, host);
+      // A found video keeps its own place in the playlist.
+      fillPlaylistRow(panel, slot, v as VideoItem, find ? playlist.indexOf(v as VideoItem) : i, player, host);
     }
   }
 }
@@ -145,6 +153,8 @@ export function renderEmpty(panel: PanelState, listItemsForTab: Array<ListEntry 
       empty = host
         ? 'No singers yet. Use Search to pick a song and join the queue.'
         : 'No singers yet. Use Search to pick a song and join the queue. Whoever runs the karaoke should take over the player first: press the host name at the top, then Take Over.';
+    } else if (finding(panel) && panel.findQuery) {
+      empty = 'Nothing in the playlist has those words.';
     } else {
       empty = 'The playlist is empty. Use Search to add videos.';
     }
@@ -152,7 +162,7 @@ export function renderEmpty(panel: PanelState, listItemsForTab: Array<ListEntry 
   panel.setText(panel.emptyLabel, empty, literal);
   panel.display(panel.emptyLabel, !!empty);
   if (empty && panel.emptyLabel) {
-    const icon = onLists ? 'bookmark' : sharing ? 'videocam' : onSearch ? 'search' : panel.karaoke ? 'mic' : 'videocam';
+    const icon = onLists ? 'bookmark' : sharing ? 'videocam' : onSearch ? 'search' : panel.karaoke ? 'mic' : finding(panel) ? 'search' : 'videocam';
     if (changed(panel, panel.emptyLabel, 'icon', icon)) panel.emptyLabel.icon = icon;
   }
   const noVideos = !((panel.core.player && panel.core.player.playlist) || []).length;

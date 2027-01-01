@@ -61,7 +61,7 @@ var Commands = (function() {
     LIST_PREVIEW_RESULT: "list-preview-result",
     // server -> that UI: { id, title, items, skipped } or { id, error }
     SAVE_LIST: "save-list",
-    // a UI -> server: { link } adds a list to the room's shared Lists (host, or anyone while unlocked)
+    // a UI -> server: { link } adds a list to the room's shared Lists (host, or anyone while unlocked); { playlist: true } saves the playlist as it is now, for this room only (the host)
     REMOVE_LIST: "remove-list",
     // a UI -> server: { id } removes one of the room's shared Lists (same rule)
     LISTS_UPDATED: "lists-updated",
@@ -125,6 +125,10 @@ var Commands = (function() {
     RESET_BROWSER: "reset-browser",
     SET_BROWSER_URL: "set-browser-url",
     TOGGLE_VOTE: "toggle-vote",
+    SET_REPEAT: "set-repeat",
+    // the host's UI -> server: true or false, whether the playing video starts again when it ends (playlist mode)
+    REPEAT_CHANGED: "repeat-changed",
+    // server -> everyone in the room: { repeat } after SET_REPEAT, or when a cleared or replaced playlist turns it off
     DOWN_VOTE: "down-vote",
     UP_VOTE: "up-vote",
     STOP: "stop",

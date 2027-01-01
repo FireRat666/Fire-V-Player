@@ -258,6 +258,10 @@ export interface PanelState {
   page: number;
   searchPage: number;
   listsPage: number;
+  /** Find in the playlist: its box is open in place of the tabs, what's typed there, and its own page. */
+  findOpen?: boolean;
+  findQuery?: string;
+  findPage?: number;
 
   // Saved lists & previews
   savedLists: SavedListItem[] | null;
@@ -415,6 +419,13 @@ export interface PanelState {
 
   // UI elements
   themeRoot?: PanelElement;
+  repeatBtn?: PanelElement;
+  savePlaylistBtn?: PanelElement;
+  savePlaylistNote?: PanelElement;
+  findBtn?: PanelElement;
+  findRow?: PanelElement;
+  findField?: BSUIKitTextField;
+  tabsSpacer?: PanelElement;
   titleLabel?: PanelElement;
   versionLabel?: PanelElement;
   hostChip?: PanelElement;

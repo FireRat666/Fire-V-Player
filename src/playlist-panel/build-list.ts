@@ -1,8 +1,8 @@
 // The tabs, the page buttons and the rows of the list.
 
-import { changePage, openSearch, setTab, showCurrent } from './actions';
+import { changePage, findFor, openSearch, setTab, showCurrent, toggleFind } from './actions';
 import { FIRST_ROWS, LIST_WINDOW, ROW_CHUNK, SEARCH_NUDGE_GLOWS, SEARCH_NUDGE_PINKS } from './constants';
-import { button, div, label } from './elements';
+import { button, div, label, textField } from './elements';
 import type { PanelElement } from './external';
 import { kitScrollColumn } from './kit';
 import { loadSetting } from './storage';
@@ -32,7 +32,7 @@ export async function buildPageNav(panel: PanelState, parent: PanelElement): Pro
 }
 
 // One list row: the video's picture (16:9), its title with a line under it (who added it, and
-// its length at that line's right end), the votes as a count pill and up to four buttons. Our
+// its length at that line's right end), the votes as a count pill and up to five buttons. Our
 // own labels rather than the kit's list row, whose title and line under it have no room for the
 // length: beside the title it cut the title short. The rows are dark in either theme, as the
 // kit's buttons on them are.
@@ -88,7 +88,8 @@ export async function makeRow(panel: PanelState, parent: PanelElement): Promise<
   votes.interactive = false;
   votes.SetStyles({ flexShrink: 0, marginLeft: '6px', marginRight: '6px', display: 'none' });
   const slot: RowSlot = { row: w, thumb, thumbIcon, title, sub, meta, votes, buttons: [], actions: [] };
-  for (let b = 0; b < 4; b++) {
+  // A playlist row has the most: play, play next, up, down and remove.
+  for (let b = 0; b < (panel.karaoke ? 4 : 5); b++) {
     const idx = b;
     const btn = await button(
       panel,
@@ -163,7 +164,14 @@ export async function buildTabs(panel: PanelState, row: RowBuilder): Promise<voi
     else if (v === 'playlist' || v === 'lists') setTab(panel, v);
   });
   applyTabsLook(panel);
-  await div(panel, tabs, { flexGrow: 1 });
+  if (!panel.karaoke) {
+    // Find in the playlist: its box takes the tabs' place on this same line, so the list keeps its height.
+    panel.findBtn = await button(panel, tabs, '@search', () => toggleFind(panel, true), { round: true, kitSize: 'md', kitVariant: 'outline', marginLeft: '2px', display: 'none' });
+    panel.findRow = await div(panel, tabs, { display: 'none', flexDirection: 'row', alignItems: 'center', flexGrow: 1, flexShrink: 1, flexBasis: '0px', minWidth: '0px', marginRight: '8px' });
+    panel.findField = await textField(panel, panel.findRow, 'Find in the playlist', v => findFor(panel, v), () => {}, true);
+    await button(panel, panel.findRow, '✕', () => toggleFind(panel, false), { round: true, kitSize: 'md', kitVariant: 'outline' });
+  }
+  panel.tabsSpacer = await div(panel, tabs, { flexGrow: 1 });
   await buildPageNav(panel, tabs);
   // Some viewers don't see the Search tab among the others until someone points it out. Until
   // Search has been opened once on this device, a hot pink button under the tabs, pulsing,

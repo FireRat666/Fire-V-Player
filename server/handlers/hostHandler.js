@@ -115,6 +115,16 @@ async function toggleVote(app, ws) {
     });
   }
 }
+async function setRepeat(app, ws, repeat) {
+  app.onlyIfHost(ws, async () => {
+    const player = app.videoPlayers[ws.i];
+    player.repeat = repeat === true;
+    player.sockets.forEach((socket) => {
+      app.send(socket, Commands.REPEAT_CHANGED, { repeat: player.repeat });
+    });
+    await app.savePlayerState(ws.i);
+  });
+}
 
 // src/server/handlers/hostHandler/tracks.ts
 async function internalStop(app, instanceId) {
@@ -325,6 +335,7 @@ module.exports = {
   setVideoTrack,
   setVideoTime,
   toggleVote,
+  setRepeat,
   internalStop,
   togglePause
 };

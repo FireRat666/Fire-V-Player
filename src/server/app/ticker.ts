@@ -91,7 +91,8 @@ async function tickInstance(app: App, instanceId: string): Promise<void> {
           }
           break; // Exit the while loop for this instance.
         } else {
-          if (player.canVote) {
+          // On repeat the video plays again, with voting on too, until the host turns it off or moves on.
+          if (player.canVote && !player.repeat) {
             // --- Voting Mode: Track Advancement ---
             // First, remove the song that just finished from the playlist.
             const finishedTrackIndex = player.currentTrack;
@@ -119,7 +120,7 @@ async function tickInstance(app: App, instanceId: string): Promise<void> {
             // --- Regular Playlist: Track Advancement ---
             player.currentTime -= trackDuration;
             player.lastStartTime += trackDuration;
-            player.currentTrack = (player.currentTrack + 1) % player.playlist.length;
+            if (!player.repeat) player.currentTrack = (player.currentTrack + 1) % player.playlist.length;
             app.resetBrowserIfNeedBe(player, player.currentTrack);
             // Just now, not tracks run through while the server was asleep: it waits for the screens.
             if (player.currentTime < 1) app.holdForReady(player);

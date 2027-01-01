@@ -204,6 +204,8 @@ export interface SavedListItem {
   shared?: string;
   by?: string;
   user?: boolean;
+  /** Saved from the room's own playlist: temporary, and only the host's to remove. */
+  room?: boolean;
 }
 
 export interface TubiStreamResult {

@@ -28,7 +28,8 @@ export function getVideoObject(app: App, instanceId: string, { includePlaylist =
       duration: player.playlist.length && player.playlist[player.currentTrack] ? player.playlist[player.currentTrack].duration! / 1000 : 0,
       autoAdvance: player.autoAdvance, // Ensure autoAdvance state is always included
       isKaraoke: !!player.isKaraoke,
-      paused: player.paused
+      paused: player.paused,
+      repeat: !!player.repeat
     };
 
     if (includePlaylist) {

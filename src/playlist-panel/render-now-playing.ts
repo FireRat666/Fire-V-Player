@@ -120,6 +120,9 @@ export function renderNowPlaying(panel: PanelState, player: PlayerStateData, pla
   panel.setText(panel.pauseBtn, player.paused ? '▶' : '❚❚');
   // Both are the main button's look: red reads as stop.
   panel.setStyle(panel.pauseBtn, 'backgroundColor', '#2e7d32');
+  // A live video has no end to start again from, and Go Live takes the place.
+  panel.display(panel.repeatBtn, host && hasPlaylist && !(current && current.live));
+  panel.setStyle(panel.repeatBtn, 'backgroundColor', player.repeat ? '#2e7d32' : '#455a64');
   panel.display(panel.rewBtn, hasPlaylist);
   panel.display(panel.ffBtn, hasPlaylist);
   const muted = panel.core.params.mute === 'true';

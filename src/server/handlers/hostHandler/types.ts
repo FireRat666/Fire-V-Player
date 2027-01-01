@@ -18,6 +18,7 @@ export interface HostPlayerState {
   locked?: boolean;
   canTakeOver?: boolean;
   canVote?: boolean;
+  repeat?: boolean;
   isKaraoke?: boolean;
   paused?: boolean;
   currentTrack: number;

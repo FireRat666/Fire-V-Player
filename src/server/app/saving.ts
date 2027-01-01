@@ -79,6 +79,8 @@ export async function _writeState(app: App, instanceId: string, player: RoomPlay
       savedPlaylist: savedPlaylist,
       paused: player.paused,
       lists: player.lists || [],
+      ...(player.listVideos && Object.keys(player.listVideos).length ? { listVideos: player.listVideos } : {}),
+      ...(player.repeat ? { repeat: true } : {}),
       waiting: (player.waiting || []).slice(0, 30), // videos waiting for the host (playlist mode)
       // The last time someone was in the room, and the snippet's playlist-reset-after, so the
       // room can go back to the snippet's playlist when it's next loaded (see createVideoPlayer).

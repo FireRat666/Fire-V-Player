@@ -193,6 +193,9 @@ export async function parseMessage(app: App, msg: IncomingWsMessage, ws: AppSock
     case Commands.TOGGLE_VOTE:
       await hostHandler.toggleVote(app, ws);
       break;
+    case Commands.SET_REPEAT:
+      await hostHandler.setRepeat(app, ws, msg.data);
+      break;
     case Commands.DOWN_VOTE:
       await playlistHandler.setVote(app, ws, msg.data, true);
       break;

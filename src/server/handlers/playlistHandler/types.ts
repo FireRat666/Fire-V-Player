@@ -53,6 +53,8 @@ export interface PlaylistPlayerState {
   waiting?: WaitingEntry[];
   singers: PlaylistSinger[];
   lists?: RoomSavedList[];
+  /** The videos of the playlists saved from this room, by their list's id. */
+  listVideos?: Record<string, VideoItem[]>;
   votes: PlaylistVote[];
   sockets: PlaylistSocket[];
 }
@@ -83,6 +85,7 @@ export interface PlaylistAppLike {
 export interface MovePlaylistItemData {
   url?: unknown;
   index?: unknown;
+  next?: unknown;
 }
 export interface RemovePlaylistItemData {
   index?: unknown;
@@ -99,6 +102,7 @@ export interface PreviewListData {
 }
 export interface SaveListData {
   link?: unknown;
+  playlist?: unknown;
 }
 export interface RemoveListData {
   id?: unknown;

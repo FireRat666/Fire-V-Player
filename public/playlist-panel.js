@@ -749,12 +749,27 @@ var __fvpPlaylistPanel = (() => {
   function sharedLists(panel) {
     const p = panel.core.player;
     const raw = p && Array.isArray(p.lists) ? p.lists : [];
-    return raw.filter((l) => l && typeof l.link === "string" && typeof l.id === "string").map((l) => ({
-      id: l.link,
-      label: String(l.title || "Playlist"),
-      shared: l.id,
-      by: l.by && l.by.name ? String(l.by.name) : ""
-    }));
+    return raw.filter((l) => l && typeof l.link === "string" && typeof l.id === "string").map((l) => {
+      const room = /^room-list:/.test(l.link);
+      return __spreadValues({
+        id: l.link,
+        label: room ? roomListName(panel, l.at) : String(l.title || "Playlist"),
+        shared: l.id,
+        by: l.by && l.by.name ? String(l.by.name) : ""
+      }, room ? { room } : {});
+    });
+  }
+  function roomListName(panel, at) {
+    let when = "";
+    try {
+      when = new Date(Number(at)).toLocaleString(panel.i18n && panel.i18n.lang || void 0, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    } catch (e) {
+    }
+    return panel.tr("Saved playlist, {time}", { time: when });
+  }
+  function saveRoomPlaylist(panel) {
+    if (send(panel, Commands.SAVE_LIST, { playlist: true })) panel.setStatus("Saving the playlist...", 0);
+    else panel.setStatus("Not connected to the server. Reconnecting...", 4e3);
   }
   function shareList(panel, id) {
     if (!canAdd(panel)) {
@@ -2971,6 +2986,12 @@ var __fvpPlaylistPanel = (() => {
     const playing = player.playlist[currentTrack];
     send(panel, Commands.SET_TRACK, delta > 0 ? { index, next: true, current: playing && playing.link } : index);
   }
+  function toggleRepeat(panel) {
+    const on = !(panel.core.player && panel.core.player.repeat);
+    if (send(panel, Commands.SET_REPEAT, on)) {
+      panel.setStatus(on ? "The playing video repeats until you press this again." : "Repeat is off. The next video plays after this one.");
+    } else panel.setStatus("Not connected to the server. Reconnecting...", 4e3);
+  }
   function trackLength(panel) {
     const p = panel.core.player;
     return panel.core.liveEnd(Date.now() / 1e3 - panel.clockSkew) || p && p.duration || 0;
@@ -3271,6 +3292,8 @@ var __fvpPlaylistPanel = (() => {
     panel.display(panel.pauseBtn, host && hasPlaylist);
     panel.setText(panel.pauseBtn, player.paused ? "▶" : "❚❚");
     panel.setStyle(panel.pauseBtn, "backgroundColor", "#2e7d32");
+    panel.display(panel.repeatBtn, host && hasPlaylist && !(current && current.live));
+    panel.setStyle(panel.repeatBtn, "backgroundColor", player.repeat ? "#2e7d32" : "#455a64");
     panel.display(panel.rewBtn, hasPlaylist);
     panel.display(panel.ffBtn, hasPlaylist);
     const muted = panel.core.params.mute === "true";
@@ -3368,6 +3391,8 @@ var __fvpPlaylistPanel = (() => {
       setOnOff(panel, panel.votingBtn, !!player.canVote);
       panel.display(panel.clearBtn, host && hasPlaylist);
       panel.display(panel.shuffleBtn, host && hasPlaylist);
+      panel.display(panel.savePlaylistBtn, host && hasPlaylist);
+      panel.display(panel.savePlaylistNote, host && hasPlaylist);
       panel.display(panel.loadDefaultBtn, host && !hasPlaylist && !!panel.core.params.playlist);
     }
   }
@@ -3489,7 +3514,7 @@ var __fvpPlaylistPanel = (() => {
     panel.setStyle(slot.row, "backgroundColor", isCurrent ? "#3949ab" : i % 2 === 0 ? "#2a2a33" : "#31313c");
     panel.setText(slot.title, `${i + 1}. ${v.title || panel.tr("Untitled")}`, true);
     const dur = v.duration ? timeCode(v.duration / 1e3) : "";
-    setRowLines(panel, slot, [isCurrent ? panel.tr("Now playing") : "", panel.tr("Added by {name}", { name: by })], dur);
+    setRowLines(panel, slot, [isCurrent ? panel.tr(player.repeat ? "Now playing, on repeat" : "Now playing") : "", panel.tr("Added by {name}", { name: by })], dur);
     setThumb(panel, slot, v.thumbnail, v.link);
     const defs = [];
     if (!isCurrent) {
@@ -3505,6 +3530,15 @@ var __fvpPlaylistPanel = (() => {
         } });
       } else if (host) {
         const len = (player.playlist || []).length;
+        const now = typeof player.currentTrack === "number" ? player.currentTrack : 0;
+        if (i !== (now + 1) % len) {
+          defs.push({
+            text: "▶|",
+            fn: () => {
+              if (send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, next: true })) panel.setStatus(`"${v.title}" plays next`);
+            }
+          });
+        }
         if (i > 0) defs.push({ text: "⬆", fn: () => {
           send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i - 1 });
         } });
@@ -3516,7 +3550,7 @@ var __fvpPlaylistPanel = (() => {
         send(panel, Commands.REMOVE_PLAYLIST_ITEM, { index: i, link: v.link });
       } });
     }
-    setButtons(panel, slot, defs.slice(0, 4));
+    setButtons(panel, slot, defs);
   }
   function fillWaitingRow(panel, slot, w, host) {
     const v = w.v || {};
@@ -3657,8 +3691,8 @@ var __fvpPlaylistPanel = (() => {
     const data = panel.listData.get(list.id) || { state: "none" };
     const isOpen = panel.openListId === list.id;
     panel.setStyle(slot.row, "backgroundColor", isOpen ? "#283593" : "#37474f");
-    const name = data.state === "ready" && data.title || list.label;
-    const tagWord = list.isDefault ? panel.tr("default") : list.shared ? panel.tr("shared") : list.user ? panel.tr("mine") : "";
+    const name = !list.room && data.state === "ready" && data.title || list.label;
+    const tagWord = list.isDefault ? panel.tr("default") : list.room ? panel.tr("temporary") : list.shared ? panel.tr("shared") : list.user ? panel.tr("mine") : "";
     const tag = tagWord ? ` (${tagWord})` : "";
     panel.setText(slot.title, `${name}${tag}`, true);
     let sub;
@@ -3673,6 +3707,7 @@ var __fvpPlaylistPanel = (() => {
     } else {
       sub = panel.tr("Press Open to see what is in it");
     }
+    if (list.room) sub += `  -  ${panel.tr("any host can remove it")}`;
     if (list.shared && list.by) sub += `  -  ${panel.tr("saved by {name}", { name: list.by })}`;
     setRowLines(panel, slot, [sub], "");
     const first = data.state === "ready" && data.items[0];
@@ -3688,7 +3723,7 @@ var __fvpPlaylistPanel = (() => {
       }
     }
     if (list.shared) {
-      if (allowAdd) defs.push({ text: "✕", color: "#c62828", fn: () => unshareList(panel, list) });
+      if (list.room ? host : allowAdd) defs.push({ text: "✕", color: "#c62828", fn: () => unshareList(panel, list) });
     } else if (list.user) {
       if (allowAdd && data.state !== "error" && !isDevice && !readingHere(panel, list.id)) {
         defs.push({ text: "★ Share", color: "#6a1b9a", fn: () => shareList(panel, list.id) });
@@ -3771,8 +3806,13 @@ var __fvpPlaylistPanel = (() => {
       const v = onSearch ? "search" : onLists ? "lists" : "playlist";
       if (panel.kitTabs && changed(panel, panel.kitTabs, "value", v)) panel.kitTabs.value = v;
     }
+    const find = finding(panel);
+    panel.display(panel.kitTabs, !find);
+    panel.display(panel.tabsSpacer, !find);
+    panel.display(panel.findRow, find);
+    panel.display(panel.findBtn, !find && !onSearch && !onLists && hasPlaylist);
     if (panel.nowBtn) {
-      panel.display(panel.nowBtn, !!(!onSearch && hasPlaylist && (panel.tab !== "playlist" || list.length > pageSize())));
+      panel.display(panel.nowBtn, !!(!find && !onSearch && hasPlaylist && (panel.tab !== "playlist" || list.length > pageSize())));
     }
     panel.display(panel.searchRow, onSearch);
     const nudge = !panel.searchFound && !onSearch;
@@ -3807,6 +3847,7 @@ var __fvpPlaylistPanel = (() => {
     const inPlaylist = onLists || onSearch ? new Set(playlist.map((v) => v.link)) : null;
     panel.waitingLinks = new Set(list.filter(isWaitingItem).map((v) => v.v && v.v.link));
     const rows = panel.rows || [];
+    const find = finding(panel);
     for (let k = 0; k < rows.length; k++) {
       const slot = rows[k];
       const i = start + k;
@@ -3827,7 +3868,7 @@ var __fvpPlaylistPanel = (() => {
       } else if (isWait) {
         fillWaitingRow(panel, slot, v, host);
       } else {
-        fillPlaylistRow(panel, slot, v, i, player, host);
+        fillPlaylistRow(panel, slot, v, find ? playlist.indexOf(v) : i, player, host);
       }
     }
   }
@@ -3852,6 +3893,8 @@ var __fvpPlaylistPanel = (() => {
         literal = true;
       } else if (panel.karaoke) {
         empty = host ? "No singers yet. Use Search to pick a song and join the queue." : "No singers yet. Use Search to pick a song and join the queue. Whoever runs the karaoke should take over the player first: press the host name at the top, then Take Over.";
+      } else if (finding(panel) && panel.findQuery) {
+        empty = "Nothing in the playlist has those words.";
       } else {
         empty = "The playlist is empty. Use Search to add videos.";
       }
@@ -3859,7 +3902,7 @@ var __fvpPlaylistPanel = (() => {
     panel.setText(panel.emptyLabel, empty, literal);
     panel.display(panel.emptyLabel, !!empty);
     if (empty && panel.emptyLabel) {
-      const icon = onLists ? "bookmark" : sharing ? "videocam" : onSearch ? "search" : panel.karaoke ? "mic" : "videocam";
+      const icon = onLists ? "bookmark" : sharing ? "videocam" : onSearch ? "search" : panel.karaoke ? "mic" : finding(panel) ? "search" : "videocam";
       if (changed(panel, panel.emptyLabel, "icon", icon)) panel.emptyLabel.icon = icon;
     }
     const noVideos = !(panel.core.player && panel.core.player.playlist || []).length;
@@ -3959,7 +4002,7 @@ var __fvpPlaylistPanel = (() => {
     renderPrompts(panel, host, onSearch);
     const list = listItems(panel);
     renderTabs(panel, playlist, list, hasPlaylist, onSearch, onLists);
-    const listItemsForTab = onLists ? listEntries(panel) : onSearch ? panel.searchResults : list;
+    const listItemsForTab = onLists ? listEntries(panel) : onSearch ? panel.searchResults : shownItems(panel);
     renderRows(panel, player, playlist, list, listItemsForTab, host, onSearch, onLists);
     renderEmpty(panel, listItemsForTab, host, onSearch, onLists);
     showSourceGrid(panel, onSearch);
@@ -4887,6 +4930,9 @@ var __fvpPlaylistPanel = (() => {
       );
     }
     await symBtn("↻", () => panel.core.reloadScreen(), { backgroundColor: "#5d4037" });
+    if (!panel.karaoke) {
+      panel.repeatBtn = await symBtn("@fvp:repeat-one", () => toggleRepeat(panel), { display: "none" });
+    }
     panel.goLiveBtn = await symBtn("Go Live", () => goLive(panel), { backgroundColor: "#c62828", display: "none" });
     await div(panel, controls, { flexGrow: 1 });
     const vol = { backgroundColor: GREY, kitSize: "lg", kitIconSize: "lg" };
@@ -5245,7 +5291,7 @@ var __fvpPlaylistPanel = (() => {
     votes.interactive = false;
     votes.SetStyles({ flexShrink: 0, marginLeft: "6px", marginRight: "6px", display: "none" });
     const slot = { row: w, thumb, thumbIcon, title, sub, meta, votes, buttons: [], actions: [] };
-    for (let b = 0; b < 4; b++) {
+    for (let b = 0; b < (panel.karaoke ? 4 : 5); b++) {
       const idx = b;
       const btn = await button(
         panel,
@@ -5305,7 +5351,14 @@ var __fvpPlaylistPanel = (() => {
       else if (v === "playlist" || v === "lists") setTab(panel, v);
     });
     applyTabsLook(panel);
-    await div(panel, tabs, { flexGrow: 1 });
+    if (!panel.karaoke) {
+      panel.findBtn = await button(panel, tabs, "@search", () => toggleFind(panel, true), { round: true, kitSize: "md", kitVariant: "outline", marginLeft: "2px", display: "none" });
+      panel.findRow = await div(panel, tabs, { display: "none", flexDirection: "row", alignItems: "center", flexGrow: 1, flexShrink: 1, flexBasis: "0px", minWidth: "0px", marginRight: "8px" });
+      panel.findField = await textField(panel, panel.findRow, "Find in the playlist", (v) => findFor(panel, v), () => {
+      }, true);
+      await button(panel, panel.findRow, "✕", () => toggleFind(panel, false), { round: true, kitSize: "md", kitVariant: "outline" });
+    }
+    panel.tabsSpacer = await div(panel, tabs, { flexGrow: 1 });
     await buildPageNav(panel, tabs);
     panel.searchFound = loadSetting("fvpSearchFound", ["1"], "") === "1";
     panel.searchNudgeRow = await row(panel.mainView, { display: "none", marginTop: "2px" });
@@ -5460,6 +5513,11 @@ var __fvpPlaylistPanel = (() => {
       ["❚❚ ▶", "Pause and play, for everyone (host)"],
       ["◀◀ ▶▶", panel.karaoke ? "Nudge your screen a little, to match the singer" : "Skip back or forward, for you (the host: everyone)"],
       ["↻", "Reload the video, for you only, if it froze"],
+      ...panel.karaoke ? [] : [
+        ["@fvp:repeat-one", "Repeat the playing video until you turn it off (host)"],
+        ["@search", "Find a video in the playlist"],
+        ["▶|", "On a video in the list: play it next (host)"]
+      ],
       ["Go Live", "A live video: everyone to where it is live now (host)"],
       panel.karaoke ? ["♪", "Sing: join the queue, or start your song"] : ["▲ ▼", "Vote a video up or down, when voting is on. Then the most votes play first, and a video leaves the playlist once it has played."],
       ["@fvp:volume-down @volume-up", "Your volume (only what you hear)"],
@@ -5688,6 +5746,8 @@ var __fvpPlaylistPanel = (() => {
         () => loadDefaultList(panel),
         { backgroundColor: "#2e7d32" }
       );
+      panel.savePlaylistBtn = await button(panel, hostRow, "★ Save Playlist for Now", () => saveRoomPlaylist(panel));
+      panel.savePlaylistNote = await note(panel.hostSection, "Saving puts a copy in Lists, for this room only. It's temporary: any host can remove it, and it goes when nobody has used this room for a week.");
     }
     panel.lyricsSection = kitSurface(panel, col);
     kitHeading(panel, panel.lyricsSection, "Lyrics (everyone)");
@@ -6021,21 +6081,56 @@ var __fvpPlaylistPanel = (() => {
     const waiting = Array.isArray(p.waiting) ? p.waiting.map((w) => Object.assign({ waiting: true }, w)) : [];
     return [].concat(p.playlist || [], waiting);
   }
+  function finding(panel) {
+    return !!panel.findOpen && panel.tab === "playlist" && !panel.karaoke;
+  }
+  function plain(text) {
+    return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+  function shownItems(panel) {
+    const all = listItems(panel);
+    const words = finding(panel) ? plain(panel.findQuery).split(/\s+/).filter(Boolean) : [];
+    if (!words.length) return all;
+    return all.filter((item) => {
+      const waiting = "waiting" in item && item.waiting ? item : null;
+      const v = waiting ? waiting.v : item;
+      const text = plain(`${v && v.title || ""} ${(waiting ? waiting.name : v && v.user && v.user.name) || ""}`);
+      return words.every((w) => text.includes(w));
+    });
+  }
+  function toggleFind(panel, on) {
+    panel.findOpen = on;
+    findFor(panel, "");
+    if (panel.findField) {
+      try {
+        panel.findField.value = "";
+        if (on && typeof panel.findField.Focus === "function") panel.findField.Focus();
+      } catch (e) {
+      }
+    }
+  }
+  function findFor(panel, text) {
+    panel.findQuery = text;
+    panel.findPage = 0;
+    resetScroll(panel);
+    panel.render();
+  }
   function pageSize() {
     return LIST_WINDOW;
   }
   function tabStart(panel) {
-    return panel.tab === "search" ? panel.searchPage : panel.tab === "lists" ? panel.listsPage : panel.page;
+    return panel.tab === "search" ? panel.searchPage : panel.tab === "lists" ? panel.listsPage : finding(panel) ? panel.findPage || 0 : panel.page;
   }
   function setTabStart(panel, start) {
     if (panel.tab === "search") panel.searchPage = start;
     else if (panel.tab === "lists") panel.listsPage = start;
+    else if (finding(panel)) panel.findPage = start;
     else panel.page = start;
   }
   function tabItems(panel) {
     if (panel.tab === "search") return panel.searchResults;
     if (panel.tab === "lists") return listEntries(panel);
-    return listItems(panel);
+    return shownItems(panel);
   }
   function maxStart(total) {
     return Math.max(0, total - pageSize());
@@ -6058,6 +6153,7 @@ var __fvpPlaylistPanel = (() => {
     return Math.min(maxStart(total), Math.max(0, current - 1));
   }
   function showCurrent(panel) {
+    panel.findOpen = false;
     if (panel.tab !== "playlist") {
       panel.tab = "playlist";
       resetScroll(panel);
@@ -6067,6 +6163,7 @@ var __fvpPlaylistPanel = (() => {
   function setTab(panel, tab) {
     if (tab !== panel.tab) resetScroll(panel);
     if (tab !== "search") panel.sourceGridOpen = false;
+    if (tab !== "playlist") panel.findOpen = false;
     panel.tab = tab;
     if (tab === "lists") loadSavedLists(panel);
     panel.render();

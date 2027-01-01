@@ -120,6 +120,11 @@ export async function buildInfo(panel: PanelState, rootEl: PanelElement, row: Ro
     ['❚❚ ▶', 'Pause and play, for everyone (host)'],
     ['◀◀ ▶▶', panel.karaoke ? 'Nudge your screen a little, to match the singer' : 'Skip back or forward, for you (the host: everyone)'],
     ['↻', 'Reload the video, for you only, if it froze'],
+    ...(panel.karaoke ? [] : [
+      ['@fvp:repeat-one', 'Repeat the playing video until you turn it off (host)'],
+      ['@search', 'Find a video in the playlist'],
+      ['▶|', 'On a video in the list: play it next (host)']
+    ] as Array<[string, string]>),
     ['Go Live', 'A live video: everyone to where it is live now (host)'],
     panel.karaoke
       ? ['♪', 'Sing: join the queue, or start your song']

@@ -23,7 +23,7 @@ import { fillLookChoices, kitDropdown, kitHeading, kitOption, kitSurface, kitTog
 import { openLyricsList } from './lyrics-list';
 import { setLanguage } from './language';
 import { youtubeTracks } from './logs-qr';
-import { loadDefaultList } from './saved-lists';
+import { loadDefaultList, saveRoomPlaylist } from './saved-lists';
 import { setAccent, setTheme } from './theme';
 import type { ControlLevel, PanelState } from './types';
 import type { RowBuilder } from './build-common';
@@ -152,6 +152,8 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
       () => loadDefaultList(panel),
       { backgroundColor: '#2e7d32' }
     );
+    panel.savePlaylistBtn = await button(panel, hostRow, '★ Save Playlist for Now', () => saveRoomPlaylist(panel));
+    panel.savePlaylistNote = await note(panel.hostSection as PanelElement, "Saving puts a copy in Lists, for this room only. It's temporary: any host can remove it, and it goes when nobody has used this room for a week.");
   }
 
   // The playing song's lyrics, for everyone: its singer's in karaoke, otherwise the host's. The

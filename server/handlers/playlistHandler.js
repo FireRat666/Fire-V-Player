@@ -75,8 +75,25 @@ async function resolveVideoLink(app, ws, v) {
 
 // src/server/handlers/playlistHandler/load-list.ts
 var MAX_PLAYLIST_IMPORT = 500;
-async function loadPlaylistSource(ws, id) {
-  const list = await lists.loadAny(id, MAX_PLAYLIST_IMPORT);
+var ROOM_LIST = /^room-list:([a-z0-9]{1,20})$/;
+function isSource(id) {
+  return ROOM_LIST.test(id) || lists.isPlaylistSource(id);
+}
+function roomList(app, ws, id) {
+  const player = app.videoPlayers[ws.i];
+  const key = ROOM_LIST.exec(id)[1];
+  const videos = player && player.listVideos && Object.prototype.hasOwnProperty.call(player.listVideos, key) ? player.listVideos[key] : null;
+  if (!videos) throw new lists.ListError("That saved playlist isn't here any more.");
+  return {
+    title: "Saved playlist",
+    items: videos.map((v) => {
+      const videoId = v.thumbnail ? false : app.getYoutubeId(v.link);
+      return videoId ? { ...v, thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` } : v;
+    })
+  };
+}
+async function loadPlaylistSource(app, ws, id) {
+  const list = ROOM_LIST.test(id) ? roomList(app, ws, id) : await lists.loadAny(id, MAX_PLAYLIST_IMPORT);
   const links = list.items.filter((item) => String(item.link || "").length <= media.MAX_LINK_LENGTH && (!media.detect(item.link) || media.allowedFor(ws, item.link)));
   const allowed = media.allowsMature(ws) ? links : (await screenUnrated(ws, links)).filter((item) => Boolean(item));
   const { items } = media.filterMature(ws, allowed);
@@ -117,7 +134,7 @@ function skippedNote(skipped) {
 async function fromPlaylist(app, ws, data) {
   const req = data;
   const id = req && typeof req.id === "string" ? req.id.trim() : "";
-  if (!id || !lists.isPlaylistSource(id)) {
+  if (!id || !isSource(id)) {
     app.send(ws, Commands.ERROR, { message: "That is not a YouTube playlist or a list of links." });
     return;
   }
@@ -135,7 +152,7 @@ async function fromPlaylist(app, ws, data) {
       const karaoke = !!player.isKaraoke;
       let list;
       try {
-        list = await loadPlaylistSource(ws, id);
+        list = await loadPlaylistSource(app, ws, id);
       } catch (error) {
         console.error(`Error loading playlist ${id}:`, error.message);
         app.send(ws, Commands.ERROR, { message: lists.errorMessage(error) });
@@ -188,7 +205,7 @@ async function fromPlaylist(app, ws, data) {
     if (req.fromPlayer === true && player.isKaraoke) return;
     let list;
     try {
-      list = await loadPlaylistSource(ws, id);
+      list = await loadPlaylistSource(app, ws, id);
     } catch (error) {
       console.error(`Error loading playlist ${id}:`, error.message);
       app.send(ws, Commands.ERROR, { message: lists.errorMessage(error) });
@@ -230,7 +247,7 @@ async function previewList(app, ws, data) {
   const req = data;
   const id = req && typeof req.id === "string" ? req.id.trim().slice(0, 2e3) : "";
   const reply = (body) => app.send(ws, Commands.LIST_PREVIEW_RESULT, { id, ...body });
-  if (!id || !lists.isPlaylistSource(id)) {
+  if (!id || !isSource(id)) {
     reply({ error: "That is not a YouTube playlist or a list of links." });
     return;
   }
@@ -241,7 +258,7 @@ async function previewList(app, ws, data) {
   }
   ws.listPreviews++;
   try {
-    const list = await loadPlaylistSource(ws, id);
+    const list = await loadPlaylistSource(app, ws, id);
     reply({ title: list.title, items: list.items, skipped: list.skipped, truncated: list.truncated, partial: list.partial, station: list.station || void 0 });
   } catch (error) {
     console.error(`Error previewing playlist ${id}:`, error.message);
@@ -559,14 +576,16 @@ async function addAndPlayNext(app, ws, v) {
 }
 
 // src/server/handlers/playlistHandler/order.ts
-async function movePlaylistItem(app, ws, { url, index }) {
+async function movePlaylistItem(app, ws, { url, index, next }) {
   if (app.videoPlayers[ws.i]) {
     app.onlyIfHost(ws, async () => {
       const player = app.videoPlayers[ws.i];
       const playlist = player.playlist;
       const oldIndex = playlist.findIndex((d) => d.link === url);
       if (oldIndex > -1) {
-        const newIndex = Math.floor(Number(index));
+        const after = player.currentTrack + (oldIndex > player.currentTrack ? 1 : 0);
+        if (next === true && oldIndex === player.currentTrack) return;
+        const newIndex = next === true ? Math.min(after, playlist.length - 1) : Math.floor(Number(index));
         if (!(newIndex >= 0 && newIndex < playlist.length)) return;
         const current = playlist[player.currentTrack];
         const [itemToMove] = playlist.splice(oldIndex, 1);
@@ -669,14 +688,58 @@ async function shufflePlaylist(app, ws) {
 
 // src/server/handlers/playlistHandler/saved-lists.ts
 var MAX_SAVED_LISTS = 50;
+var MAX_ROOM_LISTS = 3;
 function broadcastLists(app, player) {
   player.sockets.forEach((socket) => app.send(socket, Commands.LISTS_UPDATED, { lists: player.lists }));
+}
+function keepNewest(all) {
+  let links = 0;
+  return all.filter((l) => ROOM_LIST.test(l.link) || ++links <= MAX_SAVED_LISTS);
+}
+function savePlaylist(app, ws) {
+  app.onlyIfHost(ws, async () => {
+    const player = app.videoPlayers[ws.i];
+    if (player.isKaraoke) return;
+    if (!player.playlist.length) {
+      app.send(ws, Commands.ERROR, { message: "The playlist is empty, so there is nothing to save." });
+      return;
+    }
+    if ((player.lists || []).filter((l) => ROOM_LIST.test(l.link)).length >= MAX_ROOM_LISTS) {
+      app.send(ws, Commands.ERROR, { message: `This room already has ${MAX_ROOM_LISTS} saved playlists. Remove one in Lists first.` });
+      return;
+    }
+    const id = Math.random().toString(36).slice(2, 10);
+    player.listVideos = player.listVideos || {};
+    player.listVideos[id] = player.playlist.map((v) => ({
+      title: v.title,
+      duration: v.duration,
+      link: v.link,
+      // A YouTube video's picture comes from its link.
+      ...v.thumbnail && v.thumbnail.length <= 500 && !app.getYoutubeId(v.link) ? { thumbnail: v.thumbnail } : {},
+      ...v.live ? { live: true } : {}
+    }));
+    player.lists = [{
+      id,
+      link: `room-list:${id}`,
+      title: "Saved playlist",
+      count: player.playlist.length,
+      by: ws.u && ws.u.id ? { id: ws.u.id, name: String(ws.u.name || "").slice(0, 60) } : null,
+      at: Date.now()
+    }, ...player.lists || []];
+    broadcastLists(app, player);
+    app.send(ws, Commands.ERROR, { message: "Saved to Lists, for now: any host can remove it, and it goes when this room hasn't been used for a week." });
+    await app.savePlayerState(ws.i);
+  });
 }
 async function saveList(app, ws, data) {
   const req = data;
   const link = req && typeof req.link === "string" ? req.link.trim().slice(0, 2e3) : "";
   const player = app.videoPlayers[ws.i];
   if (!player) return;
+  if (req && req.playlist === true) {
+    savePlaylist(app, ws);
+    return;
+  }
   if (!link || !lists.isPlaylistSource(link)) {
     app.send(ws, Commands.ERROR, { message: "That is not a YouTube playlist or a list of links." });
     return;
@@ -684,7 +747,7 @@ async function saveList(app, ws, data) {
   app.onlyIfHost(ws, async () => {
     let list;
     try {
-      list = await loadPlaylistSource(ws, link);
+      list = await loadPlaylistSource(app, ws, link);
     } catch (error) {
       app.send(ws, Commands.ERROR, { message: lists.errorMessage(error) });
       return;
@@ -702,7 +765,7 @@ async function saveList(app, ws, data) {
       by: ws.u && ws.u.id ? { id: ws.u.id, name: String(ws.u.name || "").slice(0, 60) } : null,
       at: Date.now()
     });
-    player.lists = player.lists.slice(0, MAX_SAVED_LISTS);
+    player.lists = keepNewest(player.lists);
     broadcastLists(app, player);
     app.send(ws, Commands.ERROR, { message: `Saved "${player.lists[0].title}" to Lists for everyone here.` });
     await app.savePlayerState(ws.i);
@@ -713,13 +776,15 @@ async function removeList(app, ws, data) {
   const id = req && typeof req.id === "string" ? req.id : "";
   const player = app.videoPlayers[ws.i];
   if (!player || !id) return;
+  const fromRoom = (player.lists || []).some((l) => l.id === id && ROOM_LIST.test(l.link));
   app.onlyIfHost(ws, async () => {
     const before = (player.lists || []).length;
     player.lists = (player.lists || []).filter((l) => l.id !== id);
     if (player.lists.length === before) return;
+    if (player.listVideos) delete player.listVideos[id];
     broadcastLists(app, player);
     await app.savePlayerState(ws.i);
-  }, player.locked, true);
+  }, fromRoom ? void 0 : player.locked, true);
 }
 
 // src/server/handlers/playlistHandler/votes.ts

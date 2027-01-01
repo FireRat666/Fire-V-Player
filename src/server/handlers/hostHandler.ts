@@ -11,7 +11,8 @@ import {
   setControl,
   takeOver,
   adminTakeOver,
-  toggleVote
+  toggleVote,
+  setRepeat
 } from './hostHandler/control.js';
 import { internalStop, stop, setVideoTrack } from './hostHandler/tracks.js';
 import { hostSkip, setVideoTime, togglePause } from './hostHandler/position.js';
@@ -27,6 +28,7 @@ export = {
   setVideoTrack,
   setVideoTime,
   toggleVote,
+  setRepeat,
   internalStop,
   togglePause
 };

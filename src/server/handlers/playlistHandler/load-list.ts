@@ -9,23 +9,48 @@ import type {
   PreviewListData,
   LoadedPlaylistSource
 } from './types.js';
+import type { VideoItem } from '../../../shared/common.js';
 
 // The most videos a YouTube playlist import adds. The whole playlist goes to everyone on each
 // change, so this keeps that message a sensible size.
 export const MAX_PLAYLIST_IMPORT = 500;
+
+/** The link of a playlist saved from the room itself (see savePlaylist), which only that room knows. */
+export const ROOM_LIST = /^room-list:([a-z0-9]{1,20})$/;
+
+/** Whether a link is a list this server can read, or a playlist saved from the room. */
+function isSource(id: string): boolean {
+  return ROOM_LIST.test(id) || lists.isPlaylistSource(id);
+}
+
+/** A playlist saved from this room, as lists.loadAny gives a list. */
+function roomList(app: PlaylistAppLike, ws: PlaylistSocket, id: string): { title: string; items: VideoItem[]; dropped?: number; truncated?: boolean; partial?: boolean; station?: boolean } {
+  const player = app.videoPlayers[ws.i];
+  const key = ROOM_LIST.exec(id)![1];
+  const videos = player && player.listVideos && Object.prototype.hasOwnProperty.call(player.listVideos, key) ? player.listVideos[key] : null;
+  if (!videos) throw new lists.ListError("That saved playlist isn't here any more.");
+  return {
+    title: 'Saved playlist',
+    items: videos.map(v => {
+      const videoId = v.thumbnail ? false : app.getYoutubeId(v.link);
+      return videoId ? { ...v, thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` } : v;
+    })
+  };
+}
 
 /**
  * Loads a playlist source for a client: a YouTube playlist, or a list (a text file of links, a
  * Google Doc, a Drive folder or an archive.org item, see server/lists.js). Links this world
  * doesn't allow for the client (see media.allowedFor) are left out and counted.
  *
+ * @param {Object} app - Express application and state controller, for a playlist saved from the room.
  * @param {Object} ws - Client WebSocket the list is for.
  * @param {string} id - The playlist link or id.
  * @returns {Promise<{title: string, items: Object[], skipped: number, truncated: boolean}>}
  * @throws {Error} With a message to show when the list can't be loaded.
  */
-export async function loadPlaylistSource(ws: PlaylistSocket, id: string): Promise<LoadedPlaylistSource> {
-  const list = await lists.loadAny(id, MAX_PLAYLIST_IMPORT);
+export async function loadPlaylistSource(app: PlaylistAppLike, ws: PlaylistSocket, id: string): Promise<LoadedPlaylistSource> {
+  const list = ROOM_LIST.test(id) ? roomList(app, ws, id) : await lists.loadAny(id, MAX_PLAYLIST_IMPORT);
   const links = list.items.filter(item => String(item.link || '').length <= media.MAX_LINK_LENGTH && (!media.detect(item.link) || media.allowedFor(ws, item.link)));
   // A Tubi or Archive item that came without a rating is checked as one being added is
   // (media.screenMature), a few at a time; one that is for adults, or can't be checked, is left out.
@@ -95,7 +120,7 @@ function skippedNote(skipped: number): string {
 export async function fromPlaylist(app: PlaylistAppLike, ws: PlaylistSocket, data: unknown): Promise<void> {
   const req = data as FromPlaylistData | null | undefined;
   const id = req && typeof req.id === 'string' ? req.id.trim() : '';
-  if (!id || !lists.isPlaylistSource(id)) {
+  if (!id || !isSource(id)) {
     app.send(ws, Commands.ERROR, { message: "That is not a YouTube playlist or a list of links." });
     return;
   }
@@ -120,7 +145,7 @@ export async function fromPlaylist(app: PlaylistAppLike, ws: PlaylistSocket, dat
       const karaoke = !!player.isKaraoke;
       let list: LoadedPlaylistSource;
       try {
-        list = await loadPlaylistSource(ws, id);
+        list = await loadPlaylistSource(app, ws, id);
       } catch (error) {
         console.error(`Error loading playlist ${id}:`, (error as Error).message);
         app.send(ws, Commands.ERROR, { message: lists.errorMessage(error) });
@@ -177,7 +202,7 @@ export async function fromPlaylist(app: PlaylistAppLike, ws: PlaylistSocket, dat
     if (req!.fromPlayer === true && player.isKaraoke) return;
     let list: LoadedPlaylistSource;
     try {
-      list = await loadPlaylistSource(ws, id);
+      list = await loadPlaylistSource(app, ws, id);
     } catch (error) {
       console.error(`Error loading playlist ${id}:`, (error as Error).message);
       app.send(ws, Commands.ERROR, { message: lists.errorMessage(error) });
@@ -236,7 +261,7 @@ export async function previewList(app: PlaylistAppLike, ws: PlaylistSocket, data
   const req = data as PreviewListData | null | undefined;
   const id = req && typeof req.id === 'string' ? req.id.trim().slice(0, 2000) : '';
   const reply = (body: Record<string, unknown>): void => app.send(ws, Commands.LIST_PREVIEW_RESULT, { id, ...body });
-  if (!id || !lists.isPlaylistSource(id)) {
+  if (!id || !isSource(id)) {
     reply({ error: "That is not a YouTube playlist or a list of links." });
     return;
   }
@@ -248,7 +273,7 @@ export async function previewList(app: PlaylistAppLike, ws: PlaylistSocket, data
   }
   ws.listPreviews++;
   try {
-    const list = await loadPlaylistSource(ws, id);
+    const list = await loadPlaylistSource(app, ws, id);
     reply({ title: list.title, items: list.items, skipped: list.skipped, truncated: list.truncated, partial: list.partial, station: list.station || undefined });
   } catch (error) {
     console.error(`Error previewing playlist ${id}:`, (error as Error).message);

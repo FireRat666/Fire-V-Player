@@ -22,7 +22,8 @@ function between(file, from, to) {
 // [the original's text, what's there now]: each must be in the original exactly once.
 const ADDED = {
   'commands.orig.txt': [
-    ["ADMIN_TAKE_OVER: 'admin-take-over' //", "ADMIN_TAKE_OVER: 'admin-take-over', SET_LYRICS: 'set-lyrics', LYRICS_CHANGED: 'lyrics-changed', LYRICS_LIST: 'lyrics-list', LYRICS_MODE: 'lyrics-mode' //"]
+    ["ADMIN_TAKE_OVER: 'admin-take-over' //", "ADMIN_TAKE_OVER: 'admin-take-over', SET_LYRICS: 'set-lyrics', LYRICS_CHANGED: 'lyrics-changed', LYRICS_LIST: 'lyrics-list', LYRICS_MODE: 'lyrics-mode' //"],
+    ["  TOGGLE_VOTE: 'toggle-vote',", "  TOGGLE_VOTE: 'toggle-vote', SET_REPEAT: 'set-repeat', REPEAT_CHANGED: 'repeat-changed',"]
   ],
   'media-sources.orig.txt': [
     ['Library of Congress, ESO and radio directory', 'Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory']
@@ -74,6 +75,31 @@ const ADDED = {
     await this.button(this.updateRow, 'Update Now', () => {}, { backgroundColor: '#2e7d32' });
     await this.button(this.updateRow, '✕', () => {}, { backgroundColor: '#c62828' });\n`],
     ['    this.display(this.replaceConfirmBtn, host);\n', '    this.display(this.replaceConfirmBtn, host);\n    this.display(this.updateRow, false);\n'],
+    // Play Next, Find, Repeat and Save Playlist (playlist-tools.test.js).
+    ['    for (let b = 0; b < 4; b++) {', '    for (let b = 0; b < (this.karaoke ? 4 : 5); b++) {'],
+    ["        if (i > 0) defs.push({ text: '⬆', fn: () => this.send(Commands.MOVE_PLAYLIST_ITEM,", "        if (i !== ((player.currentTrack || 0) + 1) % len) defs.push({ text: '▶|', fn: () => this.send(Commands.MOVE_PLAYLIST_ITEM, { url: v.link, next: true }) });\n        if (i > 0) defs.push({ text: '⬆', fn: () => this.send(Commands.MOVE_PLAYLIST_ITEM,"],
+["    this.setButtons(slot, defs.slice(0, 4));\n  }\n\n  // Playlist mode:", "    this.setButtons(slot, defs);\n  }\n\n  // Playlist mode:"],
+    ["    await this.div(tabs, { flexGrow: 1 });\n    await this.buildPageNav(tabs);", `    if (!this.karaoke) {
+      const round = { round: true, kitSize: 'md', kitVariant: 'outline' };
+      this.findBtn = await this.button(tabs, '@search', () => {}, { ...round, marginLeft: '2px', display: 'none' });
+      this.findRow = await this.div(tabs, { display: 'none', flexDirection: 'row', alignItems: 'center', flexGrow: 1, flexShrink: 1, flexBasis: '0px', minWidth: '0px', marginRight: '8px' });
+      await this.textField(this.findRow, 'Find in the playlist', () => {}, () => {}, true);
+      await this.button(this.findRow, '✕', () => {}, round);
+    }
+    this.tabsSpacer = await this.div(tabs, { flexGrow: 1 });
+    await this.buildPageNav(tabs);`],
+    ['    if (this.nowBtn) this.display(this.nowBtn,', `    this.display(this.kitTabs, true);
+    this.display(this.tabsSpacer, true);
+    this.display(this.findRow, false);
+    this.display(this.findBtn, !onSearch && !onLists && hasPlaylist);
+    if (this.nowBtn) this.display(this.nowBtn,`],
+    ["    this.goLiveBtn = await symBtn('Go Live',", "    if (!this.karaoke) this.repeatBtn = await symBtn('@fvp:repeat-one', () => {}, { display: 'none' });\n    this.goLiveBtn = await symBtn('Go Live',"],
+    ['    this.display(this.rewBtn, hasPlaylist);', "    this.display(this.repeatBtn, host && hasPlaylist && !(current && current.live));\n    this.setStyle(this.repeatBtn, 'backgroundColor', '#455a64');\n    this.display(this.rewBtn, hasPlaylist);"],
+    ["        this.setStatus('Loading playlist...');\n      }, { backgroundColor: '#2e7d32' });\n", `        this.setStatus('Loading playlist...');\n      }, { backgroundColor: '#2e7d32' });
+      this.savePlaylistBtn = await this.button(hostRow, '★ Save Playlist for Now', () => {});
+      this.savePlaylistNote = await note(this.hostSection, "Saving puts a copy in Lists, for this room only. It's temporary: any host can remove it, and it goes when nobody has used this room for a week.");\n`],
+    ['      this.display(this.shuffleBtn, host && hasPlaylist);\n', '      this.display(this.shuffleBtn, host && hasPlaylist);\n      this.display(this.savePlaylistBtn, host && hasPlaylist);\n      this.display(this.savePlaylistNote, host && hasPlaylist);\n'],
+    ["      ['↻', 'Reload the video, for you only, if it froze'],\n", "      ['↻', 'Reload the video, for you only, if it froze'],\n      ...(this.karaoke ? [] : [['@fvp:repeat-one', 'Repeat the playing video until you turn it off (host)'], ['@search', 'Find a video in the playlist'], ['▶|', 'On a video in the list: play it next (host)']]),\n"],
     // The default playlist's button on the empty list (clear-playlist.test.js).
     ["    this.emptyLabel.SetStyles({ flexShrink: 0, marginTop: '12px' });\n", `    this.emptyLabel.SetStyles({ flexShrink: 0, marginTop: '12px' });
     if (!this.karaoke) this.emptyDefaultBtn = await this.button(list, '↻ Load Default Playlist', () => {}, { display: 'none', alignSelf: 'center', marginTop: '16px', backgroundColor: '#2e7d32' });\n`],
@@ -111,6 +137,14 @@ var newWords = panel => {
   panel.tr('JioSaavn');
   panel.tr('Music');
   panel.tr("{site} is unreliable and may not be working right now. If a song doesn't play, try another site.", {});
+  panel.tr('Now playing, on repeat');
+  panel.tr('Nothing in the playlist has those words.');
+  panel.tr('temporary');
+  panel.tr('any host can remove it');
+  panel.tr('Saved playlist, {time}');
+  panel.setStatus('Saving the playlist...');
+  panel.setStatus('The playing video repeats until you press this again.');
+  panel.setStatus('Repeat is off. The next video plays after this one.');
   panel.tr('Looking for lyrics...');
   panel.tr('No timed lyrics were found for this song.');
   panel.tr('Pick the lyrics everyone sees.');
@@ -231,7 +265,12 @@ var newWords = panel => {
   'server/app.orig.txt': [
     ["const eso = require('./eso.js');\n", "const eso = require('./eso.js');\nrequire('./beatsaver.js');\nrequire('./music.js');\nrequire('./lyrics.js');\nconst LyricsMemory = require('./lyrics-memory.js');\n"],
     ['    this.sharedLogs = new SharedLogs(this, models);', "    this.lyricsMemory = new LyricsMemory(this, models);\n    this.sharedLogs = new SharedLogs(this, models);"],
-    ['\n  async search(data, ws) {', '\n  async setLyrics(ws, data) {}\n  async search(data, ws) {']
+    ['\n  async search(data, ws) {', '\n  async setLyrics(ws, data) {}\n  async search(data, ws) {'],
+    // Repeat, off (playlist-tools.test.js).
+    ['        paused: player.paused\n      };', '        paused: player.paused,\n        repeat: false\n      };']
+  ],
+  'server/handlers/hostHandler.orig.txt': [
+    ['    toggleVote,\n', '    toggleVote,\n    setRepeat: async function setRepeat(app, ws, repeat) {},\n']
   ],
   'server/db.orig.txt': [
     ["    await applyRlsPolicy('shared_logs');\n", "    await applyRlsPolicy('shared_logs');\n    await applyRlsPolicy('lyrics_fixes');\n"]

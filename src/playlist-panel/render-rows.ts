@@ -120,7 +120,7 @@ export function fillPlaylistRow(
   panel.setStyle(slot.row, 'backgroundColor', isCurrent ? '#3949ab' : i % 2 === 0 ? '#2a2a33' : '#31313c');
   panel.setText(slot.title, `${i + 1}. ${v.title || panel.tr('Untitled')}`, true);
   const dur = v.duration ? timeCode(v.duration / 1000) : '';
-  setRowLines(panel, slot, [isCurrent ? panel.tr('Now playing') : '', panel.tr('Added by {name}', { name: by })], dur);
+  setRowLines(panel, slot, [isCurrent ? panel.tr(player.repeat ? 'Now playing, on repeat' : 'Now playing') : '', panel.tr('Added by {name}', { name: by })], dur);
   setThumb(panel, slot, v.thumbnail, v.link);
 
   const defs: RowButtonDef[] = [];
@@ -131,13 +131,23 @@ export function fillPlaylistRow(
       defs.push({ text: '▼', fn: () => { send(panel, Commands.DOWN_VOTE, v.link); } });
     } else if (host) {
       const len = (player.playlist || []).length;
+      const now = typeof player.currentTrack === 'number' ? player.currentTrack : 0;
+      // Not on the one that's next already (the first, after the last one).
+      if (i !== (now + 1) % len) {
+        defs.push({
+          text: '▶|',
+          fn: () => {
+            if (send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, next: true })) panel.setStatus(`"${v.title}" plays next`);
+          }
+        });
+      }
       if (i > 0) defs.push({ text: '⬆', fn: () => { send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i - 1 }); } });
       if (i < len - 1) defs.push({ text: '⬇', fn: () => { send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i + 1 }); } });
     }
     // With voting on too: votes decide the order, but what's there at all is the host's.
     if (host) defs.push({ text: '✕', color: '#c62828', fn: () => { send(panel, Commands.REMOVE_PLAYLIST_ITEM, { index: i, link: v.link }); } });
   }
-  setButtons(panel, slot, defs.slice(0, 4));
+  setButtons(panel, slot, defs);
 }
 
 // Playlist mode: a video added while the player was locked, waiting after the playlist until the
@@ -298,9 +308,9 @@ export function fillListRow(
   const data = panel.listData.get(list.id) || ({ state: 'none' } as ListDataNone);
   const isOpen = panel.openListId === list.id;
   panel.setStyle(slot.row, 'backgroundColor', isOpen ? '#283593' : '#37474f');
-  const name = (data.state === 'ready' && data.title) || list.label;
+  const name = (!list.room && data.state === 'ready' && data.title) || list.label;
   // Each in its own tr(), so scripts/translate-i18n.js finds them.
-  const tagWord = list.isDefault ? panel.tr('default') : list.shared ? panel.tr('shared') : list.user ? panel.tr('mine') : '';
+  const tagWord = list.isDefault ? panel.tr('default') : list.room ? panel.tr('temporary') : list.shared ? panel.tr('shared') : list.user ? panel.tr('mine') : '';
   // Open / Close beside it says whether it's open, so the name needs no marker.
   const tag = tagWord ? ` (${tagWord})` : '';
   panel.setText(slot.title, `${name}${tag}`, true);
@@ -318,6 +328,8 @@ export function fillListRow(
   } else {
     sub = panel.tr('Press Open to see what is in it');
   }
+  // Nobody should count on one of these being here next time. Before the name, which may be cut short.
+  if (list.room) sub += `  -  ${panel.tr('any host can remove it')}`;
   if (list.shared && list.by) sub += `  -  ${panel.tr('saved by {name}', { name: list.by })}`;
   setRowLines(panel, slot, [sub], '');
   const first = data.state === 'ready' && data.items[0];
@@ -330,7 +342,7 @@ export function fillListRow(
     // While it's being read on this device, + All, Replace and Share wait for it.
     const reading = readingHere(panel, list.id);
     if (allowAdd && !reading) defs.push({ text: '+ All', fn: () => appendList(panel, list.id) });
-    // A row has 4 buttons: a viewer's own list uses the last two for Share and Remove.
+    // A viewer's own list has Share and Remove after these.
     // A list read on this device (a Tubi series) is one the server may not be able to load.
     if (host && !list.user && !isDevice && !reading) {
       defs.push({ text: '⇄ Replace', color: '#2e7d32', fn: () => replaceWithList(panel, list.id) });
@@ -339,7 +351,7 @@ export function fillListRow(
   // Shared lists can be taken out by whoever may add (the host, or anyone while unlocked); a
   // viewer's own list can be shared, or taken out again.
   if (list.shared) {
-    if (allowAdd) defs.push({ text: '✕', color: '#c62828', fn: () => unshareList(panel, list) });
+    if (list.room ? host : allowAdd) defs.push({ text: '✕', color: '#c62828', fn: () => unshareList(panel, list) });
   } else if (list.user) {
     if (allowAdd && data.state !== 'error' && !isDevice && !readingHere(panel, list.id)) {
       defs.push({ text: '★ Share', color: '#6a1b9a', fn: () => shareList(panel, list.id) });
@@ -349,7 +361,7 @@ export function fillListRow(
     // One opened for this visit (a pasted link, a Tubi series from Browse) can be closed too.
     defs.push({ text: '✕', color: '#c62828', fn: () => removeExtraList(panel, list.id) });
   }
-  // An incomplete list can be asked for again, beside Open, where the row has room (4 buttons).
+  // An incomplete list can be asked for again, beside Open, where the row has room.
   if (data.state === 'ready' && data.partial && defs.length < slot.buttons.length) {
     defs.splice(1, 0, { text: '↻ Retry', fn: () => requestList(panel, list.id, true) });
   }

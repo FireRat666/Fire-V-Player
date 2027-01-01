@@ -127,6 +127,8 @@ export function renderMore(panel: PanelState, player: PlayerStateData, host: boo
     setOnOff(panel, panel.votingBtn, !!player.canVote);
     panel.display(panel.clearBtn, host && hasPlaylist);
     panel.display(panel.shuffleBtn, host && hasPlaylist);
+    panel.display(panel.savePlaylistBtn, host && hasPlaylist);
+    panel.display(panel.savePlaylistNote, host && hasPlaylist);
     panel.display(panel.loadDefaultBtn, host && !hasPlaylist && !!panel.core.params.playlist);
   }
 }

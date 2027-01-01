@@ -130,6 +130,9 @@ export class FirePlaylistPanel implements PanelState {
   page: number;
   searchPage: number;
   listsPage: number;
+  findOpen?: boolean;
+  findQuery?: string;
+  findPage?: number;
   savedLists: SavedListItem[] | null;
   extraLists: SavedListItem[];
   userListsKey: string;
@@ -392,6 +395,13 @@ export class FirePlaylistPanel implements PanelState {
   votingBtn?: BSUIKitToggle;
   seekLabel?: PanelElement;
   seekField?: BSUIKitTextField;
+  repeatBtn?: PanelElement;
+  savePlaylistBtn?: PanelElement;
+  savePlaylistNote?: PanelElement;
+  findBtn?: PanelElement;
+  findRow?: PanelElement;
+  findField?: BSUIKitTextField;
+  tabsSpacer?: PanelElement;
   clearBtn?: PanelElement;
   shuffleBtn?: PanelElement;
   loadDefaultBtn?: PanelElement;

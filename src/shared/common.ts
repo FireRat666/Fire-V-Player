@@ -65,6 +65,8 @@ export interface SharedListRecord {
   link: string;
   title?: string;
   by?: PlayerUser | null;
+  /** When it was saved, in ms. */
+  at?: number;
 }
 
 export interface PlayerStateData {
@@ -82,6 +84,8 @@ export interface PlayerStateData {
   canTakeOver?: boolean;
   canVote?: boolean;
   autoAdvance?: boolean;
+  /** The playing video starts again when it ends, until the host turns it off (playlist mode). */
+  repeat?: boolean;
 }
 
 export interface LiveRange {
@@ -232,6 +236,8 @@ export interface CommandsMap {
   RESET_BROWSER: string;
   SET_BROWSER_URL: string;
   TOGGLE_VOTE: string;
+  SET_REPEAT: string;
+  REPEAT_CHANGED: string;
   DOWN_VOTE: string;
   UP_VOTE: string;
   STOP: string;

@@ -92,6 +92,9 @@ export interface RoomPlayerState {
   lastSyncTime: number;
   paused: boolean;
   lists: RoomSavedList[];
+  /** The videos of the playlists saved from this room (see saved-lists.ts), by their list's id. Not sent with the lists. */
+  listVideos?: Record<string, VideoItem[]>;
+  repeat?: boolean;
   waiting: RoomWaitingEntry[];
   gen?: number;
   /** Who was here when the host cleared the playlist: their screens don't load the default one again until they join again. */
@@ -140,6 +143,8 @@ export interface SavedPlayerData {
   savedPlaylist?: { playlist?: LeanVideoItem[]; currentTrack: number } | null;
   paused?: boolean;
   lists?: RoomSavedList[];
+  listVideos?: Record<string, VideoItem[]>;
+  repeat?: boolean;
   waiting?: RoomWaitingEntry[];
   lastSeen?: number;
   lastSeenOccupied?: boolean;
@@ -189,6 +194,7 @@ export interface VideoObjectPayload {
   autoAdvance: boolean;
   isKaraoke: boolean;
   paused: boolean;
+  repeat: boolean;
   playlist?: RoomVideoItem[];
   lists?: RoomSavedList[];
   waiting?: WaitingVideoItem[];

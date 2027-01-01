@@ -17,6 +17,14 @@ export function changeTrack(panel: PanelState, delta: number): void {
   send(panel, Commands.SET_TRACK, delta > 0 ? { index, next: true, current: playing && playing.link } : index);
 }
 
+// The playing video again and again, for everyone, or the playlist as usual (the host only).
+export function toggleRepeat(panel: PanelState): void {
+  const on = !(panel.core.player && panel.core.player.repeat);
+  if (send(panel, Commands.SET_REPEAT, on)) {
+    panel.setStatus(on ? 'The playing video repeats until you press this again.' : 'Repeat is off. The next video plays after this one.');
+  } else panel.setStatus('Not connected to the server. Reconnecting...', 4000);
+}
+
 // ---- playback time & seeking
 
 // How long the current track is, or for a live video how far its live point is (see core.liveEnd).

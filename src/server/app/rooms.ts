@@ -46,6 +46,7 @@ export async function createVideoPlayer(
     let existingState: SavedPlayerData | null = null;
     let copiedFrom: string | null = null;
     let keptLists: RoomSavedList[] | null = null; // a reset room's saved lists (see playlist-reset-after below)
+    let keptVideos: RoomPlayerState['listVideos']; // the videos of those saved from the room itself
     let keptResetMs: number | null = null; // the playlist-reset-after the reset used, kept for the next save
     if (app.dbConnected) {
       try {
@@ -122,6 +123,7 @@ export async function createVideoPlayer(
           if (resetMs && departed && away > resetMs) {
             console.log(`Instance ${roomForLog(instanceId)}: nobody here for ${Math.round(away / 60000)} min (playlist-reset-after ${Math.round(resetMs / 60000)} min). Starting afresh.`);
             keptLists = Array.isArray(existingState.lists) ? existingState.lists : [];
+            keptVideos = existingState.listVideos;
             keptResetMs = resetMs; // the setting stays, though the rest of the state goes
             existingState = null;
             copiedFrom = null;
@@ -184,6 +186,7 @@ export async function createVideoPlayer(
     if (existingState) app.savePlayerState(instanceId);
     if (keptLists) {
       player.lists = keptLists;
+      if (keptVideos) player.listVideos = keptVideos;
       app.savePlayerState(instanceId); // so the old state doesn't come back if nothing else changes
     }
     if (copiedFrom) {
@@ -373,6 +376,12 @@ export function resetPlaylist(app: App, ws: AppSocket): void {
   app.videoPlayers[ws.i].currentTime = 0;
   // Adds asked for before this (still waiting their turn) don't go into the new playlist.
   app.videoPlayers[ws.i].gen = (app.videoPlayers[ws.i].gen || 0) + 1;
+  // Repeat was for what played before: a new playlist's first video would otherwise never end.
+  const player = app.videoPlayers[ws.i];
+  if (player.repeat) {
+    player.repeat = false;
+    player.sockets.forEach(socket => app.send(socket, Commands.REPEAT_CHANGED, { repeat: false }));
+  }
 }
 
 /**

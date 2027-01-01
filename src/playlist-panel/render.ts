@@ -1,6 +1,6 @@
 // Panel render loop, progress time updates, thumbnails, and playlist / waiting / singer / search / list row fillers.
 
-import { controlLevel, followLyrics, isHost, isInQueue, listItems, lyricsSong } from './actions';
+import { controlLevel, followLyrics, isHost, isInQueue, listItems, lyricsSong, shownItems } from './actions';
 import { wantsLyrics } from '../lyrics/feed';
 import { setBrowseOffer } from './browse';
 import type { PlayerStateData, VideoItem } from './external';
@@ -141,7 +141,7 @@ export function render(panel: PanelState): void {
     ? listEntries(panel)
     : onSearch
       ? panel.searchResults
-      : list;
+      : shownItems(panel);
   renderRows(panel, player, playlist, list, listItemsForTab, host, onSearch, onLists);
 
   renderEmpty(panel, listItemsForTab, host, onSearch, onLists);

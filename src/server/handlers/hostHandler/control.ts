@@ -201,3 +201,24 @@ export async function toggleVote(app: HostAppLike, ws: HostSocket): Promise<void
     });
   }
 }
+
+/**
+ * Turns repeating the playing video on or off (playlist mode): when it ends it starts again,
+ * instead of the next one (see the ticker). The host can still skip to another video, which then
+ * repeats. Clearing or replacing the playlist turns it off (see resetPlaylist).
+ *
+ * @param {Object} app - Express application and state controller.
+ * @param {Object} ws - Client WebSocket requesting the change.
+ * @param {boolean} repeat - Whether the playing video repeats.
+ * @returns {Promise<void>}
+ */
+export async function setRepeat(app: HostAppLike, ws: HostSocket, repeat: unknown): Promise<void> {
+  app.onlyIfHost(ws, async () => {
+    const player = app.videoPlayers[ws.i]!;
+    player.repeat = repeat === true;
+    player.sockets.forEach(socket => {
+      app.send(socket, Commands.REPEAT_CHANGED, { repeat: player.repeat });
+    });
+    await app.savePlayerState(ws.i);
+  });
+}

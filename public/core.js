@@ -5118,6 +5118,9 @@ var __fvpCore = (() => {
       case Commands.VOTING_STATE_CHANGED:
         if (core.player && data) core.player.canVote = data.canVote;
         break;
+      case Commands.REPEAT_CHANGED:
+        if (core.player && data) core.player.repeat = data.repeat;
+        break;
       case Commands.HOST_SEEK:
         if (core.player && data) {
           core.player.lastStartTime = data.newLastStartTime;

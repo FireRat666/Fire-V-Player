@@ -466,6 +466,9 @@ async function parseMessage(app2, msg, ws) {
     case Commands.TOGGLE_VOTE:
       await hostHandler.toggleVote(app2, ws);
       break;
+    case Commands.SET_REPEAT:
+      await hostHandler.setRepeat(app2, ws, msg.data);
+      break;
     case Commands.DOWN_VOTE:
       await playlistHandler.setVote(app2, ws, msg.data, true);
       break;
@@ -564,6 +567,7 @@ async function createVideoPlayer(app2, instanceId, user, ws, legacyId, resetAfte
     let existingState = null;
     let copiedFrom = null;
     let keptLists = null;
+    let keptVideos;
     let keptResetMs = null;
     if (app2.dbConnected) {
       try {
@@ -612,6 +616,7 @@ async function createVideoPlayer(app2, instanceId, user, ws, legacyId, resetAfte
           if (resetMs && departed && away > resetMs) {
             console.log(`Instance ${roomForLog(instanceId)}: nobody here for ${Math.round(away / 6e4)} min (playlist-reset-after ${Math.round(resetMs / 6e4)} min). Starting afresh.`);
             keptLists = Array.isArray(existingState.lists) ? existingState.lists : [];
+            keptVideos = existingState.listVideos;
             keptResetMs = resetMs;
             existingState = null;
             copiedFrom = null;
@@ -670,6 +675,7 @@ async function createVideoPlayer(app2, instanceId, user, ws, legacyId, resetAfte
     if (existingState) app2.savePlayerState(instanceId);
     if (keptLists) {
       player.lists = keptLists;
+      if (keptVideos) player.listVideos = keptVideos;
       app2.savePlayerState(instanceId);
     }
     if (copiedFrom) {
@@ -800,6 +806,11 @@ function resetPlaylist(app2, ws) {
   app2.videoPlayers[ws.i].currentTrack = 0;
   app2.videoPlayers[ws.i].currentTime = 0;
   app2.videoPlayers[ws.i].gen = (app2.videoPlayers[ws.i].gen || 0) + 1;
+  const player = app2.videoPlayers[ws.i];
+  if (player.repeat) {
+    player.repeat = false;
+    player.sockets.forEach((socket) => app2.send(socket, Commands.REPEAT_CHANGED, { repeat: false }));
+  }
 }
 function resetBrowserIfNeedBe(app2, player, index) {
   const users = [...new Set(player.sockets.map((ws) => ws.u.id))];
@@ -873,6 +884,8 @@ async function _writeState(app2, instanceId, player) {
       savedPlaylist,
       paused: player.paused,
       lists: player.lists || [],
+      ...player.listVideos && Object.keys(player.listVideos).length ? { listVideos: player.listVideos } : {},
+      ...player.repeat ? { repeat: true } : {},
       waiting: (player.waiting || []).slice(0, 30),
       // videos waiting for the host (playlist mode)
       // The last time someone was in the room, and the snippet's playlist-reset-after, so the
@@ -951,7 +964,8 @@ function getVideoObject(app2, instanceId, { includePlaylist = true, includeSinge
       autoAdvance: player.autoAdvance,
       // Ensure autoAdvance state is always included
       isKaraoke: !!player.isKaraoke,
-      paused: player.paused
+      paused: player.paused,
+      repeat: !!player.repeat
     };
     if (includePlaylist) {
       videoObject.playlist = player.playlist;
@@ -1364,7 +1378,7 @@ async function tickInstance(app2, instanceId) {
           }
           break;
         } else {
-          if (player.canVote) {
+          if (player.canVote && !player.repeat) {
             const finishedTrackIndex = player.currentTrack;
             player.playlist.splice(finishedTrackIndex, 1);
             if (player.playlist.length === 0) {
@@ -1382,7 +1396,7 @@ async function tickInstance(app2, instanceId) {
           } else {
             player.currentTime -= trackDuration;
             player.lastStartTime += trackDuration;
-            player.currentTrack = (player.currentTrack + 1) % player.playlist.length;
+            if (!player.repeat) player.currentTrack = (player.currentTrack + 1) % player.playlist.length;
             app2.resetBrowserIfNeedBe(player, player.currentTrack);
             if (player.currentTime < 1) app2.holdForReady(player);
             player.sockets.forEach((socket) => {

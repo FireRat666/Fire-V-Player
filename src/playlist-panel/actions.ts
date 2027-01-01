@@ -16,7 +16,11 @@ export {
   refresh
 } from './actions-common';
 export {
+  finding,
+  findFor,
   listItems,
+  shownItems,
+  toggleFind,
   pageSize,
   tabStart,
   setTabStart,
@@ -41,6 +45,7 @@ export {
 } from './actions-control';
 export {
   changeTrack,
+  toggleRepeat,
   trackLength,
   currentPlaybackTime,
   liveRange,

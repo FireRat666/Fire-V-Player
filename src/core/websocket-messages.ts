@@ -300,6 +300,9 @@ export function parseMessage(core: CoreState, msg: string): void {
     case Commands.VOTING_STATE_CHANGED:
       if (core.player && data) core.player.canVote = data.canVote as boolean;
       break;
+    case Commands.REPEAT_CHANGED:
+      if (core.player && data) core.player.repeat = data.repeat as boolean;
+      break;
     case Commands.HOST_SEEK:
       if (core.player && data) {
         core.player.lastStartTime = data.newLastStartTime as number;

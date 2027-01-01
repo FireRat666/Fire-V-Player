@@ -75,12 +75,32 @@ export function sharedLists(panel: PanelState): SavedListItem[] {
   const raw = p && Array.isArray(p.lists) ? p.lists : [];
   return raw
     .filter(l => l && typeof l.link === 'string' && typeof l.id === 'string')
-    .map(l => ({
-      id: l.link,
-      label: String(l.title || 'Playlist'),
-      shared: l.id,
-      by: l.by && l.by.name ? String(l.by.name) : ''
-    }));
+    .map(l => {
+      const room = /^room-list:/.test(l.link);
+      return {
+        id: l.link,
+        label: room ? roomListName(panel, l.at) : String(l.title || 'Playlist'),
+        shared: l.id,
+        by: l.by && l.by.name ? String(l.by.name) : '',
+        ...(room ? { room } : {})
+      };
+    });
+}
+
+// A playlist saved from the room has no name of its own: when it was saved tells them apart.
+function roomListName(panel: PanelState, at: number | undefined): string {
+  let when = '';
+  try {
+    when = new Date(Number(at)).toLocaleString((panel.i18n && panel.i18n.lang) || undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  } catch (e) {}
+  return panel.tr('Saved playlist, {time}', { time: when });
+}
+
+// Saves the room's playlist as it is now to Lists, for a while (the host only; see the server's
+// savePlaylist, which says so and answers with LISTS_UPDATED).
+export function saveRoomPlaylist(panel: PanelState): void {
+  if (send(panel, Commands.SAVE_LIST, { playlist: true })) panel.setStatus('Saving the playlist...', 0);
+  else panel.setStatus('Not connected to the server. Reconnecting...', 4000);
 }
 
 // Saves a list to the room's shared Lists, for everyone here (the host, or anyone while unlocked).

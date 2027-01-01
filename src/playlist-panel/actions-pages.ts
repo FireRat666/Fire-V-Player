@@ -2,7 +2,7 @@
 
 import { resetScroll } from './build-views';
 import { LIST_WINDOW } from './constants';
-import type { VideoItem } from './external';
+import type { VideoItem, WaitingVideoItem } from './external';
 import { showLog, showQr } from './logs-qr';
 import { listEntries, loadSavedLists } from './saved-lists';
 import type { ListEntry, PanelState, PlaylistTabItem, TabId, ViewId } from './types';
@@ -17,6 +17,49 @@ export function listItems(panel: PanelState): PlaylistTabItem[] {
   return ([] as PlaylistTabItem[]).concat(p.playlist || [], waiting);
 }
 
+// Find is open, over the playlist. It's for the playlist only: karaoke's queue is short.
+export function finding(panel: PanelState): boolean {
+  return !!panel.findOpen && panel.tab === 'playlist' && !panel.karaoke;
+}
+
+// Plain text to look in: small letters, without accents.
+function plain(text: unknown): string {
+  return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+// The first tab's rows: all of listItems, or while Find is open the ones with every word typed
+// in their title or in the name of whoever added them.
+export function shownItems(panel: PanelState): PlaylistTabItem[] {
+  const all = listItems(panel);
+  const words = finding(panel) ? plain(panel.findQuery).split(/\s+/).filter(Boolean) : [];
+  if (!words.length) return all;
+  return all.filter(item => {
+    const waiting = 'waiting' in item && item.waiting ? item as WaitingVideoItem : null;
+    const v = waiting ? waiting.v : item as VideoItem;
+    const text = plain(`${(v && v.title) || ''} ${(waiting ? waiting.name : v && v.user && v.user.name) || ''}`);
+    return words.every(w => text.includes(w));
+  });
+}
+
+// Opens or closes Find. Its box takes the tabs' place, and closing it goes back to the rows there were.
+export function toggleFind(panel: PanelState, on: boolean): void {
+  panel.findOpen = on;
+  findFor(panel, '');
+  if (panel.findField) {
+    try {
+      panel.findField.value = '';
+      if (on && typeof panel.findField.Focus === 'function') panel.findField.Focus();
+    } catch (e) {}
+  }
+}
+
+export function findFor(panel: PanelState, text: string): void {
+  panel.findQuery = text;
+  panel.findPage = 0;
+  resetScroll(panel);
+  panel.render();
+}
+
 // Rows in the scroll view at once.
 export function pageSize(): number {
   return LIST_WINDOW;
@@ -24,11 +67,12 @@ export function pageSize(): number {
 
 // Where the current tab's rows start (an item index), and setting it.
 export function tabStart(panel: PanelState): number {
-  return panel.tab === 'search' ? panel.searchPage : panel.tab === 'lists' ? panel.listsPage : panel.page;
+  return panel.tab === 'search' ? panel.searchPage : panel.tab === 'lists' ? panel.listsPage : finding(panel) ? panel.findPage || 0 : panel.page;
 }
 export function setTabStart(panel: PanelState, start: number): void {
   if (panel.tab === 'search') panel.searchPage = start;
   else if (panel.tab === 'lists') panel.listsPage = start;
+  else if (finding(panel)) panel.findPage = start;
   else panel.page = start;
 }
 
@@ -36,7 +80,7 @@ export function setTabStart(panel: PanelState, start: number): void {
 export function tabItems(panel: PanelState): Array<VideoItem | ListEntry | PlaylistTabItem> {
   if (panel.tab === 'search') return panel.searchResults;
   if (panel.tab === 'lists') return listEntries(panel);
-  return listItems(panel);
+  return shownItems(panel);
 }
 
 // The furthest a tab's rows can start: the last full window.
@@ -69,6 +113,7 @@ export function currentStart(panel: PanelState): number {
 
 // The Now button: the playlist tab, at the playing video.
 export function showCurrent(panel: PanelState): void {
+  panel.findOpen = false;
   if (panel.tab !== 'playlist') {
     panel.tab = 'playlist';
     resetScroll(panel);
@@ -78,6 +123,7 @@ export function showCurrent(panel: PanelState): void {
 export function setTab(panel: PanelState, tab: TabId): void {
   if (tab !== panel.tab) resetScroll(panel);
   if (tab !== 'search') panel.sourceGridOpen = false;
+  if (tab !== 'playlist') panel.findOpen = false;
   panel.tab = tab;
   if (tab === 'lists') loadSavedLists(panel);
   panel.render();

@@ -1,6 +1,6 @@
 // What plays now: its title, progress bar and controls.
 
-import { changeTrack, goLive, isHost, liveRange, send, stopPreview, trackLength } from './actions';
+import { changeTrack, goLive, isHost, liveRange, send, stopPreview, toggleRepeat, trackLength } from './actions';
 import { PROGRESS_SPARE, TIME_WIDTH } from './constants';
 import { button, div, label } from './elements';
 import type { BSStyleMap, BSUIMouseEvent, PanelElement } from './external';
@@ -187,6 +187,10 @@ export async function buildNowPlaying(panel: PanelState, rootEl: PanelElement, r
   }
   // Rebuilds only this viewer's screen, for a video that froze or didn't load for them.
   await symBtn('↻', () => panel.core.reloadScreen(), { backgroundColor: '#5d4037' });
+  if (!panel.karaoke) {
+    // The playing video again when it ends, for everyone, until it's pressed again (the host's).
+    panel.repeatBtn = await symBtn('@fvp:repeat-one', () => toggleRepeat(panel), { display: 'none' });
+  }
   // A live video only: everyone to its live point (see goLive).
   panel.goLiveBtn = await symBtn('Go Live', () => goLive(panel), { backgroundColor: '#c62828', display: 'none' });
   await div(panel, controls, { flexGrow: 1 });

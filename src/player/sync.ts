@@ -273,6 +273,10 @@ export function disableAutoSync(p: PlayerState, fromManualSkip: boolean = false)
     p.autoSync = false;
     clearTimeout(p.syncTimeout!);
     p.syncTimeout = null;
+    // A correction under way would otherwise leave the video a little fast or slow for good.
+    try {
+      if (p.player && p.player.getPlaybackRate() !== 1.0) p.player.setPlaybackRate(1.0);
+    } catch (e) {}
     if (p.statusElement) p.statusElement.style.display = 'none';
     p.core.showToast(fromManualSkip ? 'AutoSync disabled by manual skip.' : 'AutoSync has been disabled.');
     if (fromManualSkip) {

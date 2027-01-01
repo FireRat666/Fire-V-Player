@@ -763,6 +763,10 @@ var __fvpPlayer = (() => {
       p.autoSync = false;
       clearTimeout(p.syncTimeout);
       p.syncTimeout = null;
+      try {
+        if (p.player && p.player.getPlaybackRate() !== 1) p.player.setPlaybackRate(1);
+      } catch (e) {
+      }
       if (p.statusElement) p.statusElement.style.display = "none";
       p.core.showToast(fromManualSkip ? "AutoSync disabled by manual skip." : "AutoSync has been disabled.");
       if (fromManualSkip) {
@@ -818,7 +822,10 @@ var __fvpPlayer = (() => {
     }
     if (data.type === "stop" && p.holdTimer) p.endHold();
     if (data.type === "stop" && p.readyToPlay && !p.previewVideo) {
+      clearTimeout(p.resumeSyncTimer);
       p.player.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
+      p.currentVideo = null;
+      p.lastUrl = null;
     }
     if (data.type === "initial-sync" && p.readyToPlay && !p.previewVideo) {
       if (p.initialSyncComplete) catchUp(p, before);

@@ -31,3 +31,32 @@ test('stopping a song during its countdown ends the countdown', async () => {
   assert.deepEqual(shown, []);
   assert.deepEqual(did, []);
 });
+
+test('a stopped song is loaded again when the room plays it after a dropped connection', () => {
+  const { Player } = loadPlayer();
+  const song = { link: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'Song' };
+  const p = Object.create(Player.prototype);
+  let synced = 0;
+  Object.assign(p, {
+    player: { loadVideoById() {} }, readyToPlay: true, initialSyncComplete: true, currentVideo: song, lastUrl: song.link,
+    playerData: { paused: false, currentTrack: 0, lastStartTime: 1, playlist: [song] },
+    core: { getId: () => 'x', params: {} }, playInitialSync: () => synced++
+  });
+  const state = (type, playlist) => p.parseMessage(JSON.stringify({ path: 'playback-update', data: { type, video: { playlist, currentTrack: 0, currentTime: 0, paused: false } } }));
+  state('stop', []);
+  assert.equal(p.currentVideo, null);
+  state('initial-sync', [song]);
+  assert.equal(synced, 1);
+});
+
+test('turning Auto Sync off puts a speed it had changed back to normal', () => {
+  const { Player } = loadPlayer();
+  const p = Object.create(Player.prototype);
+  let rate = 1.05;
+  Object.assign(p, {
+    autoSync: true, player: { getPlaybackRate: () => rate, setPlaybackRate: r => { rate = r; } },
+    core: { showToast() {}, sendMessage() {} }
+  });
+  p.disableAutoSync();
+  assert.equal(rate, 1);
+});

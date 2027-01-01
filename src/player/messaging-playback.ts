@@ -84,7 +84,11 @@ export function playbackUpdate(p: PlayerState, json: IncomingPlayerMessage): voi
   // A song stopped while it counts down to its start: no more numbers, and nothing to play at 0.
   if (data.type === 'stop' && p.holdTimer) p.endHold();
   if (data.type === 'stop' && p.readyToPlay && !p.previewVideo) {
+    clearTimeout(p.resumeSyncTimer); // no catching up on a track that's gone
     p.player!.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
+    // Nothing of the room's is on now: the same track later is loaded again (see catchUp).
+    p.currentVideo = null;
+    p.lastUrl = null;
   }
   // The initial sync waits for the player (startPlaying), unless the player was first.
   if (data.type === 'initial-sync' && p.readyToPlay && !p.previewVideo) {

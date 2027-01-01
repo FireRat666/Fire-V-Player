@@ -821,16 +821,17 @@ var __fvpPlayer = (() => {
       p.clockSkew = Date.now() / 1e3 - (Number(data.video.lastStartTime) + Number(data.video.currentTime));
     }
     if (data.type === "stop" && p.holdTimer) p.endHold();
-    if (data.type === "stop" && p.readyToPlay && !p.previewVideo) {
-      clearTimeout(p.resumeSyncTimer);
-      p.player.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
-      p.currentVideo = null;
-      p.lastUrl = null;
-    }
+    if (data.type === "stop" && p.readyToPlay && !p.previewVideo) loadSilence(p);
     if (data.type === "initial-sync" && p.readyToPlay && !p.previewVideo) {
       if (p.initialSyncComplete) catchUp(p, before);
       else p.playInitialSync();
     }
+  }
+  function loadSilence(p) {
+    clearTimeout(p.resumeSyncTimer);
+    p.player.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
+    p.currentVideo = null;
+    p.lastUrl = null;
   }
   function catchUp(p, before) {
     const now = p.playerData;
@@ -838,7 +839,8 @@ var __fvpPlayer = (() => {
     const list = now.playlist || [];
     const track = list[now.currentTrack || 0];
     if (!track) {
-      if (before && before.playlist && before.playlist.length) p.player.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
+      if (p.holdTimer) p.endHold();
+      if (p.currentVideo || before && before.playlist && before.playlist.length) loadSilence(p);
       return;
     }
     if (!p.currentVideo || p.currentVideo.link !== track.link) {

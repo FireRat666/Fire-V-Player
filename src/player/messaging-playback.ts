@@ -83,18 +83,20 @@ export function playbackUpdate(p: PlayerState, json: IncomingPlayerMessage): voi
   // The specific 'set-track' logic is now handled by the TRACK_CHANGED command.
   // A song stopped while it counts down to its start: no more numbers, and nothing to play at 0.
   if (data.type === 'stop' && p.holdTimer) p.endHold();
-  if (data.type === 'stop' && p.readyToPlay && !p.previewVideo) {
-    clearTimeout(p.resumeSyncTimer); // no catching up on a track that's gone
-    p.player!.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
-    // Nothing of the room's is on now: the same track later is loaded again (see catchUp).
-    p.currentVideo = null;
-    p.lastUrl = null;
-  }
+  if (data.type === 'stop' && p.readyToPlay && !p.previewVideo) loadSilence(p);
   // The initial sync waits for the player (startPlaying), unless the player was first.
   if (data.type === 'initial-sync' && p.readyToPlay && !p.previewVideo) {
     if (p.initialSyncComplete) catchUp(p, before);
     else p.playInitialSync();
   }
+}
+
+/** Nothing of the room's is on now: silence, and the same track later is loaded again (see catchUp). */
+function loadSilence(p: PlayerState): void {
+  clearTimeout(p.resumeSyncTimer); // no catching up on a track that's gone
+  p.player!.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
+  p.currentVideo = null;
+  p.lastUrl = null;
 }
 
 /** The room's state again, after a dropped connection: what changed meanwhile wasn't heard here. */
@@ -104,7 +106,8 @@ function catchUp(p: PlayerState, before: PlayerState['playerData']): void {
   const list = now.playlist || [];
   const track = list[now.currentTrack || 0];
   if (!track) {
-    if (before && before.playlist && before.playlist.length) p.player!.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
+    if (p.holdTimer) p.endHold();
+    if (p.currentVideo || (before && before.playlist && before.playlist.length)) loadSilence(p);
     return;
   }
   if (!p.currentVideo || p.currentVideo.link !== track.link) {

@@ -32,7 +32,7 @@ test('stopping a song during its countdown ends the countdown', async () => {
   assert.deepEqual(did, []);
 });
 
-test('a stopped song is loaded again when the room plays it after a dropped connection', () => {
+for (const [how, type] of [['stopped', 'stop'], ['found stopped on connecting again', 'initial-sync']]) test(`a song ${how} is loaded again when the room plays it after a dropped connection`, () => {
   const { Player } = loadPlayer();
   const song = { link: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'Song' };
   const p = Object.create(Player.prototype);
@@ -43,8 +43,9 @@ test('a stopped song is loaded again when the room plays it after a dropped conn
     core: { getId: () => 'x', params: {} }, playInitialSync: () => synced++
   });
   const state = (type, playlist) => p.parseMessage(JSON.stringify({ path: 'playback-update', data: { type, video: { playlist, currentTrack: 0, currentTime: 0, paused: false } } }));
-  state('stop', []);
+  state(type, []);
   assert.equal(p.currentVideo, null);
+  assert.equal(p.lastUrl, null);
   state('initial-sync', [song]);
   assert.equal(synced, 1);
 });

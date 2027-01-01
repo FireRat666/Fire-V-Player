@@ -3,7 +3,7 @@
 
 import { LyricsFeed, wantsLyrics } from '../lyrics/feed';
 import { OVERLAY_W } from './constants';
-import type { LyricsPanel, NativeScreenState, ScreenUILabel } from './types';
+import type { LyricsPanel, NativeScreenState, ScreenUILabel, ScreenUIPanel } from './types';
 
 /** Whether the video has lyrics here, which show in place of its captions. */
 export function lyricsUp(s: NativeScreenState): boolean {
@@ -68,6 +68,14 @@ async function buildLyrics(s: NativeScreenState): Promise<LyricsPanel | null> {
   const ui = (await go.AddComponent(made)) || made;
   if (s.destroyed) return null;
   if (typeof ui.SetBackgroundColor === 'function') ui.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
+  const { root, line, next } = await makeLyricsLabels(ui, H);
+  if (s.destroyed) return null;
+  s.lyricsPanel = { go, ui, root, line, next };
+  return s.lyricsPanel;
+}
+
+/** The line being sung, and the next one under it, at the bottom of a panel `H` pixels high. */
+export async function makeLyricsLabels(ui: ScreenUIPanel, H: number): Promise<Pick<LyricsPanel, 'root' | 'line' | 'next'>> {
   const root = await ui.CreateVisualElement();
   root.SetStyles({
     display: 'flex',
@@ -96,7 +104,5 @@ async function buildLyrics(s: NativeScreenState): Promise<LyricsPanel | null> {
   };
   const line = await label(0.07, '#ffd54f');
   const next = await label(0.045, '#dddddd');
-  if (s.destroyed) return null;
-  s.lyricsPanel = { go, ui, root, line, next };
-  return s.lyricsPanel;
+  return { root, line, next };
 }

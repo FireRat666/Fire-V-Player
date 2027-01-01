@@ -320,6 +320,12 @@ ${next}`;
     const ui = await go.AddComponent(made) || made;
     if (s.destroyed) return null;
     if (typeof ui.SetBackgroundColor === "function") ui.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
+    const { root, line, next } = await makeLyricsLabels(ui, H);
+    if (s.destroyed) return null;
+    s.lyricsPanel = { go, ui, root, line, next };
+    return s.lyricsPanel;
+  }
+  async function makeLyricsLabels(ui, H) {
     const root = await ui.CreateVisualElement();
     root.SetStyles({
       display: "flex",
@@ -348,9 +354,7 @@ ${next}`;
     };
     const line = await label(0.07, "#ffd54f");
     const next = await label(0.045, "#dddddd");
-    if (s.destroyed) return null;
-    s.lyricsPanel = { go, ui, root, line, next };
-    return s.lyricsPanel;
+    return { root, line, next };
   }
 
   // src/native-video/captions.ts
@@ -437,6 +441,13 @@ ${next}`;
       backgroundColor: "rgba(0, 0, 0, 0)"
     });
     const label = await ui.CreateLabel(void 0, root);
+    styleCaption(label, H);
+    label.text = "";
+    if (s.destroyed) return null;
+    s.captionPanel = { go, ui, root, label };
+    return s.captionPanel;
+  }
+  function styleCaption(label, H) {
     label.SetStyles({
       color: "#ffffff",
       backgroundColor: "rgba(0, 0, 0, 0.75)",
@@ -450,10 +461,6 @@ ${next}`;
       paddingBottom: `${Math.round(H * 6e-3)}px`,
       marginBottom: `${Math.round(H * 0.06)}px`
     });
-    label.text = "";
-    if (s.destroyed) return null;
-    s.captionPanel = { go, ui, root, label };
-    return s.captionPanel;
   }
 
   // src/native-video/overlay.ts
@@ -929,6 +936,112 @@ ${title}`
     return s.previewed || s.prepared && !s.warming && (s.endedAt != null || s.localTime() > 0.5);
   }
 
+  // src/native-video/second-words.ts
+  var MAX_SECOND_SCREENS = 8;
+  var SAME_SIZE = 0.05;
+  var BOUNDS_WAIT_MS = 4e3;
+  function updateSecondWords(s) {
+    if (s.destroyed || !s.core.secondScreens) return;
+    const [line, next] = s.lyricsFailed ? ["", ""] : (s.lyricsKey || "\n").split("\n");
+    const caption = s.captionsFailed ? "" : s.captionText || "";
+    const key = JSON.stringify([line, next, caption]);
+    const all = s.secondWords || (s.secondWords = /* @__PURE__ */ new Map());
+    s.core.secondScreens.forEach((material) => {
+      let words = all.get(material);
+      if (!words) {
+        if (!(line || next || caption) || all.size >= MAX_SECOND_SCREENS) return;
+        words = { shown: "" };
+        all.set(material, words);
+        makePanel(s, material, words).catch((e) => console.warn("[NativeScreen] Couldn't put the words on a second screen:", e));
+      }
+      if (!words.root || !words.go || words.shown === key) return;
+      words.shown = key;
+      try {
+        setLabel(words.line, line);
+        setLabel(words.next, next);
+        setLabel(words.caption, caption);
+        const on = !!(line || next || caption);
+        if (typeof words.go.SetActive === "function") words.go.SetActive(on);
+        else words.root.SetStyles({ display: on ? "flex" : "none" });
+      } catch (e) {
+        console.warn("[NativeScreen] Couldn't change the words on a second screen:", e);
+      }
+    });
+  }
+  function removeSecondWords(s) {
+    if (!s.secondWords) return;
+    s.secondWords.forEach((words) => {
+      if (words.go) s.core.destroyObject(words.go);
+    });
+    s.secondWords.clear();
+  }
+  function setLabel(label, text) {
+    if (!label) return;
+    label.text = text;
+    label.SetStyles({ display: text ? "flex" : "none" });
+  }
+  function sizeOf(go) {
+    const ct = BS.CT && BS.CT.BanterPlane;
+    const plane = ct != null && go.GetComponent ? go.GetComponent(ct) : null;
+    const w = plane ? Number(plane.width) : 0;
+    const h = plane ? Number(plane.height) : 0;
+    return w > 0 && h > 0 ? { w, h, sure: true } : { w: 1, h: 1, sure: false };
+  }
+  async function boundsOf(go) {
+    if (typeof go.GetBounds !== "function") return null;
+    const got = await Promise.race([
+      go.GetBounds(),
+      new Promise((resolve) => setTimeout(() => resolve(null), BOUNDS_WAIT_MS))
+    ]);
+    const size2 = got && got.size;
+    return size2 ? [size2.x, size2.y, size2.z] : null;
+  }
+  async function makePanel(s, material, words) {
+    const screen = material.gameObject;
+    const UIClass = BS.UI || BS.BanterUI;
+    if (typeof UIClass !== "function" || !screen || screen.destroyed) return;
+    const { w, h, sure } = sizeOf(screen);
+    const before = sure ? null : await boundsOf(screen);
+    if (s.destroyed || !sure && !before) return;
+    const scale = screen.transform && screen.transform.localScale;
+    const shape = scale && scale.x && scale.y ? Math.abs(h * scale.y / (w * scale.x)) : h / w;
+    const H = Math.round(OVERLAY_W * shape);
+    const go = await s.core.makeObject("FireVPlayer_SecondScreenWords", {
+      parent: screen,
+      position: new BS.Vector3(0, 0, -9e-3),
+      scale: new BS.Vector3(w * 100 / OVERLAY_W, h * 100 / H, 1)
+      // a panel is 100 pixels per metre
+    });
+    const gone = () => {
+      if (!s.destroyed) return false;
+      s.core.destroyObject(go);
+      return true;
+    };
+    if (gone()) return;
+    words.go = go;
+    const made = new UIClass(new BS.Vector2(OVERLAY_W, H), false);
+    const ui = await go.AddComponent(made) || made;
+    if (gone()) return;
+    if (typeof ui.SetBackgroundColor === "function") ui.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
+    if (!sure) {
+      const now = await boundsOf(go);
+      if (gone()) return;
+      const most = Math.max(...before);
+      if (!now || !now.every((n, i) => Math.abs(n - before[i]) <= most * SAME_SIZE)) {
+        words.go = void 0;
+        s.core.destroyObject(go);
+        console.log(`[NativeScreen] No lyrics or captions on the second screen "${screen.name || ""}": it isn't a flat rectangle.`);
+        return;
+      }
+    }
+    const { root, line, next } = await makeLyricsLabels(ui, H);
+    const caption = await ui.CreateLabel(void 0, root);
+    styleCaption(caption, H);
+    caption.SetStyles({ marginBottom: "0px" });
+    if (gone()) return;
+    Object.assign(words, { root, line, next, caption });
+  }
+
   // src/native-video/am-hook.ts
   var AM_HOOK_SCRIPT = `(function () {
   if (window.__fvpBili || !document.body) return;
@@ -1179,8 +1292,14 @@ ${title}`
     s.overlayTimer = setInterval(() => {
       s.updateOverlay();
       updateLyrics(s);
-      if (lyricsUp(s)) setTimeout(() => updateLyrics(s), OVERLAY_TICK_MS / 2);
+      if (lyricsUp(s)) {
+        setTimeout(() => {
+          updateLyrics(s);
+          updateSecondWords(s);
+        }, OVERLAY_TICK_MS / 2);
+      }
       s.updateCaptions();
+      updateSecondWords(s);
       s.updateSecondScreens();
     }, OVERLAY_TICK_MS);
     s.updateOverlay();
@@ -1364,6 +1483,7 @@ ${title}`
     if (s.vp && "destroy" in s.vp && typeof s.vp.destroy === "function") s.vp.destroy();
     s.core.forgetObjects([s.pageGo, s.overlay && s.overlay.go, s.captionPanel && s.captionPanel.go]);
     if (s.lyricsPanel) s.core.forgetObjects([s.lyricsPanel.go]);
+    removeSecondWords(s);
     if (s.go) s.core.destroyObject(s.go);
     s.go = null;
     s.vp = null;

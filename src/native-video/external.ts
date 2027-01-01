@@ -94,6 +94,7 @@ export interface NativeScreenCore {
   showToast(text: string, duration?: number): void;
   playFileInBrowser?(link: string, why?: string, reason?: string): void;
   syncSecondScreens(): void;
+  secondScreens?: Set<import('../shared').BSMaterialComponent>;
   applyAudio(force?: boolean): Promise<void> | void;
   youtubeMaxHeight(): number;
   youtubeResolver(): YouTubeResolverApi;

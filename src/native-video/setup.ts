@@ -1,6 +1,7 @@
 // Screen setup, Bilibili page creation, world video home lookup, startup tracing, and teardown.
 
 import { lyricsUp, updateLyrics } from './lyrics';
+import { removeSecondWords, updateSecondWords } from './second-words';
 import type { BSGameObject } from '../shared';
 import {
   HOME_NAME,
@@ -71,8 +72,14 @@ export async function create(s: NativeScreenState): Promise<void> {
     s.updateOverlay();
     updateLyrics(s);
     // Twice as often while a song has lyrics, so a line isn't late by most of a 0.25s timing step.
-    if (lyricsUp(s)) setTimeout(() => updateLyrics(s), OVERLAY_TICK_MS / 2);
+    if (lyricsUp(s)) {
+      setTimeout(() => {
+        updateLyrics(s);
+        updateSecondWords(s);
+      }, OVERLAY_TICK_MS / 2);
+    }
     s.updateCaptions();
+    updateSecondWords(s);
     s.updateSecondScreens();
   }, OVERLAY_TICK_MS);
   s.updateOverlay();
@@ -305,6 +312,7 @@ export function destroy(s: NativeScreenState): void {
   // objects made under it, which come off the world's list too.
   s.core.forgetObjects([s.pageGo, s.overlay && s.overlay.go, s.captionPanel && s.captionPanel.go]);
   if (s.lyricsPanel) s.core.forgetObjects([s.lyricsPanel.go]);
+  removeSecondWords(s);
   if (s.go) s.core.destroyObject(s.go);
   s.go = null;
   s.vp = null;

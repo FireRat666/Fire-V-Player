@@ -2,7 +2,7 @@
 
 import { OVERLAY_W } from './constants';
 import { lyricsUp } from './lyrics';
-import type { CaptionPanel, NativeScreenState } from './types';
+import type { CaptionPanel, NativeScreenState, ScreenUILabel } from './types';
 
 /**
  * A YouTube video's captions, at the bottom of the picture: the line for now, while the viewer
@@ -100,6 +100,15 @@ export async function buildCaptions(s: NativeScreenState): Promise<CaptionPanel 
     backgroundColor: 'rgba(0, 0, 0, 0)'
   });
   const label = await ui.CreateLabel(undefined, root);
+  styleCaption(label, H);
+  label.text = '';
+  if (s.destroyed) return null;
+  s.captionPanel = { go, ui, root, label };
+  return s.captionPanel;
+}
+
+/** How a caption looks on a panel `H` pixels high. */
+export function styleCaption(label: ScreenUILabel, H: number): void {
   label.SetStyles({
     color: '#ffffff',
     backgroundColor: 'rgba(0, 0, 0, 0.75)',
@@ -113,8 +122,4 @@ export async function buildCaptions(s: NativeScreenState): Promise<CaptionPanel 
     paddingBottom: `${Math.round(H * 0.006)}px`,
     marginBottom: `${Math.round(H * 0.06)}px`
   });
-  label.text = '';
-  if (s.destroyed) return null;
-  s.captionPanel = { go, ui, root, label };
-  return s.captionPanel;
 }

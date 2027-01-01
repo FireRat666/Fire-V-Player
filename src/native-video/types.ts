@@ -80,6 +80,12 @@ export interface LyricsPanel {
   next: ScreenUILabel;
 }
 
+/** The words on one second screen (see second-words.ts): no root until they're ready, or ever on one they don't fit. */
+export interface SecondWords extends Partial<Omit<LyricsPanel, 'ui'>> {
+  caption?: ScreenUILabel;
+  shown: string;
+}
+
 export interface PageVideoWant {
   play: boolean;
   volume: number;
@@ -257,6 +263,7 @@ export interface NativeScreenState {
   lyricsKey?: string;
   lyricsBuilding?: boolean;
   lyricsFailed?: boolean;
+  secondWords?: Map<import('../shared').BSMaterialComponent, SecondWords>;
   stopSizeCheck?: (() => void) | null;
 
   // Timers

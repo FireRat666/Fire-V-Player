@@ -147,6 +147,7 @@ export interface BSUIKitTextField extends BSUIElementBase {
 export interface BSTransform {
   localPosition: BSVector3;
   localEulerAngles: BSVector3;
+  localScale?: BSVector3;
   position?: BSVector3;
   rotation?: BSQuaternion;
 }
@@ -161,6 +162,7 @@ export interface BSMaterialComponent {
   texture?: string;
   color?: BSVector4;
   unityId?: string | number;
+  gameObject?: BSGameObject;
   __fvpAsked?: boolean;
   __fvpShowing?: string | null;
 }
@@ -239,6 +241,7 @@ export interface BSGameObject {
   Async(): Promise<BSGameObject>;
   AddComponent<T>(component: T): Promise<T | undefined>;
   GetComponent?<T>(componentType: number): T | null;
+  GetBounds?(): Promise<{ center: BSVector3; size: BSVector3 }>;
   GetComponentAsync?<T>(type: unknown): Promise<T | null>;
   GetComponentsInChildrenAsync?<T>(type: unknown): Promise<T[] | null>;
   SetActive?(active: boolean): Promise<void> | void;
@@ -364,7 +367,7 @@ export interface BSNamespaceBase {
   BanterColliderEvents?: new () => unknown;
   AttachedObject?: new (opts: { uid: string; avatarAttachmentPoint: number }) => BSAttachedObjectComponent;
   ComponentQuery?: new () => BSComponentQuery;
-  CT?: { Material?: number };
+  CT?: { Material?: number; BanterPlane?: number };
   PN?: BSPropertyNameMap;
   PropertyName?: BSPropertyNameMap;
   L?: { Grabbable?: number };

@@ -89,7 +89,8 @@ async function removeFromPlayers(app, ws, uid) {
   const isSelf = uid === ws.u.id;
   if (isHost || isSelf) {
     const singerIndex = player.singers.findIndex((s) => s.user.id === uid);
-    const isCurrentSinger = player.playlist.length > 0 && player.playlist[0].user.id === uid;
+    const singing = player.isKaraoke ? player.playlist[0] : void 0;
+    const isCurrentSinger = !!(singing && singing.user && singing.user.id === uid);
     if (isCurrentSinger) {
       console.log(`Current singer was removed. Stopping player for instance ${roomForLog(ws.i)}.`);
       await hostHandler.internalStop(app, ws.i);
@@ -228,7 +229,7 @@ async function restartSong(app, ws) {
   if (!player || !player.playlist.length) return;
   const currentVideo = player.playlist[player.currentTrack];
   const isHost = player.host.id === ws.u.id;
-  const isCurrentSinger = currentVideo.user.id === ws.u.id;
+  const isCurrentSinger = !!(player.isKaraoke && currentVideo && currentVideo.user && currentVideo.user.id === ws.u.id);
   if (isHost || isCurrentSinger) {
     player.lastStartTime = (/* @__PURE__ */ new Date()).getTime() / 1e3 + KARAOKE_COUNTDOWN_S;
     player.currentTime = -KARAOKE_COUNTDOWN_S;

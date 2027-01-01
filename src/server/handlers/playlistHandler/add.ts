@@ -226,6 +226,14 @@ export async function addAndPlayNext(app: PlaylistAppLike, ws: PlaylistSocket, v
         return;
       }
       const newVideo = app._createVideoObject(resolvedV, ws.u, 'scraper');
+      // Nothing to play after: it starts now, as the first video added does.
+      if (!player.playlist.length) {
+        appendVideo(app, room, newVideo);
+        noteRefused(app, ws, resolvedV);
+        dropWaiting(app, room, newVideo.link);
+        await app.savePlayerState(room);
+        return;
+      }
       const nextIndex = player.currentTrack + 1;
       player.playlist.splice(nextIndex, 0, newVideo);
       noteRefused(app, ws, resolvedV);

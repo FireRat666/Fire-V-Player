@@ -116,11 +116,9 @@ export async function clearPlaylist(app: PlaylistAppLike, ws: PlaylistSocket, sk
       app.resetPlaylist(ws);
       const player = app.videoPlayers[ws.i]!;
       player.clearedFor = new Set(player.sockets.filter(s => s.u && s.u.id).map(s => String(s.u!.id)));
-      if (!skipUpdate) {
-        app.videoPlayers[ws.i]!.sockets.forEach(socket => {
-          app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: [], currentTrack: 0 });
-        });
-      }
+      player.paused = false; // nothing is playing, so the next video shouldn't start paused
+      // As a stop, so a screen in the browser doesn't play on.
+      if (!skipUpdate) app.updateClients(ws.i, 'stop');
       await app.savePlayerState(ws.i);
     }); // the host's, even under Everyone
   }

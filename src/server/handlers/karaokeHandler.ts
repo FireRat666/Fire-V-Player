@@ -206,7 +206,10 @@ async function removeFromPlayers(app: KaraokeAppLike, ws: KaraokeSocket, uid: un
 
     // Correctly determine if the user being removed is the one currently singing.
     // The current singer is defined by who is in the active playlist, not the upcoming queue.
-    const isCurrentSinger = player.playlist.length > 0 && player.playlist[0].user!.id === uid;
+    // Only in karaoke: in playlist mode that's whoever added the first video, and stopping would
+    // empty the whole playlist.
+    const singing = player.isKaraoke ? player.playlist[0] : undefined;
+    const isCurrentSinger = !!(singing && singing.user && singing.user.id === uid);
 
     // If the person removed was the one currently singing, stop the main player.
     // This must be checked first and independently of the singer queue.
@@ -448,7 +451,7 @@ async function restartSong(app: KaraokeAppLike, ws: KaraokeSocket): Promise<void
 
   const currentVideo = player.playlist[player.currentTrack];
   const isHost = player.host!.id === ws.u!.id;
-  const isCurrentSinger = currentVideo.user!.id === ws.u!.id;
+  const isCurrentSinger = !!(player.isKaraoke && currentVideo && currentVideo.user && currentVideo.user.id === ws.u!.id);
 
   if (isHost || isCurrentSinger) {
     player.lastStartTime = (new Date().getTime() / 1000) + KARAOKE_COUNTDOWN_S;

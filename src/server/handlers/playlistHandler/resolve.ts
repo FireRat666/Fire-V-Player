@@ -59,6 +59,8 @@ async function resolveVideoLink(app: PlaylistAppLike, ws: PlaylistSocket, v: unk
     const obj: ResolvedVideoItem = { ...(v as ResolvedVideoItem) };
     delete obj.live;
     let link = obj.link || obj.url;
+    if (!link || typeof link !== 'string') throw new Error("That link can't be played here.");
+    if (obj.title) obj.title = String(obj.title).slice(0, 200);
     // A Drive or Dropbox share link is kept as the address of the file itself (see media.detect).
     const detected = link ? media.detect(link) : null;
     if (detected && detected.type === 'file' && detected.url) link = detected.url;

@@ -759,9 +759,7 @@ test('parity: movePlaylistItem, removePlaylistItem, clearPlaylist, shufflePlayli
     await p.shufflePlaylist(r.app, r.hostWs);
     const orderAfterShuffle = r.player.playlist.map(v => v.link);
 
-    // clearPlaylist (skipUpdate false & true)
-    await p.clearPlaylist(r.app, r.hostWs, false);
-    await r.drain();
+    // clearPlaylist (what it tells the screens is meant to differ: see clear-playlist.test.js)
     await p.clearPlaylist(r.app, r.hostWs, true);
     await r.drain();
 

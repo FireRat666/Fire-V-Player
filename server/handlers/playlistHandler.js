@@ -46,6 +46,8 @@ async function resolveVideoLink(app, ws, v) {
     const obj = { ...v };
     delete obj.live;
     let link = obj.link || obj.url;
+    if (!link || typeof link !== "string") throw new Error("That link can't be played here.");
+    if (obj.title) obj.title = String(obj.title).slice(0, 200);
     const detected = link ? media.detect(link) : null;
     if (detected && detected.type === "file" && detected.url) link = detected.url;
     if (link && !app.getYoutubeId(link)) {
@@ -535,6 +537,13 @@ async function addAndPlayNext(app, ws, v) {
         return;
       }
       const newVideo = app._createVideoObject(resolvedV, ws.u, "scraper");
+      if (!player.playlist.length) {
+        appendVideo(app, room, newVideo);
+        noteRefused(app, ws, resolvedV);
+        dropWaiting(app, room, newVideo.link);
+        await app.savePlayerState(room);
+        return;
+      }
       const nextIndex = player.currentTrack + 1;
       player.playlist.splice(nextIndex, 0, newVideo);
       noteRefused(app, ws, resolvedV);
@@ -623,11 +632,8 @@ async function clearPlaylist(app, ws, skipUpdate) {
       app.resetPlaylist(ws);
       const player = app.videoPlayers[ws.i];
       player.clearedFor = new Set(player.sockets.filter((s) => s.u && s.u.id).map((s) => String(s.u.id)));
-      if (!skipUpdate) {
-        app.videoPlayers[ws.i].sockets.forEach((socket) => {
-          app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: [], currentTrack: 0 });
-        });
-      }
+      player.paused = false;
+      if (!skipUpdate) app.updateClients(ws.i, "stop");
       await app.savePlayerState(ws.i);
     });
   }

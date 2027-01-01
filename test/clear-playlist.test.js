@@ -119,3 +119,46 @@ test('a dropped connection is not a new visit, nor is a server restart', async (
   await ask(host);
   assert.equal(count('four'), 3, 'a new visit');
 });
+
+test('clearing stops the video on every screen, and what is added next plays', async () => {
+  const host = await join('five', 'host');
+  await ask(host);
+  await say(host, 'toggle-pause');
+  host.sent.length = 0;
+  await say(host, 'clear-playlist');
+  const told = host.sent.find(m => m.path === 'playback-update');
+  assert.deepEqual([told.data.type, told.data.video.playlist, told.data.video.paused], ['stop', [], false]);
+  // Play Next with nothing playing starts it, from its beginning.
+  app.videoPlayers.five.lastStartTime -= 500;
+  await say(host, 'add-and-play-next', items[0]);
+  await settle();
+  const started = host.sent.find(m => m.path === 'track-changed');
+  assert.deepEqual([started.data.track.title, started.data.paused], ['a', false]);
+  assert.ok(Date.now() / 1000 - app.videoPlayers.five.lastStartTime < 1);
+});
+
+test('only in karaoke does leaving the singer queue stop the song, or its singer restart it', async () => {
+  const host = await join('six', 'host');
+  const other = await join('six', 'other');
+  await say(other, 'add-to-playlist', items[0]);
+  await say(host, 'add-to-playlist', items[1]);
+  await settle();
+  assert.equal(app.videoPlayers.six.playlist[0].user.id, 'other');
+  const start = app.videoPlayers.six.lastStartTime;
+  await say(other, 'remove-from-players', 'other');
+  await say(other, 'restart-song');
+  assert.deepEqual([count('six'), app.videoPlayers.six.lastStartTime], [2, start]);
+  await app.parseMessage({ path: 'set-instance-mode', data: 'karaoke', switch: true, u: host.who }, host);
+  await say(other, 'add-to-players', items[2]);
+  await say(host, 'play-karaoke-track');
+  assert.equal(count('six'), 1);
+  await say(other, 'remove-from-players', 'other');
+  assert.equal(count('six'), 0);
+});
+
+test('something with no link is not added', async () => {
+  const host = await join('seven', 'host');
+  for (const v of [{}, { title: 'x' }, { link: 5, title: 'x' }, null]) await say(host, 'add-to-playlist', v);
+  await settle();
+  assert.equal(count('seven'), 0);
+});

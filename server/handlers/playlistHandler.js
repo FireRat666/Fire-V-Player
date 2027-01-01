@@ -568,13 +568,41 @@ async function movePlaylistItem(app, ws, { url, index }) {
     });
   }
 }
-async function removePlaylistItem(app, ws, index) {
+async function removePlaylistItem(app, ws, data) {
   if (app.videoPlayers[ws.i]) {
     app.onlyIfHost(ws, async () => {
       const player = app.videoPlayers[ws.i];
-      const idx = index;
-      if (idx < 0 || idx >= player.playlist.length) return;
-      player.playlist.splice(idx, 1);
+      const playlist = player.playlist;
+      const named = data && typeof data === "object" ? data : null;
+      let idx = named ? named.index : data;
+      if (named) {
+        const there = playlist[idx];
+        if (!there || there.link !== named.link) idx = playlist.findIndex((v) => v.link === named.link);
+        if (idx < 0) {
+          app.send(ws, Commands.DOES_NOT_EXIST);
+          return;
+        }
+      }
+      if (!Number.isInteger(idx) || idx < 0 || idx >= playlist.length) return;
+      playlist.splice(idx, 1);
+      if (idx === player.currentTrack) {
+        player.currentTime = 0;
+        player.paused = false;
+        if (!playlist.length) {
+          player.currentTrack = 0;
+          app.updateClients(ws.i, "stop");
+        } else {
+          player.currentTrack = idx % playlist.length;
+          player.lastStartTime = (/* @__PURE__ */ new Date()).getTime() / 1e3;
+          app.holdForReady(player);
+          app.resetBrowserIfNeedBe(player, player.currentTrack);
+          player.sockets.forEach((socket) => {
+            app.send(socket, Commands.TRACK_CHANGED, { newTrackIndex: player.currentTrack, track: playlist[player.currentTrack], paused: player.paused, newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime, playlist });
+          });
+        }
+        await app.savePlayerState(ws.i);
+        return;
+      }
       if (idx < player.currentTrack) {
         player.currentTrack--;
       }

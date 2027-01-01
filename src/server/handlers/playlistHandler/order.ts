@@ -1,7 +1,7 @@
 // Moving, removing, clearing and shuffling the playlist's videos.
 
 import { Commands, roomForLog } from './deps.js';
-import type { PlaylistSocket, PlaylistAppLike, MovePlaylistItemData } from './types.js';
+import type { PlaylistSocket, PlaylistAppLike, MovePlaylistItemData, RemovePlaylistItemData } from './types.js';
 
 /**
  * Reorders a playlist item to a new position.
@@ -41,22 +41,54 @@ export async function movePlaylistItem(app: PlaylistAppLike, ws: PlaylistSocket,
 }
 
 /**
- * Removes an item from the playlist at the specified index.
- * Adjusts `currentTrack` if the removed track came before it.
+ * Removes a video from the playlist: the one named by its link, wherever it is by now. The list may
+ * have changed since the host's panel drew the row they pressed.
+ * Adjusts `currentTrack` if the removed track came before it. If it's the one playing (it started
+ * just as the host pressed its row), the next one plays from its start.
  *
  * @param {Object} app - Express application and state controller.
  * @param {Object} ws - Client WebSocket requesting removal.
- * @param {number} index - Index of the item to remove.
+ * @param {number|{index: number, link: string}} data - The video's place and link. A panel from
+ *   before links were sent gives only the place.
  * @returns {Promise<void>}
  */
-export async function removePlaylistItem(app: PlaylistAppLike, ws: PlaylistSocket, index: unknown): Promise<void> {
+export async function removePlaylistItem(app: PlaylistAppLike, ws: PlaylistSocket, data: unknown): Promise<void> {
   if (app.videoPlayers[ws.i]) {
     app.onlyIfHost(ws, async () => {
       const player = app.videoPlayers[ws.i]!;
-      const idx = index as number;
-      if (idx < 0 || idx >= player.playlist.length) return;
+      const playlist = player.playlist;
+      const named = data && typeof data === 'object' ? data as RemovePlaylistItemData : null;
+      let idx = (named ? named.index : data) as number;
+      if (named) {
+        const there = playlist[idx];
+        if (!there || there.link !== named.link) idx = playlist.findIndex(v => v.link === named.link);
+        if (idx < 0) {
+          app.send(ws, Commands.DOES_NOT_EXIST);
+          return;
+        }
+      }
+      if (!Number.isInteger(idx) || idx < 0 || idx >= playlist.length) return;
 
-      player.playlist.splice(idx, 1);
+      playlist.splice(idx, 1);
+
+      if (idx === player.currentTrack) {
+        player.currentTime = 0;
+        player.paused = false;
+        if (!playlist.length) {
+          player.currentTrack = 0;
+          app.updateClients(ws.i, 'stop');
+        } else {
+          player.currentTrack = idx % playlist.length;
+          player.lastStartTime = new Date().getTime() / 1000;
+          app.holdForReady(player);
+          app.resetBrowserIfNeedBe(player, player.currentTrack);
+          player.sockets.forEach(socket => {
+            app.send(socket, Commands.TRACK_CHANGED, { newTrackIndex: player.currentTrack, track: playlist[player.currentTrack], paused: player.paused, newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime, playlist });
+          });
+        }
+        await app.savePlayerState(ws.i);
+        return;
+      }
 
       if (idx < player.currentTrack) {
         player.currentTrack--;

@@ -54,6 +54,9 @@ function setupWebserver(app2) {
   app2.server = http.createServer({ maxHeaderSize: 64 * 1024 }, app2.app);
   app2.wss = new WebSocketServer({
     noServer: true,
+    // Far more than any message needs (one video or song, or a list's link): a bigger one closes
+    // its connection. ws's own limit is 100 MiB.
+    maxPayload: 1024 * 1024,
     perMessageDeflate: {
       threshold: 1024,
       serverNoContextTakeover: true,

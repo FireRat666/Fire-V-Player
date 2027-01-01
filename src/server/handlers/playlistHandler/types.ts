@@ -81,6 +81,10 @@ export interface MovePlaylistItemData {
   url?: unknown;
   index?: unknown;
 }
+export interface RemovePlaylistItemData {
+  index?: unknown;
+  link?: unknown;
+}
 export interface FromPlaylistData {
   id?: unknown;
   shouldClear?: unknown;

@@ -24,6 +24,7 @@ declare module 'ws' {
 
   export interface WebSocketServerOptions {
     noServer?: boolean;
+    maxPayload?: number;
     perMessageDeflate?: boolean | PerMessageDeflateOptions;
   }
 

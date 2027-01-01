@@ -3360,7 +3360,7 @@ var __fvpPlaylistPanel = (() => {
           send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i + 1 });
         } });
         defs.push({ text: "✕", color: "#c62828", fn: () => {
-          send(panel, Commands.REMOVE_PLAYLIST_ITEM, i);
+          send(panel, Commands.REMOVE_PLAYLIST_ITEM, { index: i, link: v.link });
         } });
       }
     }

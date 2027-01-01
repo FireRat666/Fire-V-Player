@@ -40,6 +40,8 @@ const ADDED = {
   'youtube-native.orig.txt': [['\n    whenReady() {', '\n    restWhenIdle() {}\n    whenReady() {']],
   'tubi-native.orig.txt': [['\n    whenReady() {', '\n    restWhenIdle() {}\n    whenReady() {']],
   'playlist-panel.orig.txt': [
+    // A video is removed by its link, not only its place.
+    ['Commands.REMOVE_PLAYLIST_ITEM, i)', 'Commands.REMOVE_PLAYLIST_ITEM, { index: i, link: v.link })'],
     // A closed panel's contents are hidden, and the head is read for the Singers button too.
     ["    this.built = true;\n    this.render();", "    this.built = true;\n    if (!this.visible) { this.display(this.themeRoot, false); this.display(this.dragBar, false); }\n    this.render();"],
     ["    this.visible = true;\n    this.refresh(false);", "    this.visible = true;\n    this.display(this.themeRoot, true); this.display(this.dragBar, true);\n    this.refresh(false);"],

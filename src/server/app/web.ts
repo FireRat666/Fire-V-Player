@@ -33,6 +33,9 @@ export function setupWebserver(app: App): void {
   // it. No context is kept between messages, so each connection uses little memory.
   app.wss = new WebSocketServer({
     noServer: true,
+    // Far more than any message needs (one video or song, or a list's link): a bigger one closes
+    // its connection. ws's own limit is 100 MiB.
+    maxPayload: 1024 * 1024,
     perMessageDeflate: {
       threshold: 1024,
       serverNoContextTakeover: true,

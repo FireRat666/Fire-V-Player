@@ -1492,7 +1492,13 @@ async function setLyrics(app2, ws, data) {
   } else return;
   player.sockets.forEach((socket) => app2.send(socket, Commands.LYRICS_CHANGED, { link: track.link, lyrics: track.lyrics }));
   const set = track.lyrics;
-  app2.lyricsMemory.settle(ws.i, track.link, set, () => app2.videoPlayers[ws.i] === player && current() === track && track.lyrics === set);
+  app2.lyricsMemory.settle(
+    ws.i,
+    track.link,
+    set,
+    () => app2.videoPlayers[ws.i] === player && current() === track && track.lyrics === set,
+    player
+  );
   await app2.savePlayerState(ws.i);
 }
 

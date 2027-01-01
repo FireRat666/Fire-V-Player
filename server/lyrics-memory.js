@@ -4,6 +4,7 @@ const { Op } = require("sequelize");
 const KEEP_MS = 30 * 24 * 60 * 60 * 1e3;
 const MAX_SHIFT_S = 15;
 const SETTLE_MS = 20 * 1e3;
+const SETTLE_STEP_MS = 1e3;
 const MAX_KEPT = 5e3;
 const MAX_KEY = 300;
 class LyricsMemory {
@@ -57,17 +58,26 @@ class LyricsMemory {
    * @param {string} room - The room, which has one correction waiting at most.
    * @param {string} link - The video.
    * @param {Object} choice - Its lyrics as they were set.
-   * @param {function(): boolean} still - Whether the video is still playing with them.
+   * @param {function(): boolean} still - Whether the video is still the room's, with them.
+   * @param {Object} player - The room's player. Only time the song plays with someone here counts, not
+   *   paused or counting down to its start, as nobody has heard whether they fit.
    */
-  settle(room, link, choice, still) {
+  settle(room, link, choice, still, player) {
     clearTimeout(this.settling.get(room));
-    const timer = setTimeout(() => {
-      this.settling.delete(room);
-      if (still()) this.keep(link, choice).catch(() => {
-      });
-    }, SETTLE_MS);
-    if (timer.unref) timer.unref();
-    this.settling.set(room, timer);
+    let played = 0;
+    const wait = () => {
+      const timer = setTimeout(() => {
+        this.settling.delete(room);
+        if (!still()) return;
+        if (!player.paused && player.sockets.length > 0 && Date.now() / 1e3 >= player.lastStartTime) played += SETTLE_STEP_MS;
+        if (played >= SETTLE_MS) this.keep(link, choice).catch(() => {
+        });
+        else wait();
+      }, SETTLE_STEP_MS);
+      if (timer.unref) timer.unref();
+      this.settling.set(room, timer);
+    };
+    wait();
   }
   /** Keeps a correction. Lyrics set back to how they come are forgotten instead. */
   async keep(link, choice) {

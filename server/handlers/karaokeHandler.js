@@ -19,7 +19,7 @@ function useLyricsSet(app, room, player, track, sent) {
   track.lyrics = choice;
   const kept = app.lyricsMemory && app.lyricsMemory.get(track.link);
   if (!app.lyricsMemory || auto || kept && kept.id === choice.id && (kept.offset || 0) === (choice.offset || 0)) return;
-  app.lyricsMemory.settle(room, track.link, choice, () => app.videoPlayers[room] === player && player.playlist[player.currentTrack] === track && track.lyrics === choice);
+  app.lyricsMemory.settle(room, track.link, choice, () => app.videoPlayers[room] === player && player.playlist[player.currentTrack] === track && track.lyrics === choice, player);
 }
 const KARAOKE_COUNTDOWN_S = 3;
 const nextSingerIndex = (player) => player.singers.findIndex(isApproved);

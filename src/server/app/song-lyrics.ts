@@ -121,6 +121,7 @@ export async function setLyrics(app: App, ws: AppSocket, data: unknown): Promise
   } else return;
   player.sockets.forEach(socket => app.send(socket, Commands.LYRICS_CHANGED, { link: track.link, lyrics: track.lyrics }));
   const set = track.lyrics;
-  app.lyricsMemory.settle(ws.i, track.link, set, () => app.videoPlayers[ws.i] === player && current() === track && track.lyrics === set);
+  app.lyricsMemory.settle(ws.i, track.link, set,
+    () => app.videoPlayers[ws.i] === player && current() === track && track.lyrics === set, player);
   await app.savePlayerState(ws.i);
 }

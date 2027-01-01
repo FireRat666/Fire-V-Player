@@ -29,12 +29,21 @@ interface LyricsMemoryAppLike {
   getYoutubeId(url: string): string | false;
 }
 
+/** What of a room says whether its song is playing to anyone. */
+interface PlayingRoom {
+  paused?: boolean;
+  sockets: unknown[];
+  lastStartTime: number;
+}
+
 /** How long a correction is kept after it was made. */
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 /** The furthest a kept correction moves the words: enough for a video's intro. */
 const MAX_SHIFT_S = 15;
-/** How long a correction has to be left alone before it's kept. */
+/** How long the song has to play with a correction left alone before it's kept. */
 const SETTLE_MS = 20 * 1000;
+/** How often it's looked at while it waits. */
+const SETTLE_STEP_MS = 1000;
 /** The most kept at once; the oldest go first. */
 const MAX_KEPT = 5000;
 /** The longest link kept (the database's column). */
@@ -103,16 +112,25 @@ class LyricsMemory {
    * @param {string} room - The room, which has one correction waiting at most.
    * @param {string} link - The video.
    * @param {Object} choice - Its lyrics as they were set.
-   * @param {function(): boolean} still - Whether the video is still playing with them.
+   * @param {function(): boolean} still - Whether the video is still the room's, with them.
+   * @param {Object} player - The room's player. Only time the song plays with someone here counts, not
+   *   paused or counting down to its start, as nobody has heard whether they fit.
    */
-  settle(room: string, link: string, choice: LyricsChoice, still: () => boolean): void {
+  settle(room: string, link: string, choice: LyricsChoice, still: () => boolean, player: PlayingRoom): void {
     clearTimeout(this.settling.get(room));
-    const timer = setTimeout(() => {
-      this.settling.delete(room);
-      if (still()) this.keep(link, choice).catch(() => {});
-    }, SETTLE_MS);
-    if (timer.unref) timer.unref();
-    this.settling.set(room, timer);
+    let played = 0;
+    const wait = (): void => {
+      const timer = setTimeout(() => {
+        this.settling.delete(room);
+        if (!still()) return;
+        if (!player.paused && player.sockets.length > 0 && Date.now() / 1000 >= player.lastStartTime) played += SETTLE_STEP_MS;
+        if (played >= SETTLE_MS) this.keep(link, choice).catch(() => {});
+        else wait();
+      }, SETTLE_STEP_MS);
+      if (timer.unref) timer.unref();
+      this.settling.set(room, timer);
+    };
+    wait();
   }
 
   /** Keeps a correction. Lyrics set back to how they come are forgotten instead. */

@@ -41,21 +41,44 @@ test('a correction is kept a month, unless it is too far off, and setting it bac
   assert.equal(memory.kept.size, 0);
 });
 
-test('only a correction left alone for 20 seconds, with its song still playing, is kept', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+test('only a correction left alone for 20 seconds of its song playing is kept', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_700_000_000_000 });
   const memory = new LyricsMemory({ getYoutubeId }, {});
-  let playing = true;
-  memory.settle('room', 'https://x/1.mp3', { offset: 9 }, () => playing);
-  t.mock.timers.tick(19000);
-  memory.settle('room', 'https://x/1.mp3', { offset: 0.5 }, () => playing);
-  t.mock.timers.tick(19000);
+  const room = { paused: false, sockets: [{}], lastStartTime: 0 };
+  let there = true;
+  const settle = (link, choice) => memory.settle('room', link, choice, () => there, room);
+  const pass = s => { for (let i = 0; i < s; i++) t.mock.timers.tick(1000); };
+  settle('https://x/1.mp3', { offset: 9 });
+  pass(19);
+  settle('https://x/1.mp3', { offset: 0.5 });
+  pass(19);
   assert.equal(memory.get('https://x/1.mp3'), null);
-  t.mock.timers.tick(1000);
+  pass(1);
   assert.deepEqual(memory.get('https://x/1.mp3'), { offset: 0.5 });
-  memory.settle('room', 'https://x/2.mp3', { offset: 1 }, () => playing);
-  playing = false;
-  t.mock.timers.tick(20000);
+  settle('https://x/2.mp3', { offset: 1 });
+  there = false;
+  pass(20);
   assert.equal(memory.get('https://x/2.mp3'), null);
+
+  // Paused, counting down, or with nobody here: nobody hears whether it fits.
+  there = true;
+  settle('https://x/3.mp3', { offset: 2 });
+  pass(10);
+  room.paused = true;
+  pass(60);
+  room.paused = false;
+  room.sockets = [];
+  pass(60);
+  room.sockets = [{}];
+  room.lastStartTime = Date.now() / 1000 + 30;
+  pass(29);
+  assert.equal(memory.get('https://x/3.mp3'), null);
+  room.lastStartTime = 0;
+  pass(9);
+  assert.equal(memory.get('https://x/3.mp3'), null);
+  pass(1);
+  assert.deepEqual(memory.get('https://x/3.mp3'), { offset: 2 });
+  assert.equal(memory.settling.size, 0);
 });
 
 test('the database has them after a restart, and a failing one stops nothing', async () => {

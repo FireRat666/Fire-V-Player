@@ -40,7 +40,7 @@ interface KaraokeAppLike extends HostAppLike {
   broadcastSingerList(instanceId: string): void;
   lyricsMemory?: {
     get(link: string): LyricsChoice | null;
-    settle(room: string, link: string, choice: LyricsChoice, still: () => boolean): void;
+    settle(room: string, link: string, choice: LyricsChoice, still: () => boolean, player: { paused?: boolean; sockets: unknown[]; lastStartTime: number }): void;
   };
 }
 
@@ -82,7 +82,7 @@ function useLyricsSet(app: KaraokeAppLike, room: string, player: KaraokePlayerSt
   track.lyrics = choice;
   const kept = app.lyricsMemory && app.lyricsMemory.get(track.link);
   if (!app.lyricsMemory || auto || (kept && kept.id === choice.id && (kept.offset || 0) === (choice.offset || 0))) return;
-  app.lyricsMemory.settle(room, track.link, choice, () => app.videoPlayers[room] === player && player.playlist[player.currentTrack] === track && track.lyrics === choice);
+  app.lyricsMemory.settle(room, track.link, choice, () => app.videoPlayers[room] === player && player.playlist[player.currentTrack] === track && track.lyrics === choice, player);
 }
 
 /**

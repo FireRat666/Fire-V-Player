@@ -429,10 +429,15 @@ function youtubePlaylist(playlistId, max) {
     }
     const title = clean(page.info && ytText(page.info.title) || "") || "YouTube playlist";
     let videos = [...page.items || []];
-    while (videos.length < max && page.has_continuation) {
+    let more = !!page.has_continuation;
+    while (videos.length < max && more) {
       page = await page.getContinuation();
-      if (!page.items || !page.items.length) break;
+      if (!page.items || !page.items.length) {
+        more = false;
+        break;
+      }
       videos = videos.concat(page.items);
+      more = !!page.has_continuation;
     }
     const seen = /* @__PURE__ */ new Set();
     const items = [];
@@ -444,7 +449,7 @@ function youtubePlaylist(playlistId, max) {
       if (items.length >= max) break;
     }
     if (!items.length) throw new ListError("That YouTube playlist has no videos that can be played.");
-    return { title, items, truncated: videos.length > max };
+    return { title, items, truncated: more || videos.length > max };
   });
 }
 

@@ -84,10 +84,12 @@ export function youtubePlaylist(playlistId: string, max: number): Promise<Loaded
     }
     const title = clean((page.info && ytText(page.info.title)) || '') || 'YouTube playlist';
     let videos: unknown[] = [...(page.items || [])];
-    while (videos.length < max && page.has_continuation) {
+    let more = !!page.has_continuation;
+    while (videos.length < max && more) {
       page = await page.getContinuation();
-      if (!page.items || !page.items.length) break;
+      if (!page.items || !page.items.length) { more = false; break; }
       videos = videos.concat(page.items);
+      more = !!page.has_continuation;
     }
     const seen = new Set<string>();
     const items: ListPlaylistItem[] = [];
@@ -99,6 +101,7 @@ export function youtubePlaylist(playlistId: string, max: number): Promise<Loaded
       if (items.length >= max) break;
     }
     if (!items.length) throw new ListError('That YouTube playlist has no videos that can be played.');
-    return { title, items, truncated: videos.length > max };
+    // Still more to read: cut short, even when the pages read come to exactly `max`.
+    return { title, items, truncated: more || videos.length > max };
   });
 }

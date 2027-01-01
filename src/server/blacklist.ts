@@ -17,7 +17,7 @@ import crypto = require('crypto');
 import express = require('express');
 import Commands = require('../public/commands.js');
 import type { Express, NextFunction, Request, RequestHandler, Response, Router } from 'express';
-import type { PlayerUser, VideoItem } from '../shared/common.js';
+import type { PlayerUser, VideoItem, WaitingVideoItem } from '../shared/common.js';
 
 interface BlockedEntry {
   id: string;
@@ -57,6 +57,12 @@ interface BlacklistSinger {
   user?: PlayerUser | null;
 }
 
+interface WaitingEntry {
+  video: VideoItem;
+  user: PlayerUser;
+  timestamp: number;
+}
+
 interface BlacklistPlayerState {
   sockets: BlacklistSocket[];
   host?: PlayerUser | null;
@@ -65,6 +71,7 @@ interface BlacklistPlayerState {
   playlist: VideoItem[];
   currentTrack: number;
   singers?: BlacklistSinger[];
+  waiting?: WaitingEntry[];
 }
 
 interface BlacklistMessage {
@@ -239,7 +246,8 @@ class Blacklist {
 
   /**
    * Applies a change straight away to anyone connected with that ID: tells their players, and when
-   * they're blocked, takes away what they already have (being host, votes, a place in the queue).
+   * they're blocked, takes away what they already have (being host, votes, a place in the queue,
+   * videos waiting for the host).
    */
   applyToConnected(id: string, blocked: boolean): void {
     const players = this.app.videoPlayers;
@@ -264,6 +272,15 @@ class Blacklist {
       player.singers = (player.singers || []).filter(s => !(s.user && cleanId(s.user.id) === id));
       if (singers !== player.singers.length) {
         this.app.broadcastSingerList(instanceId);
+        this.app.savePlayerState(instanceId);
+      }
+      const waiting = player.waiting || [];
+      const left = waiting.filter(w => !(w.user && cleanId(w.user.id) === id));
+      if (left.length !== waiting.length) {
+        player.waiting = left;
+        // As the UIs get them (see waitingFor in handlers/playlistHandler/waiting).
+        const shown: WaitingVideoItem[] = left.map(w => ({ v: w.video, id: w.user && w.user.id, name: w.user && w.user.name, p: w.timestamp }));
+        player.sockets.forEach(s => this.app.send(s, Commands.WAITING_VIDEOS, { waiting: shown }));
         this.app.savePlayerState(instanceId);
       }
     }

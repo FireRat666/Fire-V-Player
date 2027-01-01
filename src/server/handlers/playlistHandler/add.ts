@@ -183,6 +183,7 @@ export async function addAndPlay(app: PlaylistAppLike, ws: PlaylistSocket, v: un
       const newIndex = player.playlist.length - 1;
       player.currentTrack = newIndex;
       player.currentTime = 0;
+      player.paused = false; // it plays now, also when the last one was paused
       player.lastStartTime = new Date().getTime() / 1000;
       app.holdForReady(player);
       app.resetBrowserIfNeedBe(player, newIndex);

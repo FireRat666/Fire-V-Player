@@ -116,7 +116,8 @@ class Blacklist {
   }
   /**
    * Applies a change straight away to anyone connected with that ID: tells their players, and when
-   * they're blocked, takes away what they already have (being host, votes, a place in the queue).
+   * they're blocked, takes away what they already have (being host, votes, a place in the queue,
+   * videos waiting for the host).
    */
   applyToConnected(id, blocked) {
     const players = this.app.videoPlayers;
@@ -139,6 +140,14 @@ class Blacklist {
       player.singers = (player.singers || []).filter((s) => !(s.user && cleanId(s.user.id) === id));
       if (singers !== player.singers.length) {
         this.app.broadcastSingerList(instanceId);
+        this.app.savePlayerState(instanceId);
+      }
+      const waiting = player.waiting || [];
+      const left = waiting.filter((w) => !(w.user && cleanId(w.user.id) === id));
+      if (left.length !== waiting.length) {
+        player.waiting = left;
+        const shown = left.map((w) => ({ v: w.video, id: w.user && w.user.id, name: w.user && w.user.name, p: w.timestamp }));
+        player.sockets.forEach((s) => this.app.send(s, Commands.WAITING_VIDEOS, { waiting: shown }));
         this.app.savePlayerState(instanceId);
       }
     }

@@ -215,6 +215,7 @@ async function fromPlaylist(app, ws, data) {
     if (player.playlist.length > 0) {
       player.lastStartTime = (/* @__PURE__ */ new Date()).getTime() / 1e3;
       player.currentTime = 0;
+      player.paused = false;
       app.holdForReady(player);
       player.sockets.forEach((socket) => {
         app.send(socket, Commands.TRACK_CHANGED, { newTrackIndex: player.currentTrack, track: player.playlist[player.currentTrack], paused: player.paused, newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime, playlist: player.playlist });
@@ -507,6 +508,7 @@ async function addAndPlay(app, ws, v) {
       const newIndex = player.playlist.length - 1;
       player.currentTrack = newIndex;
       player.currentTime = 0;
+      player.paused = false;
       player.lastStartTime = (/* @__PURE__ */ new Date()).getTime() / 1e3;
       app.holdForReady(player);
       app.resetBrowserIfNeedBe(player, newIndex);

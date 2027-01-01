@@ -153,7 +153,7 @@ async function setVideoTrack(app, ws, data) {
       if (playing && playing.link === trackData.current) await skipVotedTrack(app, ws.i);
       return;
     }
-    if (index < player.playlist.length && index > -1) {
+    if (Number.isInteger(index) && index < player.playlist.length && index > -1) {
       if (player.canVote) {
         const track = player.playlist[player.currentTrack];
         player.votes = player.votes.filter((v) => v.video !== track);

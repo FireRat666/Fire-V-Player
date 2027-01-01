@@ -162,3 +162,39 @@ test('something with no link is not added', async () => {
   await settle();
   assert.equal(count('seven'), 0);
 });
+
+test('blocking someone takes the videos they have waiting for the host off the list', async () => {
+  const host = await join('blocked-room', 'host9');
+  await ask(host);
+  const player = app.videoPlayers['blocked-room'];
+  const video = k => ({ link: `https://www.youtube.com/watch?v=${k.repeat(11)}`, title: k });
+  player.waiting = [
+    { video: video('x'), user: { id: 'bad', name: 'Bad' }, timestamp: 1 },
+    { video: video('y'), user: { id: 'good', name: 'Good' }, timestamp: 2 }
+  ];
+  host.sent.length = 0;
+  app.blacklist.applyToConnected('bad', true);
+  assert.deepEqual(player.waiting.map(w => w.user.id), ['good']);
+  const told = host.sent.find(m => m.path === 'waiting-videos');
+  assert.deepEqual(told.data.waiting.map(w => w.id), ['good']);
+});
+
+test('a video played now, or a new playlist, plays though the last one was paused', async () => {
+  const host = await join('paused-room', 'host8');
+  await ask(host);
+  const player = app.videoPlayers['paused-room'];
+  player.paused = true;
+  await say(host, 'from-playlist', { id: LIST, shouldClear: true, fromPlaylist: true });
+  await settle();
+  assert.equal(player.paused, false, 'Replace');
+  player.paused = true;
+  app.getVideoDetails = async () => null;
+  await say(host, 'add-and-play', { link: `https://www.youtube.com/watch?v=${'z'.repeat(11)}`, title: 'z', duration: 60000 });
+  for (let k = 0; k < 20 && player.playlist.length < 4; k++) await settle();
+  assert.equal(player.playlist[player.currentTrack].title, 'z');
+  assert.equal(player.paused, false, 'Play Now');
+
+  const at = player.currentTrack;
+  await say(host, 'set-track', 1.5);
+  assert.equal(player.currentTrack, at, 'there is no video at 1.5');
+});

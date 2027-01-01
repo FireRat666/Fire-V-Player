@@ -209,6 +209,7 @@ export async function fromPlaylist(app: PlaylistAppLike, ws: PlaylistSocket, dat
     if (player.playlist.length > 0) {
       player.lastStartTime = new Date().getTime() / 1000;
       player.currentTime = 0;
+      player.paused = false; // the new playlist plays, also when the old one was paused
       app.holdForReady(player);
       player.sockets.forEach(socket => {
         app.send(socket, Commands.TRACK_CHANGED, { newTrackIndex: player.currentTrack, track: player.playlist[player.currentTrack], paused: player.paused, newLastStartTime: player.lastStartTime, newCurrentTime: player.currentTime, playlist: player.playlist });

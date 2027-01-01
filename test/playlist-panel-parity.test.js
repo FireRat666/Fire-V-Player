@@ -1110,6 +1110,25 @@ test('the resolution setting says 4K can be slow, only where 4K can be picked or
 });
 
 // New since the conversion, so there's no original to compare with.
+test('repeat left on can be turned off while a live video plays, and is hidden there otherwise', async () => {
+  const env = createEnv(BUILT_SRC, {});
+  await env.panel.build();
+  await env.panel.open();
+  const player = env.core.player;
+  const shown = (live, repeat, host = true) => {
+    player.playlist = [{ link: 'https://www.youtube.com/watch?v=live0000001', title: 'A', user: 'u', votes: 0, duration: 1000, live }];
+    player.currentTrack = 0;
+    player.repeat = repeat;
+    player.host = { id: host ? env.window.user.id : 'someone-else', name: 'H' };
+    env.panel.render();
+    return env.panel.cache.get(env.panel.repeatBtn).display !== 'none';
+  };
+  assert.equal(shown(false, false), true);
+  assert.equal(shown(true, false), false);
+  assert.equal(shown(true, true), true);
+  assert.equal(shown(true, true, false), false);
+});
+
 test('the button beside the search box opens a grid of the sites, and one is picked from it', async () => {
   for (const [opts, count, lines] of [[{}, 27, 5], [{ allowUntrusted: true }, 28, 5], [{ allowUntrusted: true, allowMature: true }, 29, 6], [{ karaoke: true }, 8, 3]]) {
     const env = createEnv(BUILT_SRC, opts);

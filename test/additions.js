@@ -94,7 +94,7 @@ const ADDED = {
     this.display(this.findBtn, !onSearch && !onLists && hasPlaylist);
     if (this.nowBtn) this.display(this.nowBtn,`],
     ["    this.goLiveBtn = await symBtn('Go Live',", "    if (!this.karaoke) this.repeatBtn = await symBtn('@fvp:repeat-one', () => {}, { display: 'none' });\n    this.goLiveBtn = await symBtn('Go Live',"],
-    ['    this.display(this.rewBtn, hasPlaylist);', "    this.display(this.repeatBtn, host && hasPlaylist && !(current && current.live));\n    this.setStyle(this.repeatBtn, 'backgroundColor', '#455a64');\n    this.display(this.rewBtn, hasPlaylist);"],
+    ['    this.display(this.rewBtn, hasPlaylist);', "    this.display(this.repeatBtn, host && hasPlaylist && (!!player.repeat || !(current && current.live)));\n    this.setStyle(this.repeatBtn, 'backgroundColor', '#455a64');\n    this.display(this.rewBtn, hasPlaylist);"],
     ["        this.setStatus('Loading playlist...');\n      }, { backgroundColor: '#2e7d32' });\n", `        this.setStatus('Loading playlist...');\n      }, { backgroundColor: '#2e7d32' });
       this.savePlaylistBtn = await this.button(hostRow, '★ Save Playlist for Now', () => {});
       this.savePlaylistNote = await note(this.hostSection, "Saving puts a copy in Lists, for this room only. It's temporary: any host can remove it, and it goes when nobody has used this room for a week.");\n`],

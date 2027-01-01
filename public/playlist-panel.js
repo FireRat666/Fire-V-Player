@@ -3311,7 +3311,7 @@ var __fvpPlaylistPanel = (() => {
     panel.display(panel.pauseBtn, host && hasPlaylist);
     panel.setText(panel.pauseBtn, player.paused ? "▶" : "❚❚");
     panel.setStyle(panel.pauseBtn, "backgroundColor", "#2e7d32");
-    panel.display(panel.repeatBtn, host && hasPlaylist && !(current && current.live));
+    panel.display(panel.repeatBtn, host && hasPlaylist && (!!player.repeat || !(current && current.live)));
     panel.setStyle(panel.repeatBtn, "backgroundColor", player.repeat ? "#2e7d32" : "#455a64");
     panel.display(panel.rewBtn, hasPlaylist);
     panel.display(panel.ffBtn, hasPlaylist);

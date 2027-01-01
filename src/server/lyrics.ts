@@ -76,7 +76,12 @@ const byId = new TtlCache<LyricsMatch | null>({ maxEntries: 200 });
 const others = new TtlCache<LyricsMatch | null>({ maxEntries: 200 });
 
 /** Words in a title that say what kind of video it is, not which song. */
-const NOISE = /\b(official|video|audio|music video|lyrics?|lyric|karaoke|instrumental|version|visuali[sz]er|hd|hq|4k|1080p|720p|mv|m\/v|remaster(ed)?|sing[ -]?along|with|on[ -]?screen|full|backing track|no (lead )?vocals?|zoom|karafun|sing king|in the style of|made famous by|originally performed by|as made famous)\b/gi;
+const KIND = 'official|video|audio|music video|lyrics?|lyric|karaoke|instrumental|version|visuali[sz]er|hd|hq|4k|1080p|720p|mv|m\\/v|remaster(?:ed)?|sing[ -]?along|with|on[ -]?screen|full|backing track|no (?:lead )?vocals?|zoom|karafun|sing king|in the style of|made famous by|originally performed by|as made famous';
+const NOISE = new RegExp(`\\b(?:${KIND})\\b`, 'gi');
+/** The same at the end of a name. Anywhere else a single one can be the song's own ("Video Games", "With or Without You"). */
+const NOISE_AT_END = new RegExp(`(?:(?:^|[\\s,.:;+&*~-]+)(?:${KIND}))+[\\s,.:;!*~-]*$`, 'i');
+/** Ones that are never the song's own, wherever they are. */
+const NOISE_ANYWHERE = /\b(official (?:(?:music|lyrics?|hd|4k) )*(?:video|audio|visuali[sz]er)|(?:music|lyrics?) video|karaoke version|backing track|with lyrics|no (?:lead )?vocals?|sing king(?: karaoke)?|zoom karaoke|karafun|in the style of|made famous by|originally performed by|as made famous)\b/gi;
 
 /** Lower case, without accents, and only letters and digits of any script. */
 function plain(text: string): string {
@@ -84,15 +89,21 @@ function plain(text: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
-/** A video's title with only what names the song left in it. */
-function cleanTitle(title: string): string {
+/**
+ * A video's title with only what names the song left in it. `all`: without every word that can say
+ * what kind of video it is, also where it could be the song's own.
+ */
+function cleanTitle(title: string, all = false): string {
   const noisy = (inner: string): boolean => { NOISE.lastIndex = 0; return NOISE.test(inner); };
-  return title
+  const named = title
     // A bracket goes when it says what kind of video it is; "(Remix)" or a song's own stay.
-    .replace(/[([{【「]([^)\]}】」]*)[)\]}】」]/g, (all, inner: string) => (noisy(inner) || /^\s*\d{4}\s*$/.test(inner) ? ' ' : ` ${inner} `))
+    .replace(/[([{【「]([^)\]}】」]*)[)\]}】」]/g, (match, inner: string) => (noisy(inner) || /^\s*\d{4}\s*$/.test(inner) ? ' ' : ` ${inner} `))
     // "| Karaoke Version | KaraFun": everything after the first bar that isn't the song.
     .split(/\s+[|｜]\s+|\s*\/\/\s*/).filter((part, i) => i === 0 || !noisy(part)).slice(0, 2).join(' ')
-    .replace(NOISE, ' ')
+    .replace(all ? NOISE : NOISE_ANYWHERE, ' ');
+  // Each side of a dash on its own. A word that is all there is on its side stays: "Drake - Karaoke".
+  const sides = all ? [named] : named.split(/\s+[-–—]\s+/).map(side => side.replace(NOISE_AT_END, '').trim() || side.trim()).filter(Boolean);
+  return sides.join(' - ')
     .replace(/\b(feat|ft|featuring)\b\.?/gi, ' ')
     .replace(/["“”]/g, ' ').replace(/\s+/g, ' ').trim();
 }
@@ -290,6 +301,9 @@ async function matches(title: string, durationMs: number): Promise<LyricsMatch[]
   if (hit !== undefined) return hit;
   const lookup = (async () => {
     let found = rank(await ask(query), query, length);
+    // A word that wasn't the song's after all can hide it.
+    const shorter = cleanTitle(String(title || '').slice(0, 300), true).slice(0, 150);
+    if (!found.length && plain(shorter) !== plain(query) && plain(shorter).length > 1) found = rank(await ask(shorter), query, length);
     // A name LRCLIB doesn't have can hide the song: its words before or after a dash, on their own.
     const parts = query.split(/\s+[-–—]\s+/).filter(p => plain(p).length > 1);
     if (!found.length && parts.length > 1) {

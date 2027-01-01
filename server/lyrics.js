@@ -19,16 +19,21 @@ const LAST_LINE_MS = 8e3;
 const cache = new TtlCache({ maxEntries: 500 });
 const byId = new TtlCache({ maxEntries: 200 });
 const others = new TtlCache({ maxEntries: 200 });
-const NOISE = /\b(official|video|audio|music video|lyrics?|lyric|karaoke|instrumental|version|visuali[sz]er|hd|hq|4k|1080p|720p|mv|m\/v|remaster(ed)?|sing[ -]?along|with|on[ -]?screen|full|backing track|no (lead )?vocals?|zoom|karafun|sing king|in the style of|made famous by|originally performed by|as made famous)\b/gi;
+const KIND = "official|video|audio|music video|lyrics?|lyric|karaoke|instrumental|version|visuali[sz]er|hd|hq|4k|1080p|720p|mv|m\\/v|remaster(?:ed)?|sing[ -]?along|with|on[ -]?screen|full|backing track|no (?:lead )?vocals?|zoom|karafun|sing king|in the style of|made famous by|originally performed by|as made famous";
+const NOISE = new RegExp(`\\b(?:${KIND})\\b`, "gi");
+const NOISE_AT_END = new RegExp(`(?:(?:^|[\\s,.:;+&*~-]+)(?:${KIND}))+[\\s,.:;!*~-]*$`, "i");
+const NOISE_ANYWHERE = /\b(official (?:(?:music|lyrics?|hd|4k) )*(?:video|audio|visuali[sz]er)|(?:music|lyrics?) video|karaoke version|backing track|with lyrics|no (?:lead )?vocals?|sing king(?: karaoke)?|zoom karaoke|karafun|in the style of|made famous by|originally performed by|as made famous)\b/gi;
 function plain(text) {
   return text.normalize("NFKD").replace(new RegExp("\\p{M}+", "gu"), "").toLowerCase().replace(/['’`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
-function cleanTitle(title) {
+function cleanTitle(title, all = false) {
   const noisy = (inner) => {
     NOISE.lastIndex = 0;
     return NOISE.test(inner);
   };
-  return title.replace(/[([{【「]([^)\]}】」]*)[)\]}】」]/g, (all, inner) => noisy(inner) || /^\s*\d{4}\s*$/.test(inner) ? " " : ` ${inner} `).split(/\s+[|｜]\s+|\s*\/\/\s*/).filter((part, i) => i === 0 || !noisy(part)).slice(0, 2).join(" ").replace(NOISE, " ").replace(/\b(feat|ft|featuring)\b\.?/gi, " ").replace(/["“”]/g, " ").replace(/\s+/g, " ").trim();
+  const named = title.replace(/[([{【「]([^)\]}】」]*)[)\]}】」]/g, (match, inner) => noisy(inner) || /^\s*\d{4}\s*$/.test(inner) ? " " : ` ${inner} `).split(/\s+[|｜]\s+|\s*\/\/\s*/).filter((part, i) => i === 0 || !noisy(part)).slice(0, 2).join(" ").replace(all ? NOISE : NOISE_ANYWHERE, " ");
+  const sides = all ? [named] : named.split(/\s+[-–—]\s+/).map((side) => side.replace(NOISE_AT_END, "").trim() || side.trim()).filter(Boolean);
+  return sides.join(" - ").replace(/\b(feat|ft|featuring)\b\.?/gi, " ").replace(/["“”]/g, " ").replace(/\s+/g, " ").trim();
 }
 function coverage(words, inside) {
   const list = words.split(" ").filter(Boolean);
@@ -204,6 +209,8 @@ async function matches(title, durationMs) {
   if (hit !== void 0) return hit;
   const lookup = (async () => {
     let found = rank(await ask(query), query, length);
+    const shorter = cleanTitle(String(title || "").slice(0, 300), true).slice(0, 150);
+    if (!found.length && plain(shorter) !== plain(query) && plain(shorter).length > 1) found = rank(await ask(shorter), query, length);
     const parts = query.split(/\s+[-–—]\s+/).filter((p) => plain(p).length > 1);
     if (!found.length && parts.length > 1) {
       for (const part of [parts[1], parts[0]]) {

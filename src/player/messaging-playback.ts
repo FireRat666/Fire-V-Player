@@ -80,6 +80,8 @@ export function playbackUpdate(p: PlayerState, json: IncomingPlayerMessage): voi
   }
 
   // The specific 'set-track' logic is now handled by the TRACK_CHANGED command.
+  // A song stopped while it counts down to its start: no more numbers, and nothing to play at 0.
+  if (data.type === 'stop' && p.holdTimer) p.endHold();
   if (data.type === 'stop' && p.readyToPlay && !p.previewVideo) {
     p.player!.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
   }

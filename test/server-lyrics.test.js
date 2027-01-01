@@ -35,8 +35,23 @@ test('a video title is cut down to the song', () => {
     ['Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)', 'Rick Astley - Never Gonna Give You Up'],
     ['Queen - Bohemian Rhapsody | Karaoke Version | KaraFun', 'Queen - Bohemian Rhapsody'],
     ['Song [Lyrics] ft. Someone', 'Song Someone'],
-    ['Artist - Song (Remix)', 'Artist - Song Remix']
+    ['Artist - Song (Remix)', 'Artist - Song Remix'],
+    ['Queen - Bohemian Rhapsody Official Music Video HD', 'Queen - Bohemian Rhapsody'],
+    ['Queen - Bohemian Rhapsody - Karaoke Version', 'Queen - Bohemian Rhapsody'],
+    // Words that can say what kind of video it is, but are the song's own here.
+    ['Lana Del Rey - Video Games (Official Video)', 'Lana Del Rey - Video Games'],
+    ['U2 - With Or Without You', 'U2 - With Or Without You'],
+    ['The Buggles - Video Killed The Radio Star', 'The Buggles - Video Killed The Radio Star'],
+    ['Drake - Karaoke', 'Drake - Karaoke']
   ]) assert.equal(cleanTitle(title), song);
+});
+
+test('a word kept in the title that hides the song is left out of a second search', async () => {
+  const { lyrics, asked } = load(url => (/karaoke/i.test(url) ? [] : [record(1, 'Hello', 'Adele', 200)]));
+  const got = await lyrics.find('Karaoke Adele - Hello', 200000);
+  assert.equal(got.found, true);
+  assert.equal(got.track, 'Hello');
+  assert.equal(asked.length, 2);
 });
 
 test('LRC and Lyricsfile lines and words are read', () => {

@@ -815,6 +815,7 @@ var __fvpPlayer = (() => {
     if (data.video && Number.isFinite(Number(data.video.lastStartTime)) && Number.isFinite(Number(data.video.currentTime)) && !data.video.paused) {
       p.clockSkew = Date.now() / 1e3 - (Number(data.video.lastStartTime) + Number(data.video.currentTime));
     }
+    if (data.type === "stop" && p.holdTimer) p.endHold();
     if (data.type === "stop" && p.readyToPlay && !p.previewVideo) {
       p.player.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
     }

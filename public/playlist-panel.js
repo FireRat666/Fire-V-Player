@@ -1092,13 +1092,14 @@ var __fvpPlaylistPanel = (() => {
     }
     panel.render();
   }
-  function doSearch(panel) {
+  function doSearch(panel, songs = false) {
     const q = (panel.searchQuery || "").trim();
     if (q.length < 2) {
       panel.setStatus("Type at least two characters to search.");
       return;
     }
-    if (askAboutList(panel, q)) return;
+    if (songs) panel.pendingList = null;
+    else if (askAboutList(panel, q)) return;
     saveRecent(panel, q);
     panel.tab = "search";
     panel.sourceGridOpen = false;
@@ -1346,7 +1347,7 @@ var __fvpPlaylistPanel = (() => {
     if (panel.karaoke || o.kind === "album") {
       closeBrowse(panel);
       setSearchText(panel, o.link);
-      doSearch(panel);
+      doSearch(panel, o.kind === "album");
       return;
     }
     if (o.check === "bad") {

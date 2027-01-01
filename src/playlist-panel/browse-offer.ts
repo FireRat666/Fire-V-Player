@@ -241,7 +241,7 @@ export async function addBrowseOffer(panel: PanelState, now: boolean): Promise<v
   if (panel.karaoke || o.kind === 'album') {
     closeBrowse(panel);
     setSearchText(panel, o.link);
-    doSearch(panel);
+    doSearch(panel, o.kind === 'album');
     return;
   }
   if (o.check === 'bad') {

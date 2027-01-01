@@ -87,14 +87,16 @@ export function clearRecent(panel: PanelState): void {
   panel.render();
 }
 
-export function doSearch(panel: PanelState): void {
+// `songs`: to pick from what the link holds (Browse's album), so it isn't asked about as a list.
+export function doSearch(panel: PanelState, songs = false): void {
   const q = (panel.searchQuery || '').trim();
   if (q.length < 2) {
     panel.setStatus('Type at least two characters to search.');
     return;
   }
   // A playlist link or ID asks whether to replace the playlist, add it all, or save it to Lists.
-  if (askAboutList(panel, q)) return;
+  if (songs) panel.pendingList = null;
+  else if (askAboutList(panel, q)) return;
   saveRecent(panel, q);
   panel.tab = 'search';
   panel.sourceGridOpen = false; // the results show in its place

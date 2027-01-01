@@ -139,6 +139,8 @@ export function closeBrowse(panel: PanelState): void {
   panel.siteBrowser = null;
   panel.browseOffer = null;
   panel.browsePlaying = null;
+  panel.browsePlayingLink = '';
+  panel.browsePage = null;
   panel.browsePageOffers = false;
   if (browser) {
     try {

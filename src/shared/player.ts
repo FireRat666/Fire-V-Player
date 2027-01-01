@@ -478,6 +478,8 @@ export interface SiteBrowserMessage {
   media?: string;
   /** What plays on the page ('playing'): links that may be its own, the surest first (weak: only near it). */
   links?: Array<{ url?: string; title?: string; weak?: boolean }>;
+  /** Only its play button was pressed: the site may not play it (it asks to sign in). */
+  pressed?: boolean;
   what?: string;
   link?: string;
   token?: string;

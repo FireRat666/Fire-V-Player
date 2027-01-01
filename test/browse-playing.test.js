@@ -134,7 +134,7 @@ test('a card clicked to play it is offered, a later song without one is not', ()
   assert.deepEqual(p.offer(), ['https://beatsaver.com/maps/2b', 'Map 2b']);
   // Stopped, and another page: nothing is left to offer.
   song.paused = true;
-  p.tick(5);
+  p.tick(25);
   p.page('https://beatsaver.com/mappers', 'Mappers');
   assert.equal(p.offer(), null);
 });
@@ -154,6 +154,56 @@ test("a muted preview isn't offered, and what plays on outlasts its page", () =>
   assert.deepEqual(p.offer(), ['https://www.mixcloud.com/dj/b-show/', 'B Show'], "a show's own page offers it");
   p.page('https://www.mixcloud.com/genres/', 'Genres | Mixcloud');
   assert.deepEqual(p.offer(), ['https://www.mixcloud.com/dj/a-show/', 'A Show'], 'and another page what still plays');
+});
+
+test('what stopped is no longer offered, though the page stays the same', () => {
+  const bar = div(a('/dj/a-show/', 'A Show'));
+  const playing = href => {
+    const p = open(href, new El('body', {}, [bar]), { bar });
+    const show = new Media('audio', 'https://cdn.test/a.m4a');
+    show.play();
+    p.tick();
+    assert.equal(p.offer()[0], 'https://www.mixcloud.com/dj/a-show/');
+    return [p, show];
+  };
+  let [p, show] = playing('https://www.mixcloud.com/genres/house/');
+  show.paused = true;
+  p.tick(10);
+  assert.ok(p.offer(), 'paused just now: still there to add');
+  p.tick(15);
+  assert.equal(p.offer(), null, 'paused for long');
+
+  [p, show] = playing('https://www.mixcloud.com/genres/house/');
+  show.ended = true;
+  p.tick(5);
+  assert.equal(p.offer(), null, 'over');
+
+  // On another show's own page, that page's show is offered again.
+  const own = ['https://www.mixcloud.com/dj/b-show/', 'B Show'];
+  p = open(own[0], new El('body', {}, [bar]), { bar });
+  p.page(own[0], 'B Show | Mixcloud');
+  show = new Media('audio', 'https://cdn.test/a.m4a');
+  show.play();
+  p.tick();
+  assert.equal(p.offer()[1], 'A Show');
+  show.ended = true;
+  p.tick(5);
+  assert.deepEqual(p.offer(), own);
+
+  // An offer closed (X) isn't brought back, and a station offered since isn't taken away.
+  show.ended = false;
+  p.tick();
+  p.panel.browseOffer = null;
+  show.ended = true;
+  p.tick(5);
+  assert.equal(p.offer(), null);
+  show.ended = false;
+  p.page(own[0], 'B Show | Mixcloud');
+  p.tick();
+  p.panel.browseOffer = { link: 'https://radio.test/', title: 'Radio', kind: 'station' };
+  show.ended = true;
+  p.tick(5);
+  assert.equal(p.offer()[1], 'Radio');
 });
 
 test('YouTube, Radio Browser and SomaFM say what plays in their own ways', () => {
@@ -188,6 +238,8 @@ test('a play button that only asks a visitor to sign in offers its song', () => 
     const p = open(url, new El('body', {}, [card]));
     p.click(button);
     assert.deepEqual(p.offer(), [link, button === press ? 'Heroes' : 'Bones'], url);
+    p.tick(30);
+    assert.ok(p.offer(), 'nothing ever played, so nothing stopped');
   }
 });
 

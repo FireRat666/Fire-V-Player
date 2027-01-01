@@ -1226,18 +1226,29 @@ var __fvpPlaylistPanel = (() => {
       return;
     }
     if (msg.type === "playing") {
+      const before = panel.browsePlaying;
       panel.browsePlaying = Array.isArray(msg.links) && msg.links.length ? msg : null;
-      offerPlaying(panel);
+      if (!offerPlaying(panel) && !(before && before.pressed)) dropStopped(panel);
       return;
     }
     if (msg.type !== "page") return;
+    panel.browsePage = msg;
     panel.browsePageOffers = offerPage(panel, msg);
     if (panel.browsePageOffers || offerPlaying(panel)) return;
     if (panel.browseOffer && panel.browseOffer.kind !== "station") setBrowseOffer(panel, null);
   }
   function offerPlaying(panel) {
     const playing = panel.browsePlaying;
-    return !!playing && playing.links.slice(0, 40).some((l) => !!l && !(l.weak && panel.browsePageOffers) && offerPage(panel, { type: "page", url: l.url, title: l.title }));
+    const offered = !!playing && playing.links.slice(0, 40).some((l) => !!l && !(l.weak && panel.browsePageOffers) && offerPage(panel, { type: "page", url: l.url, title: l.title }));
+    if (offered) panel.browsePlayingLink = panel.browseOffer ? panel.browseOffer.link : "";
+    return offered;
+  }
+  function dropStopped(panel) {
+    const o = panel.browseOffer;
+    const link2 = panel.browsePlayingLink;
+    panel.browsePlayingLink = "";
+    if (!o || !link2 || o.link !== link2) return;
+    if (!(panel.browsePageOffers && panel.browsePage && offerPage(panel, panel.browsePage))) setBrowseOffer(panel, null);
   }
   function offerPage(panel, msg) {
     const media = window.MediaSources ? MediaSources.detect(String(msg.url || "")) : null;
@@ -1550,6 +1561,8 @@ var __fvpPlaylistPanel = (() => {
     panel.siteBrowser = null;
     panel.browseOffer = null;
     panel.browsePlaying = null;
+    panel.browsePlayingLink = "";
+    panel.browsePage = null;
     panel.browsePageOffers = false;
     if (browser) {
       try {

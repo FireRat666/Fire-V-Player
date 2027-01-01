@@ -392,6 +392,9 @@ export interface PanelState {
   browseOffer?: BrowseOffer | null;
   /** What the site says plays on Browse's page, and whether the page is itself a video's, song's or station's. */
   browsePlaying?: SiteBrowserMessage | null;
+  /** The link of the offer made by what plays there, and the last page it was on. */
+  browsePlayingLink?: string;
+  browsePage?: SiteBrowserMessage | null;
   browsePageOffers?: boolean;
   browseOfferHost?: boolean;
   browseActionN?: number;

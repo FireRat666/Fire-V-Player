@@ -47,11 +47,13 @@ export function onBrowseMessage(panel: PanelState, msg: SiteBrowserMessage): voi
     return;
   }
   if (msg.type === 'playing') {
+    const before = panel.browsePlaying;
     panel.browsePlaying = Array.isArray(msg.links) && msg.links.length ? msg : null;
-    offerPlaying(panel);
+    if (!offerPlaying(panel) && !(before && before.pressed)) dropStopped(panel);
     return;
   }
   if (msg.type !== 'page') return;
+  panel.browsePage = msg;
   // A page that is nothing's own offers what still plays on it, or else nothing. Moving to another
   // page leaves a Shoutcast station's offer up, but not a Tubi title's.
   panel.browsePageOffers = offerPage(panel, msg);
@@ -63,7 +65,20 @@ export function onBrowseMessage(panel: PanelState, msg: SiteBrowserMessage): voi
 // (see PAGE_SCRIPT). One only near it doesn't replace the offer of the page it's on. Whether one was.
 function offerPlaying(panel: PanelState): boolean {
   const playing = panel.browsePlaying;
-  return !!playing && playing.links!.slice(0, 40).some(l => !!l && !(l.weak && panel.browsePageOffers) && offerPage(panel, { type: 'page', url: l.url, title: l.title }));
+  const offered = !!playing && playing.links!.slice(0, 40).some(l => !!l && !(l.weak && panel.browsePageOffers) && offerPage(panel, { type: 'page', url: l.url, title: l.title }));
+  if (offered) panel.browsePlayingLink = panel.browseOffer ? panel.browseOffer.link : '';
+  return offered;
+}
+
+// What played has stopped: its offer gives way to the page's own, if it has one. One closed (✕), or
+// made by something else since, stays as it is, and so does a song only pressed to play, which
+// never played here (see PAGE_SCRIPT).
+function dropStopped(panel: PanelState): void {
+  const o = panel.browseOffer;
+  const link = panel.browsePlayingLink;
+  panel.browsePlayingLink = '';
+  if (!o || !link || o.link !== link) return;
+  if (!(panel.browsePageOffers && panel.browsePage && offerPage(panel, panel.browsePage))) setBrowseOffer(panel, null);
 }
 
 // Offers the video, song or station a page is the own page of. Whether it is one.

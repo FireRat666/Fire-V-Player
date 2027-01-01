@@ -247,6 +247,9 @@ export class FirePlaylistPanel implements PanelState {
   browseOpening?: object | false;
   browseOffer?: BrowseOffer | null;
   browsePlaying?: SiteBrowserMessage | null;
+  /** The link of the offer made by what plays there, and the last page it was on. */
+  browsePlayingLink?: string;
+  browsePage?: SiteBrowserMessage | null;
   browsePageOffers?: boolean;
   browseOfferHost?: boolean;
   browseActionN?: number;

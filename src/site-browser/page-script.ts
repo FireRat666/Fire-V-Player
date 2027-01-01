@@ -119,7 +119,7 @@ export const PAGE_SCRIPT = `(function () {
   // went on to by itself, or a video still playing in a corner after its page was left. The links
   // that may be its own go to the panel (which knows a song's link from any other), the surest
   // first: the site's own player bar, a link named as what plays is, then what was clicked to play it.
-  var nowTold = null, quiet = 0, clicked = null, stationId = '';
+  var nowTold = null, quiet = 0, clicked = null, stationId = '', played = null;
   // The links in an element, each once, with its name. A page's many links say nothing.
   function linksIn(el, most) {
     var as = el.querySelectorAll('a[href]'), list = [], seen = {};
@@ -165,7 +165,7 @@ export const PAGE_SCRIPT = `(function () {
     // Fire Player needs no account for it, so the song whose play button was pressed is offered.
     var press = /(soundcloud|jiosaavn|mixcloud)\\.com$/.test(location.hostname) && el.closest && el.closest('a,button,[role="button"],.o-snippet__action');
     if (press && clicked.links.length && /(^|[^a-z])play([^a-z]|$)|playButton|o-snippet__action/i.test([press.getAttribute('aria-label'), press.title, press.className].join(' '))) {
-      send({ type: 'playing', links: weak(clicked.links) });
+      send({ type: 'playing', links: weak(clicked.links), pressed: true });
       nowTold = 'pressed';
     }
   }, true);
@@ -257,11 +257,13 @@ export const PAGE_SCRIPT = `(function () {
   function checkPlaying() {
     var media = playingMedia();
     if (!media) {
-      // Stopped a while, not between two songs: no longer what plays.
-      if (nowTold !== '' && (nowTold === null || ++quiet > 3)) { nowTold = ''; send({ type: 'playing', links: [] }); }
+      // Stopped a while, not between two songs: no longer what plays. One paused is still the one
+      // picked for half a minute, to add it without its sound.
+      if (nowTold !== '' && (nowTold === null || ++quiet > (played && played.paused && !played.ended && played.currentTime > 0 ? 20 : 3))) { nowTold = ''; send({ type: 'playing', links: [] }); }
       return;
     }
     quiet = 0;
+    played = media;
     var now = null;
     try { now = playingLinks(media); } catch (e) {}
     if (!now || !now.links.length) return;

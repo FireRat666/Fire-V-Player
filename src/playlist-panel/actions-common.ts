@@ -61,6 +61,7 @@ export function followLyrics(panel: PanelState, song: VideoItem | undefined): Ly
 export function setPreviewLyrics(panel: PanelState, lyrics: LyricsChoice): void {
   const pv = panel.core.previewVideo;
   if (!pv) return;
+  panel.previewLyricsRev = (panel.previewLyricsRev || 0) + 1;
   pv.lyrics = lyrics; // the world's own video player reads it from here
   if (!panel.core.nativeScreen) {
     Promise.resolve(panel.core.sendBrowserMessage({ path: Commands.LYRICS_CHANGED, data: { link: pv.link, lyrics, preview: true } })).catch(() => {});
@@ -74,7 +75,7 @@ export function askPreviewLyrics(panel: PanelState, pv: VideoItem, ask: { next?:
   // "Other" is counted from the ones showing.
   const shown = panel.lyricsFeed && panel.lyricsFeed.source;
   if (!lyrics.id && shown && shown.id) lyrics.id = shown.id;
-  send(panel, Commands.SET_LYRICS, Object.assign({ link: pv.link, preview: { title: pv.title, duration: pv.duration, lyrics } }, ask));
+  send(panel, Commands.SET_LYRICS, Object.assign({ link: pv.link, preview: { title: pv.title, duration: pv.duration, lyrics, rev: panel.previewLyricsRev || 0 } }, ask));
 }
 
 /** Moves the playing song's lyrics for everyone, or picks other ones (see Commands.SET_LYRICS). While previewing, the previewed song's. */

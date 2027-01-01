@@ -102,10 +102,11 @@ export function onMessage(panel: PanelState, json: ServerMessage): void {
     }
     case Commands.LYRICS_CHANGED: {
       // The previewed song's (the playing one's are taken by core). How it was last corrected doesn't
-      // take the place of what they have set meanwhile.
-      const d = json.data as { link?: string; lyrics?: LyricsChoice; preview?: boolean; kept?: boolean } | undefined;
+      // take the place of what they have set meanwhile, nor does an answer asked for before that.
+      const d = json.data as { link?: string; lyrics?: LyricsChoice; preview?: boolean; kept?: boolean; rev?: number } | undefined;
       const pv = panel.core.previewVideo;
-      if (d && d.preview && d.lyrics && pv && pv.link === d.link && !(d.kept && pv.lyrics)) setPreviewLyrics(panel, d.lyrics);
+      const late = !!d && typeof d.rev === 'number' && d.rev !== (panel.previewLyricsRev || 0);
+      if (d && !late && d.preview && d.lyrics && pv && pv.link === d.link && !(d.kept && pv.lyrics)) setPreviewLyrics(panel, d.lyrics);
       break;
     }
     case Commands.LYRICS_LIST:

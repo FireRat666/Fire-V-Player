@@ -432,6 +432,8 @@ export interface PanelState {
   muteBtn?: PanelElement;
   updateRow?: PanelElement;
   updatePutOff?: string;
+  /** Counts the changes to the previewed song's lyrics, so an answer from before the last one is told apart. */
+  previewLyricsRev?: number;
   noticeRow?: PanelElement;
   noticeLabel?: PanelElement;
   replaceConfirmBtn?: PanelElement;

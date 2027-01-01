@@ -147,6 +147,7 @@ export function previewSong(panel: PanelState, v: VideoItem | null | undefined):
     return;
   }
   if (typeof panel.core.startPreview === 'function') panel.core.startPreview(v);
+  panel.previewLyricsRev = (panel.previewLyricsRev || 0) + 1; // answers about an earlier preview are late
   // It starts with its lyrics as they were last corrected, as it would when sung.
   if (!v.lyrics && wantsLyrics(v, panel.core.lyrics, true)) askPreviewLyrics(panel, v, { kept: true });
   panel.setStatus(`Previewing "${v.title || 'song'}" on your screen — only you see and hear this.`);

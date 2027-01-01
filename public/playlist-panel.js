@@ -5982,6 +5982,7 @@ var __fvpPlaylistPanel = (() => {
   function setPreviewLyrics(panel, lyrics) {
     const pv = panel.core.previewVideo;
     if (!pv) return;
+    panel.previewLyricsRev = (panel.previewLyricsRev || 0) + 1;
     pv.lyrics = lyrics;
     if (!panel.core.nativeScreen) {
       Promise.resolve(panel.core.sendBrowserMessage({ path: Commands.LYRICS_CHANGED, data: { link: pv.link, lyrics, preview: true } })).catch(() => {
@@ -5993,7 +5994,7 @@ var __fvpPlaylistPanel = (() => {
     const lyrics = Object.assign({}, pv.lyrics);
     const shown = panel.lyricsFeed && panel.lyricsFeed.source;
     if (!lyrics.id && shown && shown.id) lyrics.id = shown.id;
-    send(panel, Commands.SET_LYRICS, Object.assign({ link: pv.link, preview: { title: pv.title, duration: pv.duration, lyrics } }, ask2));
+    send(panel, Commands.SET_LYRICS, Object.assign({ link: pv.link, preview: { title: pv.title, duration: pv.duration, lyrics, rev: panel.previewLyricsRev || 0 } }, ask2));
   }
   function setLyrics(panel, change) {
     const pv = panel.core.previewVideo;
@@ -6288,6 +6289,7 @@ var __fvpPlaylistPanel = (() => {
       return;
     }
     if (typeof panel.core.startPreview === "function") panel.core.startPreview(v);
+    panel.previewLyricsRev = (panel.previewLyricsRev || 0) + 1;
     if (!v.lyrics && wantsLyrics(v, panel.core.lyrics, true)) askPreviewLyrics(panel, v, { kept: true });
     panel.setStatus(`Previewing "${v.title || "song"}" on your screen — only you see and hear this.`);
     panel.render();
@@ -6432,7 +6434,8 @@ var __fvpPlaylistPanel = (() => {
       case Commands.LYRICS_CHANGED: {
         const d = json.data;
         const pv = panel.core.previewVideo;
-        if (d && d.preview && d.lyrics && pv && pv.link === d.link && !(d.kept && pv.lyrics)) setPreviewLyrics(panel, d.lyrics);
+        const late = !!d && typeof d.rev === "number" && d.rev !== (panel.previewLyricsRev || 0);
+        if (d && !late && d.preview && d.lyrics && pv && pv.link === d.link && !(d.kept && pv.lyrics)) setPreviewLyrics(panel, d.lyrics);
         break;
       }
       case Commands.LYRICS_LIST:

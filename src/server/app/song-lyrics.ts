@@ -27,10 +27,12 @@ function nextOf(list: Array<{ id: number }>, id: number | undefined): { id: numb
  * them alone, and what they settle on comes with the song when they queue it (see addToPlayers).
  */
 async function previewLyrics(app: App, ws: AppSocket, link: string, ask: { next?: unknown; list?: unknown; kept?: unknown }, preview: unknown): Promise<void> {
-  const song = preview as { title?: unknown; duration?: unknown; lyrics?: LyricsChoice | null };
+  const song = preview as { title?: unknown; duration?: unknown; lyrics?: LyricsChoice | null; rev?: unknown };
+  // Sent back as it came, so the panel can tell an answer from before its last change.
+  const rev = typeof song.rev === 'number' ? { rev: song.rev } : {};
   if (ask.kept === true) {
     const kept = app.lyricsMemory.get(link);
-    if (kept) app.send(ws, Commands.LYRICS_CHANGED, { link, lyrics: kept, preview: true, kept: true });
+    if (kept) app.send(ws, Commands.LYRICS_CHANGED, { link, lyrics: kept, preview: true, kept: true, ...rev });
     return;
   }
   if (ask.next !== true && ask.list !== true) return;
@@ -48,7 +50,7 @@ async function previewLyrics(app: App, ws: AppSocket, link: string, ask: { next?
     }
     const next = nextOf(list, song.lyrics ? song.lyrics.id : undefined);
     if ('message' in next) failed(next.message);
-    else app.send(ws, Commands.LYRICS_CHANGED, { link, lyrics: next, preview: true });
+    else app.send(ws, Commands.LYRICS_CHANGED, { link, lyrics: next, preview: true, ...rev });
   } catch (error) {
     failed((error as Error).message);
   } finally {

@@ -1411,9 +1411,10 @@ function nextOf(list, id) {
 }
 async function previewLyrics(app2, ws, link, ask, preview) {
   const song = preview;
+  const rev = typeof song.rev === "number" ? { rev: song.rev } : {};
   if (ask.kept === true) {
     const kept = app2.lyricsMemory.get(link);
-    if (kept) app2.send(ws, Commands.LYRICS_CHANGED, { link, lyrics: kept, preview: true, kept: true });
+    if (kept) app2.send(ws, Commands.LYRICS_CHANGED, { link, lyrics: kept, preview: true, kept: true, ...rev });
     return;
   }
   if (ask.next !== true && ask.list !== true) return;
@@ -1431,7 +1432,7 @@ async function previewLyrics(app2, ws, link, ask, preview) {
     }
     const next = nextOf(list, song.lyrics ? song.lyrics.id : void 0);
     if ("message" in next) failed(next.message);
-    else app2.send(ws, Commands.LYRICS_CHANGED, { link, lyrics: next, preview: true });
+    else app2.send(ws, Commands.LYRICS_CHANGED, { link, lyrics: next, preview: true, ...rev });
   } catch (error) {
     failed(error.message);
   } finally {

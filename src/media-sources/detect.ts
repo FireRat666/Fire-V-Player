@@ -185,7 +185,7 @@ export function detect(link: string): DetectedMedia | null {
   // song pages, so this is the song's link everywhere.
   if (host === 'jiosaavn.com' && parts[0] === 'song' && (parts.length === 2 || parts.length === 3)) {
     const id = parts[parts.length - 1];
-    return /^[A-Za-z0-9_-]{6,20}$/.test(id) ? { type: 'hayasaka', id, stream: true } : null;
+    return /^[A-Za-z0-9_,-]{6,20}$/.test(id) ? { type: 'hayasaka', id, stream: true } : null;
   }
   // Monochrome (monochrome.st): a track's page (/track/<snowflake id>), whose sound the server
   // points at (server/music.js).
@@ -297,10 +297,12 @@ export function detect(link: string): DetectedMedia | null {
     || (parts[0] === 'radio-onair' && parts.length === 1))) {
     return { type: 'radio', site: 'rmc', id: parts.join('/'), stream: true };
   }
-  // An OndaCast station's page (ondacast.com/station/<name>, or under a language: /fr/station/<name>).
+  // An OndaCast station's page (ondacast.com/station/<name>, or under a language: /fr/station/<name>),
+  // or the page it plays on (/listen/station/<name>).
   // The server asks OndaCast's station data for its stream.
   if (host === 'ondacast.com') {
-    const p = /^[a-z]{2}$/.test(parts[0] || '') ? parts.slice(1) : parts;
+    const p = /^[a-z]{2}$/.test(parts[0] || '') ? parts.slice(1) : parts.slice();
+    if (p[0] === 'listen') p.shift();
     if (p[0] === 'station' && p.length === 2 && /^[a-z0-9][a-z0-9-]{0,119}$/.test(p[1])) return { type: 'radio', site: 'ondacast', id: p[1], stream: true };
   }
   // Its .pls names may end in a quality (groovesalad130.pls); a channel's own digits (7soul, sf1033) stay.

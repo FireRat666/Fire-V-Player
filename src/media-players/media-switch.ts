@@ -99,6 +99,9 @@ export class MediaSwitch implements ActivePlayer {
       requestClick: () => {
         if (this.opts.requestClick) this.opts.requestClick();
       },
+      showPage: () => {
+        if (!opts.stale && this.opts.showPage) this.opts.showPage(link);
+      },
       deviceStream: this.opts.deviceStream,
       allowMature: this.opts.allowMature
     };

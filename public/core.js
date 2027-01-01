@@ -2506,6 +2506,7 @@ var __fvpCore = (() => {
   function needsClickableScreen(core, link) {
     const media = link && window.MediaSources ? MediaSources.detect(link) : null;
     if (media && media.type === "youtube" && core.youtubeNeedsClick) return true;
+    if (media && core.clickSites && core.clickSites[media.type]) return true;
     return !!media && (media.type === "twitch" || media.type === "twitchclip" || media.type === "monochrome");
   }
   function currentLink(core) {
@@ -2751,6 +2752,15 @@ var __fvpCore = (() => {
       "[Core] YouTube didn't start on the space-page screen, which can't be clicked, so YouTube gets a screen that can for the rest of the visit."
     );
     core.notice("YouTube didn't start. If it asks you to confirm you're not a bot, you can click the screen now.");
+    core.updateScreen();
+  }
+  var CLICK_SITES = { soundcloud: "SoundCloud", mixcloud: "Mixcloud", vimeo: "Vimeo" };
+  function siteGetsClickableScreen(core, type) {
+    core.notice(`${CLICK_SITES[type]} didn't start. If it asks you to confirm you're not a bot, you can click the screen now.`);
+    if (!core.browser || !core.browser.surface) return;
+    core.clickSites = core.clickSites || {};
+    core.clickSites[type] = true;
+    console.log(`[Core] ${CLICK_SITES[type]} didn't start on the space-page screen, which can't be clicked, so it gets a screen that can.`);
     core.updateScreen();
   }
   function browserYouTubeStuck(core, link, { embed = false, unavailable = false, title = "" } = {}) {
@@ -3127,6 +3137,11 @@ var __fvpCore = (() => {
           break;
         case Commands.NEEDS_CLICK: {
           const link = data && String(data.link || "");
+          const media = link && window.MediaSources ? MediaSources.detect(link) : null;
+          if (media && CLICK_SITES[media.type]) {
+            if (link === core.currentLink()) siteGetsClickableScreen(core, media.type);
+            break;
+          }
           if (core.youtubeNeedsClick || !core.browser || !core.browser.surface || !link || link !== core.currentLink()) break;
           if (!(window.MediaSources && MediaSources.youtubeId(link))) break;
           core.youtubeGetsClickableScreen();

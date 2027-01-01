@@ -73,6 +73,16 @@ export function onYouTubeIframeAPIReady(p: PlayerState, start?: number | string)
         // Asks this viewer's world to click the middle of their screen, for players (Twitch) that
         // won't start on their own until someone does.
         requestClick: () => p.clickMiddle(),
+        // A site's player that won't start may be asking the viewer to confirm they're not a bot:
+        // nothing covers it, and the world gives it a screen that can be clicked.
+        showPage: link => {
+          const now = p.previewVideo || p.currentVideo;
+          if (!now || now.link !== link) return;
+          p.shownLink = link;
+          p.updateLoading();
+          p.worldLog(`[PLAYER] ${link} didn't start: asking for a screen that can be clicked.`, true);
+          p.sendBrowserMessage({ path: Commands.NEEDS_CLICK, data: { link } });
+        },
         // A Tubi stream looked up from this viewer's own device (see askWorldForTubiStream).
         deviceStream: link => p.askWorldForTubiStream(link)
       })

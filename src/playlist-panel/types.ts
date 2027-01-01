@@ -23,6 +23,7 @@ import type {
   PanelElement,
   ProgressBarTarget,
   QuatTuple,
+  SiteBrowserMessage,
   SavedListItem,
   ServerMessage,
   SetStyleTarget,
@@ -387,6 +388,9 @@ export interface PanelState {
   siteBrowser?: FireSiteBrowserInstance | null;
   browseOpening?: object | false;
   browseOffer?: BrowseOffer | null;
+  /** What the site says plays on Browse's page, and whether the page is itself a video's, song's or station's. */
+  browsePlaying?: SiteBrowserMessage | null;
+  browsePageOffers?: boolean;
   browseOfferHost?: boolean;
   browseActionN?: number;
   donateWindow?: BSGameObject | null;

@@ -258,6 +258,7 @@ export interface CoreState {
   youtubeQualityCap?: number | null;
   youtubeNativeOff?: boolean;
   youtubeNeedsClick?: boolean;
+  clickSites?: Record<string, boolean>;
   nativeRetried?: Set<string>;
   unsentUnavailable?: Set<string>;
   ytResolver?: YouTubeResolverInstance | null;

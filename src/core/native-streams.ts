@@ -178,6 +178,20 @@ export function youtubeGetsClickableScreen(core: CoreState): void {
   core.updateScreen();
 }
 
+/** The sites whose own player can be left to the viewer (Commands.NEEDS_CLICK), by their link's type. */
+export const CLICK_SITES: Record<string, string> = { soundcloud: 'SoundCloud', mixcloud: 'Mixcloud', vimeo: 'Vimeo' };
+
+// One of those sites' players didn't start: on the space-page screen its links get a screen that
+// can be clicked for the rest of the visit. Any other screen can be clicked already.
+export function siteGetsClickableScreen(core: CoreState, type: string): void {
+  core.notice(`${CLICK_SITES[type]} didn't start. If it asks you to confirm you're not a bot, you can click the screen now.`);
+  if (!core.browser || !core.browser.surface) return;
+  core.clickSites = core.clickSites || {};
+  core.clickSites[type] = true;
+  console.log(`[Core] ${CLICK_SITES[type]} didn't start on the space-page screen, which can't be clicked, so it gets a screen that can.`);
+  core.updateScreen();
+}
+
 // The browser page says YouTube refuses `link` to embedded players (`embed`, error 101, 150 or
 // 153), which the world's video player isn't: that gets it back, once per link, as the browser
 // can't play it at all. A video that only got stuck in the browser stays there until the next

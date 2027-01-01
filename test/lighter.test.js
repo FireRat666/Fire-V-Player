@@ -275,6 +275,19 @@ test('Monochrome gets a screen that can be clicked, for its check', () => {
   }
 });
 
+test("a site's player that won't start gets a screen that can be clicked", () => {
+  const link = 'https://soundcloud.com/a/b';
+  for (const [says, surface, swapped, notices] of [[link, {}, 1, 1], [link, null, 0, 1], ['https://soundcloud.com/a/other', {}, 0, 0]]) {
+    const { core } = world();
+    const said = [];
+    let updates = 0;
+    Object.assign(core, { browser: { surface }, currentLink: () => link, notice: m => said.push(m), updateScreen: () => { updates++; } });
+    core.recieveBrowserMessage({ path: 'needs-click', data: { link: says } });
+    assert.deepEqual([updates, said.length, core.needsClickableScreen(link)], [swapped, notices, !!swapped], says);
+    if (said.length) assert.match(said[0], /^SoundCloud didn't start.*not a bot/);
+  }
+});
+
 test('a screen page just loaded has Auto Sync as this viewer has it', async () => {
   for (const [autoSync, told] of [[true, 1], [false, 0], [undefined, 0]]) {
     const { s, core } = world();

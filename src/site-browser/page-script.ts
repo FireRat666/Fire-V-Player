@@ -64,6 +64,7 @@ export const PAGE_SCRIPT = `(function () {
     var play = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function () {
       if (made.indexOf(this) < 0) { made.push(this); if (made.length > 50) made.shift(); }
+      this.__fvpAt = Date.now();
       apply(this);
       return play.apply(this, arguments);
     };
@@ -88,7 +89,7 @@ export const PAGE_SCRIPT = `(function () {
       for (var i = 0; i < list.length; i++) for (var j = 0; j < list[i].addedNodes.length; j++) applyIn(list[i].addedNodes[j]);
     }).observe(document.documentElement, { childList: true, subtree: true });
   } catch (e) {}
-  document.addEventListener('play', function (e) { if (e.target instanceof HTMLMediaElement) apply(e.target); }, true);
+  document.addEventListener('play', function (e) { if (e.target instanceof HTMLMediaElement) { e.target.__fvpAt = Date.now(); apply(e.target); } }, true);
   // A site that changes page without loading one (Tubi, YouTube) sets the new title a moment
   // later, or a few seconds later on a slow connection, so a title that changes soon after is
   // sent too.
@@ -114,8 +115,163 @@ export const PAGE_SCRIPT = `(function () {
     clearTimeout(timer);
     timer = setTimeout(tellPage, 1200);
   }
+  // What plays on the page when its address doesn't say: a song played from a list, one the site
+  // went on to by itself, or a video still playing in a corner after its page was left. The links
+  // that may be its own go to the panel (which knows a song's link from any other), the surest
+  // first: the site's own player bar, a link named as what plays is, then what was clicked to play it.
+  var nowTold = null, quiet = 0, clicked = null, stationId = '';
+  // The links in an element, each once, with its name. A page's many links say nothing.
+  function linksIn(el, most) {
+    var as = el.querySelectorAll('a[href]'), list = [], seen = {};
+    for (var i = -1; i < as.length; i++) {
+      var a = i < 0 ? el : as[i];
+      if (i < 0 && !(a.matches && a.matches('a[href]'))) continue;
+      if (!/^https?:/.test(a.href)) continue;
+      var url = a.href, name = String(a.getAttribute('title') || a.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 200);
+      if (!seen[url]) {
+        if (list.length >= most) return [];
+        list.push(seen[url] = { url: url, title: '' });
+      }
+      if (name) seen[url].title = name;
+    }
+    return list;
+  }
+  // The nearest links round an element: its card's.
+  function linksRound(el) {
+    for (var i = 0; el && el !== document.body && i < 9; i++, el = el.parentElement) {
+      if (!el.querySelectorAll) continue;
+      var list = linksIn(el, 12);
+      if (list.length) return list.concat(el.parentElement && el.parentElement !== document.body ? linksIn(el.parentElement, 12) : []);
+    }
+    return [];
+  }
+  document.addEventListener('click', function (e) {
+    var el = e.target;
+    if (!el || (bar && bar.contains(el))) return;
+    clicked = { at: Date.now(), href: location.href, links: linksRound(el) };
+    // SoundCloud and JioSaavn ask a visitor to sign in instead of playing a song from a list. The
+    // Fire Player needs no account for it, so the song whose play button was pressed is offered.
+    var press = /(soundcloud|jiosaavn)\\.com$/.test(location.hostname) && el.closest && el.closest('a,button,[role="button"],.o-snippet__action');
+    if (press && clicked.links.length && /(^|[^a-z])play([^a-z]|$)|playButton|o-snippet__action/i.test([press.getAttribute('aria-label'), press.title, press.className].join(' '))) {
+      send({ type: 'playing', links: weak(clicked.links) });
+      nowTold = 'pressed';
+    }
+  }, true);
+  // The site's player bar: what is fixed along the bottom of the page.
+  function playerBars() {
+    var found = [];
+    [0.08, 0.3, 0.6].forEach(function (x) {
+      var el = document.elementFromPoint && document.elementFromPoint(innerWidth * x, innerHeight - 24), fixed = null;
+      for (; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+        if (/fixed|sticky/.test(getComputedStyle(el).position) && el.getBoundingClientRect().height < 260) fixed = el;
+      }
+      if (fixed && fixed !== note && found.indexOf(fixed) < 0) found.push(fixed);
+    });
+    return found;
+  }
+  // What plays aloud on the page, the last one started. A muted one is a preview or an advert.
+  function playingMedia() {
+    var on = document.querySelectorAll('audio,video'), all = made.slice(), best = null;
+    for (var i = 0; i < on.length; i++) if (all.indexOf(on[i]) < 0) all.push(on[i]);
+    all.forEach(function (m) {
+      if (m.paused || m.ended || m.muted || !(m.currentTime > 0)) return;
+      if (!best || (m.__fvpAt || 0) >= (best.__fvpAt || 0)) best = m;
+    });
+    return best;
+  }
+  // { links }: a weak one, only near what plays, counts just on a page that is nothing's own.
+  function weak(list) { return list.map(function (l) { return { url: l.url, title: l.title, weak: true }; }); }
+  function playingLinks(media) {
+    var host = location.hostname, src = String(media.currentSrc || ''), m;
+    if (/youtube\\.com$/.test(host)) {
+      var yt = media.closest && media.closest('.html5-video-player'), d = null;
+      if (!yt || yt.classList.contains('ad-showing')) return null;
+      try { d = yt.getVideoData(); } catch (e) {}
+      if (!d || !d.video_id) return null;
+      return { links: [{ url: location.href.indexOf(d.video_id) >= 0 ? location.href : 'https://www.youtube.com/watch?v=' + d.video_id, title: d.title || '' }] };
+    }
+    var meta = null, bars = playerBars(), links = [], texts = [];
+    try { meta = navigator.mediaSession && navigator.mediaSession.metadata; } catch (e) {}
+    if (/radio-browser\\.info$/.test(host)) {
+      var name = bars.length ? String(bars[0].innerText || '').trim().split('\\n')[0] : '';
+      return stationId ? { links: [{ url: 'https://www.radio-browser.info/history/' + stationId, title: name }] } : null;
+    }
+    m = /^https:\\/\\/[a-z0-9]+\\.somafm\\.com\\/([a-z0-9]+)-\\d+-[a-z0-9]+/.exec(src);
+    if (m) return { links: [{ url: 'https://somafm.com/' + m[1] + '/', title: location.pathname.indexOf('/player') === 0 ? document.title : '' }] };
+    if (/soundcloud\\.com$/.test(host)) {
+      var badge = document.querySelector('a.playbackSoundBadge__titleLink');
+      return badge ? { links: linksIn(badge, 1) } : null;
+    }
+    bars.forEach(function (b) { links = links.concat(linksIn(b, 40)); });
+    // A bar that names the song without a link to it (Audius): the link on the page of that name,
+    // the one whose card has the bar's other words (who it's by) first.
+    if (meta && meta.title) texts.push(String(meta.title).trim());
+    bars.forEach(function (b) {
+      var w = document.createTreeWalker(b, 4), n;
+      while ((n = w.nextNode()) && texts.length < 12) {
+        var t = n.nodeValue.replace(/\\s+/g, ' ').trim();
+        if (t.length > 1 && !/^[\\d:\\/ .-]+$/.test(t)) texts.push(t);
+      }
+    });
+    if (texts.length) {
+      var as = document.querySelectorAll('a[href]'), named = [];
+      for (var i = 0; i < as.length && i < 1500; i++) {
+        var at = texts.indexOf(as[i].textContent.replace(/\\s+/g, ' ').trim());
+        if (at < 0 || !/^https?:/.test(as[i].href)) continue;
+        var card = as[i], score = 0;
+        for (var up = 0; up < 5 && card.parentElement; up++) card = card.parentElement;
+        texts.forEach(function (t, k) { if (k !== at && card.textContent.indexOf(t) >= 0) score++; });
+        named.push({ url: as[i].href, title: texts[at], at: at, score: score });
+      }
+      named.sort(function (a, b) { return a.at - b.at || b.score - a.score; });
+      links = links.concat(named.map(function (n) { return { url: n.url, title: n.title }; }));
+    }
+    if (clicked && clicked.href === location.href && media.__fvpAt && media.__fvpAt - clicked.at < 8000 && media.__fvpAt >= clicked.at - 1000) {
+      links = links.concat(weak(clicked.links));
+      media.__fvpFrom = clicked.links;
+    } else if (media.__fvpFrom && media.__fvpFromSrc === src) links = links.concat(weak(media.__fvpFrom));
+    if (links.length) { media.__fvpFromSrc = src; return { links: links }; }
+    // A channel that plays on in a corner of Twitch after its page was left, and a video on a page
+    // of others (Twitch's front page): the links round it.
+    if (/twitch\\.tv$/.test(host) && media.__fvpPage && media.__fvpPageSrc === src) links.push({ url: media.__fvpPage, title: media.__fvpTitle || '' });
+    else { media.__fvpPage = location.href; media.__fvpPageSrc = src; media.__fvpTitle = document.title; }
+    return { links: weak(links.concat(linksRound(media))) };
+  }
+  // "Leave this page?" would wait for a dialog nobody can see too, as alert() would (see above).
+  window.addEventListener('beforeunload', function (e) { e.stopImmediatePropagation(); }, true);
+  function checkPlaying() {
+    var media = playingMedia();
+    if (!media) {
+      // Stopped a while, not between two songs: no longer what plays.
+      if (nowTold !== '' && (nowTold === null || ++quiet > 3)) { nowTold = ''; send({ type: 'playing', links: [] }); }
+      return;
+    }
+    quiet = 0;
+    var now = null;
+    try { now = playingLinks(media); } catch (e) {}
+    if (!now || !now.links.length) return;
+    now.links = now.links.slice(0, 40);
+    var key = JSON.stringify(now.links.map(function (l) { return l.url; }));
+    if (key === nowTold) return;
+    nowTold = key;
+    send({ type: 'playing', links: now.links });
+  }
+  // Radio Browser counts a station played by asking for its address, by its id.
+  if (/radio-browser\\.info$/.test(location.hostname)) {
+    try {
+      new PerformanceObserver(function (list) {
+        list.getEntries().forEach(function (e) {
+          var m = /\\/(?:json|xml)\\/url\\/([0-9a-f-]{36})/.exec(e.name);
+          if (m) stationId = m[1];
+        });
+      }).observe({ type: 'resource', buffered: true });
+    } catch (e) {}
+  }
   setInterval(checkPage, 700);
   checkPage();
+  // At once too: what played on the page before this one doesn't play any more.
+  checkPlaying();
+  setInterval(checkPlaying, 1500);
   // Shoutcast plays a station with its own startPlayStation(station).
   var wrapped = false;
   function wrap() {

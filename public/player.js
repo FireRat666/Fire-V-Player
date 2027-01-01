@@ -1355,6 +1355,7 @@ var __fvpPlayer = (() => {
     if (want && video && window.MediaSources && /^twitch/.test((window.MediaSources.detect(video.link) || { type: "" }).type || "")) {
       want = false;
     }
+    if (video && p.shownLink === video.link) want = false;
     if (want && (Date.now() - (p.loadingSince || 0) < LOADING_SHOW_MS || Date.now() - (p.loadingSince || 0) > LOADING_MAX_MS)) {
       want = false;
     }
@@ -1630,6 +1631,7 @@ var __fvpPlayer = (() => {
       } catch (e) {
       }
       p.failure = null;
+      p.shownLink = "";
       const start = Math.max(0, Number(video.start) || 0);
       if (p.player.loadMedia) p.player.loadMedia(video.link, start, video);
       else p.player.loadVideoById(p.core.getId(video.link), start);
@@ -1679,6 +1681,7 @@ var __fvpPlayer = (() => {
         const start = p.startAt(video, currentTime);
         p.liveJumped = null;
         p.failure = null;
+        p.shownLink = "";
         p.endPausedFrame(false);
         if (p.player.loadMedia) p.player.loadMedia(video.link, start, video);
         else p.player.loadVideoById(p.core.getId(video.link), start);
@@ -1910,6 +1913,16 @@ var __fvpPlayer = (() => {
       // Asks this viewer's world to click the middle of their screen, for players (Twitch) that
       // won't start on their own until someone does.
       requestClick: () => p.clickMiddle(),
+      // A site's player that won't start may be asking the viewer to confirm they're not a bot:
+      // nothing covers it, and the world gives it a screen that can be clicked.
+      showPage: (link) => {
+        const now = p.previewVideo || p.currentVideo;
+        if (!now || now.link !== link) return;
+        p.shownLink = link;
+        p.updateLoading();
+        p.worldLog(`[PLAYER] ${link} didn't start: asking for a screen that can be clicked.`, true);
+        p.sendBrowserMessage({ path: Commands.NEEDS_CLICK, data: { link } });
+      },
       // A Tubi stream looked up from this viewer's own device (see askWorldForTubiStream).
       deviceStream: (link) => p.askWorldForTubiStream(link)
     }) : p.yt;

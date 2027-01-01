@@ -2112,7 +2112,9 @@
 
   // src/media-players/music-widgets.ts
   var CLICK_AFTER_MS = 4e3;
-  var LOAD_TIMEOUT_MS = 25e3;
+  var CLICKS = 3;
+  var SHOW_AFTER_MS = 15e3;
+  var LOAD_TIMEOUT_MS = 6e4;
   var MIXCLOUD_PLAYER = "https://player-widget.mixcloud.com";
   var WidgetSource = class extends BaseMediaSource {
     constructor(opts, src) {
@@ -2137,6 +2139,7 @@
     /** The site's player is there: it goes where it should be. */
     begin() {
       clearTimeout(this.loadTimer);
+      clearTimeout(this.showTimer);
       this.ready = true;
       this.setVolume(this.volume);
       if (this.t > 0) {
@@ -2144,11 +2147,23 @@
         this.goTo(this.t);
       }
       if (!this.wantPaused) this.start();
+      let clicks = 0;
       this.clickTimer = setInterval(() => {
-        if (!this.wantPaused && !this.playing && !this.ended && this.opts.requestClick) this.opts.requestClick();
+        if (this.playing) clicks = 0;
+        if (this.wantPaused || this.playing || this.ended) return;
+        if (++clicks <= CLICKS) this.opts.requestClick();
+        else if (clicks === CLICKS + 1) this.showPage();
       }, CLICK_AFTER_MS);
     }
+    /** The site's player didn't start, so the viewer gets to click it, until it plays. */
+    showPage() {
+      this.cover.style.display = "none";
+      if (this.opts.showPage) this.opts.showPage();
+    }
     waitForLoad(site) {
+      this.showTimer = setTimeout(() => {
+        if (!this.destroyed && !this.ready) this.showPage();
+      }, SHOW_AFTER_MS);
       this.loadTimer = setTimeout(() => {
         if (!this.destroyed && !this.ready) this.opts.onError(`${site}'s player didn't load.`);
       }, LOAD_TIMEOUT_MS);
@@ -2170,7 +2185,10 @@
     setState(playing, ended = false) {
       if (this.playing && !playing) this.t = this.time();
       this.playing = playing;
-      if (playing) this.played = true;
+      if (playing) {
+        this.played = true;
+        this.cover.style.display = "";
+      }
       this.ended = ended;
       this.tAt = performance.now();
     }
@@ -2211,6 +2229,7 @@
       this.destroyed = true;
       clearInterval(this.clickTimer);
       clearTimeout(this.loadTimer);
+      clearTimeout(this.showTimer);
       this.frame.remove();
       this.cover.remove();
     }
@@ -2345,6 +2364,7 @@
   };
 
   // src/media-players/vimeo-source.ts
+  var SHOW_AFTER_MS2 = 15e3;
   var VimeoSource = class extends BaseMediaSource {
     constructor(opts, media) {
       super(opts);
@@ -2355,6 +2375,7 @@
       this.tAt = performance.now();
       this.playing = false;
       this.r = 1;
+      let failed = false;
       loadMediaScript("vimeo").then(() => {
         if (this.destroyed) return;
         const url = `https://player.vimeo.com/video/${media.id}${media.hash ? "?h=" + encodeURIComponent(media.hash) : ""}`;
@@ -2368,6 +2389,9 @@
           byline: false,
           portrait: false
         });
+        this.showTimer = setTimeout(() => {
+          if (!this.wantPaused && !this.playing && !this.ended && !failed && opts.showPage) opts.showPage();
+        }, SHOW_AFTER_MS2);
         p.on("loaded", () => {
           this.ready = true;
           const iframe = this.div.querySelector("iframe");
@@ -2396,7 +2420,10 @@
           this.playing = false;
           this.ended = true;
         });
-        p.on("error", (e) => opts.onError(`Vimeo: ${e && e.message || "couldn't play this video."}`));
+        p.on("error", (e) => {
+          failed = true;
+          opts.onError(`Vimeo: ${e && e.message || "couldn't play this video."}`);
+        });
       }).catch((err) => opts.onError(err.message));
     }
     play() {
@@ -2466,6 +2493,7 @@
     }
     destroy() {
       this.destroyed = true;
+      clearTimeout(this.showTimer);
       if (this.p) this.p.destroy().catch(() => {
       });
       this.div.remove();
@@ -2532,6 +2560,9 @@
         },
         requestClick: () => {
           if (this.opts.requestClick) this.opts.requestClick();
+        },
+        showPage: () => {
+          if (!opts.stale && this.opts.showPage) this.opts.showPage(link);
         },
         deviceStream: this.opts.deviceStream,
         allowMature: this.opts.allowMature

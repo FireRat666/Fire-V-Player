@@ -46,12 +46,33 @@ export function onBrowseMessage(panel: PanelState, msg: SiteBrowserMessage): voi
     askRadioCheck(panel, link);
     return;
   }
+  if (msg.type === 'playing') {
+    panel.browsePlaying = Array.isArray(msg.links) && msg.links.length ? msg : null;
+    offerPlaying(panel);
+    return;
+  }
   if (msg.type !== 'page') return;
+  // A page that is nothing's own offers what still plays on it, or else nothing. Moving to another
+  // page leaves a Shoutcast station's offer up, but not a Tubi title's.
+  panel.browsePageOffers = offerPage(panel, msg);
+  if (panel.browsePageOffers || offerPlaying(panel)) return;
+  if (panel.browseOffer && panel.browseOffer.kind !== 'station') setBrowseOffer(panel, null);
+}
+
+// Offers what plays on the page, by the first of its links that is a video's, song's or station's
+// (see PAGE_SCRIPT). One only near it doesn't replace the offer of the page it's on. Whether one was.
+function offerPlaying(panel: PanelState): boolean {
+  const playing = panel.browsePlaying;
+  return !!playing && playing.links!.slice(0, 40).some(l => !!l && !(l.weak && panel.browsePageOffers) && offerPage(panel, { type: 'page', url: l.url, title: l.title }));
+}
+
+// Offers the video, song or station a page is the own page of. Whether it is one.
+function offerPage(panel: PanelState, msg: SiteBrowserMessage): boolean {
   const media = window.MediaSources ? MediaSources.detect(String(msg.url || '')) : null;
   // An internet-radio.com station's own page offers that station ("Name - Internet Radio").
   if (media && media.type === 'radio' && media.site === 'internetradio') {
     const link = `https://www.internet-radio.com/station/${media.id}/`;
-    if (panel.browseOffer && panel.browseOffer.link === link) return;
+    if (panel.browseOffer && panel.browseOffer.link === link) return true;
     const name =
       String(msg.title || '')
         .replace(/\s+-\s+Internet Radio\s*$/i, '')
@@ -59,13 +80,13 @@ export function onBrowseMessage(panel: PanelState, msg: SiteBrowserMessage): voi
         .slice(0, 120) || panel.tr('Radio station');
     setBrowseOffer(panel, { link, title: name, kind: 'station', check: 'checking' });
     askRadioCheck(panel, link);
-    return;
+    return true;
   }
   // A song's own page on SoundCloud or Audiomack offers the song: "Stream Song by Artist | Listen
   // online for free on SoundCloud", "Song by Artist: Listen on Audiomack".
   if (media && (media.type === 'soundcloud' || media.type === 'audiomack')) {
     const link = media.type === 'soundcloud' ? `https://soundcloud.com/${media.id}` : `https://audiomack.com/${String(media.id).replace('/', '/song/')}`;
-    if (panel.browseOffer && panel.browseOffer.link === link) return;
+    if (panel.browseOffer && panel.browseOffer.link === link) return true;
     const title =
       String(msg.title || '')
         .replace(/^Stream\s+/i, '')
@@ -74,7 +95,7 @@ export function onBrowseMessage(panel: PanelState, msg: SiteBrowserMessage): voi
         .trim()
         .slice(0, 120) || panel.tr('Song');
     setBrowseOffer(panel, { link, title, kind: 'song' });
-    return;
+    return true;
   }
   const found = media ? pageOffer(panel, media, msg) : null;
   if (found) {
@@ -82,17 +103,13 @@ export function onBrowseMessage(panel: PanelState, msg: SiteBrowserMessage): voi
     if (old && old.link === found.link) {
       // The same page, whose title came late (YouTube sets it after the address).
       if (old.title !== found.title) setBrowseOffer(panel, Object.assign({}, old, { title: found.title }));
-      return;
+      return true;
     }
     setBrowseOffer(panel, found);
     if (found.kind === 'station') askRadioCheck(panel, found.link);
-    return;
+    return true;
   }
-  if (!media || media.type !== 'tubi') {
-    // Moving to another page leaves a Shoutcast station's offer up, but not a Tubi title's.
-    if (panel.browseOffer && panel.browseOffer.kind !== 'station') setBrowseOffer(panel, null);
-    return;
-  }
+  if (!media || media.type !== 'tubi') return false;
   // The page's title: "Name (2020) - Stream Free | Tubi" (a movie) or "Watch Name Streaming
   // Online | Tubi Free TV" (a series).
   const title =
@@ -113,6 +130,7 @@ export function onBrowseMessage(panel: PanelState, msg: SiteBrowserMessage): voi
     title: season != null && !/season\s*\d/i.test(title) ? `${title}, ${panel.tr('Season {n}', { n: season })}` : title,
     kind: media.kind === 'series' ? 'series' : 'video'
   });
+  return true;
 }
 
 // The sites whose own pages of a video, song or station are offered by their address alone.
@@ -121,14 +139,14 @@ const SONG_TYPES = ['beatsaver', 'audius', 'mixcloud', 'hayasaka', 'monochrome']
 // What sites put round a page's own name in its title.
 const TITLE_EXTRAS = [
   /^\(\d+\)\s+/, // YouTube's count of notifications
-  /^SomaFM\s*[:|-]\s*/i,
+  /^SomaFM( Player)?\s*[:|-]\s*/i,
   /\s+-\s+Song Download.*$/i, // JioSaavn
   /\s+:\s+Free Download.*$/i, // the Internet Archive
   /_哔哩哔哩.*$/,
   /\s+on Vimeo$/i,
   /\s*[-–|•·@]\s*(YouTube|Twitch|Vimeo|Library of Congress|NASA\+?|ESO|ESA\/Hubble|BeatSaver(\.com)?|Audius|Mixcloud|JioSaavn|radio-browser\.info|SomaFM|Rcast(\.net)?|OndaCast)\s*$/i
 ];
-const ONLY_A_SITE = /^(YouTube|Twitch|Vimeo|NASA\+?|ESO|BeatSaver(\.com)?|Audius\b.*|Mixcloud|JioSaavn|radio-browser\.info|SomaFM|Rcast(\.net)?|OndaCast|Internet Archive.*)$/i;
+const ONLY_A_SITE = /^(YouTube|Twitch|Vimeo|NASA\+?|ESO|BeatSaver(\.com)?|Audius\b.*|Mixcloud|JioSaavn|radio-browser\.info|SomaFM|Rcast(\.net)?|OndaCast|Internet Archive.*|Just a moment\.*)$/i;
 function pageTitle(panel: PanelState, title: unknown, fallback: string): string {
   let t = String(title || '').trim();
   for (const extra of TITLE_EXTRAS) t = t.replace(extra, '').trim();

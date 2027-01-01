@@ -223,7 +223,11 @@ var newWords = panel => {
     ["name: 'internet-radio.com' }\n", `name: 'internet-radio.com' },\n${between('src/site-browser/constants.ts', '  soundcloud:', '\n};')}\n`],
     // How the page says where it is: what it sends is in browse-sites.test.js.
     [between('test/fixtures/site-browser.orig.txt', '  // A site that changes page without', '  setInterval(checkPage'),
-      between('src/site-browser/page-script.ts', '  // A site that changes page without', '  setInterval(checkPage')]
+      between('src/site-browser/page-script.ts', '  // A site that changes page without', '  setInterval(checkPage')],
+    // What plays on the page is told too (browse-playing.test.js).
+    ['  checkPage();\n  // Shoutcast', `  checkPage();\n${between('src/site-browser/page-script.ts', '  // At once too:', '  // Shoutcast plays')}  // Shoutcast`],
+    ['made.shift(); }\n', 'made.shift(); }\n      this.__fvpAt = Date.now();\n'],
+    ['if (e.target instanceof HTMLMediaElement) apply(e.target); }, true);', 'if (e.target instanceof HTMLMediaElement) { e.target.__fvpAt = Date.now(); apply(e.target); } }, true);']
   ],
   'native-video.orig.txt': [
     ['      this.want = { play: !!play, volume', "      this.script = '';\n      this.want = { play: !!play, volume"]

@@ -246,6 +246,8 @@ export class FirePlaylistPanel implements PanelState {
   siteBrowser?: FireSiteBrowserInstance | null;
   browseOpening?: object | false;
   browseOffer?: BrowseOffer | null;
+  browsePlaying?: SiteBrowserMessage | null;
+  browsePageOffers?: boolean;
   browseOfferHost?: boolean;
   browseActionN?: number;
   donateWindow?: BSGameObject | null;

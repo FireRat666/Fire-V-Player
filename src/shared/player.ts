@@ -342,6 +342,7 @@ export interface MediaSwitchOptions {
   allowUntrusted?: () => boolean;
   allowMature?: () => boolean;
   requestClick?: () => void;
+  showPage?: (link: string) => void;
   deviceStream?: (link: string) => Promise<TubiDeviceStream | null>;
 }
 
@@ -475,6 +476,8 @@ export interface SiteBrowserMessage {
   title?: string;
   /** An Internet Archive item's mediatype (movies, audio, collection...), with its page. */
   media?: string;
+  /** What plays on the page ('playing'): links that may be its own, the surest first (weak: only near it). */
+  links?: Array<{ url?: string; title?: string; weak?: boolean }>;
   what?: string;
   link?: string;
   token?: string;

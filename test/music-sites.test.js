@@ -70,6 +70,7 @@ function widgets(canUnlock = false) {
   const calls = [];
   const on = {};
   const clock = { now: 0 };
+  const timers = [];
   let sound = { policy: 'ALLOW' };
   let seekOk = true;
   let paused = false;
@@ -92,14 +93,14 @@ function widgets(canUnlock = false) {
     module, exports: module.exports, window, console, performance: { now: () => clock.now }, URL,
     navigator: { requestMediaKeySystemAccess: async () => { if (!canUnlock) throw new Error('no'); } }, encodeURIComponent,
     document: { createElement: element, head: { appendChild(s) { if (s.onload) s.onload(); } }, querySelector: () => null },
-    setInterval: () => 1, clearInterval() {}, setTimeout: (f, ms) => { if (ms < 1000) setImmediate(f); return 1; }, clearTimeout() {}
+    setInterval: (f, ms) => { timers.push([f, ms]); return 1; }, clearInterval() {}, setTimeout: (f, ms) => { if (ms < 1000) setImmediate(f); else timers.push([f, ms]); return 1; }, clearTimeout() {}
   });
   const said = [];
   const opts = (extra = {}) => ({
     container: { appendChild() {} }, start: 0, volume: 40, muted: false, link: 'x',
     onError: (m, notice) => said.push([m, !!notice]), onDuration: () => {}, onStateChange() {}, ...extra
   });
-  return { ...module.exports, calls, on, clock, said, opts, setSound: s => { sound = s; }, setPlace: (p, ms) => { paused = p; at = ms; }, refuseSeeks: () => { seekOk = false; } };
+  return { ...module.exports, calls, on, clock, timers, said, opts, setSound: s => { sound = s; }, setPlace: (p, ms) => { paused = p; at = ms; }, refuseSeeks: () => { seekOk = false; } };
 }
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)); };
 
@@ -132,6 +133,31 @@ test('SoundCloud follows the room, and says when a song is only a preview', asyn
   assert.equal(s.state(), 0);
   s.destroy();
   assert.ok(s.frame.gone && s.cover.gone);
+});
+
+test("a player that won't start is left to the viewer to click, and covered again once it plays", async () => {
+  const w = widgets();
+  let clicks = 0;
+  let shown = 0;
+  const s = new w.SoundCloudSource(w.opts({ requestClick: () => clicks++, showPage: () => shown++ }), { type: 'soundcloud', id: 'a/b' });
+  await settle();
+  // It never says it's ready: a check in its place ("are you a robot?") can be clicked, before it's given up on.
+  const [wait] = w.timers.find(([, ms]) => ms === 15000);
+  const [, giveUp] = w.timers.find(([, ms]) => ms > 15000);
+  assert.equal(giveUp, 60000);
+  wait();
+  assert.deepEqual([shown, s.cover.style.display, w.said.length], [1, 'none', 0]);
+  w.on.ready();
+  w.on.play();
+  assert.equal(s.cover.style.display, '');
+  // Ready, but not playing: three clicks for it, then none, as they'd spoil what the viewer is doing.
+  w.on.pause();
+  const [tick] = w.timers.find(([, ms]) => ms === 4000);
+  for (let i = 0; i < 9; i++) tick();
+  assert.deepEqual([clicks, shown, s.cover.style.display], [3, 2, 'none']);
+  s.pause();
+  tick();
+  assert.equal(clicks, 3);
 });
 
 test('a copy-protected SoundCloud song says so where the browser cannot play it, and plays where it can', async () => {

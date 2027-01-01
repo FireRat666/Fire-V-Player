@@ -243,6 +243,8 @@ export interface PlayerState extends BasePlayerInstance {
   backupRequested?: string;
   unplayableLink?: string;
   failure?: PlayerFailure | null;
+  /** The link whose site's player is left to the viewer to click (see MediaSwitch's showPage). */
+  shownLink?: string;
   nowPlaying?: NowPlayingInfo | null;
   clockSkew?: number;
   tubiAsks?: Map<number, TubiAskEntry>;

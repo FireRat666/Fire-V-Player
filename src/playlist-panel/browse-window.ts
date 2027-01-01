@@ -138,6 +138,8 @@ export function closeBrowse(panel: PanelState): void {
   const browser = panel.siteBrowser;
   panel.siteBrowser = null;
   panel.browseOffer = null;
+  panel.browsePlaying = null;
+  panel.browsePageOffers = false;
   if (browser) {
     try {
       browser.destroy();

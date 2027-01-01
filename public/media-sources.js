@@ -329,7 +329,7 @@ var MediaSources = (() => {
     }
     if (host === "jiosaavn.com" && parts[0] === "song" && (parts.length === 2 || parts.length === 3)) {
       const id = parts[parts.length - 1];
-      return /^[A-Za-z0-9_-]{6,20}$/.test(id) ? { type: "hayasaka", id, stream: true } : null;
+      return /^[A-Za-z0-9_,-]{6,20}$/.test(id) ? { type: "hayasaka", id, stream: true } : null;
     }
     if ((host === "monochrome.st" || host === "monochrome.tf") && parts[0] === "track" && parts.length === 2) {
       const id = parts[1];
@@ -410,7 +410,8 @@ var MediaSources = (() => {
       return { type: "radio", site: "rmc", id: parts.join("/"), stream: true };
     }
     if (host === "ondacast.com") {
-      const p = /^[a-z]{2}$/.test(parts[0] || "") ? parts.slice(1) : parts;
+      const p = /^[a-z]{2}$/.test(parts[0] || "") ? parts.slice(1) : parts.slice();
+      if (p[0] === "listen") p.shift();
       if (p[0] === "station" && p.length === 2 && /^[a-z0-9][a-z0-9-]{0,119}$/.test(p[1])) return { type: "radio", site: "ondacast", id: p[1], stream: true };
     }
     const pls = host === "api.somafm.com" && parts.length === 1 ? /^([a-z0-9]{2,40}?)(?:32|64|128|130|256|320)?\.pls$/i.exec(parts[0]) : null;

@@ -148,11 +148,12 @@ export function wantsNativeYouTube(core: CoreState, link: string): boolean {
 // Twitch won't start until someone clicks its player, and the space-page screen can't be clicked
 // (it's a picture of a page nobody can reach), so Twitch gets a BS Browser screen, as on clients
 // without the space page. YouTube does too for the rest of the visit once it didn't start there
-// (see Commands.NEEDS_CLICK): it may be asking to confirm the viewer isn't a bot. So does Monochrome,
-// whose check can ask for a box to be ticked (src/media-players/monochrome-session.ts).
+// (see Commands.NEEDS_CLICK): it may be asking to confirm the viewer isn't a bot. So do the sites in
+// core.clickSites, for the same reason, and Monochrome, whose check can ask for a box to be ticked (src/media-players/monochrome-session.ts).
 export function needsClickableScreen(core: CoreState, link: string): boolean {
   const media = link && window.MediaSources ? MediaSources.detect(link) : null;
   if (media && media.type === 'youtube' && core.youtubeNeedsClick) return true;
+  if (media && core.clickSites && core.clickSites[media.type]) return true;
   return !!media && (media.type === 'twitch' || media.type === 'twitchclip' || media.type === 'monochrome');
 }
 export function currentLink(core: CoreState): string {

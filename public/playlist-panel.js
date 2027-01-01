@@ -1211,38 +1211,49 @@ var __fvpPlaylistPanel = (() => {
       askRadioCheck(panel, link2);
       return;
     }
+    if (msg.type === "playing") {
+      panel.browsePlaying = Array.isArray(msg.links) && msg.links.length ? msg : null;
+      offerPlaying(panel);
+      return;
+    }
     if (msg.type !== "page") return;
+    panel.browsePageOffers = offerPage(panel, msg);
+    if (panel.browsePageOffers || offerPlaying(panel)) return;
+    if (panel.browseOffer && panel.browseOffer.kind !== "station") setBrowseOffer(panel, null);
+  }
+  function offerPlaying(panel) {
+    const playing = panel.browsePlaying;
+    return !!playing && playing.links.slice(0, 40).some((l) => !!l && !(l.weak && panel.browsePageOffers) && offerPage(panel, { type: "page", url: l.url, title: l.title }));
+  }
+  function offerPage(panel, msg) {
     const media = window.MediaSources ? MediaSources.detect(String(msg.url || "")) : null;
     if (media && media.type === "radio" && media.site === "internetradio") {
       const link2 = `https://www.internet-radio.com/station/${media.id}/`;
-      if (panel.browseOffer && panel.browseOffer.link === link2) return;
+      if (panel.browseOffer && panel.browseOffer.link === link2) return true;
       const name = String(msg.title || "").replace(/\s+-\s+Internet Radio\s*$/i, "").trim().slice(0, 120) || panel.tr("Radio station");
       setBrowseOffer(panel, { link: link2, title: name, kind: "station", check: "checking" });
       askRadioCheck(panel, link2);
-      return;
+      return true;
     }
     if (media && (media.type === "soundcloud" || media.type === "audiomack")) {
       const link2 = media.type === "soundcloud" ? `https://soundcloud.com/${media.id}` : `https://audiomack.com/${String(media.id).replace("/", "/song/")}`;
-      if (panel.browseOffer && panel.browseOffer.link === link2) return;
+      if (panel.browseOffer && panel.browseOffer.link === link2) return true;
       const title2 = String(msg.title || "").replace(/^Stream\s+/i, "").replace(/\s*\|\s*(Listen online|Audiomack|SoundCloud).*$/i, "").replace(/:\s*Listen on Audiomack.*$/i, "").trim().slice(0, 120) || panel.tr("Song");
       setBrowseOffer(panel, { link: link2, title: title2, kind: "song" });
-      return;
+      return true;
     }
     const found = media ? pageOffer(panel, media, msg) : null;
     if (found) {
       const old = panel.browseOffer;
       if (old && old.link === found.link) {
         if (old.title !== found.title) setBrowseOffer(panel, Object.assign({}, old, { title: found.title }));
-        return;
+        return true;
       }
       setBrowseOffer(panel, found);
       if (found.kind === "station") askRadioCheck(panel, found.link);
-      return;
+      return true;
     }
-    if (!media || media.type !== "tubi") {
-      if (panel.browseOffer && panel.browseOffer.kind !== "station") setBrowseOffer(panel, null);
-      return;
-    }
+    if (!media || media.type !== "tubi") return false;
     const title = String(msg.title || "").replace(/^Watch\s+/i, "").replace(/\s*\|\s*Tubi.*$/i, "").replace(/\s+[-–]\s+Stream(ing)? Free.*$/i, "").replace(/\s+Streaming Online$/i, "").replace(/\s*\(\d{4}\)\s*$/, "").trim().slice(0, 120) || panel.tr(media.kind === "series" ? "Tubi series" : "Tubi video");
     const path = media.kind === "series" ? "series" : media.kind === "episode" ? "tv-shows" : "movies";
     const season = media.kind === "series" && Number.isInteger(media.season) ? media.season : null;
@@ -1251,13 +1262,14 @@ var __fvpPlaylistPanel = (() => {
       title: season != null && !/season\s*\d/i.test(title) ? `${title}, ${panel.tr("Season {n}", { n: season })}` : title,
       kind: media.kind === "series" ? "series" : "video"
     });
+    return true;
   }
   var PAGE_TYPES = ["twitch", "twitchclip", "vimeo", "loc", "nasa", "eso", "bilibili", "beatsaver", "audius", "mixcloud", "hayasaka", "monochrome"];
   var SONG_TYPES = ["beatsaver", "audius", "mixcloud", "hayasaka", "monochrome"];
   var TITLE_EXTRAS = [
     /^\(\d+\)\s+/,
     // YouTube's count of notifications
-    /^SomaFM\s*[:|-]\s*/i,
+    /^SomaFM( Player)?\s*[:|-]\s*/i,
     /\s+-\s+Song Download.*$/i,
     // JioSaavn
     /\s+:\s+Free Download.*$/i,
@@ -1266,7 +1278,7 @@ var __fvpPlaylistPanel = (() => {
     /\s+on Vimeo$/i,
     /\s*[-–|•·@]\s*(YouTube|Twitch|Vimeo|Library of Congress|NASA\+?|ESO|ESA\/Hubble|BeatSaver(\.com)?|Audius|Mixcloud|JioSaavn|radio-browser\.info|SomaFM|Rcast(\.net)?|OndaCast)\s*$/i
   ];
-  var ONLY_A_SITE = /^(YouTube|Twitch|Vimeo|NASA\+?|ESO|BeatSaver(\.com)?|Audius\b.*|Mixcloud|JioSaavn|radio-browser\.info|SomaFM|Rcast(\.net)?|OndaCast|Internet Archive.*)$/i;
+  var ONLY_A_SITE = /^(YouTube|Twitch|Vimeo|NASA\+?|ESO|BeatSaver(\.com)?|Audius\b.*|Mixcloud|JioSaavn|radio-browser\.info|SomaFM|Rcast(\.net)?|OndaCast|Internet Archive.*|Just a moment\.*)$/i;
   function pageTitle(panel, title, fallback) {
     let t = String(title || "").trim();
     for (const extra of TITLE_EXTRAS) t = t.replace(extra, "").trim();
@@ -1523,6 +1535,8 @@ var __fvpPlaylistPanel = (() => {
     const browser = panel.siteBrowser;
     panel.siteBrowser = null;
     panel.browseOffer = null;
+    panel.browsePlaying = null;
+    panel.browsePageOffers = false;
     if (browser) {
       try {
         browser.destroy();

@@ -10,7 +10,11 @@ import type { MediaSourceOptions } from './types';
 
 /** How long a player that was asked to play gets before it's taken to need a click. */
 const CLICK_AFTER_MS = 4000;
-const LOAD_TIMEOUT_MS = 25000;
+/** How often its middle is clicked before it's left to the viewer, whose puzzle those clicks would spoil. */
+const CLICKS = 3;
+/** How long a site's player gets to load before the viewer may click it: it may be checking they aren't a bot. */
+const SHOW_AFTER_MS = 15000;
+const LOAD_TIMEOUT_MS = 60000;
 const MIXCLOUD_PLAYER = 'https://player-widget.mixcloud.com';
 
 /** What both have in common: a frame, and the time the site's player last said. */
@@ -27,6 +31,7 @@ abstract class WidgetSource extends BaseMediaSource {
   volume: number;
   muted: boolean;
   clickTimer?: ReturnType<typeof setInterval>;
+  showTimer?: ReturnType<typeof setTimeout>;
   loadTimer?: ReturnType<typeof setTimeout>;
 
   constructor(opts: MediaSourceOptions, src: string) {
@@ -53,6 +58,7 @@ abstract class WidgetSource extends BaseMediaSource {
   /** The site's player is there: it goes where it should be. */
   protected begin(): void {
     clearTimeout(this.loadTimer);
+    clearTimeout(this.showTimer);
     this.ready = true;
     this.setVolume(this.volume);
     if (this.t > 0) {
@@ -60,12 +66,25 @@ abstract class WidgetSource extends BaseMediaSource {
       this.goTo(this.t);
     }
     if (!this.wantPaused) this.start();
+    let clicks = 0;
     this.clickTimer = setInterval(() => {
-      if (!this.wantPaused && !this.playing && !this.ended && this.opts.requestClick) this.opts.requestClick();
+      if (this.playing) clicks = 0;
+      if (this.wantPaused || this.playing || this.ended) return;
+      if (++clicks <= CLICKS) this.opts.requestClick();
+      else if (clicks === CLICKS + 1) this.showPage();
     }, CLICK_AFTER_MS);
   }
 
+  /** The site's player didn't start, so the viewer gets to click it, until it plays. */
+  protected showPage(): void {
+    this.cover.style.display = 'none';
+    if (this.opts.showPage) this.opts.showPage();
+  }
+
   protected waitForLoad(site: string): void {
+    this.showTimer = setTimeout(() => {
+      if (!this.destroyed && !this.ready) this.showPage();
+    }, SHOW_AFTER_MS);
     this.loadTimer = setTimeout(() => {
       if (!this.destroyed && !this.ready) this.opts.onError(`${site}'s player didn't load.`);
     }, LOAD_TIMEOUT_MS);
@@ -90,7 +109,10 @@ abstract class WidgetSource extends BaseMediaSource {
   protected setState(playing: boolean, ended = false): void {
     if (this.playing && !playing) this.t = this.time();
     this.playing = playing;
-    if (playing) this.played = true;
+    if (playing) {
+      this.played = true;
+      this.cover.style.display = '';
+    }
     this.ended = ended;
     this.tAt = performance.now();
   }
@@ -145,6 +167,7 @@ abstract class WidgetSource extends BaseMediaSource {
     this.destroyed = true;
     clearInterval(this.clickTimer);
     clearTimeout(this.loadTimer);
+    clearTimeout(this.showTimer);
     this.frame.remove();
     this.cover.remove();
   }

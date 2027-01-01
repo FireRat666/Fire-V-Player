@@ -28,6 +28,8 @@ export interface MediaSourceOptions extends BaseMediaSourceOptions {
   onDuration: (seconds: number) => void;
   onError: (message: string, notice?: boolean) => void;
   requestClick: () => void;
+  /** The site's player won't start: it's shown, and can be clicked, as it may ask something only the viewer can answer. */
+  showPage?: () => void;
   deviceStream?: (link: string) => Promise<TubiDeviceStream | null>;
   allowMature?: () => boolean;
   stale?: boolean;

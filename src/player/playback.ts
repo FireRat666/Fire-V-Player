@@ -304,6 +304,7 @@ export function applyPreview(p: PlayerState, video: VideoItem | null): void {
       p.player!.setPlaybackRate(1.0);
     } catch (e) {}
     p.failure = null; // a new load: its own failure, if any, says so
+    p.shownLink = '';
     // `start`: handed over from the world's video player, where it was (see core.js createBrowser).
     const start = Math.max(0, Number(video.start) || 0);
     if (p.player!.loadMedia) p.player!.loadMedia(video.link, start, video);
@@ -365,6 +366,7 @@ export function playVidya(
       const start = p.startAt(video, currentTime);
       p.liveJumped = null; // see onYouTubeState
       p.failure = null; // a new load: its own failure, if any, says so
+      p.shownLink = '';
       p.endPausedFrame(false); // an earlier paused load's frame isn't this one's
       if (p.player!.loadMedia) p.player!.loadMedia(video.link, start, video);
       else p.player!.loadVideoById(p.core.getId(video.link), start);

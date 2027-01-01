@@ -226,6 +226,8 @@ export function updateLoading(p: PlayerState): void {
   if (want && video && window.MediaSources && /^twitch/.test((window.MediaSources.detect(video.link) || { type: '' }).type || '')) {
     want = false;
   }
+  // Nor over a site's player that waits for the viewer (see MediaSwitch's showPage).
+  if (video && p.shownLink === video.link) want = false;
   if (want && (Date.now() - (p.loadingSince || 0) < LOADING_SHOW_MS || Date.now() - (p.loadingSince || 0) > LOADING_MAX_MS)) {
     want = false;
   }

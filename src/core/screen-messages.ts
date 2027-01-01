@@ -3,6 +3,7 @@
 import type { BSBrowserMessageEvent, OutgoingMessage, ServerMessage } from '../shared';
 import { clearKaraokeBackup } from './karaoke-backup';
 import { NOTICE_MS } from './constants';
+import { CLICK_SITES, siteGetsClickableScreen } from './native-streams';
 import type { BrowserAction, CoreState } from './types';
 import { volumeShare } from './world';
 
@@ -124,6 +125,11 @@ export function recieveBrowserMessage(core: CoreState, msg: ServerMessage): void
       case Commands.NEEDS_CLICK: {
         // Only from the space-page screen showing this link: a BS Browser screen can be clicked already.
         const link = data && String(data.link || '');
+        const media = link && window.MediaSources ? MediaSources.detect(link) : null;
+        if (media && CLICK_SITES[media.type]) {
+          if (link === core.currentLink()) siteGetsClickableScreen(core, media.type);
+          break;
+        }
         if (core.youtubeNeedsClick || !core.browser || !core.browser.surface || !link || link !== core.currentLink()) break;
         if (!(window.MediaSources && MediaSources.youtubeId(link))) break;
         core.youtubeGetsClickableScreen();

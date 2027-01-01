@@ -7,6 +7,9 @@ import type { VimeoPlayerInstance } from './external';
 import { loadMediaScript } from './scripts';
 import type { MediaSourceOptions } from './types';
 
+/** How long it may not play before the viewer gets to click it: it may be checking they aren't a bot. */
+const SHOW_AFTER_MS = 15000;
+
 /**
  * Player adapter for Vimeo videos using the Vimeo SDK.
  */
@@ -18,6 +21,7 @@ export class VimeoSource extends BaseMediaSource {
   r: number;
   p?: VimeoPlayerInstance;
   ended?: boolean;
+  showTimer?: ReturnType<typeof setTimeout>;
   noRate?: boolean;
 
   constructor(opts: MediaSourceOptions, media: DetectedMedia) {
@@ -29,6 +33,7 @@ export class VimeoSource extends BaseMediaSource {
     this.tAt = performance.now();
     this.playing = false;
     this.r = 1;
+    let failed = false;
     loadMediaScript('vimeo')
       .then(() => {
         if (this.destroyed) return;
@@ -43,6 +48,9 @@ export class VimeoSource extends BaseMediaSource {
           byline: false,
           portrait: false
         }));
+        this.showTimer = setTimeout(() => {
+          if (!this.wantPaused && !this.playing && !this.ended && !failed && opts.showPage) opts.showPage();
+        }, SHOW_AFTER_MS);
         p.on('loaded', () => {
           this.ready = true;
           const iframe = this.div.querySelector('iframe');
@@ -70,7 +78,10 @@ export class VimeoSource extends BaseMediaSource {
           this.playing = false;
           this.ended = true;
         });
-        p.on('error', e => opts.onError(`Vimeo: ${(e && e.message) || "couldn't play this video."}`));
+        p.on('error', e => {
+          failed = true;
+          opts.onError(`Vimeo: ${(e && e.message) || "couldn't play this video."}`);
+        });
       })
       .catch((err: Error) => opts.onError(err.message));
   }
@@ -151,6 +162,7 @@ export class VimeoSource extends BaseMediaSource {
 
   destroy(): void {
     this.destroyed = true;
+    clearTimeout(this.showTimer);
     if (this.p) this.p.destroy().catch(() => {});
     this.div.remove();
   }

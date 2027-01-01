@@ -3269,6 +3269,22 @@ var __fvpPlaylistPanel = (() => {
     }
   }
 
+  // src/playlist-panel/update.ts
+  function updateOffered(panel) {
+    const build2 = panel.core.updateAvailable ? panel.core.updateAvailable() : "";
+    return !!build2 && build2 !== panel.updatePutOff;
+  }
+  function updateLater(panel) {
+    panel.updatePutOff = panel.core.updateAvailable();
+    panel.setStatus("You get the new version the next time you join.", 4e3);
+    panel.render();
+  }
+  async function updateNow(panel) {
+    panel.setStatus("Updating the player...", 3e4);
+    const ok = await panel.core.updatePlayer();
+    if (!ok && !panel.destroyed) panel.setStatus("Couldn't load the new version. Try again in a minute.", 6e3);
+  }
+
   // src/playlist-panel/render-rows.ts
   function thumbUrl(panel, url, link2) {
     const fromThumb = /^https?:\/\/i\d*\.ytimg\.com\/vi(?:_webp)?\/([a-zA-Z0-9_-]{11})\//.exec(String(url || ""));
@@ -3770,6 +3786,7 @@ var __fvpPlaylistPanel = (() => {
       );
     }
     panel.display(panel.replaceConfirmBtn, host);
+    panel.display(panel.updateRow, updateOffered(panel));
     if (panel.previewRow) {
       const pv = panel.core.previewVideo;
       panel.display(panel.previewRow, !!pv);
@@ -4761,6 +4778,24 @@ var __fvpPlaylistPanel = (() => {
     panel.noticeLabel = await label(panel, panel.noticeRow, "", { fontSize: "18px", flexGrow: 1, flexShrink: 1, whiteSpace: "normal" });
     panel.replaceConfirmBtn = await button(panel, panel.noticeRow, "⇄ Replace", () => confirmReplace(panel), { backgroundColor: "#2e7d32" });
     await button(panel, panel.noticeRow, "✕", () => dismissReplace(panel), { backgroundColor: "#c62828" });
+    panel.updateRow = await row(rootEl, {
+      display: "none",
+      marginTop: "6px",
+      backgroundColor: "#1e3a5f",
+      borderRadius: "10px",
+      paddingLeft: "10px",
+      paddingRight: "6px"
+    });
+    await label(panel, panel.updateRow, "The player has been updated. Update yours now? You stay in the space, and the video restarts on your screen only.", {
+      fontSize: "18px",
+      flexGrow: 1,
+      flexShrink: 1,
+      whiteSpace: "normal"
+    });
+    await button(panel, panel.updateRow, "Update Now", () => {
+      updateNow(panel);
+    }, { backgroundColor: "#2e7d32" });
+    await button(panel, panel.updateRow, "✕", () => updateLater(panel), { backgroundColor: "#c62828" });
     if (panel.karaoke) {
       panel.previewRow = await row(rootEl, {
         display: "none",

@@ -7,6 +7,7 @@ import type { PanelElement } from './external';
 import { openLyricsList } from './lyrics-list';
 import { answerListPrompt } from './saved-lists';
 import type { PanelState } from './types';
+import { updateLater, updateNow } from './update';
 import { GREY } from './build-common';
 import type { RowBuilder } from './build-common';
 
@@ -23,6 +24,24 @@ export async function buildPrompts(panel: PanelState, rootEl: PanelElement, row:
   panel.noticeLabel = await label(panel, panel.noticeRow, '', { fontSize: '18px', flexGrow: 1, flexShrink: 1, whiteSpace: 'normal' });
   panel.replaceConfirmBtn = await button(panel, panel.noticeRow, '⇄ Replace', () => confirmReplace(panel), { backgroundColor: '#2e7d32' });
   await button(panel, panel.noticeRow, '✕', () => dismissReplace(panel), { backgroundColor: '#c62828' });
+
+  // The server has a newer build than this page (src/core/update.ts).
+  panel.updateRow = await row(rootEl, {
+    display: 'none',
+    marginTop: '6px',
+    backgroundColor: '#1e3a5f',
+    borderRadius: '10px',
+    paddingLeft: '10px',
+    paddingRight: '6px'
+  });
+  await label(panel, panel.updateRow, 'The player has been updated. Update yours now? You stay in the space, and the video restarts on your screen only.', {
+    fontSize: '18px',
+    flexGrow: 1,
+    flexShrink: 1,
+    whiteSpace: 'normal'
+  });
+  await button(panel, panel.updateRow, 'Update Now', () => { updateNow(panel); }, { backgroundColor: '#2e7d32' });
+  await button(panel, panel.updateRow, '✕', () => updateLater(panel), { backgroundColor: '#c62828' });
 
   // Karaoke preview: plays a searched song on this viewer's screen only, so they can check it has
   // lyrics before adding it. Shown across Search and the other tabs while a preview is running.

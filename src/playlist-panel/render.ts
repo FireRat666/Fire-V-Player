@@ -11,6 +11,7 @@ import type { ListEntry, PanelState, PlaylistTabItem } from './types';
 import { renderHeader, renderNowPlaying } from './render-now-playing';
 import { renderMore } from './render-more';
 import { renderPrompts } from './render-prompts';
+import { updateOffered } from './update';
 import { renderTabs, renderRows, renderEmpty } from './render-list';
 
 export { setTimeText, progressWidth, updateTime, livePercent } from './render-now-playing';
@@ -88,6 +89,9 @@ export function render(panel: PanelState): void {
     );
   }
   panel.display(panel.replaceConfirmBtn, host);
+
+  // The server has a newer build, until the viewer puts it off.
+  panel.display(panel.updateRow, updateOffered(panel));
 
   // Karaoke preview bar
   if (panel.previewRow) {

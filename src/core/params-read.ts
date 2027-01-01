@@ -174,6 +174,15 @@ export function parseParams(core: CoreState, currentScript: CurrentScriptLike): 
     core.params.playlist = extractedId || '';
   }
 
+  // Started again by an update (update.ts): as this viewer had it, not the world's defaults.
+  const keep = (window.FireVPlayer || {}).keep;
+  if (keep) {
+    core.params.volume = keep.volume;
+    core.params.mute = String(keep.mute);
+    core.params.captions = String(keep.captions);
+    core.autoSync = keep.autoSync;
+  }
+
   core.params.volume = Number(core.params.volume);
   core.params['mip-maps'] = Number(core.params['mip-maps']);
   core.tempVolume = Math.round(core.params.volume * volumeShare().scale);
@@ -182,7 +191,7 @@ export function parseParams(core: CoreState, currentScript: CurrentScriptLike): 
   // setCaptions() change it.
   core.captions = String(core.params.captions).toLowerCase() !== 'false';
   // Lyrics too are for this viewer, by themselves in karaoke until they choose (see setLyrics).
-  core.lyrics = 'auto';
+  core.lyrics = (keep && keep.lyrics) || 'auto';
   // Links from any site (video files, streams) besides YouTube, Twitch and Vimeo. Off unless the
   // world's owner turns it on, as those links aren't moderated.
   core.allowUntrusted = String(core.params['untrusted-links']).toLowerCase() === 'true';

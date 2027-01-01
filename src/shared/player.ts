@@ -430,6 +430,8 @@ export interface FireVPlayerBuildInfo {
   startPlaylistPlayer?: (source: PlayerScriptSource) => Promise<BasePlayerInstance | undefined>;
   startKaraokePlayer?: (source: PlayerScriptSource) => Promise<BasePlayerInstance | undefined>;
   openPlaylist?: () => void;
+  /** What an update carries over to the player it starts (see src/core/update.ts). */
+  keep?: { volume: number; mute: boolean; captions: boolean; lyrics?: LyricsMode; autoSync: boolean };
 }
 
 export interface FvpI18nInstance {
@@ -549,6 +551,8 @@ export interface CoreInstance {
   sendBrowserMessage(msg: OutgoingMessage, noAck?: boolean): unknown;
   connected(): boolean;
   requestState(): boolean;
+  updateAvailable?(): string;
+  updatePlayer?(): Promise<boolean>;
   openPage(url: string): boolean;
   playlistUnavailable?(reason?: string): void;
   showToast(text: string, duration?: number): void;

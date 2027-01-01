@@ -75,7 +75,12 @@
     "Pick the lyrics everyone sees.": "Wähle den Liedtext, den alle sehen.",
     "Pick the lyrics everyone sees. This video is {length} long.": "Wähle den Liedtext, den alle sehen. Dieses Video dauert {length}.",
     "Couldn't get the lyrics. Go back and try again.": "Die Liedtexte konnten nicht geladen werden. Geh zurück und versuche es erneut.",
-    "Music": "Musik"
+    "Music": "Musik",
+    "The player has been updated. Update yours now? You stay in the space, and the video restarts on your screen only.": "Der Player wurde aktualisiert. Deinen jetzt aktualisieren? Du bleibst im Space, und das Video startet nur auf deinem Bildschirm neu.",
+    "Update Now": "Jetzt aktualisieren",
+    "You get the new version the next time you join.": "Du bekommst die neue Version, wenn du das nächste Mal beitrittst.",
+    "Updating the player...": "Player wird aktualisiert...",
+    "Couldn't load the new version. Try again in a minute.": "Die neue Version konnte nicht geladen werden. Versuche es in einer Minute erneut."
   },
   "fr": {
     "Shuffle Playlist": "Mélanger la liste de lecture",
@@ -136,7 +141,12 @@
     "Pick the lyrics everyone sees.": "Choisissez les paroles que tout le monde voit.",
     "Pick the lyrics everyone sees. This video is {length} long.": "Choisissez les paroles que tout le monde voit. Cette vidéo dure {length}.",
     "Couldn't get the lyrics. Go back and try again.": "Impossible d'obtenir les paroles. Revenez en arrière et réessayez.",
-    "Music": "Musique"
+    "Music": "Musique",
+    "The player has been updated. Update yours now? You stay in the space, and the video restarts on your screen only.": "Le lecteur a été mis à jour. Mettre le vôtre à jour maintenant ? Vous restez dans l'espace et la vidéo redémarre sur votre écran uniquement.",
+    "Update Now": "Mettre à jour",
+    "You get the new version the next time you join.": "Vous aurez la nouvelle version la prochaine fois que vous rejoindrez l'espace.",
+    "Updating the player...": "Mise à jour du lecteur...",
+    "Couldn't load the new version. Try again in a minute.": "Impossible de charger la nouvelle version. Réessayez dans une minute."
   },
   "ja": {
     "Shuffle Playlist": "プレイリストをシャッフル",
@@ -474,7 +484,12 @@
     "Pick the lyrics everyone sees.": "全員に表示する歌詞を選んでください。",
     "Pick the lyrics everyone sees. This video is {length} long.": "全員に表示する歌詞を選んでください。この動画の長さは{length}です。",
     "Couldn't get the lyrics. Go back and try again.": "歌詞を取得できませんでした。戻ってもう一度お試しください。",
-    "Music": "音楽"
+    "Music": "音楽",
+    "The player has been updated. Update yours now? You stay in the space, and the video restarts on your screen only.": "プレーヤーが更新されました。今すぐ更新しますか？スペースに入ったまま、あなたの画面の動画だけが再読み込みされます。",
+    "Update Now": "今すぐ更新",
+    "You get the new version the next time you join.": "次に参加したときに新しいバージョンになります。",
+    "Updating the player...": "プレーヤーを更新しています...",
+    "Couldn't load the new version. Try again in a minute.": "新しいバージョンを読み込めませんでした。1分後にもう一度お試しください。"
   },
   "es": {
     "Shuffle Playlist": "Mezclar la lista",
@@ -630,7 +645,12 @@
     "Pick the lyrics everyone sees.": "Elige la letra que ven todos.",
     "Pick the lyrics everyone sees. This video is {length} long.": "Elige la letra que ven todos. Este vídeo dura {length}.",
     "Couldn't get the lyrics. Go back and try again.": "No se pudieron obtener las letras. Vuelve atrás e inténtalo de nuevo.",
-    "Music": "Música"
+    "Music": "Música",
+    "The player has been updated. Update yours now? You stay in the space, and the video restarts on your screen only.": "El reproductor se ha actualizado. ¿Actualizar el tuyo ahora? Sigues en el espacio y el vídeo se reinicia solo en tu pantalla.",
+    "Update Now": "Actualizar ahora",
+    "You get the new version the next time you join.": "Tendrás la nueva versión la próxima vez que entres.",
+    "Updating the player...": "Actualizando el reproductor...",
+    "Couldn't load the new version. Try again in a minute.": "No se pudo cargar la nueva versión. Inténtalo de nuevo en un minuto."
   },
   "pt": {
     "Shuffle Playlist": "Embaralhar lista de reprodução",
@@ -761,7 +781,12 @@
     "Pick the lyrics everyone sees.": "Escolha a letra que todos veem.",
     "Pick the lyrics everyone sees. This video is {length} long.": "Escolha a letra que todos veem. Este vídeo dura {length}.",
     "Couldn't get the lyrics. Go back and try again.": "Não foi possível obter as letras. Volte e tente novamente.",
-    "Music": "Música"
+    "Music": "Música",
+    "The player has been updated. Update yours now? You stay in the space, and the video restarts on your screen only.": "O player foi atualizado. Atualizar o seu agora? Você continua no espaço e o vídeo reinicia só na sua tela.",
+    "Update Now": "Atualizar agora",
+    "You get the new version the next time you join.": "Você terá a nova versão na próxima vez que entrar.",
+    "Updating the player...": "Atualizando o player...",
+    "Couldn't load the new version. Try again in a minute.": "Não foi possível carregar a nova versão. Tente de novo em um minuto."
   },
   "zh": {
     "Shuffle Playlist": "随机排列播放列表",
@@ -1099,6 +1124,11 @@
     "Pick the lyrics everyone sees.": "选择所有人看到的歌词。",
     "Pick the lyrics everyone sees. This video is {length} long.": "选择所有人看到的歌词。此视频时长为{length}。",
     "Couldn't get the lyrics. Go back and try again.": "无法获取歌词。请返回后重试。",
-    "Music": "音乐"
+    "Music": "音乐",
+    "The player has been updated. Update yours now? You stay in the space, and the video restarts on your screen only.": "播放器已更新。现在更新你的播放器吗？你会留在空间中，只有你屏幕上的视频会重新加载。",
+    "Update Now": "立即更新",
+    "You get the new version the next time you join.": "下次加入时会使用新版本。",
+    "Updating the player...": "正在更新播放器...",
+    "Couldn't load the new version. Try again in a minute.": "无法加载新版本。请一分钟后再试。"
   }
 }

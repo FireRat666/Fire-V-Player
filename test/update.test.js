@@ -1,0 +1,150 @@
+'use strict';
+// Updating the player on a page to the server's newer build without leaving (src/core/update.ts),
+// with the built core.js, base-player.js and playlist-player.js, and the panel's offer of it.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const buildStamp = require('../server/build-stamp.js');
+
+const PUBLIC = path.join(__dirname, '..', 'public');
+const OLD = '2027-01-01 (aaaaaaa)';
+const NEW = '2027-01-02 (bbbbbbb)';
+const wait = async check => {
+  for (let i = 0; i < 400 && !check(); i++) await new Promise(r => setTimeout(r, 5));
+  assert.ok(check(), 'it never happened');
+};
+
+/** A page that runs the player's real scripts, each stamped with the build `site` serves now. */
+async function page(site) {
+  const loads = [];
+  const sandbox = {
+    URL, URLSearchParams, performance, Map, Set, Promise,
+    console: { log() {}, warn() {}, error() {} },
+    setTimeout: (fn, ms) => (ms > 7000 ? setTimeout(fn, ms).unref() : setTimeout(fn, Math.min(ms || 0, 5))),
+    setInterval: () => 0, clearTimeout, clearInterval() {},
+    navigator: { userAgent: 'test' },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    location: { href: 'https://world.test/', search: '', hostname: 'world.test', protocol: 'https:' },
+    addEventListener() {}, removeEventListener() {},
+    Toastify: () => ({ showToast() {} }),
+    APP_CONFIG: { HOST_URL: 'player.test' },
+    user: { id: 'me', name: 'Me' },
+    WebSocket: class {
+      constructor() { this.readyState = 1; setTimeout(() => this.onopen && this.onopen(), 1); }
+      send() {}
+      close() { this.closed = true; }
+    }
+  };
+  sandbox.WebSocket.OPEN = 1;
+  sandbox.window = sandbox;
+  const element = () => ({
+    attrs: {}, on: {}, style: {},
+    setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; },
+    addEventListener(k, fn) { this.on[k] = fn; }
+  });
+  const run = el => {
+    if (!el.attrs.src) return;
+    const url = new URL(el.attrs.src);
+    const name = url.pathname.slice(1);
+    loads.push(name);
+    setTimeout(() => {
+      if (site.fails && site.fails(name)) return el.on.error && el.on.error();
+      const file = path.join(PUBLIC, name);
+      // The screens and the panel need a world: only whether they're loaded again counts here.
+      if (['core.js', 'base-player.js', 'playlist-player.js', 'commands.js'].includes(name)) {
+        vm.runInContext(buildStamp.stamp(fs.readFileSync(file, 'utf8'), site.build), sandbox, { filename: name });
+      } else {
+        sandbox.FireVPlayer.builds[name.replace(/\.js$/, '')] = site.build;
+      }
+      if (name === 'core.js') {
+        const core = sandbox.videoPlayerCore;
+        core.setupBrowserElement = async () => {};
+        core.shouldUsePlaylistPanel = () => false;
+      }
+      el.on.load && el.on.load();
+    }, 1);
+  };
+  sandbox.document = { createElement: element, addEventListener() {}, body: { appendChild: run }, head: { appendChild: run } };
+  sandbox.BS = { BanterScene: { GetInstance: () => ({ unityLoaded: true, On() {}, Off() {} }) } };
+  vm.createContext(sandbox);
+  vm.runInContext(buildStamp.stamp(fs.readFileSync(path.join(PUBLIC, 'playlist-player.js'), 'utf8'), site.build), sandbox);
+  const source = { src: 'https://player.test/playlist.js', attributes: [], getAttribute: k => ({ volume: '20', instance: 'room' })[k] || null };
+  const player = await sandbox.FireVPlayer.startPlaylistPlayer(source);
+  await player.ready;
+  assert.ok(sandbox.videoPlayerCore && !sandbox.videoPlayerCore.destroyed, 'the first player started');
+  return { win: sandbox, loads };
+}
+
+test('a server with another build is offered, and the update starts the player again in it as the viewer had it', async () => {
+  const site = { build: OLD };
+  const { win, loads } = await page(site);
+  const old = win.videoPlayerCore;
+  old.serverVersion = OLD;
+  assert.equal(old.updateAvailable(), '', 'the same build');
+  old.serverVersion = '';
+  assert.equal(old.updateAvailable(), '', 'an unknown build');
+  old.serverVersion = NEW;
+  assert.equal(old.updateAvailable(), NEW);
+
+  site.build = NEW;
+  Object.assign(old.params, { volume: 7, mute: 'true' });
+  Object.assign(old, { captions: false, lyrics: 'on', autoSync: true });
+  win.FirePlaylistPanel = win.FvpI18n = win.FireSiteBrowser = function Old() {};
+  let opened = 0;
+  win.FireVPlayer.openPlaylist = () => {};
+  const socket = old.ws;
+  loads.length = 0;
+  const both = [old.updatePlayer(), old.updatePlayer()];
+  Object.defineProperty(win.FireVPlayer, 'openPlaylist', { get: () => () => { opened++; }, set() {}, configurable: true });
+  assert.deepEqual(await Promise.all(both), [true, false], 'a second press while it runs does nothing');
+
+  const now = win.videoPlayerCore;
+  assert.notEqual(now, old);
+  assert.ok(old.destroyed && socket.closed, 'the old one is gone');
+  assert.ok(!now.destroyed && win.playlistPlayerInstance.core === now);
+  assert.equal(win.FireVPlayer.build, NEW);
+  assert.equal(win.FireVPlayer.builds.core, NEW);
+  assert.deepEqual([now.params.volume, now.params.mute, now.captions, now.lyrics, now.autoSync], [7, 'true', false, 'on', true]);
+  assert.equal(win.FireVPlayer.keep, undefined);
+  assert.deepEqual([win.FirePlaylistPanel, win.FvpI18n, win.FireSiteBrowser], [undefined, undefined, undefined], 'loaded again when needed');
+  assert.equal(opened, 1, 'the panel is opened again');
+  assert.deepEqual(loads.slice(0, 2), ['base-player.js', 'playlist-player.js'], 'the launcher comes before the old player goes');
+  now.serverVersion = NEW;
+  assert.equal(now.updateAvailable(), '');
+});
+
+test('a new build that can\'t be loaded, or isn\'t served yet, leaves the player as it was', async () => {
+  for (const bad of ['base-player.js', 'playlist-player.js', 'the old build']) {
+    const site = { build: OLD };
+    const { win } = await page(site);
+    const core = win.videoPlayerCore;
+    core.serverVersion = NEW;
+    if (bad !== 'the old build') site.build = NEW;
+    site.fails = name => name === bad;
+    assert.equal(await core.updatePlayer(), false, bad);
+    assert.ok(win.videoPlayerCore === core && !core.destroyed, bad);
+    assert.equal(win.FireVPlayer.build, OLD, bad);
+    assert.equal(core.updateAvailable(), NEW, `${bad}: offered again`);
+    // And it works once it's there.
+    site.build = NEW;
+    site.fails = null;
+    assert.equal(await core.updatePlayer(), true, bad);
+    assert.equal(win.FireVPlayer.builds.core, NEW, bad);
+  }
+});
+
+test('an updated core.js that doesn\'t load at first is tried again', async () => {
+  const site = { build: OLD };
+  const { win } = await page(site);
+  win.videoPlayerCore.serverVersion = NEW;
+  site.build = NEW;
+  let fails = 1;
+  site.fails = name => name === 'core.js' && fails-- > 0;
+  assert.equal(await win.videoPlayerCore.updatePlayer(), true);
+  await wait(() => win.videoPlayerCore);
+  assert.equal(win.FireVPlayer.builds.core, NEW);
+  assert.equal(win.videoPlayerCore.params.volume, 20);
+});

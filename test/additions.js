@@ -28,7 +28,7 @@ const ADDED = {
     ['Library of Congress, ESO and radio directory', 'Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory']
   ],
   // Only the names: what they do is new.
-  'core.orig.txt': [["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"], ['\n  setCaptions(on) {', '\n  setLyrics() {}\n  syncHeadWatch() {}\n  setCaptions(on) {'],
+  'core.orig.txt': [["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"], ['\n  setCaptions(on) {', '\n  updateAvailable() {}\n  updatePlayer() {}\n  setLyrics() {}\n  syncHeadWatch() {}\n  setCaptions(on) {'],
     ['this.setOrDefault("resolution", \'1600\');', "this.setOrDefault('resolution', this.currentScript && this.currentScript.snippet ? '1280' : '1600');"]],
   'player.orig.txt': [['\n    hideCountdown() {', '\n    updateLyrics() {}\n    hideCountdown() {']],
   'media-players.orig.txt': [['\n  loadStream(opts, el) {', '\n  loadBeatSaver() {}\n  loadStream(opts, el) {'],
@@ -42,6 +42,13 @@ const ADDED = {
   'playlist-panel.orig.txt': [
     // A video is removed by its link, not only its place.
     ['Commands.REMOVE_PLAYLIST_ITEM, i)', 'Commands.REMOVE_PLAYLIST_ITEM, { index: i, link: v.link })'],
+    // The offer to update to the server's newer build (update.test.js).
+    ["() => this.dismissReplace(), { backgroundColor: '#c62828' });\n", `() => this.dismissReplace(), { backgroundColor: '#c62828' });
+    this.updateRow = await row(rootEl, { display: 'none', marginTop: '6px', backgroundColor: '#1e3a5f', borderRadius: '10px', paddingLeft: '10px', paddingRight: '6px' });
+    await this.label(this.updateRow, 'The player has been updated. Update yours now? You stay in the space, and the video restarts on your screen only.', { fontSize: '18px', flexGrow: 1, flexShrink: 1, whiteSpace: 'normal' });
+    await this.button(this.updateRow, 'Update Now', () => {}, { backgroundColor: '#2e7d32' });
+    await this.button(this.updateRow, '✕', () => {}, { backgroundColor: '#c62828' });\n`],
+    ['    this.display(this.replaceConfirmBtn, host);\n', '    this.display(this.replaceConfirmBtn, host);\n    this.display(this.updateRow, false);\n'],
     // A closed panel's contents are hidden, and the head is read for the Singers button too.
     ["    this.built = true;\n    this.render();", "    this.built = true;\n    if (!this.visible) { this.display(this.themeRoot, false); this.display(this.dragBar, false); }\n    this.render();"],
     ["    this.visible = true;\n    this.refresh(false);", "    this.visible = true;\n    this.display(this.themeRoot, true); this.display(this.dragBar, true);\n    this.refresh(false);"],
@@ -57,6 +64,9 @@ const ADDED = {
 function SEARCH_SOURCES_() { return { youtube: 1, soundcloud: 1, audiomack: 1, audius: 1, archiveaudio: 1, beatsaver: 1, mixcloud: 1, hayasaka: 1, twitch: 1, vimeo: 1, loc: 1, bilibili: 1, rcast: 1, ondacast: 1, archive: 1, tubi: 1, nasa: 1, eso: 1, esodome: 1, shoutcast: 1, radiobrowser: 1, somafm: 1, internetradio: 1 }; }
 // The new words (they're in methods the original has, which music-sites.test.js covers).
 var newWords = panel => {
+  panel.setStatus('You get the new version the next time you join.');
+  panel.setStatus('Updating the player...');
+  panel.setStatus("Couldn't load the new version. Try again in a minute.");
   panel.setStatus("SoundCloud is open beside the panel. Press a song's name there to open it, then pick it. Most official uploads there are cut short or copy-protected, so pick another.");
   panel.setStatus("Audiomack is open beside the panel. Press a song's name there to open it, then pick it.");
   panel.tr("Search {site} on its own site, then paste the song's link here.", {});

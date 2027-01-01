@@ -41,6 +41,7 @@ import * as paramsMod from './params';
 import * as screenMod from './screen';
 import { destroy } from './shutdown';
 import { init } from './startup';
+import * as updateMod from './update';
 import type {
   BrowserAction,
   BrowserState,
@@ -87,6 +88,7 @@ export class Core implements CoreState {
   modeOverride?: 'playlist' | 'karaoke' | null;
   modeStateRead?: boolean;
   serverVersion?: string;
+  updating?: boolean;
   allowUntrusted?: boolean;
   allowMature?: boolean;
   roomFromAddress?: boolean;
@@ -247,6 +249,12 @@ export class Core implements CoreState {
   }
   warnStaleFiles(): void {
     return world.warnStaleFiles(this);
+  }
+  updateAvailable(): string {
+    return updateMod.updateAvailable(this);
+  }
+  updatePlayer(): Promise<boolean> {
+    return updateMod.updatePlayer(this);
   }
 
   setupBrowserElement(url: string): Promise<void> {

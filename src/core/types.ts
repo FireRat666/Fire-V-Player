@@ -44,6 +44,7 @@ export type TimerHandle = ReturnType<typeof setTimeout>;
 export type IntervalHandle = ReturnType<typeof setInterval>;
 
 export interface CurrentScriptLike {
+  src?: string;
   snippet?: unknown;
   attributes?: ArrayLike<{ name: string; value: string }>;
   getAttribute(name: string): string | null;
@@ -201,6 +202,7 @@ export interface CoreState {
   modeOverride?: 'playlist' | 'karaoke' | null;
   modeStateRead?: boolean;
   serverVersion?: string;
+  updating?: boolean; // the server's newer build is being loaded (see update.ts)
   allowUntrusted?: boolean;
   allowMature?: boolean;
   roomFromAddress?: boolean;
@@ -357,6 +359,8 @@ export interface CoreState {
   checkBuildMarks(): void;
   staleFilesText(): string;
   warnStaleFiles(): void;
+  updateAvailable(): string;
+  updatePlayer(): Promise<boolean>;
   init(): Promise<void>;
   setupBrowserElement(url: string): Promise<void>;
   inWorld(): boolean;

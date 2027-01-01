@@ -271,6 +271,8 @@ var __fvpCore = (() => {
   var TUBI_SCRIPT_MS = 2e4;
   var TUBI_RESTART_MS = 6e4;
   var TUBI_RESTARTS = 2;
+  var UPDATE_TRIES = 3;
+  var UPDATE_TRY_EVERY_MS = 3e3;
 
   // src/core/fire-log.ts
   function createFireLog() {
@@ -964,8 +966,8 @@ var __fvpCore = (() => {
       position: new BS.Vector3(xOffset, 0, 0)
     });
     await core.makeIconButton(`FireVPlayer_Button${name}Icon`, holder, new BS.Vector3(0, 0, 0), 0.2, iconUrl, callback);
-    const label = text ? await core.makeButtonLabel(name, holder, text) : null;
-    return { holder, label };
+    const label2 = text ? await core.makeButtonLabel(name, holder, text) : null;
+    return { holder, label: label2 };
   }
   async function setupPlaylistButton(core, playlistContainer, n = "") {
     const playlistIconUrl = core.params["data-playlist-icon-url"];
@@ -995,12 +997,12 @@ var __fvpCore = (() => {
     const text = karaoke ? "Singers" : "Playlist";
     if (core.playlistButtonHolder) {
       const old = core.playlistButtonText;
-      const label = await core.makeButtonLabel("Playlist", core.playlistButtonHolder, text);
+      const label2 = await core.makeButtonLabel("Playlist", core.playlistButtonHolder, text);
       if (token !== core.playlistLabelToken || !core.playlistButtonHolder) {
-        core.destroyObject(label);
+        core.destroyObject(label2);
         return;
       }
-      core.playlistButtonText = label;
+      core.playlistButtonText = label2;
       core.playlistLabelKaraoke = !!karaoke;
       core.destroyObject(old);
     }
@@ -4146,12 +4148,19 @@ var __fvpCore = (() => {
       }
       core.params.playlist = extractedId || "";
     }
+    const keep = (window.FireVPlayer || {}).keep;
+    if (keep) {
+      core.params.volume = keep.volume;
+      core.params.mute = String(keep.mute);
+      core.params.captions = String(keep.captions);
+      core.autoSync = keep.autoSync;
+    }
     core.params.volume = Number(core.params.volume);
     core.params["mip-maps"] = Number(core.params["mip-maps"]);
     core.tempVolume = Math.round(core.params.volume * volumeShare().scale);
     core.params.mute = core.params.mute === "true" ? "true" : "false";
     core.captions = String(core.params.captions).toLowerCase() !== "false";
-    core.lyrics = "auto";
+    core.lyrics = keep && keep.lyrics || "auto";
     core.allowUntrusted = String(core.params["untrusted-links"]).toLowerCase() === "true";
     core.allowMature = String(core.params["mature-links"]).toLowerCase() === "true" || core.allowUntrusted === true;
     if (core.params["one-for-each-instance"] === "true" && window.user && window.user.instance) {
@@ -4628,6 +4637,71 @@ var __fvpCore = (() => {
     }
   }
 
+  // src/core/update.ts
+  var LOADED_ONCE = ["FirePlaylistPanel", "FvpI18n", "FVP_STRINGS", "FireSiteBrowser", "FireQR", "FireTubiResolver"];
+  function label(FVP, build) {
+    return typeof FVP.realBuild === "function" && FVP.realBuild(build) ? String(build).replace(/[^\w .()-]/g, "") : "";
+  }
+  function updateAvailable(core) {
+    const FVP = window.FireVPlayer || {};
+    const own = label(FVP, (FVP.builds || {}).core);
+    const server = label(FVP, core.serverVersion);
+    if (!own || !server || own === server || core.destroyed || FVP.playerStarting) return "";
+    const started = window.playlistPlayerInstance || window.karaokePlayerInstance;
+    return started && core.currentScript && core.currentScript.src && typeof FVP.startPlayer === "function" ? server : "";
+  }
+  async function updatePlayer(core) {
+    const want = core.updateAvailable();
+    if (!want || core.updating) return false;
+    core.updating = true;
+    const FVP = window.FireVPlayer;
+    const source = core.currentScript;
+    const origin = new URL(source.src).origin;
+    const mode = core.defaultMode;
+    const before = { build: FVP.build, mark: FVP.builds["base-player"], start: FVP.startPlaylistPlayer, startPlayer: FVP.startPlayer };
+    let ok = await FVP.loadScript(`${origin}/base-player.js?r=${Date.now()}`);
+    ok = ok && label(FVP, FVP.build) === want;
+    if (ok) {
+      delete FVP.startPlaylistPlayer;
+      ok = await FVP.loadScript(`${origin}/playlist-player.js?r=${Date.now()}`) && !!FVP.startPlaylistPlayer;
+    }
+    if (!ok || core.destroyed) {
+      FVP.build = before.build;
+      FVP.builds["base-player"] = before.mark;
+      FVP.startPlaylistPlayer = before.start;
+      FVP.startPlayer = before.startPlayer;
+      core.updating = false;
+      console.warn(`[Core] Could not load build ${want}, so the player stays on ${before.build}.`);
+      return false;
+    }
+    console.log(`[Core] Updating the player from build ${before.build} to ${want}.`);
+    const keep = {
+      volume: core.params.volume,
+      mute: core.params.mute === "true",
+      captions: core.captions !== false,
+      lyrics: core.lyrics,
+      autoSync: core.autoSync === true
+    };
+    core.destroy();
+    const globals = window;
+    LOADED_ONCE.forEach((name) => {
+      globals[name] = void 0;
+    });
+    FVP.staleFiles = [];
+    for (let i = 0; i < UPDATE_TRIES; i++) {
+      FVP.keep = keep;
+      const player = await FVP.startPlayer(source, mode);
+      if (player) await player.ready;
+      if (window.videoPlayerCore) break;
+      window.playlistPlayerInstance = window.karaokePlayerInstance = null;
+      console.warn(`[Core] The updated player did not start (try ${i + 1} of ${UPDATE_TRIES}).`);
+      await new Promise((resolve) => setTimeout(resolve, UPDATE_TRY_EVERY_MS));
+    }
+    delete FVP.keep;
+    if (window.videoPlayerCore && FVP.openPlaylist) FVP.openPlaylist();
+    return true;
+  }
+
   // src/core/websocket-connection.ts
   function addMessageListener(core, fn) {
     core.messageListeners = core.messageListeners || [];
@@ -5078,6 +5152,12 @@ var __fvpCore = (() => {
     }
     warnStaleFiles() {
       return warnStaleFiles(this);
+    }
+    updateAvailable() {
+      return updateAvailable(this);
+    }
+    updatePlayer() {
+      return updatePlayer(this);
     }
     setupBrowserElement(url) {
       return setupBrowserElement(this, url);

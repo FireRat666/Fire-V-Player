@@ -153,3 +153,6 @@ export const TUBI_SCRIPT_MS = 20000;
 // A Tubi lookup page that didn't start is made again this long after, at most this many times.
 export const TUBI_RESTART_MS = 60000;
 export const TUBI_RESTARTS = 2;
+// An update (update.ts) whose core.js doesn't load starts again this long after, this many times in all.
+export const UPDATE_TRIES = 3;
+export const UPDATE_TRY_EVERY_MS = 3000;

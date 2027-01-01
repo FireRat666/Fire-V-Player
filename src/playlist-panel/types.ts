@@ -430,6 +430,8 @@ export interface PanelState {
   volLabel?: PanelElement;
   volSlider?: BSUIKitSlider | null;
   muteBtn?: PanelElement;
+  updateRow?: PanelElement;
+  updatePutOff?: string;
   noticeRow?: PanelElement;
   noticeLabel?: PanelElement;
   replaceConfirmBtn?: PanelElement;

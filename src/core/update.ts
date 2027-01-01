@@ -1,0 +1,87 @@
+// Updating the player on this page to the server's build, without leaving the space: the new
+// build's launcher is loaded first, and only then is this player taken away and started again.
+
+import type { FireVPlayerBuildInfo, PlayerScriptSource } from '../shared';
+import { UPDATE_TRIES, UPDATE_TRY_EVERY_MS } from './constants';
+import type { CoreState } from './types';
+
+/**
+ * Scripts the player loads once and then keeps (by name, `typeof X === 'undefined'`), so they'd
+ * stay from the old build. The rest are loaded again by every start.
+ */
+const LOADED_ONCE = ['FirePlaylistPanel', 'FvpI18n', 'FVP_STRINGS', 'FireSiteBrowser', 'FireQR', 'FireTubiResolver'];
+
+/** The build as the scripts carry it (see buildLabel in server/build-stamp.js), or '' when it isn't known. */
+function label(FVP: FireVPlayerBuildInfo, build: unknown): string {
+  return typeof FVP.realBuild === 'function' && FVP.realBuild(build) ? String(build).replace(/[^\w .()-]/g, '') : '';
+}
+
+/** The server's build, when it isn't the one this player is from and the player can be started again here, or ''. */
+export function updateAvailable(core: CoreState): string {
+  const FVP = window.FireVPlayer || {};
+  const own = label(FVP, (FVP.builds || {}).core);
+  const server = label(FVP, core.serverVersion);
+  if (!own || !server || own === server || core.destroyed || FVP.playerStarting) return '';
+  const started = window.playlistPlayerInstance || window.karaokePlayerInstance;
+  return started && core.currentScript && core.currentScript.src && typeof FVP.startPlayer === 'function' ? server : '';
+}
+
+/**
+ * Loads the server's build and starts the player again in it, as this viewer had it (volume,
+ * mute, captions, lyrics, Auto Sync), with the panel opened again. False when the new build couldn't be
+ * loaded: this player then carries on as it was.
+ */
+export async function updatePlayer(core: CoreState): Promise<boolean> {
+  const want = core.updateAvailable();
+  if (!want || core.updating) return false;
+  core.updating = true;
+  const FVP = window.FireVPlayer!;
+  const source = core.currentScript as unknown as PlayerScriptSource;
+  const origin = new URL(source.src).origin;
+  const mode = core.defaultMode;
+  const before = { build: FVP.build, mark: FVP.builds!['base-player'], start: FVP.startPlaylistPlayer, startPlayer: FVP.startPlayer };
+  // By addresses nothing has kept (see base-player.js). These two only define things, so the
+  // player here isn't touched by them.
+  let ok = await FVP.loadScript!(`${origin}/base-player.js?r=${Date.now()}`);
+  ok = ok && label(FVP, FVP.build) === want;
+  if (ok) {
+    delete FVP.startPlaylistPlayer; // playlist-player.js does nothing while there is one
+    ok = (await FVP.loadScript!(`${origin}/playlist-player.js?r=${Date.now()}`)) && !!FVP.startPlaylistPlayer;
+  }
+  if (!ok || core.destroyed) {
+    FVP.build = before.build;
+    FVP.builds!['base-player'] = before.mark;
+    FVP.startPlaylistPlayer = before.start;
+    FVP.startPlayer = before.startPlayer;
+    core.updating = false;
+    console.warn(`[Core] Could not load build ${want}, so the player stays on ${before.build}.`);
+    return false;
+  }
+  console.log(`[Core] Updating the player from build ${before.build} to ${want}.`);
+  const keep = {
+    volume: core.params.volume,
+    mute: core.params.mute === 'true',
+    captions: core.captions !== false,
+    lyrics: core.lyrics,
+    autoSync: core.autoSync === true
+  };
+  core.destroy();
+  const globals = window as unknown as Record<string, unknown>;
+  LOADED_ONCE.forEach(name => {
+    globals[name] = undefined;
+  });
+  FVP.staleFiles = [];
+  for (let i = 0; i < UPDATE_TRIES; i++) {
+    FVP.keep = keep;
+    const player = (await FVP.startPlayer!(source, mode)) as { ready?: Promise<void> } | undefined;
+    if (player) await player.ready;
+    if (window.videoPlayerCore) break;
+    // core.js didn't load (the connection dropped just now): nothing is running, so start afresh.
+    window.playlistPlayerInstance = window.karaokePlayerInstance = null;
+    console.warn(`[Core] The updated player did not start (try ${i + 1} of ${UPDATE_TRIES}).`);
+    await new Promise(resolve => setTimeout(resolve, UPDATE_TRY_EVERY_MS));
+  }
+  delete FVP.keep;
+  if (window.videoPlayerCore && FVP.openPlaylist) FVP.openPlaylist();
+  return true;
+}

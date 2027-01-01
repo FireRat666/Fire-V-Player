@@ -189,6 +189,8 @@ Under the search box are your last five searches (kept on your device; click one
 - **+ Add by link**: a video (YouTube, Twitch, Vimeo or a direct link, see [Links from other sites](#links-from-other-sites)), or a YouTube playlist or list of links (see [Playlists of links](#playlists-of-links)): **+ Add** adds a video, and asks what to do with a playlist (see [Saved lists](#saved-lists))
 - space admins only: **♛ Admin Take Over** (see [Admin Take Over](#admin-take-over)) and the mode switch between playlist and karaoke (see [Switching mode in world](#switching-mode-in-world))
 
+**Updates.** When the player's server gets a new version while someone is in the space, their panel says so, with **Update Now**. It loads the new version and starts the player again for that viewer only, in a few seconds, without leaving the space. The room, the host, and the viewer's volume, mute, captions, lyrics and Auto Sync stay as they were. **✕** puts it off: they get it the next time they join.
+
 While only the host controls the player (see [Who controls the player](#who-controls-the-player)), anyone else's **+ Add** doesn't go straight into the playlist: the video waits after the playlist, on a brown row, until the host presses **✓** (it goes to the end of the playlist) or **✕**. Whoever added it can **✕** it too. The host gets a message when one arrives. Each person can have 3 waiting, and 30 can wait in all. Switching to **Everyone** adds every waiting video.
 
 When someone can't play a video, the panel shows the suggested replacement with **⇄ Replace** (host) and **✕**.

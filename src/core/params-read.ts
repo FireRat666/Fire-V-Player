@@ -181,6 +181,7 @@ export function parseParams(core: CoreState, currentScript: CurrentScriptLike): 
     core.params.mute = String(keep.mute);
     core.params.captions = String(keep.captions);
     core.autoSync = keep.autoSync;
+    core.connectedOnce = true; // the same visit (see websocket-connection.ts)
   }
 
   core.params.volume = Number(core.params.volume);

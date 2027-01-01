@@ -122,6 +122,8 @@ export interface LeanVideoItem {
   votes?: number;
 }
 export interface SavedPlayerData {
+  /** Who was here when the playlist was cleared (clearedFor), so a server restart keeps it cleared for them. */
+  clearedIds?: string[];
   playlist?: LeanVideoItem[];
   userMap?: Record<string, string | undefined>;
   singers?: RoomSinger[];
@@ -163,6 +165,7 @@ export interface IncomingWsMessage {
   skipUpdate?: unknown;
   isYoutubeWebsite?: unknown;
   switch?: unknown;
+  again?: unknown;
 }
 export interface RawVideoDataInput {
   title?: unknown;

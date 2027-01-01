@@ -86,7 +86,8 @@ export async function _writeState(app: App, instanceId: string, player: RoomPlay
       // Whether lastSeen is only when someone was last seen here, not when the last one left: a
       // save while the room is full, if the server stopped before anyone left (see createVideoPlayer).
       lastSeenOccupied: !!(player.sockets && player.sockets.length),
-      resetAfterMs: player.resetAfterMs || null
+      resetAfterMs: player.resetAfterMs || null,
+      ...(player.clearedFor && player.clearedFor.size ? { clearedIds: [...player.clearedFor] } : {})
     };
 
     // Use Sequelize's "upsert" method to insert or update the record.

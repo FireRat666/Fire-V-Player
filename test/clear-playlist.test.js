@@ -15,8 +15,9 @@ const stub = (file, exports) => {
   m.loaded = true;
   require.cache[require.resolve(file)] = m;
 };
+const saved = new Map();
 stub(at('db.js'), { initializeDatabase: () => new Promise(() => {}) }); // never starts listening
-stub(at('models/index.js'), { PlayerState: { findByPk: async () => null, upsert: async () => {} }, sequelize: { query: async () => [] } });
+stub(at('models/index.js'), { PlayerState: { findByPk: async id => saved.get(id) || null, upsert: async r => { saved.set(r.instanceId, JSON.parse(JSON.stringify(r))); } }, sequelize: { query: async () => [] } });
 const lists = require(at('lists.js'));
 const items = ['a', 'b', 'c'].map(k => ({ link: `https://www.youtube.com/watch?v=${k.repeat(11)}`, title: k, duration: 60000 }));
 lists.youtubePlaylist = lists.loadList = lists.loadAny = async () => ({ title: 'Default', items, skipped: 0 });
@@ -32,10 +33,10 @@ test.after(() => {
 
 const LIST = 'PL' + 'x'.repeat(32);
 const say = (ws, path, data) => app.parseMessage({ path, data, u: ws.who }, ws);
-async function join(room, id) {
+async function join(room, id, again) {
   const ws = { sent: [], readyState: 1, who: { id, name: id }, send(p) { this.sent.push(JSON.parse(p)); } };
   await say(ws, 'instance', room);
-  await say(ws, 'set-ws-type', 'space');
+  await app.parseMessage({ path: 'set-ws-type', data: 'space', u: ws.who, ...(again ? { again } : {}) }, ws);
   return ws;
 }
 const leave = ws => { ws.readyState = 3; app.handleClose(ws, 1000, ''); };
@@ -97,4 +98,24 @@ test('someone joining a cleared room loads it when the host has gone, and not wh
   await say(guest, 'from-playlist', { id: LIST, fromPlayer: true, shouldClear: true });
   await settle();
   assert.equal(app.videoPlayers.three.playlist[0].title, 'kept');
+});
+
+test('a dropped connection is not a new visit, nor is a server restart', async () => {
+  let host = await join('four', 'host');
+  await say(host, 'clear-playlist');
+  leave(host);
+  host = await join('four', 'host', true);
+  await ask(host);
+  assert.equal(count('four'), 0, 'connected again');
+  // The server starts again with the room as it was saved.
+  await app._performSave('four');
+  for (const t of ['takeoverTimeout', 'deleteTimeout', 'saveStateTimeout']) clearTimeout(app.videoPlayers.four[t]);
+  delete app.videoPlayers.four;
+  host = await join('four', 'host', true);
+  await ask(host);
+  assert.equal(count('four'), 0, 'after a restart');
+  leave(host);
+  host = await join('four', 'host');
+  await ask(host);
+  assert.equal(count('four'), 3, 'a new visit');
 });

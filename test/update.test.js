@@ -33,8 +33,13 @@ async function page(site) {
     APP_CONFIG: { HOST_URL: 'player.test' },
     user: { id: 'me', name: 'Me' },
     WebSocket: class {
-      constructor() { this.readyState = 1; setTimeout(() => this.onopen && this.onopen(), 1); }
-      send() {}
+      constructor() {
+        this.readyState = 1;
+        this.sent = [];
+        const down = site.down > 0 && site.down--;
+        setTimeout(() => (down ? this.onclose && this.onclose() : this.onopen && this.onopen()), 1);
+      }
+      send(m) { this.sent.push(JSON.parse(m)); }
       close() { this.closed = true; }
     }
   };
@@ -147,4 +152,18 @@ test('an updated core.js that doesn\'t load at first is tried again', async () =
   await wait(() => win.videoPlayerCore);
   assert.equal(win.FireVPlayer.builds.core, NEW);
   assert.equal(win.videoPlayerCore.params.volume, 20);
+});
+
+test('a connection that fails as the new player starts does not hold it up', async () => {
+  const site = { build: OLD };
+  const { win } = await page(site);
+  win.videoPlayerCore.serverVersion = NEW;
+  const type = () => win.videoPlayerCore.ws.sent.find(m => m.path === 'set-ws-type');
+  assert.equal(type().again, undefined, 'a new visit');
+  site.build = NEW;
+  site.down = 3;
+  assert.equal(await win.videoPlayerCore.updatePlayer(), true);
+  assert.equal(win.FireVPlayer.builds.core, NEW);
+  assert.equal(site.down, 0);
+  assert.equal(type().again, true, 'the same visit');
 });

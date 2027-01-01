@@ -99,6 +99,7 @@ export class Core implements CoreState {
   player?: PlayerStateData | null;
   ws?: WebSocket | null;
   roomJoined?: boolean;
+  connectedOnce?: boolean;
   lastHeard?: number;
   heartbeatTimer?: IntervalHandle;
   silenceTimer?: TimerHandle;

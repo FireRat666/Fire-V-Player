@@ -159,6 +159,7 @@ export async function createVideoPlayer(
 
     if (existingState) {
       Object.assign(app.videoPlayers[instanceId], existingState);
+      if (Array.isArray(existingState.clearedIds)) app.videoPlayers[instanceId].clearedFor = new Set(existingState.clearedIds);
       // Ensure the singers array exists if loading older state from the DB.
       if (!app.videoPlayers[instanceId].singers) {
         app.videoPlayers[instanceId].singers = [];

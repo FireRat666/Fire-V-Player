@@ -28,7 +28,10 @@ const ADDED = {
     ['Library of Congress, ESO and radio directory', 'Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory']
   ],
   // Only the names: what they do is new.
-  'core.orig.txt': [["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"], ['\n  setCaptions(on) {', '\n  updateAvailable() {}\n  updatePlayer() {}\n  setLyrics() {}\n  syncHeadWatch() {}\n  setCaptions(on) {'],
+  'core.orig.txt': [
+    // The same visit connecting again says so (clear-playlist.test.js).
+    ['this.sendMessage({path: Commands.SET_WS_TYPE, data: type})', "this.sendMessage(Object.assign({path: Commands.SET_WS_TYPE, data: type}, this.connectedOnce ? { again: true } : {})); this.connectedOnce = true;"],
+    ["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"], ['\n  setCaptions(on) {', '\n  updateAvailable() {}\n  updatePlayer() {}\n  setLyrics() {}\n  syncHeadWatch() {}\n  setCaptions(on) {'],
     ['this.setOrDefault("resolution", \'1600\');', "this.setOrDefault('resolution', this.currentScript && this.currentScript.snippet ? '1280' : '1600');"]],
   'player.orig.txt': [['\n    hideCountdown() {', '\n    updateLyrics() {}\n    hideCountdown() {']],
   'media-players.orig.txt': [['\n  loadStream(opts, el) {', '\n  loadBeatSaver() {}\n  loadStream(opts, el) {'],

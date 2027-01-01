@@ -61,7 +61,9 @@ export function setupWebsocket(
       console.log('Websocket connected!');
       resolve();
       connectedCallback!();
-      core.sendMessage({ path: Commands.SET_WS_TYPE, data: type });
+      // `again`: the same visit, connecting once more (see clearedFor on the server).
+      core.sendMessage(core.connectedOnce ? { path: Commands.SET_WS_TYPE, data: type, again: true } : { path: Commands.SET_WS_TYPE, data: type });
+      core.connectedOnce = true;
       // A connection can die without closing (the server restarted behind a proxy, a network
       // change): sending still works, but nothing comes back, so the page shows an old room and
       // its controls do nothing. The server answers a heartbeat at once; with nothing heard for

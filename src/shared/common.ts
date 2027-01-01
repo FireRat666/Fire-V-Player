@@ -100,6 +100,7 @@ export interface OutgoingMessage {
   ly?: LyricsMode;
   type?: string;
   switch?: boolean;
+  again?: boolean;
   volume?: number;
   untrusted?: boolean;
   mature?: boolean;

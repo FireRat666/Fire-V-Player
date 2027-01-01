@@ -4157,6 +4157,7 @@ var __fvpCore = (() => {
       core.params.mute = String(keep.mute);
       core.params.captions = String(keep.captions);
       core.autoSync = keep.autoSync;
+      core.connectedOnce = true;
     }
     core.params.volume = Number(core.params.volume);
     core.params["mip-maps"] = Number(core.params["mip-maps"]);
@@ -4765,7 +4766,8 @@ var __fvpCore = (() => {
         console.log("Websocket connected!");
         resolve();
         connectedCallback();
-        core.sendMessage({ path: Commands.SET_WS_TYPE, data: type });
+        core.sendMessage(core.connectedOnce ? { path: Commands.SET_WS_TYPE, data: type, again: true } : { path: Commands.SET_WS_TYPE, data: type });
+        core.connectedOnce = true;
         core.lastHeard = performance.now();
         clearInterval(core.heartbeatTimer);
         core.heartbeatTimer = setInterval(() => {

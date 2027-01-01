@@ -80,8 +80,11 @@ export async function parseMessage(app: App, msg: IncomingWsMessage, ws: AppSock
       // Also update the socket's user identity in case Banter resolved it after the initial connect.
       if (msg.u) ws.u = msg.u;
       const player = app.videoPlayers[ws.i];
-      // Joined again since the host cleared the playlist: their screen may load the default one.
-      if (player && player.clearedFor && ws.type === 'space' && ws.u) player.clearedFor.delete(String(ws.u.id));
+      // A new visit since the host cleared the playlist: their screen may load the default one. Not
+      // the same visit connecting again (`again`), after a dropped connection or an update.
+      if (player && player.clearedFor && ws.type === 'space' && ws.u && msg.again !== true && player.clearedFor.delete(String(ws.u.id))) {
+        app.savePlayerState(ws.i);
+      }
       // If the host establishes a "space" connection, they are considered fully connected.
       // This is the correct place to cancel any pending takeover.
       if (player && player.host.id === ws.u!.id && ws.type === 'space') {

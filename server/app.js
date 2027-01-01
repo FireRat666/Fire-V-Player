@@ -359,7 +359,9 @@ async function parseMessage(app2, msg, ws) {
       ws.type = msg.data;
       if (msg.u) ws.u = msg.u;
       const player = app2.videoPlayers[ws.i];
-      if (player && player.clearedFor && ws.type === "space" && ws.u) player.clearedFor.delete(String(ws.u.id));
+      if (player && player.clearedFor && ws.type === "space" && ws.u && msg.again !== true && player.clearedFor.delete(String(ws.u.id))) {
+        app2.savePlayerState(ws.i);
+      }
       if (player && player.host.id === ws.u.id && ws.type === "space") {
         clearTimeout(player.takeoverTimeout);
         player.takeoverTimeout = null;
@@ -648,6 +650,7 @@ async function createVideoPlayer(app2, instanceId, user, ws, legacyId, resetAfte
     };
     if (existingState) {
       Object.assign(app2.videoPlayers[instanceId], existingState);
+      if (Array.isArray(existingState.clearedIds)) app2.videoPlayers[instanceId].clearedFor = new Set(existingState.clearedIds);
       if (!app2.videoPlayers[instanceId].singers) {
         app2.videoPlayers[instanceId].singers = [];
       }
@@ -878,7 +881,8 @@ async function _writeState(app2, instanceId, player) {
       // Whether lastSeen is only when someone was last seen here, not when the last one left: a
       // save while the room is full, if the server stopped before anyone left (see createVideoPlayer).
       lastSeenOccupied: !!(player.sockets && player.sockets.length),
-      resetAfterMs: player.resetAfterMs || null
+      resetAfterMs: player.resetAfterMs || null,
+      ...player.clearedFor && player.clearedFor.size ? { clearedIds: [...player.clearedFor] } : {}
     };
     await models.PlayerState.upsert({
       instanceId,

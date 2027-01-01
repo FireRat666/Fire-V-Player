@@ -157,3 +157,16 @@ test('the page script sends each page, a late title, and what an Archive item is
   check();
   assert.equal(sent.length, 3);
 });
+
+test('an unlisted Vimeo video keeps the key it needs to play', () => {
+  const { page } = browse();
+  for (const [url, link] of [
+    ['https://player.vimeo.com/video/123456?h=abcdef1234&app_id=1', 'https://vimeo.com/123456/abcdef1234'],
+    ['https://vimeo.com/123456?h=abcdef1234&share=copy', 'https://vimeo.com/123456/abcdef1234'],
+    ['https://vimeo.com/123456/abcdef1234?share=copy', 'https://vimeo.com/123456/abcdef1234'],
+    ['https://vimeo.com/123456?share=copy', 'https://vimeo.com/123456']
+  ]) {
+    assert.equal(page(url, 'A Film on Vimeo')[0], link, url);
+    assert.equal(MediaSources.detect(link).hash, /h=|\/abc/.test(url) ? 'abcdef1234' : '', url);
+  }
+});

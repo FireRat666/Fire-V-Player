@@ -165,6 +165,10 @@ function pageOffer(panel: PanelState, media: DetectedMedia, msg: SiteBrowserMess
   if (!PAGE_TYPES.includes(media.type)) return null;
   if (media.type === 'bilibili' && panel.core.allowMature !== true) return null;
   const song = SONG_TYPES.includes(media.type);
+  // An unlisted Vimeo video only plays with its key, which can be in what's left off here (?h=).
+  if (media.type === 'vimeo' && media.hash && !u.pathname.split('/').includes(media.hash)) {
+    return { link: `https://vimeo.com/${media.id}/${media.hash}`, title: pageTitle(panel, msg.title, 'Video'), kind: 'link' };
+  }
   const part = media.type === 'bilibili' && Number(media.part) > 1 ? `?p=${media.part}` : '';
   return { link: page + part, title: pageTitle(panel, msg.title, song ? 'Song' : 'Video'), kind: song ? 'song' : 'link' };
 }

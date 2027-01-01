@@ -1119,7 +1119,9 @@ async function handleVideoUnavailable(app2, data, ws) {
   if (!app2.getYoutubeId(blockedVideo.link)) return;
   const { videos } = await searchVideos(blockedVideo.title);
   if (videos.length > 0) {
-    const alternative = videos.find((v) => v.link !== blockedVideo.link) || videos[0];
+    const id = app2.getYoutubeId(blockedVideo.link);
+    const alternative = videos.find((v) => app2.getYoutubeId(v.link) !== id);
+    if (!alternative) return;
     console.log(`Found alternative: '${alternative.title}'. Prompting host.`);
     const hostSockets = player.sockets.filter((s) => s.u.id === player.host.id);
     if (hostSockets.length > 0) {

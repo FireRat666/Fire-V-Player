@@ -1,6 +1,6 @@
 // Playback: changing track, seeking, the live point, and replacing a video.
 
-import type { LiveRange } from './external';
+import type { LiveRange, VideoItem } from './external';
 import { parseTime, timeCode } from './math';
 import type { PanelState } from './types';
 import { isHost, send } from './actions-common';
@@ -77,6 +77,11 @@ export function seekBy(panel: PanelState, delta: number): void {
   const end = trackLength(panel);
   const t = Math.max(0, end > 0 ? Math.min(end, currentPlaybackTime(panel) + delta) : currentPlaybackTime(panel) + delta);
   send(panel, Commands.SET_TIME, t);
+}
+/** A suggestion to replace a video goes once that video has left the playlist. */
+export function dropGoneReplacement(panel: PanelState, playlist: VideoItem[]): void {
+  const r = panel.pendingReplacement;
+  if (r && !playlist.some(v => v.link === r.original.link)) panel.pendingReplacement = null;
 }
 export function confirmReplace(panel: PanelState): void {
   const r = panel.pendingReplacement;

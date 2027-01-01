@@ -207,8 +207,10 @@ export async function handleVideoUnavailable(app: App, data: unknown, ws: AppSoc
   if (!app.getYoutubeId(blockedVideo.link)) return;
   const { videos } = await searchVideos(blockedVideo.title);
   if (videos.length > 0) {
-    // Find the first result that is not the same as the blocked video, or default to the first one.
-    const alternative = videos.find(v => v.link !== blockedVideo.link) || videos[0];
+    // The first result that isn't the video itself, by its id: its links come in several forms.
+    const id = app.getYoutubeId(blockedVideo.link);
+    const alternative = videos.find(v => app.getYoutubeId(v.link) !== id);
+    if (!alternative) return;
 
     console.log(`Found alternative: '${alternative.title}'. Prompting host.`);
 

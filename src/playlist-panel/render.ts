@@ -6,6 +6,7 @@ import { setBrowseOffer } from './browse';
 import type { PlayerStateData, VideoItem } from './external';
 import { showLyricsList } from './lyrics-list';
 import { listEntries } from './saved-lists';
+import { dropGoneReplacement } from './actions-playback';
 import { showSearchSource, showSourceGrid } from './sources';
 import type { ListEntry, PanelState, PlaylistTabItem } from './types';
 import { renderHeader, renderNowPlaying } from './render-now-playing';
@@ -77,6 +78,7 @@ export function render(panel: PanelState): void {
   panel.display(panel.infoBtn, !info);
 
   // Replacement suggestion
+  dropGoneReplacement(panel, playlist);
   const r = panel.pendingReplacement;
   panel.display(panel.noticeRow, !!r);
   if (r) {

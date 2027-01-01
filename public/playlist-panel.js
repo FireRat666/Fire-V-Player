@@ -2961,6 +2961,86 @@ var __fvpPlaylistPanel = (() => {
     });
   }
 
+  // src/playlist-panel/actions-playback.ts
+  function changeTrack(panel, delta) {
+    const player = panel.core.player;
+    if (!player || !player.playlist || !player.playlist.length) return;
+    const len = player.playlist.length;
+    const currentTrack = player.currentTrack || 0;
+    const index = (currentTrack + delta + len) % len;
+    const playing = player.playlist[currentTrack];
+    send(panel, Commands.SET_TRACK, delta > 0 ? { index, next: true, current: playing && playing.link } : index);
+  }
+  function trackLength(panel) {
+    const p = panel.core.player;
+    return panel.core.liveEnd(Date.now() / 1e3 - panel.clockSkew) || p && p.duration || 0;
+  }
+  function currentPlaybackTime(panel) {
+    const p = panel.core.player;
+    if (!p) return 0;
+    return p.paused ? p.currentTime || 0 : Date.now() / 1e3 - panel.clockSkew - (p.lastStartTime || 0);
+  }
+  function liveRange(panel) {
+    return panel.core.liveRange(Date.now() / 1e3 - panel.clockSkew);
+  }
+  function doSeek(panel) {
+    if (!isHost(panel)) {
+      panel.setStatus("Only the host can seek.");
+      return;
+    }
+    const range = liveRange(panel);
+    const t = parseTime(range ? String(panel.seekQuery || "").trim().replace(/^-/, "") : panel.seekQuery);
+    if (t === null) {
+      panel.setStatus("Enter a time in seconds (95) or mm:ss (1:35).");
+      return;
+    }
+    if (range) {
+      send(panel, Commands.SET_TIME, range.end - t);
+      panel.setStatus(t < 15 ? "Going live" : `Going to ${timeCode(t)} before live`);
+      return;
+    }
+    send(panel, Commands.SET_TIME, t);
+    panel.setStatus(`Seeking to ${timeCode(t)}`);
+  }
+  function goLive(panel) {
+    if (!isHost(panel)) {
+      panel.setStatus("Only the host can go to the live point.");
+      return;
+    }
+    if (!liveRange(panel)) return;
+    send(panel, Commands.SET_TIME, 1e9);
+    panel.setStatus("Going live");
+  }
+  function seekBy(panel, delta) {
+    if (!isHost(panel)) {
+      panel.setStatus("Only the host can seek.");
+      return;
+    }
+    const p = panel.core.player;
+    if (!p || !p.playlist || !p.playlist.length) return;
+    const end = trackLength(panel);
+    const t = Math.max(0, end > 0 ? Math.min(end, currentPlaybackTime(panel) + delta) : currentPlaybackTime(panel) + delta);
+    send(panel, Commands.SET_TIME, t);
+  }
+  function dropGoneReplacement(panel, playlist) {
+    const r = panel.pendingReplacement;
+    if (r && !playlist.some((v) => v.link === r.original.link)) panel.pendingReplacement = null;
+  }
+  function confirmReplace(panel) {
+    const r = panel.pendingReplacement;
+    if (!r) return;
+    send(panel, Commands.REPLACE_VIDEO, { originalLink: r.original.link, alternativeVideo: r.alternative });
+    dismissReplace(panel);
+  }
+  function dismissReplace(panel) {
+    panel.pendingReplacement = null;
+    panel.render();
+  }
+  function ytVideoNow(panel) {
+    const link2 = typeof panel.core.screenLink === "function" ? panel.core.screenLink() : "";
+    return link2 && window.MediaSources ? MediaSources.youtubeId(link2) || "" : "";
+  }
+
   // src/playlist-panel/sources.ts
   function sourceIcon(panel, key) {
     const file = SEARCH_SOURCES[key].icon || key;
@@ -3832,6 +3912,7 @@ var __fvpPlaylistPanel = (() => {
     panel.display(panel.backBtn, more || info || picking);
     panel.display(panel.moreBtn, !more);
     panel.display(panel.infoBtn, !info);
+    dropGoneReplacement(panel, playlist);
     const r = panel.pendingReplacement;
     panel.display(panel.noticeRow, !!r);
     if (r) {
@@ -6155,82 +6236,6 @@ var __fvpPlaylistPanel = (() => {
     const asked = panel.core.setModeOverride(null);
     if (asked) panel.setStatus(`Going back to the snippet's ${modeName(panel.core.defaultMode)} mode...`, 0);
     else if (asked === false) panel.setStatus("The mode can only be changed in a Creator SDK world.");
-  }
-
-  // src/playlist-panel/actions-playback.ts
-  function changeTrack(panel, delta) {
-    const player = panel.core.player;
-    if (!player || !player.playlist || !player.playlist.length) return;
-    const len = player.playlist.length;
-    const currentTrack = player.currentTrack || 0;
-    const index = (currentTrack + delta + len) % len;
-    const playing = player.playlist[currentTrack];
-    send(panel, Commands.SET_TRACK, delta > 0 ? { index, next: true, current: playing && playing.link } : index);
-  }
-  function trackLength(panel) {
-    const p = panel.core.player;
-    return panel.core.liveEnd(Date.now() / 1e3 - panel.clockSkew) || p && p.duration || 0;
-  }
-  function currentPlaybackTime(panel) {
-    const p = panel.core.player;
-    if (!p) return 0;
-    return p.paused ? p.currentTime || 0 : Date.now() / 1e3 - panel.clockSkew - (p.lastStartTime || 0);
-  }
-  function liveRange(panel) {
-    return panel.core.liveRange(Date.now() / 1e3 - panel.clockSkew);
-  }
-  function doSeek(panel) {
-    if (!isHost(panel)) {
-      panel.setStatus("Only the host can seek.");
-      return;
-    }
-    const range = liveRange(panel);
-    const t = parseTime(range ? String(panel.seekQuery || "").trim().replace(/^-/, "") : panel.seekQuery);
-    if (t === null) {
-      panel.setStatus("Enter a time in seconds (95) or mm:ss (1:35).");
-      return;
-    }
-    if (range) {
-      send(panel, Commands.SET_TIME, range.end - t);
-      panel.setStatus(t < 15 ? "Going live" : `Going to ${timeCode(t)} before live`);
-      return;
-    }
-    send(panel, Commands.SET_TIME, t);
-    panel.setStatus(`Seeking to ${timeCode(t)}`);
-  }
-  function goLive(panel) {
-    if (!isHost(panel)) {
-      panel.setStatus("Only the host can go to the live point.");
-      return;
-    }
-    if (!liveRange(panel)) return;
-    send(panel, Commands.SET_TIME, 1e9);
-    panel.setStatus("Going live");
-  }
-  function seekBy(panel, delta) {
-    if (!isHost(panel)) {
-      panel.setStatus("Only the host can seek.");
-      return;
-    }
-    const p = panel.core.player;
-    if (!p || !p.playlist || !p.playlist.length) return;
-    const end = trackLength(panel);
-    const t = Math.max(0, end > 0 ? Math.min(end, currentPlaybackTime(panel) + delta) : currentPlaybackTime(panel) + delta);
-    send(panel, Commands.SET_TIME, t);
-  }
-  function confirmReplace(panel) {
-    const r = panel.pendingReplacement;
-    if (!r) return;
-    send(panel, Commands.REPLACE_VIDEO, { originalLink: r.original.link, alternativeVideo: r.alternative });
-    dismissReplace(panel);
-  }
-  function dismissReplace(panel) {
-    panel.pendingReplacement = null;
-    panel.render();
-  }
-  function ytVideoNow(panel) {
-    const link2 = typeof panel.core.screenLink === "function" ? panel.core.screenLink() : "";
-    return link2 && window.MediaSources ? MediaSources.youtubeId(link2) || "" : "";
   }
 
   // src/playlist-panel/actions-add.ts

@@ -232,7 +232,7 @@ async function hostSkip(app, ws, isForward) {
     } else {
       player.lastStartTime -= delta;
       newCurrentTime = now - player.lastStartTime;
-      if (track.live && end > 0 && newCurrentTime > end) {
+      if (end > 0 && newCurrentTime > end) {
         newCurrentTime = end;
         player.lastStartTime = now - end;
       }

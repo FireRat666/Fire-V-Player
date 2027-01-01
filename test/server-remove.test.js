@@ -71,3 +71,16 @@ test('the playing one: the next plays from its start, and after the last one the
 test('a message may be at most 1 MiB', () => {
   assert.match(fs.readFileSync(path.join(__dirname, '../server/app.js'), 'utf8'), /maxPayload: 1024 \* 1024/);
 });
+
+test('skipping past the end stops at it, so the next video starts from its beginning', async () => {
+  const r = room(['a', 'b'], 0);
+  const now = Date.now() / 1000;
+  Object.assign(r.player.playlist[0], { duration: 60000 });
+  r.player.lastStartTime = now - 58;
+  await require('../server/handlers/hostHandler.js').hostSkip(r.app, r.host, true);
+  const [name, data] = r.host.sent[0];
+  assert.equal(name, 'host-seek');
+  assert.equal(data.newCurrentTime, 60);
+  assert.ok(Math.abs(data.skipped - 2) < 0.5);
+  assert.ok(Math.abs(r.player.lastStartTime - (now - 60)) < 0.5);
+});

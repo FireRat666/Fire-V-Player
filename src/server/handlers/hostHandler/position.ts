@@ -71,8 +71,8 @@ export async function hostSkip(app: HostAppLike, ws: HostSocket, isForward: bool
       // To skip forward in time, we subtract from the start timestamp.
       player.lastStartTime -= delta;
       newCurrentTime = now - player.lastStartTime;
-      // A live video can't go past its live point.
-      if (track.live && end > 0 && newCurrentTime > end) {
+      // Not past its end, or the next video would start that far in, nor a live video's live point.
+      if (end > 0 && newCurrentTime > end) {
         newCurrentTime = end;
         player.lastStartTime = now - end;
       }

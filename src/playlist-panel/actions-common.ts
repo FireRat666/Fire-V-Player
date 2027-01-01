@@ -106,7 +106,14 @@ export function canAdd(panel: PanelState): boolean {
 export function send(panel: PanelState, path: string, data?: unknown): boolean {
   const msg: OutgoingMessage = { path };
   if (data !== undefined) msg.data = data;
-  return panel.core.sendMessage(msg);
+  const sent = panel.core.sendMessage(msg);
+  // Said after the words of whatever was pressed ("Added ..."), which would be wrong.
+  if (sent === false) {
+    Promise.resolve().then(() => {
+      if (!panel.destroyed) panel.setStatus('Not connected to the server. Reconnecting...', 4000);
+    });
+  }
+  return sent;
 }
 
 // A control for this viewer's player only. The server passes these on to their browser page,

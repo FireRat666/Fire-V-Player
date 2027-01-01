@@ -33,7 +33,9 @@ const ADDED = {
     ['this.sendMessage({path: Commands.SET_WS_TYPE, data: type})', "this.sendMessage(Object.assign({path: Commands.SET_WS_TYPE, data: type}, this.connectedOnce ? { again: true } : {})); this.connectedOnce = true;"],
     ["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"], ['\n  setCaptions(on) {', '\n  updateAvailable() {}\n  updatePlayer() {}\n  setLyrics() {}\n  syncHeadWatch() {}\n  setCaptions(on) {'],
     ['this.setOrDefault("resolution", \'1600\');', "this.setOrDefault('resolution', this.currentScript && this.currentScript.snippet ? '1280' : '1600');"]],
-  'player.orig.txt': [['\n    hideCountdown() {', '\n    updateLyrics() {}\n    hideCountdown() {']],
+  'player.orig.txt': [['\n    hideCountdown() {', '\n    updateLyrics() {}\n    hideCountdown() {'],
+    // Auto Sync off puts the speed back (player-stop-countdown.test.js).
+    ["        this.syncTimeout = null;\n        if (this.statusElement) this.statusElement.style.display = 'none';", "        this.syncTimeout = null;\n        try { if (this.player && this.player.getPlaybackRate() !== 1.0) this.player.setPlaybackRate(1.0); } catch (e) {}\n        if (this.statusElement) this.statusElement.style.display = 'none';"]],
   'media-players.orig.txt': [['\n  loadStream(opts, el) {', '\n  loadBeatSaver() {}\n  loadStream(opts, el) {'],
     // Streams no bigger than the page.
     ['{ liveDurationInfinity: true, loader: NoReferrerLoader } : { liveDurationInfinity: true }',
@@ -43,6 +45,11 @@ const ADDED = {
   'youtube-native.orig.txt': [['\n    whenReady() {', '\n    restWhenIdle() {}\n    whenReady() {']],
   'tubi-native.orig.txt': [['\n    whenReady() {', '\n    restWhenIdle() {}\n    whenReady() {']],
   'playlist-panel.orig.txt': [
+    // Not connected is said after the words of whatever was pressed (panel-disconnected.test.js).
+    ['    return this.core.sendMessage(msg);\n  }', `    const sent = this.core.sendMessage(msg);
+    if (sent === false) Promise.resolve().then(() => { if (!this.destroyed) this.setStatus('Not connected to the server. Reconnecting...', 4000); });
+    return sent;
+  }`],
     // A video is removed by its link, not only its place.
     ['Commands.REMOVE_PLAYLIST_ITEM, i)', 'Commands.REMOVE_PLAYLIST_ITEM, { index: i, link: v.link })'],
     // The offer to update to the server's newer build (update.test.js).

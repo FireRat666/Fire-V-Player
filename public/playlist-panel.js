@@ -1142,8 +1142,8 @@ var __fvpPlaylistPanel = (() => {
     if (panel.searchSource !== "youtube") data.source = panel.searchSource;
     if (panel.searchSource === "tubi" && !isLink && window.isBanter && typeof panel.core.tubiResolver === "function") {
       searchTubiHere(panel, q, data);
-    } else {
-      send(panel, Commands.SEARCH, data);
+    } else if (!askServer(panel, data)) {
+      return;
     }
     console.log(`[PlaylistPanel] Searching for "${q}"...`);
     panel.setStatus("Searching...", 0);
@@ -1179,7 +1179,15 @@ var __fvpPlaylistPanel = (() => {
       return;
     }
     console.log("[PlaylistPanel] No Tubi results from this device, so the server searches.");
-    send(panel, Commands.SEARCH, data);
+    askServer(panel, data);
+  }
+  function askServer(panel, data) {
+    if (send(panel, Commands.SEARCH, data) !== false) return true;
+    if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
+    panel.searchTimer = null;
+    panel.pendingSearchKey = null;
+    panel.render();
+    return false;
   }
 
   // src/playlist-panel/browse-offer.ts
@@ -6034,7 +6042,13 @@ var __fvpPlaylistPanel = (() => {
   function send(panel, path, data) {
     const msg = { path };
     if (data !== void 0) msg.data = data;
-    return panel.core.sendMessage(msg);
+    const sent = panel.core.sendMessage(msg);
+    if (sent === false) {
+      Promise.resolve().then(() => {
+        if (!panel.destroyed) panel.setStatus("Not connected to the server. Reconnecting...", 4e3);
+      });
+    }
+    return sent;
   }
   function sendMine(panel, serverPath, playerPath, data) {
     if (!panel.core.nativeScreen) return send(panel, serverPath, data);

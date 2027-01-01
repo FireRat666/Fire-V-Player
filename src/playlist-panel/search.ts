@@ -152,8 +152,8 @@ export function doSearch(panel: PanelState, songs = false): void {
   // country Tubi doesn't serve), then by the server.
   if (panel.searchSource === 'tubi' && !isLink && window.isBanter && typeof panel.core.tubiResolver === 'function') {
     searchTubiHere(panel, q, data);
-  } else {
-    send(panel, Commands.SEARCH, data);
+  } else if (!askServer(panel, data)) {
+    return;
   }
   console.log(`[PlaylistPanel] Searching for "${q}"...`);
   panel.setStatus('Searching...', 0);
@@ -194,5 +194,16 @@ export async function searchTubiHere(panel: PanelState, q: string, data: SearchR
     return;
   }
   console.log('[PlaylistPanel] No Tubi results from this device, so the server searches.');
-  send(panel, Commands.SEARCH, data);
+  askServer(panel, data);
+}
+
+// Sends a search to the server. Not connected, it's over (send says so): no counting up to a reply
+// that can't come.
+function askServer(panel: PanelState, data: SearchRequestData): boolean {
+  if (send(panel, Commands.SEARCH, data) !== false) return true;
+  if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
+  panel.searchTimer = null;
+  panel.pendingSearchKey = null;
+  panel.render();
+  return false;
 }

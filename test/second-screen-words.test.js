@@ -94,3 +94,21 @@ test('the words go with the player\'s screen, even ones still being made', async
   await going;
   assert.ok(u.made.every(go => go.destroyed));
 });
+
+test('screens that cannot have words, or are gone, take no place from those that can', async () => {
+  const t = load();
+  const ball = n => mesh(`ball${n}`, { x: 2, y: 2, z: 2 }, { x: 2, y: 2, z: 2 }, { x: 2, y: 2, z: 0 });
+  for (let n = 0; n < 9; n++) t.core.secondScreens.add(ball(n));
+  const flat = Array.from({ length: 9 }, () => plane(2, 1.125, { x: 1, y: 1, z: 1 }));
+  flat.forEach(p => t.core.secondScreens.add(p));
+  t.s.lyricsKey = 'one\n';
+  await t.tick();
+  await t.tick();
+  await t.tick();
+  const up = () => t.made.filter(go => !go.destroyed && !go.opts.parent.destroyed);
+  assert.deepEqual(up().map(t.words), Array(8).fill(['one', '', ''])); // still at most 8
+  assert.equal(t.made.filter(go => go.destroyed).length, 9); // each tried once
+  up()[0].opts.parent.destroyed = true;
+  await t.tick();
+  assert.equal(up().length, 8);
+});

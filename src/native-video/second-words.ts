@@ -21,14 +21,26 @@ export function updateSecondWords(s: NativeScreenState): void {
   const caption = s.captionsFailed ? '' : s.captionText || '';
   const key = JSON.stringify([line, next, caption]);
   const all = s.secondWords || (s.secondWords = new Map<BSMaterialComponent, SecondWords>());
+  // The ones with a panel, or getting one: a screen that can't have one, or is gone, takes no place.
+  let used = 0;
+  all.forEach((w, m) => {
+    if (!w.refused && !(m.gameObject && m.gameObject.destroyed)) used++;
+  });
   s.core.secondScreens.forEach(material => {
     let words = all.get(material);
     if (!words) {
       // Made the first time there's something to show on it.
-      if (!(line || next || caption) || all.size >= MAX_SECOND_SCREENS) return;
-      words = { shown: '' };
-      all.set(material, words);
-      makePanel(s, material, words).catch(e => console.warn("[NativeScreen] Couldn't put the words on a second screen:", e));
+      if (!(line || next || caption) || used >= MAX_SECOND_SCREENS) return;
+      const made: SecondWords = (words = { shown: '' });
+      all.set(material, made);
+      used++;
+      makePanel(s, material, made)
+        .catch(e => console.warn("[NativeScreen] Couldn't put the words on a second screen:", e))
+        .then(() => {
+          if (made.root || s.destroyed) return;
+          made.refused = true;
+          updateSecondWords(s); // another screen may have its place
+        });
     }
     if (!words.root || !words.go || words.shown === key) return;
     words.shown = key;

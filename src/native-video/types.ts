@@ -84,6 +84,8 @@ export interface LyricsPanel {
 export interface SecondWords extends Partial<Omit<LyricsPanel, 'ui'>> {
   caption?: ScreenUILabel;
   shown: string;
+  /** It can't have a panel (not a flat rectangle), and isn't tried again. */
+  refused?: boolean;
 }
 
 export interface PageVideoWant {

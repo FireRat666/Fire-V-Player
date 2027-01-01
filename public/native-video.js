@@ -946,13 +946,22 @@ ${title}`
     const caption = s.captionsFailed ? "" : s.captionText || "";
     const key = JSON.stringify([line, next, caption]);
     const all = s.secondWords || (s.secondWords = /* @__PURE__ */ new Map());
+    let used = 0;
+    all.forEach((w, m) => {
+      if (!w.refused && !(m.gameObject && m.gameObject.destroyed)) used++;
+    });
     s.core.secondScreens.forEach((material) => {
       let words = all.get(material);
       if (!words) {
-        if (!(line || next || caption) || all.size >= MAX_SECOND_SCREENS) return;
-        words = { shown: "" };
-        all.set(material, words);
-        makePanel(s, material, words).catch((e) => console.warn("[NativeScreen] Couldn't put the words on a second screen:", e));
+        if (!(line || next || caption) || used >= MAX_SECOND_SCREENS) return;
+        const made = words = { shown: "" };
+        all.set(material, made);
+        used++;
+        makePanel(s, material, made).catch((e) => console.warn("[NativeScreen] Couldn't put the words on a second screen:", e)).then(() => {
+          if (made.root || s.destroyed) return;
+          made.refused = true;
+          updateSecondWords(s);
+        });
       }
       if (!words.root || !words.go || words.shown === key) return;
       words.shown = key;

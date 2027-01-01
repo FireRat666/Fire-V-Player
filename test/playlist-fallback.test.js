@@ -447,3 +447,18 @@ test('server AUTO_SYNC_STATE_CHANGED only forwards to space sockets, not playlis
   await app.parseMessage({ path: Commands.AUTO_SYNC_STATE_CHANGED, data: { enabled: false } }, playerSock);
   assert.deepEqual(sent, [{ type: 'space', uid: 'u1', cmd: Commands.AUTO_SYNC_STATE_CHANGED, data: { enabled: false } }]);
 });
+
+test('the Singers button has a place to go by default however the scale is written', () => {
+  const placeFor = scale => {
+    const env = makeEnv();
+    env.core.parseParams(env.makeScript(scale ? { scale } : {}));
+    const place = env.core.params['singer-button-position'];
+    env.cleanup();
+    return place;
+  };
+  const usual = placeFor('');
+  assert.equal(usual, '0 -0.335 3');
+  assert.equal(placeFor('2 2 2'), '0 -0.67 3');
+  assert.equal(placeFor('2, 2, 2'), '0 -0.67 3');
+  assert.ok(!placeFor('2').includes('NaN'));
+});

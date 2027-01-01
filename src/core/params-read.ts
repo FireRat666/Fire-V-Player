@@ -14,7 +14,7 @@ export function parseParams(core: CoreState, currentScript: CurrentScriptLike): 
   core.setOrDefault('position', '0 0 0');
   core.setOrDefault('rotation', '0 0 0');
   core.setOrDefault('scale', '1 1 1');
-  const yScale = Number(String(core.params.scale).split(' ')[1]);
+  const yScale = core.vec3(core.params.scale, [1, 1, 1])[1];
   core.setOrDefault('singer-button-position', `0 ${-yScale * 0.335} 3`);
   core.setOrDefault('singer-button-rotation', '-30 180 0');
   // "world": the singer button's position and rotation are world values (set by snippet.js),

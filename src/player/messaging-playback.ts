@@ -57,6 +57,7 @@ export function skipHere(p: PlayerState, json: IncomingPlayerMessage): void {
 /** The room's state: all of it on joining, or what changed. */
 export function playbackUpdate(p: PlayerState, json: IncomingPlayerMessage): void {
   const data = json.data as PlaybackUpdateData;
+  const before = p.playerData;
   // If this is the very first message a client gets, it should replace its state.
   // For all subsequent updates, it should merge, because some updates might be
   // partial (e.g., not including the full playlist).
@@ -86,7 +87,34 @@ export function playbackUpdate(p: PlayerState, json: IncomingPlayerMessage): voi
     p.player!.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
   }
   // The initial sync waits for the player (startPlaying), unless the player was first.
-  if (data.type === 'initial-sync' && p.readyToPlay && !p.previewVideo) p.playInitialSync();
+  if (data.type === 'initial-sync' && p.readyToPlay && !p.previewVideo) {
+    if (p.initialSyncComplete) catchUp(p, before);
+    else p.playInitialSync();
+  }
+}
+
+/** The room's state again, after a dropped connection: what changed meanwhile wasn't heard here. */
+function catchUp(p: PlayerState, before: PlayerState['playerData']): void {
+  const now = p.playerData;
+  if (!now) return;
+  const list = now.playlist || [];
+  const track = list[now.currentTrack || 0];
+  if (!track) {
+    if (before && before.playlist && before.playlist.length) p.player!.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
+    return;
+  }
+  if (!p.currentVideo || p.currentVideo.link !== track.link) {
+    if (p.holdTimer) p.endHold();
+    p.initialSyncComplete = false;
+    p.playInitialSync();
+  } else if (before && !!before.paused !== !!now.paused) {
+    if (now.paused) p.holdPausedAt(Number(now.currentTime) || 0);
+    else {
+      p.endPausedFrame(false);
+      p.player!.playVideo();
+      p.syncAfterLoad();
+    }
+  }
 }
 
 /** The room moved to another track, or started this one again. */

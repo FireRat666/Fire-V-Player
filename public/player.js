@@ -806,6 +806,7 @@ var __fvpPlayer = (() => {
   }
   function playbackUpdate(p, json) {
     const data = json.data;
+    const before = p.playerData;
     if (data.type === "initial-sync") {
       p.playerData = data.video;
     } else {
@@ -819,7 +820,32 @@ var __fvpPlayer = (() => {
     if (data.type === "stop" && p.readyToPlay && !p.previewVideo) {
       p.player.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
     }
-    if (data.type === "initial-sync" && p.readyToPlay && !p.previewVideo) p.playInitialSync();
+    if (data.type === "initial-sync" && p.readyToPlay && !p.previewVideo) {
+      if (p.initialSyncComplete) catchUp(p, before);
+      else p.playInitialSync();
+    }
+  }
+  function catchUp(p, before) {
+    const now = p.playerData;
+    if (!now) return;
+    const list = now.playlist || [];
+    const track = list[now.currentTrack || 0];
+    if (!track) {
+      if (before && before.playlist && before.playlist.length) p.player.loadVideoById(p.core.getId(SILENCE_VIDEO_URL), 0);
+      return;
+    }
+    if (!p.currentVideo || p.currentVideo.link !== track.link) {
+      if (p.holdTimer) p.endHold();
+      p.initialSyncComplete = false;
+      p.playInitialSync();
+    } else if (before && !!before.paused !== !!now.paused) {
+      if (now.paused) p.holdPausedAt(Number(now.currentTime) || 0);
+      else {
+        p.endPausedFrame(false);
+        p.player.playVideo();
+        p.syncAfterLoad();
+      }
+    }
   }
   function trackChanged(p, json) {
     const data = json.data;

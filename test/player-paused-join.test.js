@@ -124,3 +124,30 @@ test('no frame within the limit: it pauses at the room\'s point anyway', () => {
   p.endPausedFrame(true); // what the timer does
   assert.deepEqual(did, ['pause', 'seek 42', 'unmute']);
 });
+
+test('connected again, the page plays what the room does now', () => {
+  const { p, did, clear } = page({ paused: false });
+  const OTHER = { link: 'https://www.youtube.com/watch?v=aaaaaaaaaaa', title: 'Next', duration: 200000 };
+  const now = Date.now() / 1000;
+  const sync = video => p.parseMessage(JSON.stringify({ path: 'playback-update', data: { type: 'initial-sync', video: { currentTrack: 0, paused: false, currentTime: 60, lastStartTime: now - 60, ...video } } }));
+  const song = p.playerData.playlist[0];
+  p.syncAfterLoad = () => did.push('sync');
+  p.holdPausedAt = t => did.push(`hold ${t}`);
+  p.playVidya(0, 5, true);
+  p.initialSyncComplete = true;
+  clear();
+  sync({ playlist: [song] }); // nothing changed (Refresh): the viewer's screen is left alone
+  assert.deepEqual(did, []);
+  sync({ playlist: [OTHER] });
+  assert.ok(did.includes('load 60') || did.some(d => /^load 60/.test(d)), did.join());
+  assert.equal(p.currentVideo.link, OTHER.link);
+  clear();
+  sync({ playlist: [OTHER], paused: true });
+  assert.deepEqual(did, ['hold 60']);
+  clear();
+  sync({ playlist: [OTHER] });
+  assert.deepEqual(did, ['play', 'sync']);
+  clear();
+  sync({ playlist: [] });
+  assert.deepEqual(did, ['load 0']);
+});

@@ -25,7 +25,11 @@ export async function parseMessage(app: App, msg: IncomingWsMessage, ws: AppSock
   }
   // A page sends its first messages together. While its room loads from the database, the rest
   // wait: the host's "space" would otherwise find no room, and the host count as away.
-  if (ws.joining && msg.path !== Commands.INSTANCE) await ws.joining;
+  if (ws.joining && msg.path !== Commands.INSTANCE) {
+    await ws.joining;
+    // It closed meanwhile, and has been taken out of the room: a host who left isn't back.
+    if (ws.readyState === 3) return;
+  }
   switch (msg.path) {
     case Commands.INSTANCE:
       // Not a name every object already has ("__proto__"): the rooms are kept by name in one.

@@ -49,6 +49,18 @@ test("the host's space message waits for the room to load, so they don't count a
   assert.ok(!app.videoPlayers['host-back'].takeoverTimeout);
 });
 
+test('a host who leaves while the room loads is not taken for back', async () => {
+  const ws = socket();
+  const all = [join(ws, 'host-gone', 'h'), app.parseMessage({ path: 'set-ws-type', data: 'space' }, ws)];
+  ws.readyState = 3;
+  app.handleClose(ws, 1006, '');
+  await Promise.all(all);
+  const player = app.videoPlayers['host-gone'];
+  assert.equal(player.hostConnected, false);
+  assert.ok(player.takeoverTimeout, 'others can still take over');
+  assert.equal(player.sockets.length, 0);
+});
+
 test('a viewer who leaves while the room loads is not left in it', async () => {
   const ws = socket();
   const joining = join(ws, 'gone', 'x');

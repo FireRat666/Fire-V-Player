@@ -320,7 +320,10 @@ async function parseMessage(app2, msg, ws) {
     console.log(`[BLACKLIST] Ignored ${msg.path} from ${ws.u ? ws.u.name : "unknown"} (${ws.u ? ws.u.id : "N/A"}).`);
     return;
   }
-  if (ws.joining && msg.path !== Commands.INSTANCE) await ws.joining;
+  if (ws.joining && msg.path !== Commands.INSTANCE) {
+    await ws.joining;
+    if (ws.readyState === 3) return;
+  }
   switch (msg.path) {
     case Commands.INSTANCE:
       if (msg.u && !Object.prototype.hasOwnProperty.call(Object.prototype, String(msg.data))) {

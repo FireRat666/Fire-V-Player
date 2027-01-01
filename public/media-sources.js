@@ -292,7 +292,7 @@ var MediaSources = (() => {
         id = u.searchParams.get("bvid") || (/^\d{1,12}$/.test(aid) ? `av${aid}` : "");
       } else {
         const i = parts.indexOf("video");
-        if (i === 0 || i === 1 && /^[a-z]{2}(-[a-z]{2})?$/i.test(parts[0])) id = parts[i + 1] || "";
+        if (i === 0 || i === 1 && /^[a-z]{2,3}(-[a-z0-9]{2,8}){0,2}$/i.test(parts[0])) id = parts[i + 1] || "";
       }
       if (/^BV[0-9A-Za-z]{10}$/.test(id)) return { type: "bilibili", id, part };
       if (/^av\d{1,12}$/i.test(id)) return { type: "bilibili", id: id.toLowerCase(), part };

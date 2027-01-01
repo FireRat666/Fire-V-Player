@@ -157,7 +157,7 @@ const TITLE_EXTRAS = [
   /^SomaFM( Player)?\s*[:|-]\s*/i,
   /\s+-\s+Song Download.*$/i, // JioSaavn
   /\s+:\s+Free Download.*$/i, // the Internet Archive
-  /_哔哩哔哩.*$/,
+  /_(哔哩哔哩.*|Bilibili)$/i,
   /\s+on Vimeo$/i,
   /\s*[-–|•·@]\s*(YouTube|Twitch|Vimeo|Library of Congress|NASA\+?|ESO|ESA\/Hubble|BeatSaver(\.com)?|Audius|Mixcloud|JioSaavn|radio-browser\.info|SomaFM|Rcast(\.net)?|OndaCast)\s*$/i
 ];
@@ -209,8 +209,12 @@ function pageOffer(panel: PanelState, media: DetectedMedia, msg: SiteBrowserMess
   if (media.type === 'owncast') {
     return { link: `${page}#owncast`, title: pageTitle(panel, msg.title, 'Live stream'), kind: 'link' };
   }
-  const part = media.type === 'bilibili' && Number(media.part) > 1 ? `?p=${media.part}` : '';
-  return { link: page + part, title: pageTitle(panel, msg.title, song ? 'Song' : 'Video'), kind: song ? 'song' : 'link' };
+  if (media.type === 'bilibili') {
+    // Without the site's language (/zh-Hans/video/...), as the server keeps it.
+    const part = Number(media.part) > 1 ? `?p=${media.part}` : '';
+    return { link: `https://www.bilibili.com/video/${media.id}/${part}`, title: pageTitle(panel, msg.title, 'Video'), kind: 'link' };
+  }
+  return { link: page, title: pageTitle(panel, msg.title, song ? 'Song' : 'Video'), kind: song ? 'song' : 'link' };
 }
 
 // Asks the server whether a station can play here, and again every RADIO_CHECK_RETRY_MS while

@@ -385,15 +385,26 @@ var FireSiteBrowser = (() => {
       send({ type: 'station', id: m[1], name: name ? String(name.textContent || '').trim() : '', genre: '' });
     }, true);
   }
-  // Owncast's directory opens each stream in a new tab, which there are none of here.
-  if (/^(owncast\\.directory|directory\\.owncast\\.online)$/.test(location.hostname)) {
-    document.addEventListener('click', function (e) {
-      var a = e.target && e.target.closest && e.target.closest('a[target="_blank"]');
-      if (!a || !/^https?:/.test(a.href)) return;
-      e.preventDefault(); e.stopPropagation();
-      location.href = a.href;
-    }, true);
-  }
+  // New tabs and windows open here instead, as Browse has one window and a press would do nothing:
+  // Bilibili opens every video in a new tab and its front page's search in a new window, and
+  // Owncast's directory each stream. Not a file for a radio app, which would only download.
+  var LIST_FILE = /\\.(m3u8?|pls|xspf|asx|ram|qtl)$/i;
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest && e.target.closest('a[target]');
+    if (!a || e.button || /^_(self|top|parent)$/i.test(a.target) || a.hasAttribute('download')) return;
+    if (/^https?:$/.test(a.protocol) && !LIST_FILE.test(a.pathname)) a.target = '_self';
+  }, true);
+  var openWindow = window.open;
+  // Only the site's own pages, and only for a press: the rest are adverts. The radio sites' are
+  // small players for stations, which are offered from their Play buttons (below).
+  window.open = function (url) {
+    var to = null, active = navigator.userActivation, site = function (host) { return host.split('.').slice(-2).join('.'); };
+    try { to = url ? new URL(String(url), location.href) : null; } catch (e) {}
+    if (!to || !/^https?:$/.test(to.protocol) || site(to.hostname) !== site(location.hostname) || LIST_FILE.test(to.pathname) ||
+      (active && !active.isActive) || /(shoutcast|internet-radio)\\.com$/.test(location.hostname)) return openWindow.apply(window, arguments);
+    location.href = to.href;
+    return window;
+  };
   // internet-radio.com plays a station from its Play button, which holds the stream. Its own player
   // plays it here too, but one it opens in a popup (an http stream) would open nothing here.
   if (/internet-radio\\.com$/.test(location.hostname)) {
@@ -424,6 +435,13 @@ var FireSiteBrowser = (() => {
     if (!o || !o.text) return;
     bar = document.createElement('div');
     bar.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:2147483647;display:flex;align-items:center;padding:12px 18px;background:rgba(21,101,192,0.96);color:#fff;font:22px sans-serif;box-shadow:0 2px 12px rgba(0,0,0,0.5)';
+    // Back to the search results or list it was opened from, as Browse has no buttons of its own.
+    if (window.history && window.history.length > 1) {
+      var back = button('←', '#455a64', function () { history.back(); });
+      back.style.marginLeft = '0';
+      back.style.marginRight = '14px';
+      bar.appendChild(back);
+    }
     var label = document.createElement('div');
     label.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
     label.textContent = o.text;

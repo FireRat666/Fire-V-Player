@@ -90,7 +90,7 @@ export function detect(link: string): DetectedMedia | null {
     return { type: 'file', url: `https://btv.rspark.cn/?url=${encodeURIComponent(page)}`, bilibili: page };
   }
 
-  // Bilibili: bilibili.com/video/<BV id or av id>/ (also /en/video/... and the like, ?p=<part>),
+  // Bilibili: bilibili.com/video/<BV id or av id>/ (also /en/video/..., /zh-Hans/video/... and the like, ?p=<part>),
   // and its embed player, player.bilibili.com/player.html?bvid=<BV id> (or aid=<number>)&p=<part>.
   if (host === 'bilibili.com' || host === 'player.bilibili.com') {
     const part = Math.max(1, Math.min(999, parseInt(u.searchParams.get('p') || u.searchParams.get('page') || '1', 10) || 1));
@@ -100,7 +100,7 @@ export function detect(link: string): DetectedMedia | null {
       id = u.searchParams.get('bvid') || (/^\d{1,12}$/.test(aid) ? `av${aid}` : '');
     } else {
       const i = parts.indexOf('video');
-      if (i === 0 || (i === 1 && /^[a-z]{2}(-[a-z]{2})?$/i.test(parts[0]))) id = parts[i + 1] || '';
+      if (i === 0 || (i === 1 && /^[a-z]{2,3}(-[a-z0-9]{2,8}){0,2}$/i.test(parts[0]))) id = parts[i + 1] || '';
     }
     if (/^BV[0-9A-Za-z]{10}$/.test(id)) return { type: 'bilibili', id, part };
     if (/^av\d{1,12}$/i.test(id)) return { type: 'bilibili', id: id.toLowerCase(), part };

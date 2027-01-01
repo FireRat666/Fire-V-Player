@@ -1323,7 +1323,7 @@ var __fvpPlaylistPanel = (() => {
     // JioSaavn
     /\s+:\s+Free Download.*$/i,
     // the Internet Archive
-    /_哔哩哔哩.*$/,
+    /_(哔哩哔哩.*|Bilibili)$/i,
     /\s+on Vimeo$/i,
     /\s*[-–|•·@]\s*(YouTube|Twitch|Vimeo|Library of Congress|NASA\+?|ESO|ESA\/Hubble|BeatSaver(\.com)?|Audius|Mixcloud|JioSaavn|radio-browser\.info|SomaFM|Rcast(\.net)?|OndaCast)\s*$/i
   ];
@@ -1368,8 +1368,11 @@ var __fvpPlaylistPanel = (() => {
     if (media.type === "owncast") {
       return { link: `${page}#owncast`, title: pageTitle(panel, msg.title, "Live stream"), kind: "link" };
     }
-    const part = media.type === "bilibili" && Number(media.part) > 1 ? `?p=${media.part}` : "";
-    return { link: page + part, title: pageTitle(panel, msg.title, song ? "Song" : "Video"), kind: song ? "song" : "link" };
+    if (media.type === "bilibili") {
+      const part = Number(media.part) > 1 ? `?p=${media.part}` : "";
+      return { link: `https://www.bilibili.com/video/${media.id}/${part}`, title: pageTitle(panel, msg.title, "Video"), kind: "link" };
+    }
+    return { link: page, title: pageTitle(panel, msg.title, song ? "Song" : "Video"), kind: song ? "song" : "link" };
   }
   function askRadioCheck(panel, link2) {
     if (panel.radioCheckTimer) clearTimeout(panel.radioCheckTimer);

@@ -173,3 +173,54 @@ test('an unlisted Vimeo video keeps the key it needs to play', () => {
     assert.equal(MediaSources.detect(link).hash, /h=|\/abc/.test(url) ? 'abcdef1234' : '', url);
   }
 });
+
+test("Bilibili's pages in any language offer the video, by its plain link", () => {
+  for (const lang of ['', 'en/', 'zh-Hans/', 'zh-Hant/', 'zh-cn/']) {
+    const url = `https://www.bilibili.com/${lang}video/BV1upyeYwEZ7/?spm_id_from=333.337`;
+    assert.deepEqual(browse({ allowMature: true }).page(url, '标题_哔哩哔哩_bilibili'), ['https://www.bilibili.com/video/BV1upyeYwEZ7/', '标题', 'link']);
+  }
+  assert.equal(browse({ allowMature: true }).page('https://www.bilibili.com/en/video/BV1upyeYwEZ7/', 'Big Buck Bunny_Bilibili')[1], 'Big Buck Bunny');
+  assert.equal(MediaSources.detect('https://www.bilibili.com/read/video/BV1upyeYwEZ7/x'), null, 'not any first part');
+});
+
+test('what a site opens in a new tab or window opens in Browse\'s own', () => {
+  const { PAGE_SCRIPT } = bundle('src/site-browser/page-script.ts');
+  const open = (href, { active = true } = {}) => {
+    const clicks = [], opened = [];
+    const location = new URL(href);
+    const sandbox = {
+      console, Date, JSON, URL, location: { href: location.href, hostname: location.hostname, pathname: location.pathname, origin: location.origin },
+      navigator: { userActivation: { isActive: active } }, setInterval() {}, clearTimeout() {}, setTimeout() {}, HTMLMediaElement: function () {},
+      document: { title: '', body: {}, addEventListener: (type, fn) => { if (type === 'click') clicks.push(fn); }, querySelectorAll: () => [], documentElement: {} },
+      addEventListener() {}, O: { sendMessage() {} }, open: (...args) => { opened.push(args[0]); return null; }
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(PAGE_SCRIPT, sandbox);
+    return {
+      /** Presses a link, and says where it opens then. */
+      press(to, target = '_blank', extra = {}) {
+        const u = new URL(to);
+        const a = { href: u.href, protocol: u.protocol, pathname: u.pathname, target, hasAttribute: () => false, querySelectorAll: () => [], matches: () => true, getAttribute: () => to, ...extra };
+        a.closest = s => (s === 'a[target]' ? a : null);
+        clicks.forEach(fn => fn({ target: a, button: 0, preventDefault() {}, stopPropagation() {} }));
+        return a.target;
+      },
+      window(to) { sandbox.window.open(to); return [sandbox.location.href, opened.length]; }
+    };
+  };
+  const results = 'https://search.bilibili.com/all?keyword=x';
+  const p = open(results);
+  assert.equal(p.press('https://www.bilibili.com/zh-Hans/video/BV1upyeYwEZ7/'), '_self');
+  assert.equal(p.press('https://www.bilibili.com/video/BV1upyeYwEZ7/', 'video'), '_self', 'a tab with a name too');
+  assert.equal(p.press('https://www.bilibili.com/', '_top'), '_top');
+  assert.equal(p.press('https://x.test/radio.pls'), '_blank', 'a radio app\'s file');
+  assert.equal(p.press('https://x.test/a.html', '_blank', { hasAttribute: n => n === 'download' }), '_blank');
+  assert.equal(open('https://owncast.directory/').press('https://live.example.org/'), '_self', 'each stream is on a site of its own');
+  // The front page's search, asked for without "https:".
+  assert.deepEqual(open('https://www.bilibili.com/').window('//search.bilibili.com/all?keyword=x'), [results, 0]);
+  // An advert's window, one nobody pressed for, one with no address yet and a radio site's small player stay as they were.
+  assert.deepEqual(open(results).window('https://ads.test/'), [results, 1]);
+  assert.deepEqual(open(results, { active: false }).window('https://www.bilibili.com/'), [results, 1]);
+  assert.deepEqual(open(results).window(''), [results, 1]);
+  assert.deepEqual(open('https://www.internet-radio.com/').window('https://www.internet-radio.com/player/'), ['https://www.internet-radio.com/', 1]);
+});

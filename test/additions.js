@@ -288,8 +288,10 @@ var newWords = panel => {
     ['module.exports = { search, ', 'const searchAudio = async term => [];\nmodule.exports = { search, searchAudio, ']
   ],
   'site-browser.orig.txt': [
-    ['  // internet-radio.com plays a station', `${between('src/site-browser/page-script.ts', "  // Owncast's directory opens", '  // internet-radio.com plays a station')}  // internet-radio.com plays a station`],
+    ['  // internet-radio.com plays a station', `${between('src/site-browser/page-script.ts', '  // New tabs and windows open here', '  // internet-radio.com plays a station')}  // internet-radio.com plays a station`],
     ["name: 'internet-radio.com' }\n", `name: 'internet-radio.com' },\n${between('src/site-browser/constants.ts', '  soundcloud:', '\n};')}\n`],
+    // The way back (browse-sites.test.js).
+    ["    var label = document.createElement('div');\n    label.style.cssText = 'flex:1;", `${between('src/site-browser/page-script.ts', '    // Back to the search results', "    var label = document").split('\\\\u').join('\\\\u')}    var label = document.createElement('div');\n    label.style.cssText = 'flex:1;`],
     // How the page says where it is: what it sends is in browse-sites.test.js.
     [between('test/fixtures/site-browser.orig.txt', '  // A site that changes page without', '  setInterval(checkPage'),
       between('src/site-browser/page-script.ts', '  // A site that changes page without', '  setInterval(checkPage')],

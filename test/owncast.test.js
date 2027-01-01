@@ -118,7 +118,7 @@ test('a pasted stream is added by its marked link, and one for adults only where
   delete require.cache[file('media')];
 });
 
-test("Browse marks an Owncast site's address, and keeps the directory's links in its window", () => {
+test("Browse marks an Owncast site's address", () => {
   const module = { exports: {} };
   vm.runInNewContext(esbuild.buildSync({ entryPoints: [path.join(ROOT, 'src/site-browser/page-script.ts')], bundle: true, write: false, format: 'cjs', platform: 'node' }).outputFiles[0].text, { module, exports: module.exports });
   const run = (url, extra = {}) => {
@@ -139,9 +139,5 @@ test("Browse marks an Owncast site's address, and keeps the directory's links in
   assert.equal(run('https://live.example.org/', own).page, LINK);
   assert.equal(run('https://live.example.org/admin', own).page, 'https://live.example.org/admin');
   assert.equal(run('https://live.example.org/').page, 'https://live.example.org/');
-  const dir = run('https://owncast.directory/');
-  let stopped = 0;
-  const e = { preventDefault: () => stopped++, stopPropagation() {}, target: { closest: s => (s === 'a[target="_blank"]' ? { href: 'https://live.example.org/' } : null) } };
-  dir.clicks.at(-1)(e);
-  assert.deepEqual([dir.location.href, stopped], ['https://live.example.org/', 1]);
+  // (That a stream's link stays in the window is in browse-sites.test.js.)
 });

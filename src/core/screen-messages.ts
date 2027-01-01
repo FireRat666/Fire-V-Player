@@ -74,6 +74,8 @@ export function onBrowserMessage(core: CoreState, e: BSBrowserMessageEvent | nul
     if (volumeShare().used && !core.blocked && !core.nativeScreen) {
       Promise.resolve(core.sendVolume('world')).catch(() => {});
     }
+    // Auto Sync is off on a page just loaded: on again where this viewer has it on.
+    if (core.autoSync === true) Promise.resolve(core.sendBrowserMessage({ path: Commands.AUTO_SYNC, data: true })).catch(() => {});
     core.sendPreviewToPage();
     if (b.previewResume && core.previewResume === b.previewResume) core.previewResume = null;
   }

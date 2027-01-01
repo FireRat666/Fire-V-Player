@@ -3083,6 +3083,8 @@ var __fvpCore = (() => {
         Promise.resolve(core.sendVolume("world")).catch(() => {
         });
       }
+      if (core.autoSync === true) Promise.resolve(core.sendBrowserMessage({ path: Commands.AUTO_SYNC, data: true })).catch(() => {
+      });
       core.sendPreviewToPage();
       if (b.previewResume && core.previewResume === b.previewResume) core.previewResume = null;
     }

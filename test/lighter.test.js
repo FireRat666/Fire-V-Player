@@ -267,3 +267,21 @@ for (const [file, cls, ready] of [['youtube-native.js', 'FireYouTubeResolver', '
     assert.equal([...timers.all.values()].filter(t => t.ms === IDLE).length, 0);
   });
 }
+
+test('Monochrome gets a screen that can be clicked, for its check', () => {
+  const { core } = world();
+  for (const [link, clicks] of [['https://monochrome.tf/track/154150918357520384', true], ['https://www.twitch.tv/some_one', true], ['https://vimeo.com/1', false]]) {
+    assert.equal(core.needsClickableScreen(link), clicks, link);
+  }
+});
+
+test('a screen page just loaded has Auto Sync as this viewer has it', async () => {
+  for (const [autoSync, told] of [[true, 1], [false, 0], [undefined, 0]]) {
+    const { s, core } = world();
+    const sent = [];
+    delete core.onBrowserMessage;
+    Object.assign(core, { autoSync, browser: {}, sendPreviewToPage() {}, recieveBrowserMessage() {}, sendBrowserMessage: async m => { sent.push(m); } });
+    core.onBrowserMessage({ detail: { path: s.Commands.SCREEN_PAGE_READY } });
+    assert.equal(sent.filter(m => m.path === s.Commands.AUTO_SYNC && m.data === true).length, told);
+  }
+});

@@ -473,7 +473,7 @@ export class FirePlaylistPanel implements PanelState {
     this.tickTimer = null;
     this.statusTimer = null;
     this.view = 'main'; // 'main' | 'more' | 'info' | 'lyrics'
-    this.autoSync = false;
+    this.autoSync = core.autoSync === true;
     this.seekQuery = '';
     this.linkQuery = '';
     this.pendingReplacement = null;

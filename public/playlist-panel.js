@@ -6508,7 +6508,7 @@ var __fvpPlaylistPanel = (() => {
       this.tickTimer = null;
       this.statusTimer = null;
       this.view = "main";
-      this.autoSync = false;
+      this.autoSync = core.autoSync === true;
       this.seekQuery = "";
       this.linkQuery = "";
       this.pendingReplacement = null;

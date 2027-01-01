@@ -1251,7 +1251,7 @@ test('whoever previews a song sets its lyrics on their own screen, and sings it 
   const start = async v => { panel.previewSong(v); await env.tick(200); };
   const v = { ...song };
   await start(v);
-  assert.deepEqual(sent, [{ path: 'set-lyrics', data: { link: song.link, preview: { title: song.title, duration: song.duration, lyrics: {} }, kept: true } }]);
+  assert.deepEqual(sent, [{ path: 'set-lyrics', data: { link: song.link, preview: { title: song.title, duration: song.duration, lyrics: {}, rev: 1 }, kept: true } }]);
   assert.deepEqual([shown(panel.lyricsBar), shown(panel.previewLyricsRow)], [true, true]);
   assert.match(panel.lyricsBarLabel.text, /^♪ LRCLIB  ·  .*: 0s$/);
   // How it was last corrected, unless they've changed it since.
@@ -1275,6 +1275,15 @@ test('whoever previews a song sets its lyrics on their own screen, and sings it 
   await env.tick(200);
   assert.match(panel.lyricsBarLabel.text, /^♪ lrcmux/);
   assert.match(asked.at(-1), /^\w+:\/\/player\.example\/api\/lyrics\?.*&id=-1$/);
+  // An answer that comes after they've changed something else since asking is too late.
+  await press(next);
+  const { rev } = sent.at(-1).data.preview;
+  await press(later);
+  panel.onMessage({ path: 'lyrics-changed', data: { link: song.link, lyrics: { id: 77 }, preview: true, rev } });
+  assert.deepEqual(cloneData(v.lyrics), { id: -1, offset: 0.25 });
+  await press(next);
+  panel.onMessage({ path: 'lyrics-changed', data: { link: song.link, lyrics: { id: 78 }, preview: true, rev: sent.at(-1).data.preview.rev } });
+  assert.deepEqual(cloneData(v.lyrics), { id: 78 });
   // Picked from the list.
   await press(buttons(panel.lyricsBar)[3]);
   assert.equal(panel.view, 'lyrics');
@@ -1927,4 +1936,33 @@ test('parity: search timeout boundary (120s), search cache expiry (6h), and dona
   });
   const openedUrls = donateSnap.coreCalls.filter(c => c[0] === 'openPage').map(c => c[1]);
   assert.deepStrictEqual(openedUrls, ['https://www.ko-fi.com/firerat', 'https://ko-fi.com/firerat']);
+});
+
+test("Pick Songs on an album searches for its songs, and doesn't ask about it as a list", async () => {
+  const link = 'https://archive.org/details/some_album';
+  for (const karaoke of [false, true]) {
+    const env = createEnv(BUILT_SRC, { karaoke });
+    const { panel } = env;
+    panel.core.getListLink = q => (q === link ? q : null);
+    await panel.build();
+    await panel.open();
+    const sent = [];
+    panel.core.sendMessage = m => { sent.push(cloneData(m)); return true; };
+    panel.browseOffer = { link, title: 'Some Album', kind: 'album' };
+    await panel.addBrowseOffer(false);
+    assert.equal(panel.pendingList, null);
+    assert.deepEqual(sent.map(m => [m.path, m.data.term]), [['search', link]]);
+    // The same link pasted in Search is still asked about.
+    panel.doSearch();
+    assert.equal(!!panel.pendingList, !karaoke);
+    panel.destroy();
+  }
+});
+
+test('the panel shows Auto Sync as it was left, also after an update', async () => {
+  const env = createEnv(BUILT_SRC, {});
+  const { core, constructor: Panel } = env.panel;
+  assert.equal(env.panel.autoSync, false);
+  core.autoSync = true;
+  assert.equal(new Panel(core).autoSync, true);
 });

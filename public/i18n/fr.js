@@ -355,5 +355,6 @@ FVP_STRINGS["fr"] = {
   "{count} skipped": "{count} sauté",
   "{count} video": "{count} vidéo",
   "{count} videos": "{count} vidéos",
-  "{site} is open beside the panel. Open something there to add it.": "{site} est ouvert à côté du panneau. Ouvrez-y quelque chose pour l'ajouter."
+  "{site} is open beside the panel. Open something there to add it.": "{site} est ouvert à côté du panneau. Ouvrez-y quelque chose pour l'ajouter.",
+  "{site} is unreliable and may not be working right now. If a song doesn't play, try another site.": "{site} n'est pas fiable et ne fonctionne peut-être pas en ce moment. Si une chanson ne se lance pas, essayez un autre site."
 };

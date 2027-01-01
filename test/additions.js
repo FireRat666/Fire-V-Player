@@ -45,6 +45,9 @@ const ADDED = {
   'youtube-native.orig.txt': [['\n    whenReady() {', '\n    restWhenIdle() {}\n    whenReady() {']],
   'tubi-native.orig.txt': [['\n    whenReady() {', '\n    restWhenIdle() {}\n    whenReady() {']],
   'playlist-panel.orig.txt': [
+    // A site that often doesn't work says so while it's picked (source-warning.test.js).
+    ["    for (const chip of [...this.recentBtns, this.clearRecentBtn", "    this.sourceWarning = await this.label(this.mainView, '', { display: 'none', color: '#ffd54f', fontSize: '18px', textAlign: 'center', whiteSpace: 'normal', flexShrink: 0, marginTop: '4px' });\n    for (const chip of [...this.recentBtns, this.clearRecentBtn"],
+    ['    this.display(this.searchToolsRow, onSearch);\n', '    this.display(this.searchToolsRow, onSearch);\n    this.display(this.sourceWarning, false);\n'],
     // Not connected is said after the words of whatever was pressed (panel-disconnected.test.js).
     ['    return this.core.sendMessage(msg);\n  }', `    const sent = this.core.sendMessage(msg);
     if (sent === false) Promise.resolve().then(() => { if (!this.destroyed) this.setStatus('Not connected to the server. Reconnecting...', 4000); });
@@ -95,6 +98,7 @@ var newWords = panel => {
   panel.tr('Video');
   panel.tr('JioSaavn');
   panel.tr('Music');
+  panel.tr("{site} is unreliable and may not be working right now. If a song doesn't play, try another site.", {});
   panel.tr('Looking for lyrics...');
   panel.tr('No timed lyrics were found for this song.');
   panel.tr('Pick the lyrics everyone sees.');

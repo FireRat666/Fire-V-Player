@@ -126,6 +126,12 @@ export function showSearchSource(panel: PanelState): void {
     const url = sourceIcon(panel, key);
     if (changed(panel, panel.sourceBtnIcon, 'backgroundImage', url)) panel.sourceBtnIcon.SetStyles({ backgroundImage: url });
   }
+  const unreliable = panel.tab === 'search' && !!SEARCH_SOURCES[key].unreliable;
+  if (unreliable) {
+    const warning = panel.tr("{site} is unreliable and may not be working right now. If a song doesn't play, try another site.", { site: SEARCH_SOURCES[key].label });
+    panel.setText(panel.sourceWarning, `⚠ ${warning}`, true);
+  }
+  panel.display(panel.sourceWarning, unreliable);
   if (!panel.sourceGrid) return;
   if (panel.sourceBtnArrow) {
     const icon = panel.sourceGridOpen ? 'chevron-up' : 'chevron-down';

@@ -1688,7 +1688,7 @@
     }).catch((err) => {
       if (source.destroyed) return;
       console.warn("[MediaSwitch] Monochrome session failed:", err);
-      opts.onError("Couldn't get past Monochrome's check, so this song doesn't play.");
+      opts.onError("Couldn't get past Monochrome's check, so this song doesn't play. Monochrome is unreliable and may not be working right now: try another site.");
     });
   }
   function loadBeatSaver(source, opts, el, url) {

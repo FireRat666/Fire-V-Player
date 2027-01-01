@@ -355,5 +355,6 @@ FVP_STRINGS["zh"] = {
   "{count} skipped": "已跳过 {count} 个",
   "{count} video": "{count} 个视频",
   "{count} videos": "{count} 个视频",
-  "{site} is open beside the panel. Open something there to add it.": "{site} 已在面板旁打开。在那里打开内容即可添加。"
+  "{site} is open beside the panel. Open something there to add it.": "{site} 已在面板旁打开。在那里打开内容即可添加。",
+  "{site} is unreliable and may not be working right now. If a song doesn't play, try another site.": "{site} 不稳定，目前可能无法使用。如果歌曲无法播放，请尝试其他网站。"
 };

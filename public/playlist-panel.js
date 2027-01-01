@@ -147,7 +147,7 @@ var __fvpPlaylistPanel = (() => {
     fantastic: { label: "Fantastic", group: "Music" },
     hayasaka: { label: "Hayasaka", group: "Music" },
     mixcloud: { label: "Mixcloud", group: "Music" },
-    monochrome: { label: "Monochrome", group: "Music" },
+    monochrome: { label: "Monochrome", group: "Music", unreliable: true },
     soundcloud: { label: "SoundCloud", group: "Music" },
     internetradio: { label: "internet-radio.com", group: "Radio" },
     ondacast: { label: "OndaCast", group: "Radio" },
@@ -3041,6 +3041,12 @@ var __fvpPlaylistPanel = (() => {
       const url = sourceIcon(panel, key);
       if (changed(panel, panel.sourceBtnIcon, "backgroundImage", url)) panel.sourceBtnIcon.SetStyles({ backgroundImage: url });
     }
+    const unreliable = panel.tab === "search" && !!SEARCH_SOURCES[key].unreliable;
+    if (unreliable) {
+      const warning = panel.tr("{site} is unreliable and may not be working right now. If a song doesn't play, try another site.", { site: SEARCH_SOURCES[key].label });
+      panel.setText(panel.sourceWarning, `⚠ ${warning}`, true);
+    }
+    panel.display(panel.sourceWarning, unreliable);
     if (!panel.sourceGrid) return;
     if (panel.sourceBtnArrow) {
       const icon = panel.sourceGridOpen ? "chevron-up" : "chevron-down";
@@ -5063,6 +5069,15 @@ var __fvpPlaylistPanel = (() => {
     }
     panel.clearRecentBtn = kitChip(panel, panel.searchToolsRow, "Clear", () => clearRecent(panel), "danger", "close");
     panel.clearResultsBtn = kitChip(panel, panel.searchToolsRow, "Clear Results", () => clearResults(panel), "danger", "close");
+    panel.sourceWarning = await label(panel, panel.mainView, "", {
+      display: "none",
+      color: "#ffd54f",
+      fontSize: "18px",
+      textAlign: "center",
+      whiteSpace: "normal",
+      flexShrink: 0,
+      marginTop: "4px"
+    });
     for (const chip of [...panel.recentBtns, panel.clearRecentBtn, panel.clearResultsBtn]) {
       chip.SetStyles({ marginTop: "2px", marginBottom: "2px" });
     }

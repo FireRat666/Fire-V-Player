@@ -241,7 +241,7 @@ Songs that don't come from YouTube. Nobody needs to log in to any of these.
 - **SoundCloud**: anyone's uploads, covers, remixes and karaoke versions included. Most official uploads by record labels either play only 30 seconds (a message says so) or are copy-protected, which only plays where the screen's browser has Widevine (the screen says so when it doesn't). Another upload of the same song usually plays.
 - **Audius**: independent artists, in full.
 - **Hayasaka**: JioSaavn's songs — Bollywood and Indian music, in full, with their covers. Karaoke versions of them are rare, so most of its songs are for regular playlists.
-- **Monochrome**: songs from monochrome.st, in full, with their covers. Its sound is behind a short Cloudflare check, which may show a box to tick the first time a song plays.
+- **Monochrome**: songs from monochrome.st, in full, with their covers. Its sound is behind a short Cloudflare check, which may show a box to tick the first time a song plays. **It's unreliable**: sometimes nothing plays, on its own site either, and the panel says so while it's picked. If a song doesn't play, use another site.
 - **Archive Music**: music people have uploaded to the Internet Archive, some karaoke packs among it. Each song in an album or pack is listed on its own.
 - **BeatSaver**: the songs of Beat Saber's custom maps. The full recordings, singer included.
 - **Mixcloud** (not in karaoke): DJ sets and radio shows, often hours long. Mixcloud doesn't let some of them skip back.

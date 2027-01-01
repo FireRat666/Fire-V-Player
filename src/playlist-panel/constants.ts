@@ -87,6 +87,8 @@ export interface SearchSourceInfo {
   icon?: string;
   /** Its section in the grid. */
   group: 'Video' | 'Music' | 'Radio';
+  /** Often doesn't work: Search says so while it's picked (see showSearchSource). */
+  unreliable?: boolean;
 }
 
 // What Search can search, in the order its grid shows them: video, music, then radio.
@@ -113,7 +115,7 @@ export const SEARCH_SOURCES: Record<SearchSourceKey, SearchSourceInfo> = {
   fantastic: { label: 'Fantastic', group: 'Music' },
   hayasaka: { label: 'Hayasaka', group: 'Music' },
   mixcloud: { label: 'Mixcloud', group: 'Music' },
-  monochrome: { label: 'Monochrome', group: 'Music' },
+  monochrome: { label: 'Monochrome', group: 'Music', unreliable: true },
   soundcloud: { label: 'SoundCloud', group: 'Music' },
   internetradio: { label: 'internet-radio.com', group: 'Radio' },
   ondacast: { label: 'OndaCast', group: 'Radio' },

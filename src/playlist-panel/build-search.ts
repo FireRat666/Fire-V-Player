@@ -135,6 +135,16 @@ export async function buildSearchTools(panel: PanelState, row: RowBuilder): Prom
   panel.clearRecentBtn = kitChip(panel, panel.searchToolsRow, 'Clear', () => clearRecent(panel), 'danger', 'close');
   // Takes the results away, back to the page as it was before a search (for this viewer only).
   panel.clearResultsBtn = kitChip(panel, panel.searchToolsRow, 'Clear Results', () => clearResults(panel), 'danger', 'close');
+  // While a site that often doesn't work is picked (see showSearchSource).
+  panel.sourceWarning = await label(panel, panel.mainView, '', {
+    display: 'none',
+    color: '#ffd54f',
+    fontSize: '18px',
+    textAlign: 'center',
+    whiteSpace: 'normal',
+    flexShrink: 0,
+    marginTop: '4px'
+  });
   // A little room between the two lines when they wrap.
   for (const chip of [...panel.recentBtns, panel.clearRecentBtn, panel.clearResultsBtn]) {
     chip.SetStyles({ marginTop: '2px', marginBottom: '2px' });

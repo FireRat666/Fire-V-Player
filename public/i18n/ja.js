@@ -355,5 +355,6 @@ FVP_STRINGS["ja"] = {
   "{count} skipped": "{count} 件スキップ",
   "{count} video": "動画 {count} 本",
   "{count} videos": "動画 {count} 本",
-  "{site} is open beside the panel. Open something there to add it.": "パネルの横に{site}を開きました。追加したいものをそこで開いてください。"
+  "{site} is open beside the panel. Open something there to add it.": "パネルの横に{site}を開きました。追加したいものをそこで開いてください。",
+  "{site} is unreliable and may not be working right now. If a song doesn't play, try another site.": "{site}は不安定で、現在動作していない可能性があります。曲が再生されない場合は、別のサイトをお試しください。"
 };

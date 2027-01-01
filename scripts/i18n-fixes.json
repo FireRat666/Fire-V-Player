@@ -81,7 +81,8 @@
     "You get the new version the next time you join.": "Du bekommst die neue Version, wenn du das nächste Mal beitrittst.",
     "Updating the player...": "Player wird aktualisiert...",
     "Couldn't load the new version. Try again in a minute.": "Die neue Version konnte nicht geladen werden. Versuche es in einer Minute erneut.",
-    "Load Default Playlist": "Standard-Playlist laden"
+    "Load Default Playlist": "Standard-Playlist laden",
+    "{site} is unreliable and may not be working right now. If a song doesn't play, try another site.": "{site} ist unzuverlässig und funktioniert im Moment vielleicht nicht. Wenn ein Lied nicht abgespielt wird, versuche eine andere Seite."
   },
   "fr": {
     "Shuffle Playlist": "Mélanger la liste de lecture",
@@ -147,7 +148,8 @@
     "Update Now": "Mettre à jour",
     "You get the new version the next time you join.": "Vous aurez la nouvelle version la prochaine fois que vous rejoindrez l'espace.",
     "Updating the player...": "Mise à jour du lecteur...",
-    "Couldn't load the new version. Try again in a minute.": "Impossible de charger la nouvelle version. Réessayez dans une minute."
+    "Couldn't load the new version. Try again in a minute.": "Impossible de charger la nouvelle version. Réessayez dans une minute.",
+    "{site} is unreliable and may not be working right now. If a song doesn't play, try another site.": "{site} n'est pas fiable et ne fonctionne peut-être pas en ce moment. Si une chanson ne se lance pas, essayez un autre site."
   },
   "ja": {
     "Shuffle Playlist": "プレイリストをシャッフル",
@@ -490,7 +492,8 @@
     "Update Now": "今すぐ更新",
     "You get the new version the next time you join.": "次に参加したときに新しいバージョンになります。",
     "Updating the player...": "プレーヤーを更新しています...",
-    "Couldn't load the new version. Try again in a minute.": "新しいバージョンを読み込めませんでした。1分後にもう一度お試しください。"
+    "Couldn't load the new version. Try again in a minute.": "新しいバージョンを読み込めませんでした。1分後にもう一度お試しください。",
+    "{site} is unreliable and may not be working right now. If a song doesn't play, try another site.": "{site}は不安定で、現在動作していない可能性があります。曲が再生されない場合は、別のサイトをお試しください。"
   },
   "es": {
     "Shuffle Playlist": "Mezclar la lista",
@@ -652,7 +655,8 @@
     "You get the new version the next time you join.": "Tendrás la nueva versión la próxima vez que entres.",
     "Updating the player...": "Actualizando el reproductor...",
     "Couldn't load the new version. Try again in a minute.": "No se pudo cargar la nueva versión. Inténtalo de nuevo en un minuto.",
-    "Load Default Playlist": "Cargar la lista predeterminada"
+    "Load Default Playlist": "Cargar la lista predeterminada",
+    "{site} is unreliable and may not be working right now. If a song doesn't play, try another site.": "{site} no es fiable y puede que no funcione ahora mismo. Si una canción no se reproduce, prueba otro sitio."
   },
   "pt": {
     "Shuffle Playlist": "Embaralhar lista de reprodução",
@@ -788,7 +792,8 @@
     "Update Now": "Atualizar agora",
     "You get the new version the next time you join.": "Você terá a nova versão na próxima vez que entrar.",
     "Updating the player...": "Atualizando o player...",
-    "Couldn't load the new version. Try again in a minute.": "Não foi possível carregar a nova versão. Tente de novo em um minuto."
+    "Couldn't load the new version. Try again in a minute.": "Não foi possível carregar a nova versão. Tente de novo em um minuto.",
+    "{site} is unreliable and may not be working right now. If a song doesn't play, try another site.": "{site} não é confiável e pode não estar funcionando agora. Se uma música não tocar, tente outro site."
   },
   "zh": {
     "Shuffle Playlist": "随机排列播放列表",
@@ -1131,6 +1136,7 @@
     "Update Now": "立即更新",
     "You get the new version the next time you join.": "下次加入时会使用新版本。",
     "Updating the player...": "正在更新播放器...",
-    "Couldn't load the new version. Try again in a minute.": "无法加载新版本。请一分钟后再试。"
+    "Couldn't load the new version. Try again in a minute.": "无法加载新版本。请一分钟后再试。",
+    "{site} is unreliable and may not be working right now. If a song doesn't play, try another site.": "{site} 不稳定，目前可能无法使用。如果歌曲无法播放，请尝试其他网站。"
   }
 }

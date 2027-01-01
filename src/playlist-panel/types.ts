@@ -512,6 +512,7 @@ export interface PanelState {
   listCol?: PanelElement;
   scroller?: object;
   hiddenNote?: PanelElement;
+  sourceWarning?: PanelElement;
   emptyLabel?: PanelElement;
   emptyDefaultBtn?: PanelElement;
   madeWithRow?: PanelElement;

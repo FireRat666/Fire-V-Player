@@ -2,7 +2,7 @@
 // build's launcher is loaded first, and only then is this player taken away and started again.
 
 import type { FireVPlayerBuildInfo, PlayerScriptSource } from '../shared';
-import { UPDATE_TRIES, UPDATE_TRY_EVERY_MS } from './constants';
+import { UPDATE_START_MS, UPDATE_TRIES, UPDATE_TRY_EVERY_MS } from './constants';
 import type { CoreState } from './types';
 
 /**
@@ -24,6 +24,19 @@ export function updateAvailable(core: CoreState): string {
   if (!own || !server || own === server || core.destroyed || FVP.playerStarting) return '';
   const started = window.playlistPlayerInstance || window.karaokePlayerInstance;
   return started && core.currentScript && core.currentScript.src && typeof FVP.startPlayer === 'function' ? server : '';
+}
+
+/**
+ * Waits for the new player to start, or for UPDATE_START_MS once its core.js is here: it then goes
+ * on starting by itself (connecting again until it can).
+ */
+async function started(ready: Promise<void>): Promise<void> {
+  let done = false;
+  ready.then(() => { done = true; }, () => { done = true; });
+  for (let waited = 0; ; waited += 250) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    if (done || (window.videoPlayerCore && waited >= UPDATE_START_MS)) return;
+  }
 }
 
 /**
@@ -74,7 +87,7 @@ export async function updatePlayer(core: CoreState): Promise<boolean> {
   for (let i = 0; i < UPDATE_TRIES; i++) {
     FVP.keep = keep;
     const player = (await FVP.startPlayer!(source, mode)) as { ready?: Promise<void> } | undefined;
-    if (player) await player.ready;
+    if (player && player.ready) await started(player.ready);
     if (window.videoPlayerCore) break;
     // core.js didn't load (the connection dropped just now): nothing is running, so start afresh.
     window.playlistPlayerInstance = window.karaokePlayerInstance = null;

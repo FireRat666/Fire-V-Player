@@ -156,3 +156,5 @@ export const TUBI_RESTARTS = 2;
 // An update (update.ts) whose core.js doesn't load starts again this long after, this many times in all.
 export const UPDATE_TRIES = 3;
 export const UPDATE_TRY_EVERY_MS = 3000;
+// How long an update waits for the new player to finish starting before it opens its panel anyway.
+export const UPDATE_START_MS = 30000;

@@ -53,7 +53,8 @@ export function setupWebsocket(
         if (closeCallback) {
           closeCallback();
         }
-        core.setupWebsocket(type, messageCallback, connectedCallback, closeCallback);
+        // The first one to connect is what whoever asked for a connection waits for.
+        Promise.resolve(core.setupWebsocket(type, messageCallback, connectedCallback, closeCallback)).then(resolve);
       }, 1000);
     };
     ws.onopen = () => {

@@ -273,6 +273,7 @@ var __fvpCore = (() => {
   var TUBI_RESTARTS = 2;
   var UPDATE_TRIES = 3;
   var UPDATE_TRY_EVERY_MS = 3e3;
+  var UPDATE_START_MS = 3e4;
 
   // src/core/fire-log.ts
   function createFireLog() {
@@ -281,7 +282,7 @@ var __fvpCore = (() => {
     const OURS = /^(\[(Core|CORE|PlaylistPanel|NativeScreen|YouTubeNative|TubiNative|SiteBrowser|Screen|Screen share|Twitch|Media|MediaSwitch|Player|PLAYER|i18n|Notice)\]|Websocket |VIDYA: )/;
     const lines = [];
     const listeners = /* @__PURE__ */ new Set();
-    const started = Date.now();
+    const started2 = Date.now();
     const clock = () => {
       const d = /* @__PURE__ */ new Date();
       return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
@@ -337,7 +338,7 @@ var __fvpCore = (() => {
         return () => listeners.delete(f);
       },
       /** When it began, for share. */
-      started,
+      started: started2,
       // Replaced immediately below by Object.assign so every reload gets the latest share().
       share: async () => ({ ok: false, reason: "" })
     };
@@ -4647,8 +4648,20 @@ var __fvpCore = (() => {
     const own = label(FVP, (FVP.builds || {}).core);
     const server = label(FVP, core.serverVersion);
     if (!own || !server || own === server || core.destroyed || FVP.playerStarting) return "";
-    const started = window.playlistPlayerInstance || window.karaokePlayerInstance;
-    return started && core.currentScript && core.currentScript.src && typeof FVP.startPlayer === "function" ? server : "";
+    const started2 = window.playlistPlayerInstance || window.karaokePlayerInstance;
+    return started2 && core.currentScript && core.currentScript.src && typeof FVP.startPlayer === "function" ? server : "";
+  }
+  async function started(ready) {
+    let done = false;
+    ready.then(() => {
+      done = true;
+    }, () => {
+      done = true;
+    });
+    for (let waited = 0; ; waited += 250) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      if (done || window.videoPlayerCore && waited >= UPDATE_START_MS) return;
+    }
   }
   async function updatePlayer(core) {
     const want = core.updateAvailable();
@@ -4691,7 +4704,7 @@ var __fvpCore = (() => {
     for (let i = 0; i < UPDATE_TRIES; i++) {
       FVP.keep = keep;
       const player = await FVP.startPlayer(source, mode);
-      if (player) await player.ready;
+      if (player && player.ready) await started(player.ready);
       if (window.videoPlayerCore) break;
       window.playlistPlayerInstance = window.karaokePlayerInstance = null;
       console.warn(`[Core] The updated player did not start (try ${i + 1} of ${UPDATE_TRIES}).`);
@@ -4743,7 +4756,7 @@ var __fvpCore = (() => {
           if (closeCallback) {
             closeCallback();
           }
-          core.setupWebsocket(type, messageCallback, connectedCallback, closeCallback);
+          Promise.resolve(core.setupWebsocket(type, messageCallback, connectedCallback, closeCallback)).then(resolve);
         }, 1e3);
       };
       ws.onopen = () => {

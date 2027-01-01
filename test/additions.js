@@ -64,7 +64,9 @@ const ADDED = {
     return sent;
   }`],
     // A video is removed by its link, not only its place.
-    ['Commands.REMOVE_PLAYLIST_ITEM, i)', 'Commands.REMOVE_PLAYLIST_ITEM, { index: i, link: v.link })'],
+    // And with voting on too (playlist-row.test.js).
+    ["        defs.push({ text: '✕', color: '#c62828', fn: () => this.send(Commands.REMOVE_PLAYLIST_ITEM, i) });\n      }",
+      "      }\n      if (host) defs.push({ text: '✕', color: '#c62828', fn: () => this.send(Commands.REMOVE_PLAYLIST_ITEM, { index: i, link: v.link }) });"],
     // The offer to update to the server's newer build (update.test.js).
     ["() => this.dismissReplace(), { backgroundColor: '#c62828' });\n", `() => this.dismissReplace(), { backgroundColor: '#c62828' });
     this.updateRow = await row(rootEl, { display: 'none', marginTop: '6px', backgroundColor: '#1e3a5f', borderRadius: '10px', paddingLeft: '10px', paddingRight: '6px' });

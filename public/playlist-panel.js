@@ -3511,10 +3511,10 @@ var __fvpPlaylistPanel = (() => {
         if (i < len - 1) defs.push({ text: "⬇", fn: () => {
           send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i + 1 });
         } });
-        defs.push({ text: "✕", color: "#c62828", fn: () => {
-          send(panel, Commands.REMOVE_PLAYLIST_ITEM, { index: i, link: v.link });
-        } });
       }
+      if (host) defs.push({ text: "✕", color: "#c62828", fn: () => {
+        send(panel, Commands.REMOVE_PLAYLIST_ITEM, { index: i, link: v.link });
+      } });
     }
     setButtons(panel, slot, defs.slice(0, 4));
   }

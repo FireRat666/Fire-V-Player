@@ -505,6 +505,7 @@ export interface PanelState {
   scroller?: object;
   hiddenNote?: PanelElement;
   emptyLabel?: PanelElement;
+  emptyDefaultBtn?: PanelElement;
   madeWithRow?: PanelElement;
   rows?: RowSlot[];
   infoView?: PanelElement;

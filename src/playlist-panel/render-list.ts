@@ -152,6 +152,8 @@ export function renderEmpty(panel: PanelState, listItemsForTab: Array<ListEntry 
     const icon = onLists ? 'bookmark' : literal ? 'videocam' : onSearch ? 'search' : panel.karaoke ? 'mic' : 'videocam';
     if (changed(panel, panel.emptyLabel, 'icon', icon)) panel.emptyLabel.icon = icon;
   }
+  const noVideos = !((panel.core.player && panel.core.player.playlist) || []).length;
+  panel.display(panel.emptyDefaultBtn, !onSearch && !onLists && !panel.karaoke && host && noVideos && !!panel.core.params.playlist);
   panel.display(panel.madeWithRow, onSearch && !listItemsForTab.length);
   const hidden = onSearch ? panel.searchHidden || 0 : 0;
   if (hidden) {

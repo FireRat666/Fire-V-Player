@@ -418,3 +418,10 @@ export function browseList(panel: PanelState, id: string): void {
   panel.openListId = null;
   toggleList(panel, id);
 }
+
+/** Loads the world's own playlist (the snippet's `playlist`) in place of the room's. */
+export function loadDefaultList(panel: PanelState): void {
+  const ok = send(panel, Commands.FROM_PLAYLIST, { id: panel.core.params.playlist, shouldClear: true, fromPlaylist: true });
+  if (ok) panel.setStatus('Loading playlist...');
+  else panel.setStatus('Not connected to the server. Reconnecting...', 4000);
+}

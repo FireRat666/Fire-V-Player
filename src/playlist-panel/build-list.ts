@@ -6,6 +6,7 @@ import { button, div, label } from './elements';
 import type { PanelElement } from './external';
 import { kitScrollColumn } from './kit';
 import { loadSetting } from './storage';
+import { loadDefaultList } from './saved-lists';
 import { applyTabsLook } from './theme';
 import type { PanelState, RowSlot } from './types';
 import type { RowBuilder } from './build-common';
@@ -207,6 +208,15 @@ export async function buildList(panel: PanelState): Promise<void> {
   panel.emptyLabel = panel.ui!.CreateKitEmptyState(list);
   panel.emptyLabel.fvpTextProp = 'message';
   panel.emptyLabel.SetStyles({ flexShrink: 0, marginTop: '12px' });
+  // Under it while the playlist is empty: the world's default one (the host only).
+  if (!panel.karaoke) {
+    panel.emptyDefaultBtn = await button(panel, list, '↻ Load Default Playlist', () => loadDefaultList(panel), {
+      display: 'none',
+      alignSelf: 'center',
+      marginTop: '16px',
+      backgroundColor: '#2e7d32'
+    });
+  }
   // Under it while Search has no results.
   panel.madeWithRow = await div(panel, list, {
     display: 'none',

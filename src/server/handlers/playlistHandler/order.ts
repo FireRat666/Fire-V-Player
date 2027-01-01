@@ -114,6 +114,8 @@ export async function clearPlaylist(app: PlaylistAppLike, ws: PlaylistSocket, sk
     app.onlyIfHost(ws, async () => {
       console.log("clearPlaylist", roomForLog(ws.i), ws.u);
       app.resetPlaylist(ws);
+      const player = app.videoPlayers[ws.i]!;
+      player.clearedFor = new Set(player.sockets.filter(s => s.u && s.u.id).map(s => String(s.u!.id)));
       if (!skipUpdate) {
         app.videoPlayers[ws.i]!.sockets.forEach(socket => {
           app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: [], currentTrack: 0 });

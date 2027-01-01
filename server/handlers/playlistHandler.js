@@ -121,6 +121,9 @@ async function fromPlaylist(app, ws, data) {
   }
   const player = app.videoPlayers[ws.i];
   if (!player) return;
+  const fromPlayer = req.fromPlayer === true;
+  if (fromPlayer && player.clearedFor && ws.u && player.clearedFor.has(String(ws.u.id))) return;
+  const hostGone = () => fromPlayer && !player.playlist.length && (!!player.canTakeOver || !player.locked) && !!player.host && !player.sockets.some((s) => !!s.u && s.u.id === player.host.id);
   console.log(`fromPlaylist: user=${ws.u && ws.u.name}, instance=${roomForLog(ws.i)}, id=${id}${req.append ? " (append)" : ""}`);
   const room = ws.i;
   const still = (gen) => ws.i === room && app.videoPlayers[room] === player && player.gen === gen;
@@ -190,7 +193,7 @@ async function fromPlaylist(app, ws, data) {
       return;
     }
     if (req.fromPlayer === true && player.isKaraoke) return;
-    if (!still(gen) || !(player.host && ws.u && player.host.id === ws.u.id)) return;
+    if (!still(gen) || !(player.host && ws.u && player.host.id === ws.u.id || hostGone())) return;
     if (!(player.playlist.length === 0 || req.shouldClear)) return;
     if (!list.items.length) {
       app.send(ws, Commands.ERROR, { message: `Nothing in "${list.title}" can be played here.${skippedNote(list.skipped)}` });
@@ -218,7 +221,7 @@ async function fromPlaylist(app, ws, data) {
       app.updateClients(ws.i);
     }
     await app.savePlayerState(ws.i);
-  });
+  }, hostGone() ? false : void 0);
 }
 async function previewList(app, ws, data) {
   const req = data;
@@ -618,6 +621,8 @@ async function clearPlaylist(app, ws, skipUpdate) {
     app.onlyIfHost(ws, async () => {
       console.log("clearPlaylist", roomForLog(ws.i), ws.u);
       app.resetPlaylist(ws);
+      const player = app.videoPlayers[ws.i];
+      player.clearedFor = new Set(player.sockets.filter((s) => s.u && s.u.id).map((s) => String(s.u.id)));
       if (!skipUpdate) {
         app.videoPlayers[ws.i].sockets.forEach((socket) => {
           app.send(socket, Commands.PLAYLIST_UPDATED, { playlist: [], currentTrack: 0 });

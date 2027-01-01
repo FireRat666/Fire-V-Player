@@ -356,6 +356,7 @@ async function parseMessage(app2, msg, ws) {
       ws.type = msg.data;
       if (msg.u) ws.u = msg.u;
       const player = app2.videoPlayers[ws.i];
+      if (player && player.clearedFor && ws.type === "space" && ws.u) player.clearedFor.delete(String(ws.u.id));
       if (player && player.host.id === ws.u.id && ws.type === "space") {
         clearTimeout(player.takeoverTimeout);
         player.takeoverTimeout = null;
@@ -896,8 +897,9 @@ async function _writeState(app2, instanceId, player) {
   }
 }
 async function savePlayerState(app2, instanceId) {
-  if (!app2.dbConnected) return;
   const player = app2.videoPlayers[instanceId];
+  if (player && player.playlist && player.playlist.length) player.clearedFor = null;
+  if (!app2.dbConnected) return;
   if (!player) return;
   if (player.saveStateTimeout) {
     clearTimeout(player.saveStateTimeout);

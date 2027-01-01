@@ -1024,6 +1024,11 @@ var __fvpPlaylistPanel = (() => {
     panel.openListId = null;
     toggleList(panel, id);
   }
+  function loadDefaultList(panel) {
+    const ok = send(panel, Commands.FROM_PLAYLIST, { id: panel.core.params.playlist, shouldClear: true, fromPlaylist: true });
+    if (ok) panel.setStatus("Loading playlist...");
+    else panel.setStatus("Not connected to the server. Reconnecting...", 4e3);
+  }
 
   // src/playlist-panel/search.ts
   function setSearchText(panel, text) {
@@ -3724,6 +3729,8 @@ var __fvpPlaylistPanel = (() => {
       const icon = onLists ? "bookmark" : literal ? "videocam" : onSearch ? "search" : panel.karaoke ? "mic" : "videocam";
       if (changed(panel, panel.emptyLabel, "icon", icon)) panel.emptyLabel.icon = icon;
     }
+    const noVideos = !(panel.core.player && panel.core.player.playlist || []).length;
+    panel.display(panel.emptyDefaultBtn, !onSearch && !onLists && !panel.karaoke && host && noVideos && !!panel.core.params.playlist);
     panel.display(panel.madeWithRow, onSearch && !listItemsForTab.length);
     const hidden = onSearch ? panel.searchHidden || 0 : 0;
     if (hidden) {
@@ -5187,6 +5194,14 @@ var __fvpPlaylistPanel = (() => {
     panel.emptyLabel = panel.ui.CreateKitEmptyState(list);
     panel.emptyLabel.fvpTextProp = "message";
     panel.emptyLabel.SetStyles({ flexShrink: 0, marginTop: "12px" });
+    if (!panel.karaoke) {
+      panel.emptyDefaultBtn = await button(panel, list, "↻ Load Default Playlist", () => loadDefaultList(panel), {
+        display: "none",
+        alignSelf: "center",
+        marginTop: "16px",
+        backgroundColor: "#2e7d32"
+      });
+    }
     panel.madeWithRow = await div(panel, list, {
       display: "none",
       flexDirection: "row",
@@ -5527,10 +5542,7 @@ var __fvpPlaylistPanel = (() => {
         panel,
         hostRow,
         "↻ Load Default Playlist",
-        () => {
-          send(panel, Commands.FROM_PLAYLIST, { id: panel.core.params.playlist, shouldClear: true, fromPlaylist: true });
-          panel.setStatus("Loading playlist...");
-        },
+        () => loadDefaultList(panel),
         { backgroundColor: "#2e7d32" }
       );
     }

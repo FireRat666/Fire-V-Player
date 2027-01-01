@@ -49,6 +49,11 @@ const ADDED = {
     await this.button(this.updateRow, 'Update Now', () => {}, { backgroundColor: '#2e7d32' });
     await this.button(this.updateRow, '✕', () => {}, { backgroundColor: '#c62828' });\n`],
     ['    this.display(this.replaceConfirmBtn, host);\n', '    this.display(this.replaceConfirmBtn, host);\n    this.display(this.updateRow, false);\n'],
+    // The default playlist's button on the empty list (clear-playlist.test.js).
+    ["    this.emptyLabel.SetStyles({ flexShrink: 0, marginTop: '12px' });\n", `    this.emptyLabel.SetStyles({ flexShrink: 0, marginTop: '12px' });
+    if (!this.karaoke) this.emptyDefaultBtn = await this.button(list, '↻ Load Default Playlist', () => {}, { display: 'none', alignSelf: 'center', marginTop: '16px', backgroundColor: '#2e7d32' });\n`],
+    ['    this.display(this.madeWithRow, onSearch && !items.length);\n', `    this.display(this.emptyDefaultBtn, !onSearch && !onLists && !this.karaoke && host && !(this.core.player && this.core.player.playlist || []).length && !!this.core.params.playlist);
+    this.display(this.madeWithRow, onSearch && !items.length);\n`],
     // A closed panel's contents are hidden, and the head is read for the Singers button too.
     ["    this.built = true;\n    this.render();", "    this.built = true;\n    if (!this.visible) { this.display(this.themeRoot, false); this.display(this.dragBar, false); }\n    this.render();"],
     ["    this.visible = true;\n    this.refresh(false);", "    this.visible = true;\n    this.display(this.themeRoot, true); this.display(this.dragBar, true);\n    this.refresh(false);"],

@@ -99,7 +99,7 @@ FVP_STRINGS["de"] = {
   "Light": "Hell",
   "Listening... press Stop when you have said it.": "Hören... drücke Stopp, wenn du es gesagt hast.",
   "Lists": "Listen",
-  "Load Default Playlist": "Load Default Playlist",
+  "Load Default Playlist": "Standard-Playlist laden",
   "Loading playlist...": "Playlist laden...",
   "Loading the browser": "Laden des Browsers",
   "Loading...": "Wird geladen...",

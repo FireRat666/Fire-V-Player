@@ -80,7 +80,8 @@
     "Update Now": "Jetzt aktualisieren",
     "You get the new version the next time you join.": "Du bekommst die neue Version, wenn du das nächste Mal beitrittst.",
     "Updating the player...": "Player wird aktualisiert...",
-    "Couldn't load the new version. Try again in a minute.": "Die neue Version konnte nicht geladen werden. Versuche es in einer Minute erneut."
+    "Couldn't load the new version. Try again in a minute.": "Die neue Version konnte nicht geladen werden. Versuche es in einer Minute erneut.",
+    "Load Default Playlist": "Standard-Playlist laden"
   },
   "fr": {
     "Shuffle Playlist": "Mélanger la liste de lecture",
@@ -650,7 +651,8 @@
     "Update Now": "Actualizar ahora",
     "You get the new version the next time you join.": "Tendrás la nueva versión la próxima vez que entres.",
     "Updating the player...": "Actualizando el reproductor...",
-    "Couldn't load the new version. Try again in a minute.": "No se pudo cargar la nueva versión. Inténtalo de nuevo en un minuto."
+    "Couldn't load the new version. Try again in a minute.": "No se pudo cargar la nueva versión. Inténtalo de nuevo en un minuto.",
+    "Load Default Playlist": "Cargar la lista predeterminada"
   },
   "pt": {
     "Shuffle Playlist": "Embaralhar lista de reprodução",

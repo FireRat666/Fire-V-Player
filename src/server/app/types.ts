@@ -94,6 +94,8 @@ export interface RoomPlayerState {
   lists: RoomSavedList[];
   waiting: RoomWaitingEntry[];
   gen?: number;
+  /** Who was here when the host cleared the playlist: their screens don't load the default one again until they join again. */
+  clearedFor?: Set<string> | null;
   savedPlaylist?: SavedPlaylistSnapshot | null;
   saving?: Promise<boolean>;
   takeoverTimeout?: ReturnType<typeof setTimeout> | null;

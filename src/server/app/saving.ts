@@ -119,8 +119,10 @@ export async function _writeState(app: App, instanceId: string, player: RoomPlay
  * @returns {Promise<void>}
  */
 export async function savePlayerState(app: App, instanceId: string): Promise<void> {
-  if (!app.dbConnected) return;
   const player = app.videoPlayers[instanceId];
+  // Something was added since the playlist was cleared: that's over (every change is saved).
+  if (player && player.playlist && player.playlist.length) player.clearedFor = null;
+  if (!app.dbConnected) return;
   if (!player) return;
 
   // If there's a pending save, clear it. We'll schedule a new one.

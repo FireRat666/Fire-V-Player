@@ -45,6 +45,9 @@ export interface PlaylistPlayerState {
   currentTime: number;
   lastStartTime: number;
   gen?: number;
+  canTakeOver?: boolean;
+  /** Who was here when the host cleared the playlist: their screens don't load the default one again until they join again. */
+  clearedFor?: Set<string> | null;
   playlist: VideoItem[];
   savedPlaylist?: SavedPlaylistSnapshot | null;
   waiting?: WaitingEntry[];

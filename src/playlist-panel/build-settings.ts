@@ -23,6 +23,7 @@ import { fillLookChoices, kitDropdown, kitHeading, kitOption, kitSurface, kitTog
 import { openLyricsList } from './lyrics-list';
 import { setLanguage } from './language';
 import { youtubeTracks } from './logs-qr';
+import { loadDefaultList } from './saved-lists';
 import { setAccent, setTheme } from './theme';
 import type { ControlLevel, PanelState } from './types';
 import type { RowBuilder } from './build-common';
@@ -148,10 +149,7 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
       panel,
       hostRow,
       '↻ Load Default Playlist',
-      () => {
-        send(panel, Commands.FROM_PLAYLIST, { id: panel.core.params.playlist, shouldClear: true, fromPlaylist: true });
-        panel.setStatus('Loading playlist...');
-      },
+      () => loadDefaultList(panel),
       { backgroundColor: '#2e7d32' }
     );
   }

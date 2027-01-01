@@ -101,6 +101,13 @@ export async function fromPlaylist(app: PlaylistAppLike, ws: PlaylistSocket, dat
   }
   const player = app.videoPlayers[ws.i];
   if (!player) return;
+  // A screen loading the default playlist by itself: not for someone who was here when the host
+  // cleared the playlist (the panel has a button for it), until they join again.
+  const fromPlayer = req!.fromPlayer === true;
+  if (fromPlayer && player.clearedFor && ws.u && player.clearedFor.has(String(ws.u.id))) return;
+  // With the host gone, whoever joins an empty room loads it, where they could take over anyway.
+  const hostGone = (): boolean => fromPlayer && !player.playlist.length && (!!player.canTakeOver || !player.locked)
+    && !!player.host && !player.sockets.some(s => !!s.u && s.u.id === player.host!.id);
   console.log(`fromPlaylist: user=${ws.u && ws.u.name}, instance=${roomForLog(ws.i)}, id=${id}${req!.append ? ' (append)' : ''}`);
 
   // The room, its player and its playlist when this was asked: a list that loads after any of them
@@ -179,7 +186,7 @@ export async function fromPlaylist(app: PlaylistAppLike, ws: PlaylistSocket, dat
     // Checked again: the room may have switched to karaoke while the list loaded, and the one
     // asking must still be its host, in the same room, with the same playlist.
     if (req!.fromPlayer === true && player.isKaraoke) return;
-    if (!still(gen) || !(player.host && ws.u && player.host.id === ws.u.id)) return;
+    if (!still(gen) || !((player.host && ws.u && player.host.id === ws.u.id) || hostGone())) return;
     // Something was added while it loaded: an empty playlist isn't empty now, so it's kept.
     if (!(player.playlist.length === 0 || req!.shouldClear)) return;
     if (!list.items.length) {
@@ -210,7 +217,7 @@ export async function fromPlaylist(app: PlaylistAppLike, ws: PlaylistSocket, dat
       app.updateClients(ws.i); // This is fine, sends an empty playlist.
     }
     await app.savePlayerState(ws.i);
-  });
+  }, hostGone() ? false : undefined);
 }
 
 /**

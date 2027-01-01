@@ -250,7 +250,11 @@ function startInnertube(): Promise<InnertubeType> {
       }
 
       const cookieString = process.env.YOUTUBE_COOKIE_STRING;
-      const config: Types.InnerTubeConfig = {};
+      // Without YouTube's own player script: reading it took most of the time it takes to get ready
+      // (over a second of work on a fast computer, 18 s seen on a small host, with every other visitor
+      // waiting) and 200 MB of memory, and only playing a video needs it. The server looks up names,
+      // lengths and playlists, which are the same without it.
+      const config: Types.InnerTubeConfig = { retrieve_player: false };
 
       if (cookieString) {
         config.cookie = cookieString;

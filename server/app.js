@@ -140,7 +140,8 @@ function setupWebserver(app2) {
   youtubeHls.setupRoutes(app2.app);
   app2.app.use(buildStamp.middleware(path.join(__dirname, "..", "public"), VERSION));
   app2.app.use(express.static(path.join(__dirname, "..", "public"), {
-    setHeaders: (res) => res.set("Cache-Control", "no-cache")
+    // (media-players.js and the languages carry no mark, so they come from here.)
+    setHeaders: (res, file) => res.set("Cache-Control", /\.js$/.test(file) ? buildStamp.cacheControl(res.req, VERSION) : "no-cache")
   }));
 }
 

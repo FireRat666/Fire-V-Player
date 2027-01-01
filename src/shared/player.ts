@@ -426,6 +426,7 @@ export interface FireVPlayerBuildInfo {
     name: string,
     opts?: { attrs?: Record<string, string | undefined>; check?: boolean; track?: (el: HTMLScriptElement) => void }
   ) => Promise<boolean>;
+  preloadScripts?: (urls: string[], own?: boolean) => void;
   waitForBanter?: (label: string) => Promise<void>;
   loadScript?: (src: string) => Promise<boolean>;
   playerStarting?: boolean;

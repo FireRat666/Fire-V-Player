@@ -6,7 +6,8 @@ import {
   installOpenPlaylist,
   markPlayerStartEnded,
   markPlayerStarting,
-  markPlaylistReady
+  markPlaylistReady,
+  TOASTIFY_URL
 } from '../shared';
 import type {
   LaunchedPlayerCore,
@@ -96,12 +97,28 @@ function initPlaylistPlayer(): void {
   /** Launches a player in Karaoke mode (see startPlayer). */
   FVP.startKaraokePlayer = (source: PlayerScriptSource) => FVP.startPlayer!(source, 'karaoke');
 
+  /** Has the browser fetch what every start loads (see preloadScripts in build-loader.ts), and what only a world needs once it is one. */
+  const preloadPlayer = (source: PlayerScriptSource, origin: string): void => {
+    if (!FVP.preloadScripts) return;
+    const own = (names: string[]): void => FVP.preloadScripts!(names.map(name => `${origin}/${name}.js`));
+    own(['config', 'core', 'commands', 'media-sources', 'native-video']);
+    if (typeof Toastify === 'undefined') FVP.preloadScripts([TOASTIFY_URL], false);
+    const world = (): void => {
+      // (The setting's default is in core/params-read.ts.)
+      const youtube = String(source.getAttribute('youtube-native') || !!source.snippet).toLowerCase() === 'true';
+      own([...(youtube ? ['youtube-native'] : []), 'i18n', 'playlist-panel']);
+    };
+    if (window.BS) world();
+    else window.addEventListener('bs-loaded', world, { once: true });
+  };
+
   /**
    * Internal routine setting up the specialized Player class extending BasePlayer.
    */
   const startPlayer = async (source: PlayerScriptSource, defaultMode: PlayerMode): Promise<LaunchedPlayerInstance | undefined> => {
     const origin = new URL(source.src).origin;
-    await FVP.waitForBanter!(defaultMode);
+    // The scripts are fetched while the scene loads, which takes longer.
+    const scene = FVP.waitForBanter!(defaultMode);
 
     if (typeof BasePlayer === 'undefined') {
       // By an address no browser has kept, so it's this build's: base-player.js then loads the
@@ -112,6 +129,8 @@ function initPlaylistPlayer(): void {
         return;
       }
     }
+    preloadPlayer(source, origin);
+    await scene;
 
     const Player = class extends BasePlayer implements LaunchedPlayerInstance {
       declare core: LaunchedPlayerCore;

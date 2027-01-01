@@ -47,6 +47,7 @@ var __fvpCore = (() => {
 
   // src/shared/open-playlist.ts
   var PENDING_OPEN_MS = 15e3;
+  var TOASTIFY_URL = "https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.js";
   var STATE_KEY = "__fvpOpenPlaylist";
   function safeLog(level, message, err) {
     try {
@@ -1576,7 +1577,7 @@ var __fvpCore = (() => {
       cssLink.href = "https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.css";
       document.head.appendChild(cssLink);
       core.createdElements.push(cssLink);
-      await core._loadExternalScript("https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.js");
+      await core._loadExternalScript(TOASTIFY_URL);
     }
   }
   function _loadExternalScript(core, url) {

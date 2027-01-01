@@ -137,6 +137,7 @@ export function setupWebserver(app: App): void {
   // when a browser handed it scripts from two builds.
   app.app.use(buildStamp.middleware(path.join(__dirname, '..', 'public'), VERSION));
   app.app.use(express.static(path.join(__dirname, '..', 'public'), {
-    setHeaders: res => res.set('Cache-Control', 'no-cache')
+    // (media-players.js and the languages carry no mark, so they come from here.)
+    setHeaders: (res, file) => res.set('Cache-Control', /\.js$/.test(file) ? buildStamp.cacheControl(res.req, VERSION) : 'no-cache')
   }));
 }

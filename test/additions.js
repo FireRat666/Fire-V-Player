@@ -263,6 +263,8 @@ var newWords = panel => {
     this.display(this.lyricsSection, !!current && !current.live && (singer && singer.id ? !!window.user && singer.id === window.user.id : host));
     (this.optionChips || []).forEach(chip => this.display(chip, this.searchSource === 'youtube'));\n`]
   ],
+  // Without YouTube's player script (loading.test.js).
+  'server/youtube/youtubeiService.orig.txt': [['      const config = {};\n', '      const config = { retrieve_player: false };\n']],
   'server/app.orig.txt': [
     ["const eso = require('./eso.js');\n", "const eso = require('./eso.js');\nrequire('./beatsaver.js');\nrequire('./music.js');\nrequire('./peertube.js');\nrequire('./owncast.js');\nrequire('./lyrics.js');\nconst LyricsMemory = require('./lyrics-memory.js');\n"],
     ['    this.sharedLogs = new SharedLogs(this, models);', "    this.lyricsMemory = new LyricsMemory(this, models);\n    this.sharedLogs = new SharedLogs(this, models);"],

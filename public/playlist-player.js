@@ -5,6 +5,7 @@ if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || 
 (() => {
   // src/shared/open-playlist.ts
   var PENDING_OPEN_MS = 15e3;
+  var TOASTIFY_URL = "https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.js";
   var STATE_KEY = "__fvpOpenPlaylist";
   function safeLog(level, message, err) {
     try {
@@ -203,9 +204,21 @@ if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || 
     };
     FVP.startPlaylistPlayer = (source) => FVP.startPlayer(source, "playlist");
     FVP.startKaraokePlayer = (source) => FVP.startPlayer(source, "karaoke");
+    const preloadPlayer = (source, origin) => {
+      if (!FVP.preloadScripts) return;
+      const own = (names) => FVP.preloadScripts(names.map((name) => `${origin}/${name}.js`));
+      own(["config", "core", "commands", "media-sources", "native-video"]);
+      if (typeof Toastify === "undefined") FVP.preloadScripts([TOASTIFY_URL], false);
+      const world = () => {
+        const youtube = String(source.getAttribute("youtube-native") || !!source.snippet).toLowerCase() === "true";
+        own([...youtube ? ["youtube-native"] : [], "i18n", "playlist-panel"]);
+      };
+      if (window.BS) world();
+      else window.addEventListener("bs-loaded", world, { once: true });
+    };
     const startPlayer = async (source, defaultMode) => {
       const origin = new URL(source.src).origin;
-      await FVP.waitForBanter(defaultMode);
+      const scene = FVP.waitForBanter(defaultMode);
       if (typeof BasePlayer === "undefined") {
         const loaded = await FVP.loadScript(`${origin}/base-player.js?r=${Date.now()}`);
         if (!loaded || typeof BasePlayer === "undefined") {
@@ -213,6 +226,8 @@ if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || 
           return;
         }
       }
+      preloadPlayer(source, origin);
+      await scene;
       const Player = class extends BasePlayer {
         constructor() {
           super(source);

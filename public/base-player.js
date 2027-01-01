@@ -136,13 +136,26 @@ var BasePlayer = (() => {
       list.push({ name, build: build || "" });
       console.error(`Vidya: ${name}.js is still from ${build ? `build ${build}` : "an older build"}, not ${FVP.build}: this device keeps handing out an old copy, so parts of the player may not work.`);
     };
+    const address = (url, fresh = false) => {
+      const build = FVP.realBuild(FVP.build) ? FVP.build : "";
+      const query = [build && `v=${encodeURIComponent(build)}`, fresh && `r=${Date.now()}`].filter(Boolean).join("&");
+      return query ? `${url}?${query}` : url;
+    };
+    FVP.preloadScripts = (urls, own2 = true) => {
+      urls.forEach((url) => {
+        const link = document.createElement("link");
+        link.setAttribute("rel", "preload");
+        link.setAttribute("as", "script");
+        link.setAttribute("href", own2 ? address(url) : url);
+        document.body.appendChild(link);
+      });
+    };
     FVP.loadOwnScript = async (url, name, { attrs, check = true, track } = {}) => {
       const build = FVP.realBuild(FVP.build) ? FVP.build : "";
       const builds = FVP.builds = FVP.builds || {};
       const load = (fresh2) => new Promise((resolve) => {
-        const query = [build && `v=${encodeURIComponent(build)}`, fresh2 && `r=${Date.now()}`].filter(Boolean).join("&");
         const s = document.createElement("script");
-        s.setAttribute("src", query ? `${url}?${query}` : url);
+        s.setAttribute("src", address(url, fresh2));
         if (attrs) Object.keys(attrs).forEach((k) => s.setAttribute(k, attrs[k]));
         s.addEventListener("load", () => resolve(true), false);
         s.addEventListener("error", () => resolve(false), false);

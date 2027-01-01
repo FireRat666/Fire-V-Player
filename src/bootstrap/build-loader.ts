@@ -34,6 +34,28 @@ export function installBuildLoader(): void {
     console.error(`Vidya: ${name}.js is still from ${build ? `build ${build}` : 'an older build'}, not ${FVP.build}: this device keeps handing out an old copy, so parts of the player may not work.`);
   };
 
+  /** An own script's address with this page's build in it (?v=), and the time too (&r=) for one nothing has kept. */
+  const address = (url: string, fresh = false): string => {
+    const build = FVP.realBuild!(FVP.build) ? FVP.build! : '';
+    const query = [build && `v=${encodeURIComponent(build)}`, fresh && `r=${Date.now()}`].filter(Boolean).join('&');
+    return query ? `${url}?${query}` : url;
+  };
+
+  /**
+   * Has the browser fetch scripts that are needed soon, without running them, so they arrive
+   * together while something else is waited for instead of one after the other. loadOwnScript then
+   * asks for the same addresses. Nothing waits on these, and one that fails is fetched again then.
+   */
+  FVP.preloadScripts = (urls: string[], own = true): void => {
+    urls.forEach(url => {
+      const link = document.createElement('link');
+      link.setAttribute('rel', 'preload');
+      link.setAttribute('as', 'script');
+      link.setAttribute('href', own ? address(url) : url);
+      document.body.appendChild(link);
+    });
+  };
+
   /**
    * Loads one of the player's own scripts by an address with this page's build in it (?v=), which
    * no browser has kept from another build. A script that still says it's from another build is
@@ -48,9 +70,8 @@ export function installBuildLoader(): void {
     const build = FVP.realBuild!(FVP.build) ? FVP.build! : '';
     const builds = (FVP.builds = FVP.builds || {});
     const load = (fresh: boolean): Promise<boolean> => new Promise(resolve => {
-      const query = [build && `v=${encodeURIComponent(build)}`, fresh && `r=${Date.now()}`].filter(Boolean).join('&');
       const s = document.createElement('script');
-      s.setAttribute('src', query ? `${url}?${query}` : url);
+      s.setAttribute('src', address(url, fresh));
       if (attrs) Object.keys(attrs).forEach(k => s.setAttribute(k, attrs[k] as string));
       s.addEventListener('load', () => resolve(true), false);
       s.addEventListener('error', () => resolve(false), false);

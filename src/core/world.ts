@@ -10,6 +10,7 @@ import type {
   SingerLayoutParent,
   Vec3Tuple
 } from '../shared';
+import { TOASTIFY_URL } from '../shared';
 import { ASSETS_URL, LAYER_UI, NOTICE_MS, STALE_NOTICE_MS } from './constants';
 import type { CoreVolumeShare } from './external';
 import type { CoreState, MakeImageOpts, MakeObjectOpts } from './types';
@@ -352,7 +353,7 @@ export async function setupToastify(core: CoreState): Promise<void> {
     core.createdElements.push(cssLink);
 
     // Load JS
-    await core._loadExternalScript('https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.js');
+    await core._loadExternalScript(TOASTIFY_URL);
   }
 }
 

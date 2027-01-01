@@ -44,8 +44,24 @@ function stamp(source: string, version: unknown): string {
 }
 
 /**
- * Express middleware that sends the public folder's scripts that carry the mark, stamped. Like
- * express.static, the browser is told to check back each time (no-cache), and an unchanged
+ * How long a browser (and Cloudflare, in front of the server) may keep a script. One asked for by
+ * an address with this build in it (?v=) is the same for as long as it's asked for, so it's kept,
+ * and a visitor coming back needs nothing from the server for it. Any other address is checked each
+ * time, so nobody stays on an old build. Only on a deployed server (Render sets
+ * RENDER_GIT_COMMIT): elsewhere files may change without a new build.
+ * @param {Object} req
+ * @param {string} version - This build's label (server/version.js).
+ * @returns {string}
+ */
+function cacheControl(req: Request, version: unknown): string {
+  const label = buildLabel(version);
+  const own = !!process.env.RENDER_GIT_COMMIT && label !== '' && !!req && !!req.query && req.query.v === label && req.query.r === undefined;
+  return own ? 'public, max-age=2592000, immutable' : 'no-cache';
+}
+
+/**
+ * Express middleware that sends the public folder's scripts that carry the mark, stamped. Unless the
+ * address names this build (see cacheControl), the browser is told to check back each time, and an unchanged
  * script is answered "not changed" by its ETag. Read files are kept by their change time.
  * @param {string} root - The public folder.
  * @param {string} version - This build's label (server/version.js).
@@ -73,7 +89,7 @@ function middleware(root: string, version: unknown): RequestHandler {
         cache.set(file, entry);
       }
       if (entry.body === null) return next();
-      res.set('Cache-Control', 'no-cache');
+      res.set('Cache-Control', cacheControl(req, version));
       res.type('application/javascript; charset=utf-8');
       // res.send adds the ETag and answers 304 when the browser's copy is the same.
       res.send(entry.body);
@@ -83,4 +99,4 @@ function middleware(root: string, version: unknown): RequestHandler {
   };
 }
 
-export = { BUILD_TOKEN, buildLabel, stamp, middleware };
+export = { BUILD_TOKEN, buildLabel, stamp, cacheControl, middleware };

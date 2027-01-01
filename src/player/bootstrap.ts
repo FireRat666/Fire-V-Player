@@ -2,6 +2,7 @@
 // postMessage listener and buffer immediately, injects base-player.js with a fresh `r=` query,
 // and defines Player inside its load listener once BasePlayer exists.
 
+import { TOASTIFY_URL } from '../shared';
 import { definePlayerClass } from './player';
 import { initSpaceFrame } from './space-frame';
 import type { PlayerConstructor } from './types';
@@ -19,6 +20,12 @@ export function bootstrapPlayer(start: (Player: PlayerConstructor) => void): voi
   baseScript.addEventListener(
     'load',
     () => {
+      // What the player loads next, one after the other, fetched together (see build-loader.ts).
+      const FVP = window.FireVPlayer;
+      if (FVP && FVP.preloadScripts) {
+        FVP.preloadScripts(['config', 'core', 'commands', 'media-sources', 'media-players'].map(name => `${currentScriptUrl.origin}/${name}.js`));
+        if (typeof Toastify === 'undefined') FVP.preloadScripts([TOASTIFY_URL], false);
+      }
       const Player = definePlayerClass(playerScript, spaceFrame);
       start(Player);
     },

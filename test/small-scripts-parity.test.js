@@ -362,6 +362,7 @@ test('parity: end-to-end startup chains (script tag & snippet, playlist & karaok
       }),
       body: {
         appendChild(el) {
+          if (el.attrs.rel === 'preload') return el; // (loading.test.js)
           const src = el.attrs.src;
           loadedUrls.push(src);
           const file = src.split('/').pop().split('?')[0];

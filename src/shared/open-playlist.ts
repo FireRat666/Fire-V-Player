@@ -7,6 +7,8 @@
 import type { FireVPlayerBuildInfo } from './player';
 
 export const PENDING_OPEN_MS = 15000;
+/** The short messages' library, which core.js loads as it starts (setupToastify). */
+export const TOASTIFY_URL = 'https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.js';
 const STATE_KEY = '__fvpOpenPlaylist';
 
 export interface OpenPlaylistCoreLike {

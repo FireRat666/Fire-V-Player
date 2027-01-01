@@ -71,7 +71,7 @@ test('built base-player.js keeps generated header, build mark first, extendable 
   assert.deepStrictEqual(built.events, orig.events);
   assert.deepStrictEqual(built.added, ['BasePlayer']);
   assert.deepStrictEqual(built.added, orig.added);
-  assert.deepStrictEqual(built.fvpKeys, orig.fvpKeys.concat(['openPlaylist']).sort());
+  assert.deepStrictEqual(built.fvpKeys, orig.fvpKeys.concat(['openPlaylist', 'preloadScripts']).sort());
   assert.strictEqual(typeof built.sb.window.FireVPlayer.openPlaylist, 'function');
   assert.strictEqual(built.build, '2026-12-28 (abc1234)');
   assert.deepStrictEqual(built.proto, orig.proto);

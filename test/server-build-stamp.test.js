@@ -30,6 +30,8 @@ test('committed server/build-stamp.js matches a fresh build and preserves exact 
 
   const origMod = loadCjsModule(orig, { filename: virtualFilename });
   const builtMod = loadCjsModule(built, { filename: virtualFilename });
+  assert.strictEqual(typeof builtMod.exports.cacheControl, 'function'); // (loading.test.js)
+  delete builtMod.exports.cacheControl;
   assertExportParity(builtMod, origMod, 'server/build-stamp.js');
   assert.strictEqual(builtMod.exports.BUILD_TOKEN, '__FVP_BUILD__');
 });

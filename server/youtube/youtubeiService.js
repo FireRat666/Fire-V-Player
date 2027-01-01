@@ -147,7 +147,7 @@ function startInnertube() {
         console.log("Applied runtime prototype patches to YT.Playlist.");
       }
       const cookieString = process.env.YOUTUBE_COOKIE_STRING;
-      const config = {};
+      const config = { retrieve_player: false };
       if (cookieString) {
         config.cookie = cookieString;
         console.log("Found YOUTUBE_COOKIE_STRING. Initializing Innertube with cookies.");

@@ -10,6 +10,11 @@ function stamp(source, version) {
   const label = buildLabel(version);
   return label ? source.split(BUILD_TOKEN).join(label) : source;
 }
+function cacheControl(req, version) {
+  const label = buildLabel(version);
+  const own = !!process.env.RENDER_GIT_COMMIT && label !== "" && !!req && !!req.query && req.query.v === label && req.query.r === void 0;
+  return own ? "public, max-age=2592000, immutable" : "no-cache";
+}
 function middleware(root, version) {
   const base = path.resolve(root);
   const cache = /* @__PURE__ */ new Map();
@@ -32,7 +37,7 @@ function middleware(root, version) {
         cache.set(file, entry);
       }
       if (entry.body === null) return next();
-      res.set("Cache-Control", "no-cache");
+      res.set("Cache-Control", cacheControl(req, version));
       res.type("application/javascript; charset=utf-8");
       res.send(entry.body);
     } catch (e) {
@@ -40,4 +45,4 @@ function middleware(root, version) {
     }
   };
 }
-module.exports = { BUILD_TOKEN, buildLabel, stamp, middleware };
+module.exports = { BUILD_TOKEN, buildLabel, stamp, cacheControl, middleware };

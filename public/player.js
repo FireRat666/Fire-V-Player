@@ -27,6 +27,9 @@ var __fvpPlayer = (() => {
     bootstrapPlayer: () => bootstrapPlayer
   });
 
+  // src/shared/open-playlist.ts
+  var TOASTIFY_URL = "https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.js";
+
   // src/player/captions.ts
   function applyCaptions(p, force) {
     const pl = p.player;
@@ -2451,6 +2454,11 @@ var __fvpPlayer = (() => {
     baseScript.addEventListener(
       "load",
       () => {
+        const FVP = window.FireVPlayer;
+        if (FVP && FVP.preloadScripts) {
+          FVP.preloadScripts(["config", "core", "commands", "media-sources", "media-players"].map((name) => `${currentScriptUrl.origin}/${name}.js`));
+          if (typeof Toastify === "undefined") FVP.preloadScripts([TOASTIFY_URL], false);
+        }
         const Player = definePlayerClass(playerScript, spaceFrame);
         start(Player);
       },

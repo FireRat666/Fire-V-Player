@@ -144,6 +144,8 @@ export function sourceName(link: string | null | undefined): string {
     audius: 'Audius',
     hayasaka: 'Hayasaka',
     monochrome: 'Monochrome',
+    amhook: 'am-hook',
+    fantastic: 'Fantastic',
     image: 'Image'
   };
   return names[m.type] || '';

@@ -9,7 +9,8 @@ const NAMES = {
   audiomack: "Audiomack",
   hayasaka: "Hayasaka",
   monochrome: "Monochrome",
-  amhook: "am-hook / Fantastic"
+  amhook: "am-hook / Fantastic",
+  fantastic: "Fantastic"
 };
 const JUKEBOX = "https://api.jukebox.work";
 const MONO = "https://apiv2.monochrome.st";
@@ -119,6 +120,11 @@ function search(site, term) {
     if (site === "audius") {
       const body = await fetchJson(site, `${AUDIUS}/tracks/search?query=${encodeURIComponent(q)}&limit=${MAX_RESULTS}&app_name=${APP}`, none);
       found = (Array.isArray(body.data) ? body.data : []).map(audiusItem);
+    } else if (site === "amhook" || site === "fantastic") {
+      const host = site === "amhook" ? "music.zhaarey.cn" : "music.1412520.xyz";
+      const body = await fetchJson(site, `https://${host}/amp/v1/catalog/us/search?term=${encodeURIComponent(q)}&types=songs&limit=${MAX_RESULTS}`, none);
+      const songs = body.results && body.results.songs && body.results.songs.data;
+      found = (Array.isArray(songs) ? songs : []).map((s) => amHookSearchItem(site, host, s));
     } else if (site === "monochrome") {
       const body = await fetchJson(site, `${JUKEBOX}/default/search?q=${encodeURIComponent(q)}`, none);
       found = (Array.isArray(body.tracks) ? body.tracks : []).slice(0, MAX_RESULTS).map(monochromeItem);
@@ -163,6 +169,22 @@ async function embedItem(site, id) {
   let thumbnail = picture(info.thumbnail_url);
   if (site === "audiomack" && /^https:\/\/i\.audiomack\.com\/[^?]+$/.test(thumbnail)) thumbnail += "?width=320&format=jpg";
   return item(site, link, songTitle(title, by), by, thumbnail, 0);
+}
+function amHookSearchItem(site, host, s) {
+  const id = String(s && s.id || "");
+  const a = s && s.attributes;
+  if (!s || s.type !== "songs" || !/^[1-9]\d{0,19}$/.test(id) || !a || !text(a.name)) return null;
+  const art = picture(a.artwork && a.artwork.url);
+  const cover = /^https:\/\/is[0-9]+-ssl\.mzstatic\.com\//.test(art) ? art.replace("{w}", "320").replace("{h}", "320") : "";
+  const duration = Number(a.durationInMillis);
+  return item(
+    site,
+    `https://${host}/https://music.apple.com/us/song/_/${id}`,
+    songTitle(text(a.name, 300), a.artistName),
+    a.artistName,
+    cover,
+    Number.isFinite(duration) && duration > 0 ? Math.round(duration) : 0
+  );
 }
 async function amHookItem(link) {
   const media = MediaSources.detect(link);

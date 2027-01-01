@@ -114,6 +114,8 @@ var __fvpPlaylistPanel = (() => {
     "mixcloud",
     "hayasaka",
     "monochrome",
+    "amhook",
+    "fantastic",
     "shoutcast",
     "radiobrowser",
     "somafm",
@@ -139,8 +141,10 @@ var __fvpPlaylistPanel = (() => {
     vimeo: { label: "Vimeo", group: "Video" },
     archiveaudio: { label: "Archive Music", icon: "archive", group: "Music" },
     audiomack: { label: "Audiomack", group: "Music" },
+    amhook: { label: "am-hook", group: "Music" },
     audius: { label: "Audius", group: "Music" },
     beatsaver: { label: "BeatSaver", group: "Music" },
+    fantastic: { label: "Fantastic", group: "Music" },
     hayasaka: { label: "Hayasaka", group: "Music" },
     mixcloud: { label: "Mixcloud", group: "Music" },
     monochrome: { label: "Monochrome", group: "Music" },
@@ -560,6 +564,8 @@ var __fvpPlaylistPanel = (() => {
       audius: "Audius",
       hayasaka: "Hayasaka",
       monochrome: "Monochrome",
+      amhook: "am-hook",
+      fantastic: "Fantastic",
       image: "Image"
     };
     return names[m.type] || "";
@@ -1442,7 +1448,7 @@ var __fvpPlaylistPanel = (() => {
   function openedText(panel, site) {
     return BROWSE_OPENED[site] || panel.tr("{site} is open beside the panel. Open something there to add it.", { site: SITE_NAMES[site] || SEARCH_SOURCES[site].label });
   }
-  var SITE_NAMES = { hayasaka: "JioSaavn", monochrome: "Monochrome" };
+  var SITE_NAMES = { hayasaka: "JioSaavn", monochrome: "Monochrome", amhook: "am-hook", fantastic: "Fantastic" };
   function canBrowse(panel) {
     return typeof BS !== "undefined" && (typeof BS.Browser === "function" || typeof BS.BanterBrowser === "function");
   }

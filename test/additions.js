@@ -72,7 +72,7 @@ const ADDED = {
     ["    let want = 'home';\n    if (where && this.places", "    if (where === 'singer' && !(this.places && this.places[where])) await this.core.freshHeadPose();\n    let want = 'home';\n    if (where && this.places"],
     ["'zoom karaoke', 'silence']", "'zoom karaoke', 'edkara', 'silence']"],
     ["  archive: { label: 'Archive Films'", `  soundcloud: { label: 'SoundCloud' }, audiomack: { label: 'Audiomack' }, audius: { label: 'Audius' }, archiveaudio: { label: 'Archive Music' },
-  beatsaver: { label: 'BeatSaver' }, mixcloud: { label: 'Mixcloud' }, hayasaka: { label: 'Hayasaka' }, twitch: { label: 'Twitch' }, vimeo: { label: 'Vimeo' },
+  beatsaver: { label: 'BeatSaver' }, mixcloud: { label: 'Mixcloud' }, hayasaka: { label: 'Hayasaka' }, amhook: { label: 'am-hook' }, fantastic: { label: 'Fantastic' }, twitch: { label: 'Twitch' }, vimeo: { label: 'Vimeo' },
   loc: { label: 'Library of Congress' }, bilibili: { label: 'Bilibili' }, rcast: { label: 'Rcast' }, ondacast: { label: 'OndaCast' },
   archive: { label: 'Archive Films'`],
     ["['shoutcast', 'internetradio', 'tubi'];", `Object.keys(SEARCH_SOURCES_()).filter(k => k !== 'screen');
@@ -162,7 +162,7 @@ var newWords = panel => {
     "'Search YouTube, or press the button beside the box to pick another site. Or paste a link.'"],
     ['"With Shoutcast, internet-radio.com or Tubi picked, opens its site beside the panel. Play a station, or open a movie or series, and it offers to add it."',
       "'Opens the picked site beside the panel. Open a video or a song there, or play a station, and it offers to add it.'"],
-    ["image: 'Image' })", "beatsaver: 'BeatSaver', soundcloud: 'SoundCloud', audiomack: 'Audiomack', mixcloud: 'Mixcloud', audius: 'Audius', hayasaka: 'Hayasaka', monochrome: 'Monochrome', image: 'Image' })"],
+    ["image: 'Image' })", "beatsaver: 'BeatSaver', soundcloud: 'SoundCloud', audiomack: 'Audiomack', mixcloud: 'Mixcloud', audius: 'Audius', hayasaka: 'Hayasaka', monochrome: 'Monochrome', amhook: 'am-hook', fantastic: 'Fantastic', image: 'Image' })"],
     ['for (const option of options) this.kitChip(', 'this.optionChips = [];\n      for (const option of options) this.optionChips[this.optionChips.length] = this.kitChip('],
     ["    // A pasted playlist: what to do with it.\n", `    if (this.karaoke) {
       this.lyricsBar = await row(rootEl, { display: 'none', marginTop: '6px', backgroundColor: '#1e3a5f', borderRadius: '10px', paddingLeft: '10px', paddingRight: '6px', paddingTop: '4px', paddingBottom: '4px' });

@@ -1098,7 +1098,7 @@ test('parity: Browse window, radio checks, Tubi offers, and Donate window', asyn
 
 // New since the conversion, so there's no original to compare with.
 test('the button beside the search box opens a grid of the sites, and one is picked from it', async () => {
-  for (const [opts, count] of [[{}, 23], [{ allowUntrusted: true }, 24], [{ karaoke: true }, 8]]) {
+  for (const [opts, count] of [[{}, 25], [{ allowUntrusted: true }, 26], [{ karaoke: true }, 8]]) {
     const env = createEnv(BUILT_SRC, opts);
     const { panel } = env;
     const shown = el => panel.cache.get(el).display !== 'none';

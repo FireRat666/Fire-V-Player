@@ -41,7 +41,7 @@ export async function search(app: App, data: unknown, ws: AppSocket): Promise<vo
   const raw = String((queryObj ? queryObj.term : data) || '').trim();
   let term = raw.slice(0, 500);
   const source = queryObj && typeof queryObj.source === 'string'
-    && ['archive', 'tubi', 'nasa', 'eso', 'esodome', 'shoutcast', 'radiobrowser', 'somafm', 'internetradio', 'screen', 'beatsaver', 'archiveaudio', 'audius', 'mixcloud', 'hayasaka', 'monochrome'].includes(queryObj.source)
+    && ['archive', 'tubi', 'nasa', 'eso', 'esodome', 'shoutcast', 'radiobrowser', 'somafm', 'internetradio', 'screen', 'beatsaver', 'archiveaudio', 'audius', 'mixcloud', 'hayasaka', 'monochrome', 'amhook', 'fantastic'].includes(queryObj.source)
     ? queryObj.source : 'youtube';
   // A screen share's room code is its watch link; a pasted link (watch or publish) is used as it is.
   if (source === 'screen' && term && !/^(https?:\/\/|www\.)/i.test(term)) {
@@ -150,8 +150,8 @@ export async function search(app: App, data: unknown, ws: AppSocket): Promise<vo
     }
     return;
   }
-  if (source === 'archiveaudio' || source === 'audius' || source === 'mixcloud' || source === 'hayasaka' || source === 'monochrome') {
-    const name = { archiveaudio: 'Internet Archive', audius: 'Audius', mixcloud: 'Mixcloud', hayasaka: 'Hayasaka', monochrome: 'Monochrome' }[source];
+  if (source === 'archiveaudio' || source === 'audius' || source === 'mixcloud' || source === 'hayasaka' || source === 'monochrome' || source === 'amhook' || source === 'fantastic') {
+    const name = { archiveaudio: 'Internet Archive', audius: 'Audius', mixcloud: 'Mixcloud', hayasaka: 'Hayasaka', monochrome: 'Monochrome', amhook: 'am-hook', fantastic: 'Fantastic' }[source];
     try {
       const songs = source === 'archiveaudio' ? await archive.searchAudio(term) : await music.search(source, term);
       console.log(`[SEARCH] ${source} ${JSON.stringify(term)}: ${songs.length} results in ${Date.now() - started}ms (socket type: ${ws.type || 'N/A'}).`);

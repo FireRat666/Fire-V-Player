@@ -1516,7 +1516,7 @@ async function search(app2, data, ws) {
   const queryObj = isObject ? data : null;
   const raw = String((queryObj ? queryObj.term : data) || "").trim();
   let term = raw.slice(0, 500);
-  const source = queryObj && typeof queryObj.source === "string" && ["archive", "tubi", "nasa", "eso", "esodome", "shoutcast", "radiobrowser", "somafm", "internetradio", "screen", "beatsaver", "archiveaudio", "audius", "mixcloud", "hayasaka", "monochrome"].includes(queryObj.source) ? queryObj.source : "youtube";
+  const source = queryObj && typeof queryObj.source === "string" && ["archive", "tubi", "nasa", "eso", "esodome", "shoutcast", "radiobrowser", "somafm", "internetradio", "screen", "beatsaver", "archiveaudio", "audius", "mixcloud", "hayasaka", "monochrome", "amhook", "fantastic"].includes(queryObj.source) ? queryObj.source : "youtube";
   if (source === "screen" && term && !/^(https?:\/\/|www\.)/i.test(term)) {
     term = `https://screen.sdq.st:8443/?room=${encodeURIComponent(term.slice(0, 100))}`;
   }
@@ -1605,8 +1605,8 @@ async function search(app2, data, ws) {
     }
     return;
   }
-  if (source === "archiveaudio" || source === "audius" || source === "mixcloud" || source === "hayasaka" || source === "monochrome") {
-    const name = { archiveaudio: "Internet Archive", audius: "Audius", mixcloud: "Mixcloud", hayasaka: "Hayasaka", monochrome: "Monochrome" }[source];
+  if (source === "archiveaudio" || source === "audius" || source === "mixcloud" || source === "hayasaka" || source === "monochrome" || source === "amhook" || source === "fantastic") {
+    const name = { archiveaudio: "Internet Archive", audius: "Audius", mixcloud: "Mixcloud", hayasaka: "Hayasaka", monochrome: "Monochrome", amhook: "am-hook", fantastic: "Fantastic" }[source];
     try {
       const songs = source === "archiveaudio" ? await archive.searchAudio(term) : await music.search(source, term);
       console.log(`[SEARCH] ${source} ${JSON.stringify(term)}: ${songs.length} results in ${Date.now() - started}ms (socket type: ${ws.type || "N/A"}).`);

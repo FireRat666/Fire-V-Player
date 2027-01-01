@@ -74,7 +74,7 @@ export const SETUP_GUIDE_QR: readonly string[] = [
 // all but a screen share, which has no site to look around.
 export const BROWSE_SITES: readonly BrowseSiteKey[] = [
   'youtube', 'twitch', 'vimeo', 'tubi', 'archive', 'loc', 'nasa', 'eso', 'esodome', 'bilibili',
-  'soundcloud', 'audiomack', 'audius', 'archiveaudio', 'beatsaver', 'mixcloud', 'hayasaka', 'monochrome',
+  'soundcloud', 'audiomack', 'audius', 'archiveaudio', 'beatsaver', 'mixcloud', 'hayasaka', 'monochrome', 'amhook', 'fantastic',
   'shoutcast', 'radiobrowser', 'somafm', 'internetradio', 'rcast', 'ondacast'
 ];
 // Those searched on their own site, in Browse's window: the server has no search for them (some
@@ -107,8 +107,10 @@ export const SEARCH_SOURCES: Record<SearchSourceKey, SearchSourceInfo> = {
   vimeo: { label: 'Vimeo', group: 'Video' },
   archiveaudio: { label: 'Archive Music', icon: 'archive', group: 'Music' },
   audiomack: { label: 'Audiomack', group: 'Music' },
+  amhook: { label: 'am-hook', group: 'Music' },
   audius: { label: 'Audius', group: 'Music' },
   beatsaver: { label: 'BeatSaver', group: 'Music' },
+  fantastic: { label: 'Fantastic', group: 'Music' },
   hayasaka: { label: 'Hayasaka', group: 'Music' },
   mixcloud: { label: 'Mixcloud', group: 'Music' },
   monochrome: { label: 'Monochrome', group: 'Music' },

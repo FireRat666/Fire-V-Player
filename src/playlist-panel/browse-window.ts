@@ -20,7 +20,7 @@ function openedText(panel: PanelState, site: BrowseSiteKey): string {
 }
 
 // Hayasaka has no pages for its songs, which are JioSaavn's, so Browse opens JioSaavn.
-const SITE_NAMES: Partial<Record<BrowseSiteKey, string>> = { hayasaka: 'JioSaavn', monochrome: 'Monochrome' };
+const SITE_NAMES: Partial<Record<BrowseSiteKey, string>> = { hayasaka: 'JioSaavn', monochrome: 'Monochrome', amhook: 'am-hook', fantastic: 'Fantastic' };
 
 // Whether this client can open a site in a browser window (a BS Browser).
 export function canBrowse(panel: PanelState): boolean {

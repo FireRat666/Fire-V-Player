@@ -50,6 +50,8 @@ var FireSiteBrowser = (() => {
     // Hayasaka's songs are JioSaavn's, and only JioSaavn has a page for each.
     hayasaka: { url: "https://www.jiosaavn.com/", name: "JioSaavn" },
     monochrome: { url: "https://monochrome.st/", name: "Monochrome" },
+    amhook: { url: "https://music.zhaarey.cn/", name: "am-hook" },
+    fantastic: { url: "https://music.1412520.xyz/", name: "Fantastic" },
     radiobrowser: { url: "https://www.radio-browser.info/", name: "Radio Browser" },
     somafm: { url: "https://somafm.com/", name: "SomaFM" },
     rcast: { url: "https://www.rcast.net/dir", name: "Rcast", search: "https://www.rcast.net/dir?q=" },

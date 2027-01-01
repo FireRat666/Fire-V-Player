@@ -84,6 +84,21 @@ test('Monochrome searches its catalog and streams from its own CDN', async () =>
   assert.deepEqual(await music.streamFor(resolved.link), { url: `https://apiv2.monochrome.st/default/track/${id}`, live: false, audio: true, type: 'monochrome' });
 });
 
+test('am-hook and Fantastic search their own catalogs and link to their song pages', async () => {
+  const music = fresh('music');
+  const asked = fakeFetch(() => ({ results: { songs: { data: [
+    { id: '1861978106', type: 'songs', attributes: { name: 'Demons', artistName: 'Imagine Dragons', durationInMillis: 177000, artwork: { url: 'https://is1-ssl.mzstatic.com/a/{w}x{h}bb.jpg' } } },
+    { id: 'x', type: 'songs', attributes: { name: 'Bad' } }
+  ] } } }));
+  for (const [source, host] of [['amhook', 'music.zhaarey.cn'], ['fantastic', 'music.1412520.xyz']]) {
+    const found = await music.search(source, 'Demons');
+    assert.deepEqual(found.map(v => [v.title, v.source, v.duration]), [['Imagine Dragons - Demons', source, 177000]]);
+    assert.equal(found[0].link, `https://${host}/https://music.apple.com/us/song/_/1861978106`);
+    assert.match(found[0].thumbnail, /320x320bb\.jpg$/);
+  }
+  assert.deepEqual(asked.map(a => a.url.hostname), ['music.zhaarey.cn', 'music.1412520.xyz']);
+});
+
 test('Mixcloud, SoundCloud and Audiomack links get their titles from the site', async () => {
   const music = fresh('music');
   fakeFetch(u => {

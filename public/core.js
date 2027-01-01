@@ -2505,7 +2505,7 @@ var __fvpCore = (() => {
   function needsClickableScreen(core, link) {
     const media = link && window.MediaSources ? MediaSources.detect(link) : null;
     if (media && media.type === "youtube" && core.youtubeNeedsClick) return true;
-    return !!media && (media.type === "twitch" || media.type === "twitchclip");
+    return !!media && (media.type === "twitch" || media.type === "twitchclip" || media.type === "monochrome");
   }
   function currentLink(core) {
     if (core.previewVideo && core.previewVideo.link) return core.previewVideo.link;

@@ -33,7 +33,7 @@ export async function buildInfo(panel: PanelState, rootEl: PanelElement, row: Ro
   const infoCols = await row(panel.infoIntroBox as PanelElement, { alignItems: 'flex-start' });
   const howCol = await div(panel, infoCols, { display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, marginRight: '24px' });
   await heading(howCol, 'How to use it');
-  const hand = 'Your hand controls: move them in More (the gear at the top). The ✕ button folds them away to one button.';
+  const hand = 'Your hand controls: move them in Settings (the gear at the top). The ✕ button folds them away to one button.';
   const tips: Array<[string, string]> = panel.karaoke
     ? [
         ['+ Search Songs', 'Find a song, or paste a video link. + karaoke and + lyrics help find versions with words on screen.'],
@@ -166,7 +166,7 @@ export async function buildInfo(panel: PanelState, rootEl: PanelElement, row: Ro
   // Who controls the player: the three choices in ☰ (see controlLevel).
   const controlBox = await infoBox();
   await heading(controlBox as PanelElement, 'Who controls the player');
-  await colText(controlBox as PanelElement, 'The host picks one of these in More (the gear at the top). The padlock at the top shows which is on.', {
+  await colText(controlBox as PanelElement, 'The host picks one of these in Settings (the gear at the top). The padlock at the top shows which is on.', {
     color: '#bbbbbb'
   });
   panel.infoLevelChips = {};

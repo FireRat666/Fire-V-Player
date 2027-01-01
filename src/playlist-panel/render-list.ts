@@ -1,7 +1,7 @@
 // The tabs, the rows of the open one, and what an empty list says.
 
 import { canAdd, maxStart, pageSize, pulseSearchNudge, setTabStart, tabStart } from './actions';
-import { SCREEN_SHARE_PUBLISH, SCREEN_SHARE_WATCH } from './constants';
+import { SCREEN_SHARE_PUBLISH, SCREEN_SHARE_WATCH, SEARCH_SOURCES } from './constants';
 import { changed } from './elements';
 import type { PlayerStateData, SingerItem, VideoItem, WaitingVideoItem } from './external';
 import { getLists } from './saved-lists';
@@ -120,7 +120,8 @@ export function renderRows(panel: PanelState, player: PlayerStateData, playlist:
 export function renderEmpty(panel: PanelState, listItemsForTab: Array<ListEntry | VideoItem | PlaylistTabItem>, host: boolean, onSearch: boolean, onLists: boolean): void {
   let empty = '';
   let literal = false;
-  if (!listItemsForTab.length && onSearch && !panel.karaoke && panel.searchSource === 'screen') {
+  const sharing = !listItemsForTab.length && onSearch && !panel.karaoke && panel.searchSource === 'screen';
+  if (sharing) {
     // What a screen share's name is, and how to start one (see SCREEN_SHARE_PUBLISH).
     const name = { name: 'YOURNAME' };
     empty = [
@@ -133,11 +134,13 @@ export function renderEmpty(panel: PanelState, listItemsForTab: Array<ListEntry 
   } else if (!listItemsForTab.length) {
     if (onLists) {
       empty =
-        'No saved lists. Paste a YouTube playlist or a list of links into + Search & Add (or More > + Add by link) and choose ★ Save for Everyone or ☆ Save for Me.';
+        'No saved lists. Paste a YouTube playlist or a list of links into Search and choose ★ Save for Everyone or ☆ Save for Me.';
     } else if (onSearch) {
+      // The site that's picked: its name is the same in every language.
       empty = panel.karaoke
-        ? 'Search for a song above, or paste a link.'
-        : 'Search YouTube above, or paste a YouTube, Twitch, Vimeo or video link.';
+        ? panel.tr('Search for a song above, or paste a link.')
+        : panel.tr('Search {site} above, or paste a YouTube, Twitch, Vimeo or video link.', { site: SEARCH_SOURCES[panel.searchSource].label });
+      literal = true;
     } else if (panel.karaoke) {
       empty = host
         ? 'No singers yet. Use Search to pick a song and join the queue.'
@@ -149,7 +152,7 @@ export function renderEmpty(panel: PanelState, listItemsForTab: Array<ListEntry 
   panel.setText(panel.emptyLabel, empty, literal);
   panel.display(panel.emptyLabel, !!empty);
   if (empty && panel.emptyLabel) {
-    const icon = onLists ? 'bookmark' : literal ? 'videocam' : onSearch ? 'search' : panel.karaoke ? 'mic' : 'videocam';
+    const icon = onLists ? 'bookmark' : sharing ? 'videocam' : onSearch ? 'search' : panel.karaoke ? 'mic' : 'videocam';
     if (changed(panel, panel.emptyLabel, 'icon', icon)) panel.emptyLabel.icon = icon;
   }
   const noVideos = !((panel.core.player && panel.core.player.playlist) || []).length;

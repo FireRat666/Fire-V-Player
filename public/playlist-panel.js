@@ -3834,7 +3834,8 @@ var __fvpPlaylistPanel = (() => {
   function renderEmpty(panel, listItemsForTab, host, onSearch, onLists) {
     let empty = "";
     let literal = false;
-    if (!listItemsForTab.length && onSearch && !panel.karaoke && panel.searchSource === "screen") {
+    const sharing = !listItemsForTab.length && onSearch && !panel.karaoke && panel.searchSource === "screen";
+    if (sharing) {
       const name = { name: "YOURNAME" };
       empty = [
         panel.tr("To share your PC's screen, open this page on the PC, with {name} changed to a name of your own (it can be anything):", name),
@@ -3845,9 +3846,10 @@ var __fvpPlaylistPanel = (() => {
       literal = true;
     } else if (!listItemsForTab.length) {
       if (onLists) {
-        empty = "No saved lists. Paste a YouTube playlist or a list of links into + Search & Add (or More > + Add by link) and choose ★ Save for Everyone or ☆ Save for Me.";
+        empty = "No saved lists. Paste a YouTube playlist or a list of links into Search and choose ★ Save for Everyone or ☆ Save for Me.";
       } else if (onSearch) {
-        empty = panel.karaoke ? "Search for a song above, or paste a link." : "Search YouTube above, or paste a YouTube, Twitch, Vimeo or video link.";
+        empty = panel.karaoke ? panel.tr("Search for a song above, or paste a link.") : panel.tr("Search {site} above, or paste a YouTube, Twitch, Vimeo or video link.", { site: SEARCH_SOURCES[panel.searchSource].label });
+        literal = true;
       } else if (panel.karaoke) {
         empty = host ? "No singers yet. Use Search to pick a song and join the queue." : "No singers yet. Use Search to pick a song and join the queue. Whoever runs the karaoke should take over the player first: press the host name at the top, then Take Over.";
       } else {
@@ -3857,7 +3859,7 @@ var __fvpPlaylistPanel = (() => {
     panel.setText(panel.emptyLabel, empty, literal);
     panel.display(panel.emptyLabel, !!empty);
     if (empty && panel.emptyLabel) {
-      const icon = onLists ? "bookmark" : literal ? "videocam" : onSearch ? "search" : panel.karaoke ? "mic" : "videocam";
+      const icon = onLists ? "bookmark" : sharing ? "videocam" : onSearch ? "search" : panel.karaoke ? "mic" : "videocam";
       if (changed(panel, panel.emptyLabel, "icon", icon)) panel.emptyLabel.icon = icon;
     }
     const noVideos = !(panel.core.player && panel.core.player.playlist || []).length;
@@ -5377,7 +5379,7 @@ var __fvpPlaylistPanel = (() => {
     const infoCols = await row(panel.infoIntroBox, { alignItems: "flex-start" });
     const howCol = await div(panel, infoCols, { display: "flex", flexDirection: "column", flexGrow: 1, flexShrink: 1, marginRight: "24px" });
     await heading(howCol, "How to use it");
-    const hand = "Your hand controls: move them in More (the gear at the top). The ✕ button folds them away to one button.";
+    const hand = "Your hand controls: move them in Settings (the gear at the top). The ✕ button folds them away to one button.";
     const tips = panel.karaoke ? [
       ["+ Search Songs", "Find a song, or paste a video link. + karaoke and + lyrics help find versions with words on screen."],
       ["▶ Preview", "Plays the song on the screen just for you, so you can check it has lyrics before adding it."],
@@ -5500,7 +5502,7 @@ var __fvpPlaylistPanel = (() => {
     }
     const controlBox = await infoBox();
     await heading(controlBox, "Who controls the player");
-    await colText(controlBox, "The host picks one of these in More (the gear at the top). The padlock at the top shows which is on.", {
+    await colText(controlBox, "The host picks one of these in Settings (the gear at the top). The padlock at the top shows which is on.", {
       color: "#bbbbbb"
     });
     panel.infoLevelChips = {};

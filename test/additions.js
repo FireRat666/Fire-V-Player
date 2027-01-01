@@ -50,6 +50,13 @@ const ADDED = {
     // A site that often doesn't work says so while it's picked (source-warning.test.js).
     ["    for (const chip of [...this.recentBtns, this.clearRecentBtn", "    this.sourceWarning = await this.label(this.mainView, '', { display: 'none', color: '#ffd54f', fontSize: '18px', textAlign: 'center', whiteSpace: 'normal', flexShrink: 0, marginTop: '4px' });\n    for (const chip of [...this.recentBtns, this.clearRecentBtn"],
     ['    this.display(this.searchToolsRow, onSearch);\n', '    this.display(this.searchToolsRow, onSearch);\n    this.display(this.sourceWarning, false);\n'],
+    // What the panel's help calls things now, and the picked site's name in the empty Search.
+    ['into + Search & Add (or More > + Add by link) and', 'into Search and'],
+    ["empty = this.karaoke ? 'Search for a song above, or paste a link.' : 'Search YouTube above, or paste a YouTube, Twitch, Vimeo or video link.';",
+      "{ literal = true; empty = this.karaoke ? this.tr('Search for a song above, or paste a link.') : this.tr('Search {site} above, or paste a YouTube, Twitch, Vimeo or video link.', { site: SEARCH_SOURCES[this.searchSource].label }); }"],
+    ["literal ? 'videocam' : onSearch ?", "!items.length && onSearch && !this.karaoke && this.searchSource === 'screen' ? 'videocam' : onSearch ?"],
+    ['move them in More (', 'move them in Settings ('],
+    ['one of these in More (', 'one of these in Settings ('],
     ['restarting Banter, should', 'restarting the app, should'],
     // Not connected is said after the words of whatever was pressed (panel-disconnected.test.js).
     ['    return this.core.sendMessage(msg);\n  }', `    const sent = this.core.sendMessage(msg);

@@ -178,7 +178,7 @@ var newWords = panel => {
     await this.button(lyricsRow, 'Pick lyrics', () => {}, { backgroundColor: '#1565c0' });
     await this.button(lyricsRow, 'Reset', setLyrics({ reset: true }));
     // Just for you\n`],
-    ["    // A YouTube video on the world's video player: which of its sounds", `    this.lyricsDropdown = this.kitDropdown(this.kitOption(mine, 'Lyrics', "The song's words on your screen, from LRCLIB"),
+    ["    // A YouTube video on the world's video player: which of its sounds", `    this.lyricsDropdown = this.kitDropdown(this.kitOption(mine, 'Lyrics', "The song's words on your screen, from LRCLIB / lrcmux"),
       [['auto', 'Karaoke only'], ['on', 'On'], ['off', 'Off']], k => { this.core.setLyrics(k); this.render(); }, { width: '300px' });
     // A YouTube video on the world's video player: which of its sounds`],
     ['    this.setOnOff(this.captionsBtn, this.core.captions !== false);\n', "    this.setOnOff(this.captionsBtn, this.core.captions !== false);\n    this.setDropdownValue(this.lyricsDropdown, this.core.lyrics || 'auto');\n"],

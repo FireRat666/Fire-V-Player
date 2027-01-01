@@ -191,7 +191,7 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
   });
   panel.lyricsDropdown = kitDropdown(
     panel,
-    kitOption(panel, mine, 'Lyrics', "The song's words on your screen, from LRCLIB"),
+    kitOption(panel, mine, 'Lyrics', "The song's words on your screen, from LRCLIB / lrcmux"),
     [['auto', 'Karaoke only'], ['on', 'On'], ['off', 'Off']],
     k => {
       if (panel.core.setLyrics) panel.core.setLyrics(k as LyricsMode);

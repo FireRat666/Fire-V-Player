@@ -276,7 +276,7 @@ FVP_STRINGS["ja"] = {
   "The player is locked: only the host can save lists for everyone. Use Save for Me.": "プレーヤーはロック中です：全員用にリストを保存できるのはホストだけです。「自分用に保存」を使ってください。",
   "The player is locked: you can save it for yourself.": "プレーヤーはロック中です：自分用に保存はできます。",
   "The playlist is empty. Use Search to add videos.": "プレイリストは空です。「検索」で動画を追加してください。",
-  "The song's words on your screen, from LRCLIB": "曲の歌詞をあなたの画面に表示（LRCLIB提供）",
+  "The song's words on your screen, from LRCLIB / lrcmux": "曲の歌詞をあなたの画面に表示（LRCLIB / lrcmux提供）",
   "The website can't play this station itself, but the Fire Player can: add it with the bar above.": "このサイト自体ではこのラジオ局を再生できませんが、Fire Player なら再生できます。上のバーから追加してください。",
   "The website can't play this station itself. Checking whether the Fire Player can...": "このサイト自体ではこのラジオ局を再生できません。Fire Player で再生できるか確認中…",
   "Theme": "テーマ",

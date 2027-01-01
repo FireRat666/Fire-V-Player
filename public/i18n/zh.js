@@ -276,7 +276,7 @@ FVP_STRINGS["zh"] = {
   "The player is locked: only the host can save lists for everyone. Use Save for Me.": "播放器已锁定：只有主持人可以为所有人保存列表。请使用“为我保存”。",
   "The player is locked: you can save it for yourself.": "播放器已锁定：你可以为自己保存。",
   "The playlist is empty. Use Search to add videos.": "播放列表是空的。用“搜索”添加视频。",
-  "The song's words on your screen, from LRCLIB": "在你的屏幕上显示歌词，来自 LRCLIB",
+  "The song's words on your screen, from LRCLIB / lrcmux": "在你的屏幕上显示歌词，来自 LRCLIB / lrcmux",
   "The website can't play this station itself, but the Fire Player can: add it with the bar above.": "网站本身无法播放这个电台，但 Fire Player 可以：用上方的栏添加它。",
   "The website can't play this station itself. Checking whether the Fire Player can...": "网站本身无法播放这个电台。正在检查 Fire Player 能否播放……",
   "Theme": "主题",

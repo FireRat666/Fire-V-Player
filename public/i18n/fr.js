@@ -276,7 +276,7 @@ FVP_STRINGS["fr"] = {
   "The player is locked: only the host can save lists for everyone. Use Save for Me.": "Le lecteur est verrouillé : seul l'hôte peut enregistrer des listes pour tout le monde. Utilisez Enregistrer pour moi.",
   "The player is locked: you can save it for yourself.": "Le joueur est verrouillé : vous pouvez le sauver vous-même.",
   "The playlist is empty. Use Search to add videos.": "La playlist est vide. Utilisez Recherche pour ajouter des vidéos.",
-  "The song's words on your screen, from LRCLIB": "Les paroles de la chanson sur votre écran, de LRCLIB",
+  "The song's words on your screen, from LRCLIB / lrcmux": "Les paroles de la chanson sur votre écran, de LRCLIB / lrcmux",
   "The website can't play this station itself, but the Fire Player can: add it with the bar above.": "Le site Web ne peut pas jouer cette station elle-même, mais le lecteur de feu peut : l'ajouter avec la barre ci-dessus.",
   "The website can't play this station itself. Checking whether the Fire Player can...": "Le site ne peut pas jouer cette station elle-même. Vérifier si le Fire Player peut...",
   "Theme": "Thème",

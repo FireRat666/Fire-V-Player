@@ -240,6 +240,12 @@ export function detect(link: string): DetectedMedia | null {
     const slug = parts[0] === 'video' ? parts[1] || '' : '';
     return /^[a-z0-9-]{1,200}$/.test(slug) ? { type: 'nasa', slug, stream: true } : null;
   }
+  // PeerTube, on any of its sites: a video's page (/w/<id>, or the older /videos/watch/<id>) or its
+  // embedded player (/videos/embed/<id>). The server checks the site is one of PeerTube's.
+  const tube = /^\/(?:w|videos\/(?:watch|embed))\/([1-9A-HJ-NP-Za-km-z]{22}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/.exec(u.pathname);
+  if (tube && u.protocol === 'https:' && !u.port && host.includes('.')) {
+    return { type: 'peertube', site: u.hostname.toLowerCase(), id: tube[1], stream: true };
+  }
   // A Google Drive file shared with anyone who has the link: played from its download address.
   // confirm=t skips the page Drive shows instead of a big file ("can't scan for viruses").
   if (host === 'drive.google.com') {

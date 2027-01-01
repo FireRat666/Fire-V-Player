@@ -137,6 +137,7 @@ export function sourceName(link: string | null | undefined): string {
     radio: 'Radio',
     tubi: 'Tubi',
     bilibili: 'Bilibili',
+    peertube: 'PeerTube',
     beatsaver: 'BeatSaver',
     soundcloud: 'SoundCloud',
     audiomack: 'Audiomack',

@@ -6,7 +6,7 @@ import {
   archive,
   streaming,
   eso,
-  beatsaver,
+  beatsaver, peertube,
   music,
   radio,
   media,
@@ -26,7 +26,7 @@ import { App } from './app-class.js';
  * 'archive' searches the Internet Archive's public-domain movies and TV, 'tubi' the titles in Tubi's
  * categories, 'nasa' NASA+ (see server/streaming.js), 'eso' ESO's videos and 'esodome' its fulldome ones (server/eso.js),
  * 'beatsaver' the songs of BeatSaver's maps (server/beatsaver.js), 'archiveaudio' the Internet Archive's sound,
- * 'audius' and 'mixcloud' those sites (server/music.js),
+ * 'audius' and 'mixcloud' those sites (server/music.js), 'peertube' PeerTube's many sites (server/peertube.js),
  * and 'shoutcast', 'radiobrowser', 'somafm' and 'internetradio' radio stations in Shoutcast's, Radio Browser's and internet-radio.com's directories and SomaFM's channels (server/radio.js). A pasted link is looked up whichever source
  * is picked. A `searchId` comes back on the SEARCH_RESULTS reply (and on the search's ERROR), so
  * a client can tell which of its searches a reply answers. Every search gets one SEARCH_RESULTS.
@@ -41,7 +41,7 @@ export async function search(app: App, data: unknown, ws: AppSocket): Promise<vo
   const raw = String((queryObj ? queryObj.term : data) || '').trim();
   let term = raw.slice(0, 500);
   const source = queryObj && typeof queryObj.source === 'string'
-    && ['archive', 'tubi', 'nasa', 'eso', 'esodome', 'shoutcast', 'radiobrowser', 'somafm', 'internetradio', 'screen', 'beatsaver', 'archiveaudio', 'audius', 'mixcloud', 'hayasaka', 'monochrome', 'amhook', 'fantastic'].includes(queryObj.source)
+    && ['archive', 'tubi', 'nasa', 'eso', 'esodome', 'shoutcast', 'radiobrowser', 'somafm', 'internetradio', 'screen', 'beatsaver', 'archiveaudio', 'audius', 'mixcloud', 'hayasaka', 'monochrome', 'amhook', 'fantastic', 'peertube'].includes(queryObj.source)
     ? queryObj.source : 'youtube';
   // A screen share's room code is its watch link; a pasted link (watch or publish) is used as it is.
   if (source === 'screen' && term && !/^(https?:\/\/|www\.)/i.test(term)) {
@@ -170,6 +170,17 @@ export async function search(app: App, data: unknown, ws: AppSocket): Promise<vo
     } catch (error) {
       console.error(`Error searching BeatSaver for ${JSON.stringify(term)}:`, (error as Error).message);
       fail('BeatSaver search failed. Try again in a moment.');
+    }
+    return;
+  }
+  if (source === 'peertube') {
+    try {
+      const videos = await peertube.search(term);
+      console.log(`[SEARCH] peertube ${JSON.stringify(term)}: ${videos.length} results in ${Date.now() - started}ms (socket type: ${ws.type || 'N/A'}).`);
+      results(videos);
+    } catch (error) {
+      console.error(`Error searching PeerTube for ${JSON.stringify(term)}:`, (error as Error).message);
+      fail('PeerTube search failed. Try again in a moment.');
     }
     return;
   }

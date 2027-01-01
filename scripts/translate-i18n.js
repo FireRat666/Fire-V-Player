@@ -55,6 +55,7 @@ const KEEP = /* @__PURE__ */ new Set([
   "VDO.Ninja",
   "Google Drive",
   "Bilibili",
+  "PeerTube",
   // Not shown in the panel: log lines, timeout names, words added to a search, a key name.
   "Panel destroyed during build",
   "Loading the panel language",

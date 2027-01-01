@@ -98,6 +98,7 @@ export function listLabel(core: CoreState, id: string): string {
       eso: 'ESO video',
       radio: 'Radio station',
       bilibili: 'Bilibili video',
+      peertube: 'PeerTube video',
       beatsaver: 'BeatSaver song',
       soundcloud: 'SoundCloud song',
       amhook: 'am-hook / Fantastic song',

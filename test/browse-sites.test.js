@@ -62,6 +62,7 @@ test("a video's, song's or station's own page is offered on every site", () => {
     ['https://www.loc.gov/item/00694220/', 'Old Film | Library of Congress', 'https://www.loc.gov/item/00694220/', 'Old Film', 'link'],
     ['https://plus.nasa.gov/video/moon-base/#fullscreen-player', 'Moon Base | NASA+', 'https://plus.nasa.gov/video/moon-base/', 'Moon Base', 'link'],
     ['https://www.eso.org/public/videos/eso2110a/?lang', 'Fireworks | ESO', 'https://www.eso.org/public/videos/eso2110a/', 'Fireworks', 'link'],
+    ['https://video.example.org/w/pAQiVCgv2CsLg79KKXUoMw?start=1s', 'Big - Buck Bunny - Blender Video', 'https://video.example.org/w/pAQiVCgv2CsLg79KKXUoMw', 'Big - Buck Bunny', 'link'],
     ['https://beatsaver.com/maps/1a2b', 'BeatSaver.com', 'https://beatsaver.com/maps/1a2b', 'Song', 'song'],
     ['https://audius.co/dj/a-song-1', 'A Song by DJ • Audius', 'https://audius.co/dj/a-song-1', 'A Song by DJ', 'song'],
     ['https://www.mixcloud.com/dj/a-show/', 'A Show by DJ | Mixcloud', 'https://www.mixcloud.com/dj/a-show/', 'A Show by DJ', 'song'],

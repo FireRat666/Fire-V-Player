@@ -14,6 +14,7 @@ import radio = require('./radio.js');
 import bilibili = require('./bilibili.js');
 import beatsaver = require('./beatsaver.js');
 import music = require('./music.js');
+import peertube = require('./peertube.js');
 
 interface MediaClient {
   allowUntrusted?: boolean;
@@ -163,6 +164,9 @@ async function resolveMediaLink(link: string): Promise<PlaylistItem | null> {
   // Songs on music sites keep their page's link (see server/music.js).
   if (['soundcloud', 'audiomack', 'mixcloud', 'audius', 'hayasaka', 'monochrome', 'amhook'].includes(media.type)) return music.resolveLink(link);
 
+  // A PeerTube video keeps its page link too; the player asks for its stream.
+  if (media.type === 'peertube') return peertube.resolveLink(link);
+
   // A Bilibili video plays in Bilibili's own embed player; its page gives its title and length.
   if (media.type === 'bilibili') return bilibili.resolveLink(link);
   // A biliplayer.91vrchat.com or btv.rspark.cn link plays the video's .mp4 it redirects to; the
@@ -245,6 +249,7 @@ async function isMature(link: string): Promise<boolean> {
   if (!MediaSources.needsRating(m)) return false;
   if (m!.type === 'bilibili' || m!.bilibili) return true;
   if (m!.type === 'beatsaver') return beatsaver.isMature(link);
+  if (m!.type === 'peertube') return peertube.isMature(link);
   return m!.type === 'tubi' ? streaming.isMature(link) : archive.isMature(link);
 }
 

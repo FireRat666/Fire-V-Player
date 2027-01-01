@@ -47,6 +47,7 @@ export type SearchSourceKey =
   | 'archive'
   | 'tubi'
   | 'nasa'
+  | 'peertube'
   | 'eso'
   | 'esodome'
   | 'shoutcast'

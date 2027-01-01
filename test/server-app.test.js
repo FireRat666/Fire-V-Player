@@ -292,7 +292,7 @@ test('committed server/app.js matches fresh build and preserves exact export, pr
     describeExports(origMod.exports.constructor),
     'App static/class shape mismatch'
   );
-  assert.strictEqual(builtMod.required.length, 32);
+  assert.strictEqual(builtMod.required.length, 33);
   assert.strictEqual(Object.keys(describeExports(builtMod.exports).protoMethods).length, 42);
 });
 

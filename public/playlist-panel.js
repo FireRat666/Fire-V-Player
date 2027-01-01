@@ -106,6 +106,7 @@ var __fvpPlaylistPanel = (() => {
     "eso",
     "esodome",
     "bilibili",
+    "peertube",
     "soundcloud",
     "audiomack",
     "audius",
@@ -133,6 +134,7 @@ var __fvpPlaylistPanel = (() => {
     esodome: { label: "ESO Fulldome", icon: "eso", group: "Video" },
     loc: { label: "Library of Congress", group: "Video" },
     nasa: { label: "NASA+", group: "Video" },
+    peertube: { label: "PeerTube", group: "Video" },
     // A room on screen.sdq.st, by its code or a link to it. Only with untrusted-links, as screen
     // shares can't play without it (see searchSources).
     screen: { label: "Screen Share", group: "Video" },
@@ -557,6 +559,7 @@ var __fvpPlaylistPanel = (() => {
       radio: "Radio",
       tubi: "Tubi",
       bilibili: "Bilibili",
+      peertube: "PeerTube",
       beatsaver: "BeatSaver",
       soundcloud: "SoundCloud",
       audiomack: "Audiomack",
@@ -1304,7 +1307,7 @@ var __fvpPlaylistPanel = (() => {
     });
     return true;
   }
-  var PAGE_TYPES = ["twitch", "twitchclip", "vimeo", "loc", "nasa", "eso", "bilibili", "beatsaver", "audius", "mixcloud", "hayasaka", "monochrome"];
+  var PAGE_TYPES = ["twitch", "twitchclip", "vimeo", "loc", "nasa", "eso", "bilibili", "beatsaver", "audius", "mixcloud", "hayasaka", "monochrome", "peertube"];
   var SONG_TYPES = ["beatsaver", "audius", "mixcloud", "hayasaka", "monochrome"];
   var TITLE_EXTRAS = [
     /^\(\d+\)\s+/,
@@ -1352,6 +1355,9 @@ var __fvpPlaylistPanel = (() => {
     const song = SONG_TYPES.includes(media.type);
     if (media.type === "vimeo" && media.hash && !u.pathname.split("/").includes(media.hash)) {
       return { link: `https://vimeo.com/${media.id}/${media.hash}`, title: pageTitle(panel, msg.title, "Video"), kind: "link" };
+    }
+    if (media.type === "peertube") {
+      return { link: page, title: pageTitle(panel, String(msg.title || "").replace(/\s+-\s+(?:(?!\s-\s).)+$/, ""), "Video"), kind: "link" };
     }
     const part = media.type === "bilibili" && Number(media.part) > 1 ? `?p=${media.part}` : "";
     return { link: page + part, title: pageTitle(panel, msg.title, song ? "Song" : "Video"), kind: song ? "song" : "link" };

@@ -54,7 +54,7 @@ async function resolveVideoLink(app, ws, v) {
       if (!media.detect(link)) throw new Error("That link can't be played here.");
       if (!media.allowedFor(ws, link)) throw new Error(media.UNTRUSTED_MESSAGE);
       const kind = media.detect(link);
-      if (kind.type === "archive" || kind.type === "loc" || kind.type === "eso" || kind.type === "tubi" && kind.kind === "series") {
+      if (kind.type === "archive" || kind.type === "loc" || kind.type === "eso" || kind.type === "peertube" && !(Number(obj.duration) > 0) || kind.type === "tubi" && kind.kind === "series") {
         const file = await media.resolveMediaLink(link);
         return { ...obj, ...file, duration: file.duration || (Number(obj.duration) > 0 ? Number(obj.duration) : 0) };
       }

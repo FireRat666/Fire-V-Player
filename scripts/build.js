@@ -341,6 +341,7 @@ const SERVER_TARGETS = [
   serverTarget("archive"),
   serverTarget("beatsaver"),
   serverTarget("music"),
+  serverTarget("peertube"),
   serverTarget("lyrics"),
   serverTarget("lyrics-memory"),
   serverTarget("streaming"),

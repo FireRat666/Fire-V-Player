@@ -149,7 +149,7 @@ function offerPage(panel: PanelState, msg: SiteBrowserMessage): boolean {
 }
 
 // The sites whose own pages of a video, song or station are offered by their address alone.
-const PAGE_TYPES = ['twitch', 'twitchclip', 'vimeo', 'loc', 'nasa', 'eso', 'bilibili', 'beatsaver', 'audius', 'mixcloud', 'hayasaka', 'monochrome'];
+const PAGE_TYPES = ['twitch', 'twitchclip', 'vimeo', 'loc', 'nasa', 'eso', 'bilibili', 'beatsaver', 'audius', 'mixcloud', 'hayasaka', 'monochrome', 'peertube'];
 const SONG_TYPES = ['beatsaver', 'audius', 'mixcloud', 'hayasaka', 'monochrome'];
 // What sites put round a page's own name in its title.
 const TITLE_EXTRAS = [
@@ -201,6 +201,10 @@ function pageOffer(panel: PanelState, media: DetectedMedia, msg: SiteBrowserMess
   // An unlisted Vimeo video only plays with its key, which can be in what's left off here (?h=).
   if (media.type === 'vimeo' && media.hash && !u.pathname.split('/').includes(media.hash)) {
     return { link: `https://vimeo.com/${media.id}/${media.hash}`, title: pageTitle(panel, msg.title, 'Video'), kind: 'link' };
+  }
+  if (media.type === 'peertube') {
+    // "<video> - <the site's own name>", and there are too many sites to know their names.
+    return { link: page, title: pageTitle(panel, String(msg.title || '').replace(/\s+-\s+(?:(?!\s-\s).)+$/, ''), 'Video'), kind: 'link' };
   }
   const part = media.type === 'bilibili' && Number(media.part) > 1 ? `?p=${media.part}` : '';
   return { link: page + part, title: pageTitle(panel, msg.title, song ? 'Song' : 'Video'), kind: song ? 'song' : 'link' };

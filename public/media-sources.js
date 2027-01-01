@@ -149,9 +149,10 @@ var MediaSources = (() => {
     "audius",
     "hayasaka",
     "monochrome",
-    "amhook"
+    "amhook",
+    "peertube"
   ]);
-  var UNTRUSTED_MESSAGE = "This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.";
+  var UNTRUSTED_MESSAGE = "This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, PeerTube, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.";
   var SUITABLE_RATINGS = /* @__PURE__ */ new Set([
     "G",
     "PG",
@@ -371,6 +372,10 @@ var MediaSources = (() => {
       const slug = parts[0] === "video" ? parts[1] || "" : "";
       return /^[a-z0-9-]{1,200}$/.test(slug) ? { type: "nasa", slug, stream: true } : null;
     }
+    const tube = /^\/(?:w|videos\/(?:watch|embed))\/([1-9A-HJ-NP-Za-km-z]{22}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/.exec(u.pathname);
+    if (tube && u.protocol === "https:" && !u.port && host.includes(".")) {
+      return { type: "peertube", site: u.hostname.toLowerCase(), id: tube[1], stream: true };
+    }
     if (host === "drive.google.com") {
       const id = parts[0] === "file" && parts[1] === "d" ? parts[2] : /^(open|uc)$/.test(parts[0] || "") ? u.searchParams.get("id") : "";
       return id && /^[A-Za-z0-9_-]{10,}$/.test(id) ? { type: "file", drive: true, url: `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t` } : null;
@@ -468,7 +473,7 @@ var MediaSources = (() => {
     return !list.length || list.some((r) => !SUITABLE_RATINGS.has(r));
   }
   function needsRating(media) {
-    return !!media && (media.type === "tubi" || media.type === "archive" || media.type === "bilibili" || media.type === "beatsaver" || media.type === "file" && (!!media.archive || !!media.bilibili));
+    return !!media && (media.type === "tubi" || media.type === "archive" || media.type === "bilibili" || media.type === "beatsaver" || media.type === "peertube" || media.type === "file" && (!!media.archive || !!media.bilibili));
   }
   function matureMessage(media) {
     const m = typeof media === "string" ? detect(media) : media;

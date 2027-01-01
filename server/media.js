@@ -9,6 +9,7 @@ const radio = require("./radio.js");
 const bilibili = require("./bilibili.js");
 const beatsaver = require("./beatsaver.js");
 const music = require("./music.js");
+const peertube = require("./peertube.js");
 const FETCH_TIMEOUT_MS = 5e3;
 const MAX_LINK_LENGTH = 1e3;
 async function fetchJson(url) {
@@ -92,6 +93,7 @@ async function resolveMediaLink(link) {
   if (media.type === "tubi" || media.type === "nasa") return streaming.resolveLink(link);
   if (media.type === "beatsaver") return beatsaver.resolveLink(link);
   if (["soundcloud", "audiomack", "mixcloud", "audius", "hayasaka", "monochrome", "amhook"].includes(media.type)) return music.resolveLink(link);
+  if (media.type === "peertube") return peertube.resolveLink(link);
   if (media.type === "bilibili") return bilibili.resolveLink(link);
   if (media.type === "file" && media.bilibili) return { ...await bilibili.resolveLink(media.bilibili), link: media.url };
   if (media.type === "radio") return radio.resolveLink(link);
@@ -128,6 +130,7 @@ async function isMature(link) {
   if (!MediaSources.needsRating(m)) return false;
   if (m.type === "bilibili" || m.bilibili) return true;
   if (m.type === "beatsaver") return beatsaver.isMature(link);
+  if (m.type === "peertube") return peertube.isMature(link);
   return m.type === "tubi" ? streaming.isMature(link) : archive.isMature(link);
 }
 const TUBI_RETRY_MS = 60 * 1e3;

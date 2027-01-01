@@ -74,7 +74,8 @@ test('committed server/media.js matches fresh build and preserves exact export s
     './radio.js',
     './bilibili.js',
     './beatsaver.js',
-    './music.js'
+    './music.js',
+    './peertube.js'
   ]);
   assert.strictEqual(builtMod.exports.MAX_LINK_LENGTH, 1000);
   assert.strictEqual(builtMod.exports.UNTRUSTED_MESSAGE, origMod.exports.UNTRUSTED_MESSAGE);

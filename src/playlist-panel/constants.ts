@@ -73,7 +73,7 @@ export const SETUP_GUIDE_QR: readonly string[] = [
 // Sources whose site can be opened in a browser window beside the panel (Browse, site-browser.js):
 // all but a screen share, which has no site to look around.
 export const BROWSE_SITES: readonly BrowseSiteKey[] = [
-  'youtube', 'twitch', 'vimeo', 'tubi', 'archive', 'loc', 'nasa', 'eso', 'esodome', 'bilibili',
+  'youtube', 'twitch', 'vimeo', 'tubi', 'archive', 'loc', 'nasa', 'eso', 'esodome', 'bilibili', 'peertube',
   'soundcloud', 'audiomack', 'audius', 'archiveaudio', 'beatsaver', 'mixcloud', 'hayasaka', 'monochrome', 'amhook', 'fantastic',
   'shoutcast', 'radiobrowser', 'somafm', 'internetradio', 'rcast', 'ondacast'
 ];
@@ -101,6 +101,7 @@ export const SEARCH_SOURCES: Record<SearchSourceKey, SearchSourceInfo> = {
   esodome: { label: 'ESO Fulldome', icon: 'eso', group: 'Video' },
   loc: { label: 'Library of Congress', group: 'Video' },
   nasa: { label: 'NASA+', group: 'Video' },
+  peertube: { label: 'PeerTube', group: 'Video' },
   // A room on screen.sdq.st, by its code or a link to it. Only with untrusted-links, as screen
   // shares can't play without it (see searchSources).
   screen: { label: 'Screen Share', group: 'Video' },

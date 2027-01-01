@@ -101,8 +101,8 @@ export function loadServerStream(source: VideoElementSource, opts: MediaSourceOp
     )
     .then(body => {
       if (source.destroyed) return;
-      // A Tubi title for adults, where this viewer's world doesn't allow them.
-      if (media && media.type === 'tubi' && body.mature !== false && !source.matureAllowed(opts)) {
+      // A Tubi or PeerTube title for adults, where this viewer's world doesn't allow them.
+      if (media && (media.type === 'tubi' || media.type === 'peertube') && body.mature !== false && !source.matureAllowed(opts)) {
         source.refuseMature(opts);
         return;
       }
@@ -116,7 +116,8 @@ export function loadServerStream(source: VideoElementSource, opts: MediaSourceOp
         return;
       }
       // A radio station's MPEG-TS stream goes through mpegts.js; its other sound plays as a file.
-      const type = body.type === 'mpegts' ? 'mpegts' : body.audio ? 'file' : 'hls';
+      // So does a PeerTube video that only has an .mp4.
+      const type = body.type === 'mpegts' ? 'mpegts' : body.audio || body.type === 'file' ? 'file' : 'hls';
       source.load(opts, { type, live: !!body.live, noReferrer: !!body.noReferrer }, el, body.url!);
     })
     .catch((err: Error) => {

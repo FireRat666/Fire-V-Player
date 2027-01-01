@@ -18,6 +18,8 @@ export const SITES: Record<string, SiteDef> = {
   eso: { url: 'https://www.eso.org/public/videos/', name: 'ESO' },
   esodome: { url: 'https://www.eso.org/public/videos/archive/category/fulldome/', name: 'ESO' },
   bilibili: { url: 'https://www.bilibili.com/', name: 'Bilibili', search: 'https://search.bilibili.com/all?keyword=' },
+  // Every site's videos are searched here, and open on their own sites.
+  peertube: { url: 'https://sepiasearch.org/', name: 'PeerTube', search: 'https://sepiasearch.org/search?search=' },
   audius: { url: 'https://audius.co/trending', name: 'Audius' },
   beatsaver: { url: 'https://beatsaver.com/', name: 'BeatSaver' },
   mixcloud: { url: 'https://www.mixcloud.com/discover/', name: 'Mixcloud' },

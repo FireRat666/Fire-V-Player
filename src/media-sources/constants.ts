@@ -46,15 +46,17 @@ export const TWITCH_PAGES = new Set([
  * its moderators remove maps that break its rules. SoundCloud, Audiomack, Mixcloud and Audius
  * are music sites that run their own moderation, played by their pages' links. So is Hayasaka,
  * which plays JioSaavn's songs through its own proxy. am-hook and Fantastic are limited
- * to individual catalog songs on the two recognized hosts.
+ * to individual catalog songs on the two recognized hosts. PeerTube's videos are on many sites, and
+ * only their links' shape is known here: the server gives streams only from the sites in PeerTube's
+ * own directory (server/peertube.js).
  */
 export const TRUSTED = new Set([
   'youtube', 'twitch', 'twitchclip', 'vimeo', 'archive', 'loc', 'tubi', 'nasa', 'eso', 'bilibili', 'beatsaver',
-  'soundcloud', 'audiomack', 'mixcloud', 'audius', 'hayasaka', 'monochrome', 'amhook'
+  'soundcloud', 'audiomack', 'mixcloud', 'audius', 'hayasaka', 'monochrome', 'amhook', 'peertube'
 ]);
 
 /** Rejection message displayed when untrusted direct media links are queued in restricted rooms. */
-export const UNTRUSTED_MESSAGE = 'This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.';
+export const UNTRUSTED_MESSAGE = 'This world only plays YouTube, Twitch, Vimeo, Tubi, NASA+, Internet Archive, Library of Congress, ESO, PeerTube, BeatSaver, SoundCloud, Audiomack, Mixcloud, Audius, Hayasaka (JioSaavn), Monochrome, am-hook, Fantastic and radio directory (Shoutcast, Radio Browser, SomaFM, internet-radio.com) links. Its owner can allow other links with the untrusted-links snippet setting.';
 
 /**
  * The US film and TV ratings that play without the mature-links setting: up to PG-13 and TV-14.

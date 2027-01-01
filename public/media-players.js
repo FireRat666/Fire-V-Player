@@ -1659,7 +1659,7 @@
       })
     ).then((body) => {
       if (source.destroyed) return;
-      if (media && media.type === "tubi" && body.mature !== false && !source.matureAllowed(opts)) {
+      if (media && (media.type === "tubi" || media.type === "peertube") && body.mature !== false && !source.matureAllowed(opts)) {
         source.refuseMature(opts);
         return;
       }
@@ -1672,7 +1672,7 @@
         loadMonochrome(source, opts, el, body.url);
         return;
       }
-      const type = body.type === "mpegts" ? "mpegts" : body.audio ? "file" : "hls";
+      const type = body.type === "mpegts" ? "mpegts" : body.audio || body.type === "file" ? "file" : "hls";
       source.load(opts, { type, live: !!body.live, noReferrer: !!body.noReferrer }, el, body.url);
     }).catch((err) => {
       if (source.destroyed) return;

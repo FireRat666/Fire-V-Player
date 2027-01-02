@@ -31,6 +31,8 @@ For a ready-made one, copy [`unity/Editor/FireVPlayerSecondScreen.cs`](unity/Edi
 
 Second screens only show the video in the world.
 
+For a big screen that also plays 3D videos, with nothing to make in Unity, see [3D Screen](#3d-screen).
+
 **Camera screens** (a camera filming the screen into a render texture, such as a "RenderTextureScreen" prefab) also show video files, but render the scene again every frame. The camera must film exactly the screen. Its orthographic size is half the screen's height: 0.28125 × the snippet's `scale`, so 0.5625 at `scale="2"`. If it doesn't match, the picture comes out cropped or shrunk.
 
 To set it up, select the prefab and use **GameObject > Fire-V-Player > Fit Camera Screen to Player**. That puts the prefab where the screen is and sizes its cameras. Turn off any placeholder screen in the prefab before building: it sits where the video is and flickers with it.
@@ -127,7 +129,14 @@ In a Creator SDK world (`Assets/WebRoot/index.html`), add the player as a snippe
   playlist-panel-rotation="0 -20 0"
   playlist-panel-scale="1"
   singer-button-position="0 0 0"
-  singer-button-rotation="0 0 0">
+  singer-button-rotation="0 0 0"
+  screen-3d="false"
+  screen-3d-position="0 0 0"
+  screen-3d-rotation="0 180 0"
+  screen-3d-shape="flat"
+  screen-3d-width="6"
+  screen-3d-video="off"
+  screen-3d-panel="true">
   <bs-gizmo type="position" attribute="position"/>
   <bs-gizmo type="plane" attribute="position" size="2 1.125" rotation="0 180 0"/>
   <bs-gizmo type="position" attribute="playlist-panel-position"/>
@@ -168,6 +177,7 @@ Settings are the same as the script attributes below, except:
 - `singer-panel-position` and `singer-panel-rotation` (karaoke): where the Singers button opens the panel, a Unity world position (the panel's middle) and rotation, instead of just above the button. An empty or `0 0 0` rotation uses the screen's. Add them by hand like the rows above. The [live preview](#in-unity) outlines these places (`playlist-panel-2-position`, `singer-panel-position`) at the panel's size.
 - `playlist-reset-after` makes changes made in the world to the playlist last only that long once everyone has gone. See [How long a room remembers its playlist](#how-long-a-room-remembers-its-playlist).
 - `controls-follow-screen="true"` makes `button-position`, `playlist-panel-position`, `singer-button-position`, `playlist-panel-2-position`, `singer-panel-position` and their rotations offsets from the screen (in the screen's own axes) instead of world values, so the buttons and panel move and turn with the screen. Their drag handles then don't show where they'll be, as a gizmo can only show a setting's own value. For example `button-position="0 -0.67 0"` puts the buttons 0.67 m below the screen's centre.
+- `screen-3d="true"` adds a big screen for 3D videos. See [3D Screen](#3d-screen).
 - An empty `youtube` uses the default silent video.
 - The section between the two comments is read as XML by Unity: quote every attribute, close every element, and write `&` as `&amp;`.
 
@@ -546,6 +556,36 @@ For a world where drop-in visitors change the playlist, a week can be too long. 
 The owner of the server can stop someone using the player in every world (see [DEPLOYMENT.md](DEPLOYMENT.md#blacklist)). A blacklisted person still sees and hears the video, but every button, the panel and the hand controls do nothing, clicking on the screen does nothing, and their volume stays at 100%. They aren't told why: the player just looks frozen to them. They're matched by their Banter user ID, not their name, so someone else with the same name isn't affected.
 
 ---
+
+## 3D Screen
+
+`screen-3d="true"` in the snippet (a checkbox in Unity) adds a second, bigger screen that shows what the player is playing: flat, curved, a half dome, a dome or all round, in 2D or 3D. In VR each eye sees its own picture of a side by side or over-under video. It's off unless you turn it on, and nothing is downloaded for it while it's off. The player's own screen stays as it is.
+
+Everyone gets a small panel beside it to turn it off or pick another shape, 3D format, size or fix for themselves. Space admins also have **Everyone** on that panel, which is kept for the space.
+
+| Setting | Default | What it does |
+| :--- | :--- | :--- |
+| `screen-3d` | `false` | `true` adds the screen. |
+| `screen-3d-position` | `0 0 0` | The spot on the floor people watch it from, in Unity world values. Flat and curved screens stand 5 m in front of it, and domes (6 m from the middle to the edge) go round it. |
+| `screen-3d-rotation` | `0 180 0` | Which way people look from there, in degrees. At `0 0 0` the screen is towards +Z. The default puts it behind somebody facing the player's own screen. |
+| `screen-3d-shape` | `flat` | `flat`, `curved`, `half dome`, `dome` or `360`. A dome or 360 also surrounds anything else inside it, such as the player's own screen. |
+| `screen-3d-width` | `6` | Metres, 3 to 12, for the flat and curved screens. |
+| `screen-3d-video` | `off` | How the 3D video is packed: `off` (2D), `side by side` or `over-under`. |
+| `screen-3d-panel` | `true` | `false` leaves the panel out: everyone keeps the settings here. |
+
+These work too, added by hand in `index.html`:
+
+| Setting | Default | What it does |
+| :--- | :--- | :--- |
+| `screen-3d-picture` | empty | For the domes and 360: `big screen`, `fisheye`, `180` or `360`. Empty picks what suits the shape. |
+| `screen-3d-swap-eyes` | `false` | `true` if near things look far away. |
+| `screen-3d-trim-bars` | `false` | `true` if a 3D video comes with black bars and looks stretched. |
+| `screen-3d-panel-position` | empty | Where the panel is in the world. Empty puts it to the left of the watching spot. |
+| `screen-3d-panel-scale` | `1` | The size of the panel. |
+
+They're world values whatever `controls-follow-screen` is. The [live preview](#in-unity) outlines the screen and gives the watching spot a drag handle while `screen-3d` is on. The screen only comes with the snippet, not with the old script tag.
+
+The screen is a Unity file, `3d-screen.bee`, in this repository's GitHub releases, under the tag `3DScreenAsset01`. To update it, upload the new one there under the same name, add one to `VERSION` in `src/screen-3d/index.ts` and run `npm run build`: the app keeps files by address, so without that people go on seeing the old one.
 
 ## Parameter Reference
 

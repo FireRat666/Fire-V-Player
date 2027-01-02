@@ -37,6 +37,7 @@ It features a persistent state using a PostgreSQL database, making it suitable f
     -   `/player`: Modular TypeScript sources for `public/player.js`.
     -   `/playlist-panel`: Modular TypeScript sources for the in-world playlist panel.
     -   `/qr`: Modular TypeScript sources for `public/qr.js`.
+    -   `/screen-3d`: Source for `public/screen-3d.js`, the snippet's optional 3D screen (its Unity file, `3d-screen.bee`, is in the GitHub releases).
     -   `/scripts`: TypeScript sources for `scripts/build.js` and `scripts/translate-i18n.js`.
     -   `/server`: TypeScript sources for the Node.js server modules compiled into `/server` (including `app.ts`, `/config`, `/handlers`, `/models`, and `/youtube`).
     -   `/site-browser`: Modular TypeScript sources for `public/site-browser.js`.
@@ -55,6 +56,7 @@ It features a persistent state using a PostgreSQL database, making it suitable f
     -   `core.js`: Built classic script generated from `src/core/`, providing the core in-world player runtime and server communication.
     -   `fit-screen.js` & `say-names.js`: Built classic scripts generated from `src/helpers/`, handling screen viewport scaling and in-world TTS announcer loading.
     -   `i18n.js`: Built classic script generated from `src/i18n/`, managing the panel's language selection and translations in `/public/i18n/`.
+    -   `screen-3d.js`: Built classic script generated from `src/screen-3d/`, the optional 3D screen, loaded only for `screen-3d="true"`.
     -   `media-players.js`: Built classic script generated from `src/media-players/`, providing `MediaSwitch` and non-YouTube browser playback adapters (video files, HLS, MPEG-TS, DASH, radio, Twitch and clips, VDO.Ninja, SDQ screen share, Bilibili, Vimeo, images, BeatSaver and Audius songs, SoundCloud, Mixcloud, and notices).
     -   `media-sources.js`: Built classic script (also loaded by the server via `require`) generated from `src/media-sources/`, classifying media links and trust/maturity rules.
     -   `native-video.js`: Built classic script generated from `src/native-video/`, managing the in-world Unity video player and Bilibili and Audiomack embed page screens, sync, warming, stalls, overlays, captions, lyrics, and picture sharing.

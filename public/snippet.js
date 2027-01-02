@@ -285,6 +285,10 @@
       }
       console.log(`Vidya (snippet): starting in ${source.mode} mode.`);
       window.FireVPlayer.startPlayer(source, source.mode);
+      if ((els[0].getAttribute("screen-3d") || "").trim().toLowerCase() === "true") {
+        const ok = await loadScript(`${new URL(source.src).origin}/screen-3d.js?r=${Date.now()}`);
+        if (ok) window.FireVPlayer.startScreen3d(els[0]);
+      }
     };
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run);
     else run();

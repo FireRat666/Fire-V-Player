@@ -11,7 +11,7 @@
 // Console shows errors instead. It draws while the snippet's GameObject is selected, and with
 // karaoke on gives the Singers button a drag handle (the SDK has none for it). Extra rows of
 // buttons (button-2-position, button-3-..., see core.js parseParams) get an outline and a drag
-// handle each too.
+// handle each too, and so does the 3D screen while screen-3d is on.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -44,6 +44,9 @@ namespace FireVPlayer.EditorTools
         const float IconSize = 0.2f;
         static readonly Vector2 SingerSize = new Vector2(1f, 0.3f);
         static readonly Vector3 SingerTilt = new Vector3(30, -180, 0);
+
+        // The 3D screen (src/screen-3d/): metres from the watching spot to the flat screen, up to it, and a dome's radius.
+        const float Screen3DDistance = 5f, Screen3DBottom = 0.6f, Screen3DEyes = 1.5f, Screen3DDome = 6f;
 
         static readonly Color Outline = new Color(1f, 0.55f, 0.1f, 0.95f);
         static readonly Color Fill = new Color(1f, 0.55f, 0.1f, 0.25f);
@@ -177,6 +180,8 @@ namespace FireVPlayer.EditorTools
                 OwnPanel($"playlist-panel-{row.Key}", row.Value, $"Playlist panel (Buttons {row.Key})");
             OwnPanel("singer-panel", sRot, karaoke ? "Playlist panel (Singers button)" : "Playlist panel (Singers button, karaoke only)");
 
+            if (Attr(e, "screen-3d").Trim().ToLowerInvariant() == "true") Screen3D(e, snippet.InstanceId, used);
+
             // Karaoke's Singers button. With a position it's placed in the world (or from the
             // screen, with controls-follow-screen); otherwise it hangs off the buttons.
             var sp = SetVec(e, "singer-button-position");
@@ -211,6 +216,49 @@ namespace FireVPlayer.EditorTools
                 }
                 : null;
         }
+
+        /// <summary>
+        /// The 3D screen: its outline (a ring for the domes), and the spot people watch it from, which gets a
+        /// drag handle (OnSceneGui). Always world values, as screen-3d.js reads them.
+        /// </summary>
+        /// <param name="e">Snippet XML element.</param>
+        /// <param name="instanceId">The snippet's ID.</param>
+        /// <param name="used">Whether this snippet is the one that loads.</param>
+        static void Screen3D(XElement e, string instanceId, bool used)
+        {
+            var spot = Vec(e, "screen-3d-position") ?? Vector3.zero;
+            var rot = Quaternion.Euler(Vec(e, "screen-3d-rotation") ?? new Vector3(0, 180, 0));
+            var shape = Attr(e, "screen-3d-shape").Trim().ToLowerInvariant();
+            if (shape == "dome" || shape == "360" || shape.StartsWith("half"))
+            {
+                var middle = spot + rot * new Vector3(0, Screen3DEyes, 0);
+                var up = rot * Vector3.up;
+                Handles.color = Outline;
+                if (shape.StartsWith("half")) Handles.DrawWireArc(middle, up, rot * Vector3.left, 180, Screen3DDome);
+                else Handles.DrawWireDisc(middle, up, Screen3DDome);
+            }
+            else
+            {
+                float width = Mathf.Clamp(FirstNumber(e, "screen-3d-width", 6f), 3f, 12f);
+                var size = new Vector2(width, width * ScreenAspect);
+                Rect(Matrix4x4.identity, spot + rot * new Vector3(0, Screen3DBottom + size.y / 2, Screen3DDistance), rot, Vector3.one, size, Outline, Fill, "3D screen");
+            }
+            Handles.color = Outline;
+            Handles.DrawWireDisc(spot, rot * Vector3.up, 0.4f);
+            Handles.DrawLine(spot, spot + rot * Vector3.forward);
+            Handles.Label(spot, "Watch the 3D screen from here");
+            if (used) _screen3D = new Screen3DSpot { instanceId = instanceId, pos = spot, rot = rot };
+        }
+
+        /// <summary>Where the 3D screen's watching spot was last drawn, for its drag handle.</summary>
+        class Screen3DSpot
+        {
+            public string instanceId;
+            public Vector3 pos;
+            public Quaternion rot;
+        }
+
+        static Screen3DSpot _screen3D;
 
         /// <summary>Outlines one row of buttons (the row's matrix puts it in the world) with its label.</summary>
         /// <param name="m">The row's world matrix.</param>
@@ -268,6 +316,7 @@ namespace FireVPlayer.EditorTools
             {
                 _singer = null;
                 _extraRows.Clear();
+                _screen3D = null;
                 foreach (var selected in Selection.gameObjects)
                 {
                     var found = selected ? selected.GetComponent<BSSnippet>() : null;
@@ -291,6 +340,18 @@ namespace FireVPlayer.EditorTools
                 var rowValue = row.follow ? Quaternion.Inverse(row.sRot) * (moved - row.sPos) : moved;
                 SnippetHtmlSync.SetAttribute(row.instanceId, $"button-{row.n}-position", Format(rowValue));
                 row.pos = moved;
+            }
+
+            var spot3D = _screen3D;
+            if (spot3D != null && spot3D.instanceId == snippet.InstanceId)
+            {
+                EditorGUI.BeginChangeCheck();
+                var spotMoved = Handles.PositionHandle(spot3D.pos, Tools.pivotRotation == PivotRotation.Local ? spot3D.rot : Quaternion.identity);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    SnippetHtmlSync.SetAttribute(spot3D.instanceId, "screen-3d-position", Format(spotMoved));
+                    spot3D.pos = spotMoved;
+                }
             }
 
             var s = _singer;

@@ -434,6 +434,8 @@ export interface FireVPlayerBuildInfo {
   startPlaylistPlayer?: (source: PlayerScriptSource) => Promise<BasePlayerInstance | undefined>;
   startKaraokePlayer?: (source: PlayerScriptSource) => Promise<BasePlayerInstance | undefined>;
   openPlaylist?: () => void;
+  /** Makes the optional 3D screen (src/screen-3d/). */
+  startScreen3d?: (snippet: Element) => void;
   /** What an update carries over to the player it starts (see src/core/update.ts). */
   keep?: { volume: number; mute: boolean; captions: boolean; lyrics?: LyricsMode; autoSync: boolean };
 }

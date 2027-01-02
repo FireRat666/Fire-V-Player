@@ -174,6 +174,12 @@ function initSnippet(): void {
     }
     console.log(`Vidya (snippet): starting in ${source.mode} mode.`);
     window.FireVPlayer!.startPlayer!(source, source.mode);
+
+    // The optional 3D screen, which shows what the player plays. It's only fetched when it's on.
+    if ((els[0].getAttribute('screen-3d') || '').trim().toLowerCase() === 'true') {
+      const ok = await loadScript(`${new URL(source.src).origin}/screen-3d.js?r=${Date.now()}`);
+      if (ok) window.FireVPlayer!.startScreen3d!(els[0]);
+    }
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);

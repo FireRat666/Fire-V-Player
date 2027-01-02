@@ -308,6 +308,8 @@ var newWords = panel => {
   ],
   'scripts/translate-i18n.orig.txt': [["'zoom karaoke', 'Enter'", "'zoom karaoke', 'edkara', 'Enter'"], ["'Google Drive', 'Bilibili',", "'Google Drive', 'Bilibili', 'PeerTube', 'Owncast', 'Streamable',"]],
   'scripts/build.orig.txt': [
+    // The snippet's optional 3D screen (screen-3d.test.js).
+    ["    outFile: 'public/snippet.js',\n    noBuildMark: true\n  },", "    outFile: 'public/snippet.js',\n    noBuildMark: true\n  },\n  {\n    name: 'screen-3d',\n    sourceDir: 'src/screen-3d/',\n    entry: 'src/screen-3d/index.ts',\n    outFile: 'public/screen-3d.js',\n    noBuildMark: true\n  },"],
     ["  serverTarget('archive'),\n", "  serverTarget('archive'),\n  serverTarget('beatsaver'),\n  serverTarget('music'),\n  serverTarget('peertube'),\n  serverTarget('owncast'),\n  serverTarget('streamable'),\n  serverTarget('lyrics'),\n  serverTarget('lyrics-memory'),\n"],
     ["  serverTarget('models/blockedUser'),\n", "  serverTarget('models/blockedUser'),\n  serverTarget('models/lyricsFix'),\n"],
     // A large server file is in parts, built into its one file.

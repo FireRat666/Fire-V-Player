@@ -197,6 +197,13 @@ const TARGETS: BrowserTarget[] = [
     noBuildMark: true
   },
   {
+    name: 'screen-3d',
+    sourceDir: 'src/screen-3d/',
+    entry: 'src/screen-3d/index.ts',
+    outFile: 'public/screen-3d.js',
+    noBuildMark: true
+  },
+  {
     name: 'base-player',
     sourceDir: 'src/bootstrap/',
     entry: 'src/bootstrap/base-player.ts',

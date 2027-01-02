@@ -122,6 +122,9 @@ const ADDED = {
     ["['shoutcast', 'internetradio', 'tubi'];", `Object.keys(SEARCH_SOURCES_()).filter(k => k !== 'screen');
 function SEARCH_SOURCES_() { return { youtube: 1, soundcloud: 1, audiomack: 1, audius: 1, archiveaudio: 1, beatsaver: 1, mixcloud: 1, hayasaka: 1, twitch: 1, vimeo: 1, loc: 1, bilibili: 1, rcast: 1, ondacast: 1, archive: 1, tubi: 1, nasa: 1, eso: 1, esodome: 1, shoutcast: 1, radiobrowser: 1, somafm: 1, internetradio: 1 }; }
 // The new words (they're in methods the original has, which music-sites.test.js covers).
+var tips = {
+${between('src/playlist-panel/tips.ts', '  // The header', '\n};')}
+};
 var newWords = panel => {
   panel.setStatus('You get the new version the next time you join.');
   panel.setStatus('Updating the player...');

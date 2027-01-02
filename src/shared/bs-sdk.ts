@@ -39,8 +39,12 @@ export interface BSUIChangeEvent {
 
 export interface BSUIMouseEvent {
   button?: number;
+  /** In the element. */
   clientX?: number;
   clientY?: number;
+  /** On the whole panel. */
+  screenX?: number;
+  screenY?: number;
 }
 
 export interface BSUIKeyEvent {
@@ -60,7 +64,7 @@ export interface BSUIElementBase {
   OnMouseDown?(handler: (e?: BSUIMouseEvent) => void): void;
   OnMouseMove?(handler: (e?: BSUIMouseEvent) => void): void;
   OnMouseUp?(handler: (e?: BSUIMouseEvent) => void): void;
-  OnMouseEnter?(handler: () => void): void;
+  OnMouseEnter?(handler: (e?: BSUIMouseEvent) => void): void;
   OnMouseLeave?(handler: () => void): void;
   OnWheel?(handler: (e?: BSUIWheelEvent) => void): void;
   OnChange?(handler: (e?: BSUIChangeEvent) => void): void;

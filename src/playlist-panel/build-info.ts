@@ -10,6 +10,7 @@ import { shareLog, showLog, showLogSoon } from './logs-qr';
 import type { PanelState } from './types';
 import { checkAlive } from './build-common';
 import type { RowBuilder } from './build-common';
+import { tip, TIPS } from './tips';
 
 // The Info view.
 export async function buildInfo(panel: PanelState, rootEl: PanelElement, row: RowBuilder): Promise<void> {
@@ -91,24 +92,24 @@ export async function buildInfo(panel: PanelState, rootEl: PanelElement, row: Ro
     color: '#bbbbbb',
     marginTop: '8px'
   });
-  await link(panel, guideCol, SETUP_GUIDE_URL.replace(/^https:\/\//, ''), SETUP_GUIDE_URL, {
+  tip(panel, await link(panel, guideCol, SETUP_GUIDE_URL.replace(/^https:\/\//, ''), SETUP_GUIDE_URL, {
     fontSize: '30px',
     fontWeight: 'bold',
     color: '#80deea',
     marginTop: '2px'
-  });
+  }), TIPS.guide);
   await colText(
     guideCol,
     'Move this panel by clicking the bar under it, then clicking again to put it down, or by grabbing the ball under the bar. Scroll down for more.',
     { fontSize: '19px', color: '#999999', marginTop: '16px', textAlign: 'center' }
   );
   await colText(guideCol, 'Made by FireRat', { fontSize: '19px', color: '#999999', marginTop: '8px', textAlign: 'center' });
-  panel.donateBtn = await button(panel, guideCol, '♥ Donate', () => { toggleDonate(panel); }, {
+  panel.donateBtn = tip(panel, await button(panel, guideCol, '♥ Donate', () => { toggleDonate(panel); }, {
     kitVariant: 'primary',
     backgroundColor: '#ff7a1a',
     marginTop: '8px',
     alignSelf: 'center'
-  });
+  }), TIPS.donate);
   panel.infoVersionLabel = await colText(guideCol, '', { fontSize: '17px', color: '#888888', marginTop: '4px', textAlign: 'center' });
 
   // What each symbol means, two to a line.
@@ -216,9 +217,9 @@ export async function buildInfo(panel: PanelState, rootEl: PanelElement, row: Ro
     { color: '#bbbbbb', fontSize: '19px' }
   );
   const logButtons = await row(logBox as PanelElement, { marginTop: '8px', alignItems: 'center' });
-  await button(panel, logButtons, '↻ Refresh', () => showLog(panel));
-  panel.shareLogBtn = await button(panel, logButtons, 'Share Log', () => { shareLog(panel); }, { kitVariant: 'primary', marginLeft: '8px' });
-  panel.logOpenBtn = await button(
+  tip(panel, await button(panel, logButtons, '↻ Refresh', () => showLog(panel)), TIPS.logRefresh);
+  panel.shareLogBtn = tip(panel, await button(panel, logButtons, 'Share Log', () => { shareLog(panel); }, { kitVariant: 'primary', marginLeft: '8px' }), TIPS.logShare);
+  panel.logOpenBtn = tip(panel, await button(
     panel,
     logButtons,
     'Open',
@@ -226,7 +227,7 @@ export async function buildInfo(panel: PanelState, rootEl: PanelElement, row: Ro
       if (panel.logUrl) openLink(panel, panel.logUrl);
     },
     { marginLeft: '8px', display: 'none' }
-  );
+  ), TIPS.logOpen);
   panel.logLinkLabel = await label(panel, logButtons, '', {
     fontSize: '22px',
     color: '#80deea',

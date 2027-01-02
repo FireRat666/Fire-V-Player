@@ -29,6 +29,7 @@ import {
   toggleList,
   unshareList
 } from './saved-lists';
+import { TIPS } from './tips';
 import type { ListDataNone, ListEntry, PanelState, RowButtonDef, RowSlot } from './types';
 
 // YouTube's search thumbnails (e.g. .../hq720.jpg?sqp=...&rs=...) are often WebP despite the
@@ -95,6 +96,7 @@ export function setButtons(panel: PanelState, slot: RowSlot, defs: RowButtonDef[
     const btn = slot.buttons[b];
     panel.display(btn, !!d);
     slot.actions[b] = d ? d.fn : null;
+    slot.tips[b] = d ? d.tip : '';
     if (d) {
       panel.setText(btn, d.text);
       // A button with no colour of its own is outlined (see kitButton).
@@ -125,10 +127,10 @@ export function fillPlaylistRow(
 
   const defs: RowButtonDef[] = [];
   if (!isCurrent) {
-    if (host) defs.push({ text: '▶', color: '#2e7d32', fn: () => { send(panel, Commands.SET_TRACK, { index: i, link: v.link }); } });
+    if (host) defs.push({ text: '▶', tip: TIPS.rowPlay, color: '#2e7d32', fn: () => { send(panel, Commands.SET_TRACK, { index: i, link: v.link }); } });
     if (player.canVote) {
-      defs.push({ text: '▲', fn: () => { send(panel, Commands.UP_VOTE, v.link); } });
-      defs.push({ text: '▼', fn: () => { send(panel, Commands.DOWN_VOTE, v.link); } });
+      defs.push({ text: '▲', tip: TIPS.voteUp, fn: () => { send(panel, Commands.UP_VOTE, v.link); } });
+      defs.push({ text: '▼', tip: TIPS.voteDown, fn: () => { send(panel, Commands.DOWN_VOTE, v.link); } });
     } else if (host) {
       const len = (player.playlist || []).length;
       const now = typeof player.currentTrack === 'number' ? player.currentTrack : 0;
@@ -136,16 +138,17 @@ export function fillPlaylistRow(
       if (i !== (now + 1) % len) {
         defs.push({
           text: '▶|',
+          tip: TIPS.rowNext,
           fn: () => {
             if (send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, next: true })) panel.setStatus(`"${v.title}" plays next`);
           }
         });
       }
-      if (i > 0) defs.push({ text: '⬆', fn: () => { send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i - 1 }); } });
-      if (i < len - 1) defs.push({ text: '⬇', fn: () => { send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i + 1 }); } });
+      if (i > 0) defs.push({ text: '⬆', tip: TIPS.up, fn: () => { send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i - 1 }); } });
+      if (i < len - 1) defs.push({ text: '⬇', tip: TIPS.down, fn: () => { send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i + 1 }); } });
     }
     // With voting on too: votes decide the order, but what's there at all is the host's.
-    if (host) defs.push({ text: '✕', color: '#c62828', fn: () => { send(panel, Commands.REMOVE_PLAYLIST_ITEM, { index: i, link: v.link }); } });
+    if (host) defs.push({ text: '✕', tip: TIPS.remove, color: '#c62828', fn: () => { send(panel, Commands.REMOVE_PLAYLIST_ITEM, { index: i, link: v.link }); } });
   }
   setButtons(panel, slot, defs);
 }
@@ -167,8 +170,8 @@ export function fillWaitingRow(panel: PanelState, slot: RowSlot, w: WaitingVideo
   );
   setThumb(panel, slot, v.thumbnail, v.link);
   const defs: RowButtonDef[] = [];
-  if (host) defs.push({ text: '✓', color: '#2e7d32', fn: () => { send(panel, Commands.APPROVE_VIDEO, v.link); } });
-  if (host || me) defs.push({ text: '✕', color: '#c62828', fn: () => { send(panel, Commands.REJECT_VIDEO, v.link); } });
+  if (host) defs.push({ text: '✓', tip: TIPS.approve, color: '#2e7d32', fn: () => { send(panel, Commands.APPROVE_VIDEO, v.link); } });
+  if (host || me) defs.push({ text: '✕', tip: host ? TIPS.reject : TIPS.takeBack, color: '#c62828', fn: () => { send(panel, Commands.REJECT_VIDEO, v.link); } });
   setButtons(panel, slot, defs);
 }
 
@@ -199,10 +202,10 @@ export function fillSingerRow(
   const defs: RowButtonDef[] = [];
   if (waiting) {
     if (host) {
-      defs.push({ text: '✓', color: '#2e7d32', fn: () => { send(panel, Commands.APPROVE_SINGER, s.id); } });
-      defs.push({ text: '✕', color: '#c62828', fn: () => { send(panel, Commands.REMOVE_FROM_PLAYERS, s.id); } });
+      defs.push({ text: '✓', tip: TIPS.approve, color: '#2e7d32', fn: () => { send(panel, Commands.APPROVE_SINGER, s.id); } });
+      defs.push({ text: '✕', tip: TIPS.reject, color: '#c62828', fn: () => { send(panel, Commands.REMOVE_FROM_PLAYERS, s.id); } });
     } else if (me) {
-      defs.push({ text: '✕ Leave', color: '#c62828', fn: () => { send(panel, Commands.REMOVE_FROM_PLAYERS, s.id); } });
+      defs.push({ text: '✕ Leave', tip: TIPS.leave, color: '#c62828', fn: () => { send(panel, Commands.REMOVE_FROM_PLAYERS, s.id); } });
     }
   } else {
     // The host can start any singer. Otherwise, while unlocked, only the next singer can start
@@ -213,6 +216,7 @@ export function fillSingerRow(
     if (host || (me && next === s && !p.locked && !playing)) {
       defs.push({
         text: '▶ Sing',
+        tip: TIPS.startSong,
         color: '#2e7d32',
         fn: () => {
           stopPreview(panel, true);
@@ -221,12 +225,12 @@ export function fillSingerRow(
       });
     }
     if (host || me) {
-      defs.push({ text: me ? '✕ Leave' : '✕', color: '#c62828', fn: () => { send(panel, Commands.REMOVE_FROM_PLAYERS, s.id); } });
+      defs.push({ text: me ? '✕ Leave' : '✕', tip: me ? TIPS.leave : TIPS.removeSinger, color: '#c62828', fn: () => { send(panel, Commands.REMOVE_FROM_PLAYERS, s.id); } });
     }
   }
   if (host) {
-    if (i > 0) defs.push({ text: '⬆', fn: () => { send(panel, Commands.MOVE_SINGER, { userId: s.id, direction: 'up' }); } });
-    if (i < singers.length - 1) defs.push({ text: '⬇', fn: () => { send(panel, Commands.MOVE_SINGER, { userId: s.id, direction: 'down' }); } });
+    if (i > 0) defs.push({ text: '⬆', tip: TIPS.up, fn: () => { send(panel, Commands.MOVE_SINGER, { userId: s.id, direction: 'up' }); } });
+    if (i < singers.length - 1) defs.push({ text: '⬇', tip: TIPS.down, fn: () => { send(panel, Commands.MOVE_SINGER, { userId: s.id, direction: 'down' }); } });
   }
   setButtons(panel, slot, defs.slice(0, 4));
 }
@@ -256,18 +260,19 @@ export function fillSearchRow(
     const defs: RowButtonDef[] = [
       {
         text: previewing ? '■ Stop' : '▶ Preview',
+        tip: previewing ? TIPS.previewStop : TIPS.preview,
         color: previewing ? '#c62828' : '#00838f',
         fn: () => previewSong(panel, v)
       }
     ];
-    if (!isInQueue(panel)) defs.push({ text: '♪ Sing It', color: '#2e7d32', fn: () => singIt(panel, v) });
+    if (!isInQueue(panel)) defs.push({ text: '♪ Sing It', tip: TIPS.sing, color: '#2e7d32', fn: () => singIt(panel, v) });
     setButtons(panel, slot, defs);
     return;
   }
   // A Tubi series is a list of episodes: they open in Lists, to pick from.
   const media = window.MediaSources ? MediaSources.detect(v.link) : null;
   if (media && media.type === 'tubi' && media.kind === 'series') {
-    setButtons(panel, slot, [{ text: '▼ Episodes', color: '#6a1b9a', fn: () => showEpisodes(panel, v.link) }]);
+    setButtons(panel, slot, [{ text: '▼ Episodes', tip: TIPS.episodes, color: '#6a1b9a', fn: () => showEpisodes(panel, v.link) }]);
     return;
   }
   // Adding stays on the results, so several can be added from one search.
@@ -276,6 +281,7 @@ export function fillSearchRow(
   if (host) {
     defs.push({
       text: '▶ Now',
+      tip: TIPS.rowPlay,
       color: '#2e7d32',
       fn: () => {
         send(panel, Commands.ADD_AND_PLAY, v);
@@ -283,10 +289,11 @@ export function fillSearchRow(
       }
     });
   }
-  if (!added && !waits && (canAdd(panel) || addWaits(panel))) defs.push({ text: '+ Add', fn: () => addVideo(panel, v) });
+  if (!added && !waits && (canAdd(panel) || addWaits(panel))) defs.push({ text: '+ Add', tip: addWaits(panel) ? TIPS.rowAsk : TIPS.rowAdd, fn: () => addVideo(panel, v) });
   if (host) {
     defs.push({
       text: '▶| Next',
+      tip: TIPS.rowNext,
       fn: () => {
         send(panel, Commands.ADD_AND_PLAY_NEXT, v);
         panel.setStatus(`"${v.title}" plays next`);
@@ -336,34 +343,34 @@ export function fillListRow(
   setThumb(panel, slot, first ? first.thumbnail : '', first ? first.link : '');
 
   const isDevice = data.state === 'ready' && !!data.device;
-  const defs: RowButtonDef[] = [{ text: isOpen ? '▲ Close' : '▼ Open', color: '#455a64', fn: () => toggleList(panel, list.id) }];
-  if (data.state === 'error') defs.push({ text: '↻ Retry', fn: () => requestList(panel, list.id, true) });
+  const defs: RowButtonDef[] = [{ text: isOpen ? '▲ Close' : '▼ Open', tip: isOpen ? TIPS.listClose : TIPS.listOpen, color: '#455a64', fn: () => toggleList(panel, list.id) }];
+  if (data.state === 'error') defs.push({ text: '↻ Retry', tip: TIPS.listRetry, fn: () => requestList(panel, list.id, true) });
   else {
     // While it's being read on this device, + All, Replace and Share wait for it.
     const reading = readingHere(panel, list.id);
-    if (allowAdd && !reading) defs.push({ text: '+ All', fn: () => appendList(panel, list.id) });
+    if (allowAdd && !reading) defs.push({ text: '+ All', tip: TIPS.listAppend, fn: () => appendList(panel, list.id) });
     // A viewer's own list has Share and Remove after these.
     // A list read on this device (a Tubi series) is one the server may not be able to load.
     if (host && !list.user && !isDevice && !reading) {
-      defs.push({ text: '⇄ Replace', color: '#2e7d32', fn: () => replaceWithList(panel, list.id) });
+      defs.push({ text: '⇄ Replace', tip: TIPS.listReplace, color: '#2e7d32', fn: () => replaceWithList(panel, list.id) });
     }
   }
   // Shared lists can be taken out by whoever may add (the host, or anyone while unlocked); a
   // viewer's own list can be shared, or taken out again.
   if (list.shared) {
-    if (list.room ? host : allowAdd) defs.push({ text: '✕', color: '#c62828', fn: () => unshareList(panel, list) });
+    if (list.room ? host : allowAdd) defs.push({ text: '✕', tip: TIPS.listRemoveAll, color: '#c62828', fn: () => unshareList(panel, list) });
   } else if (list.user) {
     if (allowAdd && data.state !== 'error' && !isDevice && !readingHere(panel, list.id)) {
-      defs.push({ text: '★ Share', color: '#6a1b9a', fn: () => shareList(panel, list.id) });
+      defs.push({ text: '★ Share', tip: TIPS.listShare, color: '#6a1b9a', fn: () => shareList(panel, list.id) });
     }
-    defs.push({ text: '✕', color: '#c62828', fn: () => removeList(panel, list.id) });
+    defs.push({ text: '✕', tip: TIPS.listRemove, color: '#c62828', fn: () => removeList(panel, list.id) });
   } else if (panel.extraLists.some(l => l.id === list.id)) {
     // One opened for this visit (a pasted link, a Tubi series from Browse) can be closed too.
-    defs.push({ text: '✕', color: '#c62828', fn: () => removeExtraList(panel, list.id) });
+    defs.push({ text: '✕', tip: TIPS.listRemove, color: '#c62828', fn: () => removeExtraList(panel, list.id) });
   }
   // An incomplete list can be asked for again, beside Open, where the row has room.
   if (data.state === 'ready' && data.partial && defs.length < slot.buttons.length) {
-    defs.splice(1, 0, { text: '↻ Retry', fn: () => requestList(panel, list.id, true) });
+    defs.splice(1, 0, { text: '↻ Retry', tip: TIPS.listRetry, fn: () => requestList(panel, list.id, true) });
   }
   setButtons(panel, slot, defs);
 }
@@ -387,11 +394,12 @@ export function fillListItemRow(
   setThumb(panel, slot, v.thumbnail, v.link);
 
   const defs: RowButtonDef[] = [];
-  if ((allowAdd || addWaits(panel)) && !added && !waits) defs.push({ text: '+ Add', fn: () => addVideo(panel, v) });
+  if ((allowAdd || addWaits(panel)) && !added && !waits) defs.push({ text: '+ Add', tip: addWaits(panel) ? TIPS.rowAsk : TIPS.rowAdd, fn: () => addVideo(panel, v) });
   if (host && added) {
     // Already queued: play it where it is.
     defs.push({
       text: '▶',
+      tip: TIPS.rowPlay,
       color: '#2e7d32',
       fn: () => {
         const p = panel.core.player;
@@ -402,6 +410,7 @@ export function fillListItemRow(
   } else if (host) {
     defs.push({
       text: '▶ Now',
+      tip: TIPS.rowPlay,
       color: '#2e7d32',
       fn: () => {
         send(panel, Commands.ADD_AND_PLAY, v);
@@ -410,6 +419,7 @@ export function fillListItemRow(
     });
     defs.push({
       text: '▶| Next',
+      tip: TIPS.rowNext,
       fn: () => {
         send(panel, Commands.ADD_AND_PLAY_NEXT, v);
         panel.setStatus(`"${v.title}" plays next`);

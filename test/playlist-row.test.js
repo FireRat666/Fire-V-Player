@@ -13,7 +13,7 @@ vm.runInNewContext(outputFiles[0].text, { module: mod, exports: mod.exports, con
 
 function buttons(host, canVote, sent = [], at = 2) {
   const playlist = ['a', 'b', 'c', 'd'].map(link => ({ link, title: link, votes: 0 }));
-  const slot = { row: {}, title: {}, by: {}, thumb: { SetStyles() {} }, votes: {}, buttons: [{}, {}, {}, {}, {}], actions: [] };
+  const slot = { row: {}, title: {}, by: {}, thumb: { SetStyles() {} }, votes: {}, buttons: [{}, {}, {}, {}, {}], actions: [], tips: [] };
   const panel = {
     cache: new Map(), rows: [], tr: t => t, setText(el, text) { if (el) el.text = text; }, display(el, on) { if (el) el.on = on; }, setStyle() {},
     core: { getId: () => null, player: { playlist }, sendMessage: m => { sent.push(m); return true; } }

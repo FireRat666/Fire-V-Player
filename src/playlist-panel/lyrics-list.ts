@@ -6,6 +6,7 @@ import { button, div, label, scrollColumn } from './elements';
 import type { LyricsOption, VideoItem } from './external';
 import { timeCode } from './math';
 import type { PanelState } from './types';
+import { tip, TIPS } from './tips';
 
 /** How long an answer is waited for before it's said to have failed. */
 const LIST_WAIT_MS = 30000;
@@ -50,7 +51,7 @@ export async function onLyricsList(panel: PanelState, data: { link?: string; lis
     // Taken before it's made, so an answer that comes meanwhile doesn't make it twice.
     const slot: (typeof rows)[number] = {};
     rows.push(slot);
-    slot.row = await button(panel, panel.lyricsListCol, '', () => {
+    slot.row = tip(panel, await button(panel, panel.lyricsListCol, '', () => {
       const pick = (panel.lyricsOptions || [])[n];
       if (pick) setLyrics(panel, { id: pick.id });
     }, {
@@ -70,7 +71,7 @@ export async function onLyricsList(panel: PanelState, data: { link?: string; lis
       borderRadius: '14px',
       borderWidth: '3px',
       borderColor: 'rgba(0,0,0,0)'
-    });
+    }), TIPS.useLyrics);
     const line = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', textAlign: 'left' };
     slot.name = await label(panel, slot.row, '', { ...line, fontSize: '21px' });
     slot.about = await label(panel, slot.row, '', { ...line, fontSize: '17px', color: '#b0b4c0', marginTop: '2px' });

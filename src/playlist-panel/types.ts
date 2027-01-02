@@ -118,11 +118,15 @@ export interface RowSlot {
   votes: BSUIKitCountPill;
   buttons: PanelElement[];
   actions: Array<(() => void) | null>;
+  /** What each button does, as its tip says it. */
+  tips: string[];
   isList?: boolean;
 }
 
 export interface RowButtonDef {
   text: string;
+  /** What it does (see TIPS). */
+  tip: string;
   color?: string;
   fn: () => void;
 }
@@ -333,6 +337,10 @@ export interface PanelState {
   tickTimer: IntervalHandle | null;
   statusTimer: TimerHandle | null;
   scrollTimer?: TimerHandle | null;
+  /** The tip beside a button (see tips.ts), and the button it's for while the pointer is on it. */
+  tipEl?: PanelElement;
+  tipFor?: { el: PanelElement; say: () => string } | null;
+  tipTimer?: TimerHandle | null;
   thumbTimers?: TimerHandle[];
   logTimer?: TimerHandle | null;
   radioCheckTimer?: TimerHandle | null;

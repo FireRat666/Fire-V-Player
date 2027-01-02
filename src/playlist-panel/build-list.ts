@@ -10,6 +10,7 @@ import { loadDefaultList } from './saved-lists';
 import { applyTabsLook } from './theme';
 import type { PanelState, RowSlot } from './types';
 import type { RowBuilder } from './build-common';
+import { tip, TIPS } from './tips';
 
 // Page buttons beside the tabs: first, back, forward, last. They move the window of rows (see
 // LIST_WINDOW), and Now goes back to the playing video.
@@ -17,18 +18,18 @@ export async function buildPageNav(panel: PanelState, parent: PanelElement): Pro
   const pageBtn = { marginLeft: '2px', marginRight: '2px', round: true, kitSize: 'md', kitVariant: 'outline' };
   panel.nowBtn = panel.karaoke
     ? null
-    : await button(
+    : tip(panel, await button(
         panel,
         parent,
         '◉ Now',
         () => showCurrent(panel),
         Object.assign({}, pageBtn, { round: false, kitVariant: 'secondary', kitIconSize: 'md', marginRight: '6px' })
-      );
-  panel.firstPageBtn = await button(panel, parent, '⇤', () => changePage(panel, -Infinity), pageBtn);
-  panel.prevPageBtn = await button(panel, parent, '‹', () => changePage(panel, -1), pageBtn);
+      ), TIPS.now);
+  panel.firstPageBtn = tip(panel, await button(panel, parent, '⇤', () => changePage(panel, -Infinity), pageBtn), TIPS.firstPage);
+  panel.prevPageBtn = tip(panel, await button(panel, parent, '‹', () => changePage(panel, -1), pageBtn), TIPS.prevPage);
   panel.pageLabel = await label(panel, parent, '1 / 1', { fontSize: '19px', width: '104px', textAlign: 'center', flexShrink: 0 });
-  panel.nextPageBtn = await button(panel, parent, '›', () => changePage(panel, 1), pageBtn);
-  panel.lastPageBtn = await button(panel, parent, '⇥', () => changePage(panel, Infinity), pageBtn);
+  panel.nextPageBtn = tip(panel, await button(panel, parent, '›', () => changePage(panel, 1), pageBtn), TIPS.nextPage);
+  panel.lastPageBtn = tip(panel, await button(panel, parent, '⇥', () => changePage(panel, Infinity), pageBtn), TIPS.lastPage);
 }
 
 // One list row: the video's picture (16:9), its title with a line under it (who added it, and
@@ -87,11 +88,11 @@ export async function makeRow(panel: PanelState, parent: PanelElement): Promise<
   votes.size = 'md';
   votes.interactive = false;
   votes.SetStyles({ flexShrink: 0, marginLeft: '6px', marginRight: '6px', display: 'none' });
-  const slot: RowSlot = { row: w, thumb, thumbIcon, title, sub, meta, votes, buttons: [], actions: [] };
+  const slot: RowSlot = { row: w, thumb, thumbIcon, title, sub, meta, votes, buttons: [], actions: [], tips: [] };
   // A playlist row has the most: play, play next, up, down and remove.
   for (let b = 0; b < (panel.karaoke ? 4 : 5); b++) {
     const idx = b;
-    const btn = await button(
+    const btn = tip(panel, await button(
       panel,
       w,
       '',
@@ -100,7 +101,7 @@ export async function makeRow(panel: PanelState, parent: PanelElement): Promise<
         if (fn) fn();
       },
       { kitSize: 'md', marginLeft: '3px', marginRight: '3px' }
-    );
+    ), () => slot.tips[idx] || '');
     slot.buttons.push(btn);
   }
   // Hidden until it has something to show, so a row built ahead of time stays out of the way.
@@ -166,10 +167,10 @@ export async function buildTabs(panel: PanelState, row: RowBuilder): Promise<voi
   applyTabsLook(panel);
   if (!panel.karaoke) {
     // Find in the playlist: its box takes the tabs' place on this same line, so the list keeps its height.
-    panel.findBtn = await button(panel, tabs, '@search', () => toggleFind(panel, true), { round: true, kitSize: 'md', kitVariant: 'outline', marginLeft: '2px', display: 'none' });
+    panel.findBtn = tip(panel, await button(panel, tabs, '@search', () => toggleFind(panel, true), { round: true, kitSize: 'md', kitVariant: 'outline', marginLeft: '2px', display: 'none' }), TIPS.find);
     panel.findRow = await div(panel, tabs, { display: 'none', flexDirection: 'row', alignItems: 'center', flexGrow: 1, flexShrink: 1, flexBasis: '0px', minWidth: '0px', marginRight: '8px' });
     panel.findField = await textField(panel, panel.findRow, 'Find in the playlist', v => findFor(panel, v), () => {}, true);
-    await button(panel, panel.findRow, '✕', () => toggleFind(panel, false), { round: true, kitSize: 'md', kitVariant: 'outline' });
+    tip(panel, await button(panel, panel.findRow, '✕', () => toggleFind(panel, false), { round: true, kitSize: 'md', kitVariant: 'outline' }), TIPS.findClose);
   }
   panel.tabsSpacer = await div(panel, tabs, { flexGrow: 1 });
   await buildPageNav(panel, tabs);
@@ -181,7 +182,7 @@ export async function buildTabs(panel: PanelState, row: RowBuilder): Promise<voi
   panel.searchFound = loadSetting('fvpSearchFound', ['1'] as const, '' as '1' | '') === '1';
   panel.searchNudgeRow = await row(panel.mainView!, { display: 'none', marginTop: '2px' });
   // Its words come at render, translated, for the search tab there is (see render).
-  panel.searchNudgeBtn = await button(panel, panel.searchNudgeRow, '', () => openSearch(panel), {
+  panel.searchNudgeBtn = tip(panel, await button(panel, panel.searchNudgeRow, '', () => openSearch(panel), {
     plain: true,
     backgroundColor: SEARCH_NUDGE_PINKS[0],
     color: '#ffffff',
@@ -191,7 +192,7 @@ export async function buildTabs(panel: PanelState, row: RowBuilder): Promise<voi
     borderWidth: '3px',
     borderColor: SEARCH_NUDGE_GLOWS[0],
     marginLeft: '2px'
-  });
+  }), TIPS.openSearch);
 }
 
 // The list's scroll view, its rows, and what it shows when it's empty.
@@ -218,12 +219,12 @@ export async function buildList(panel: PanelState): Promise<void> {
   panel.emptyLabel.SetStyles({ flexShrink: 0, marginTop: '12px' });
   // Under it while the playlist is empty: the world's default one (the host only).
   if (!panel.karaoke) {
-    panel.emptyDefaultBtn = await button(panel, list, '↻ Load Default Playlist', () => loadDefaultList(panel), {
+    panel.emptyDefaultBtn = tip(panel, await button(panel, list, '↻ Load Default Playlist', () => loadDefaultList(panel), {
       display: 'none',
       alignSelf: 'center',
       marginTop: '16px',
       backgroundColor: '#2e7d32'
-    });
+    }), TIPS.loadDefault);
   }
   // Under it while Search has no results.
   panel.madeWithRow = await div(panel, list, {

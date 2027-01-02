@@ -27,6 +27,7 @@ import { loadDefaultList, saveRoomPlaylist } from './saved-lists';
 import { setAccent, setTheme } from './theme';
 import type { ControlLevel, PanelState } from './types';
 import type { RowBuilder } from './build-common';
+import { tip, TIPS } from './tips';
 
 // The More view, as the kit's Settings page: cards with a section heading, and option
 // rows with a switch or a dropdown, or buttons where there's something to do rather than set.
@@ -51,7 +52,7 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
   kitHeading(panel, control, 'Who controls the player');
   const hostLine = await row(control as PanelElement, { marginTop: '2px' });
   panel.controlHostLabel = await label(panel, hostLine, '', { fontSize: '20px', color: '#ffd54f', marginRight: '12px', flexShrink: 1 });
-  panel.takeOverBtn = await button(
+  panel.takeOverBtn = tip(panel, await button(
     panel,
     hostLine,
     '♛ Take Over',
@@ -59,12 +60,12 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
       if (panel.core.player && !isHost(panel)) send(panel, Commands.TAKE_OVER);
     },
     { backgroundColor: '#2e7d32' }
-  );
-  panel.adminTakeOverBtn = await button(panel, hostLine, '♛ Admin Take Over', () => adminTakeOver(panel));
+  ), TIPS.takeOver);
+  panel.adminTakeOverBtn = tip(panel, await button(panel, hostLine, '♛ Admin Take Over', () => adminTakeOver(panel)), TIPS.adminTakeOver);
   const choices = await row(control as PanelElement, { marginTop: '8px', alignItems: 'stretch' });
   panel.controlCards = {};
   for (const [level, isOpen, color, name] of controlLevels(panel)) {
-    const card = await button(panel, choices, '', () => setControl(panel, level as ControlLevel), {
+    const card = tip(panel, await button(panel, choices, '', () => setControl(panel, level as ControlLevel), {
       display: 'flex',
       flexDirection: 'column',
       alignItems: 'flex-start',
@@ -83,7 +84,7 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
       borderColor: 'rgba(0,0,0,0)',
       borderRadius: '16px',
       plain: true
-    });
+    }), TIPS.control);
     const top = await row(card, { alignSelf: 'stretch' });
     await lockIcon(panel, top, isOpen, 'md');
     // One line: a longer name in another language is cut rather than wrapped.
@@ -130,13 +131,13 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
     panel.seekQuery = v;
   }, () => doSeek(panel));
   panel.seekField.SetStyles({ flexGrow: 1, flexBasis: '120px', width: '120px' });
-  await button(panel, seekRow, '▶ Go', () => doSeek(panel), { backgroundColor: '#1565c0' });
-  await button(panel, seekRow, '◀◀ 30s', () => seekBy(panel, -30));
-  await button(panel, seekRow, '30s ▶▶', () => seekBy(panel, 30));
+  tip(panel, await button(panel, seekRow, '▶ Go', () => doSeek(panel), { backgroundColor: '#1565c0' }), TIPS.seek);
+  tip(panel, await button(panel, seekRow, '◀◀ 30s', () => seekBy(panel, -30)), TIPS.seekBack);
+  tip(panel, await button(panel, seekRow, '30s ▶▶', () => seekBy(panel, 30)), TIPS.seekForward);
   if (!panel.karaoke) {
     const hostRow = await buttons(panel.hostSection as PanelElement);
-    panel.clearBtn = await button(panel, hostRow, '✕ Clear Playlist', () => { send(panel, Commands.CLEAR_PLAYLIST); }, { backgroundColor: '#c62828' });
-    panel.shuffleBtn = await button(
+    panel.clearBtn = tip(panel, await button(panel, hostRow, '✕ Clear Playlist', () => { send(panel, Commands.CLEAR_PLAYLIST); }, { backgroundColor: '#c62828' }), TIPS.clear);
+    panel.shuffleBtn = tip(panel, await button(
       panel,
       hostRow,
       '⇄ Shuffle Playlist',
@@ -144,15 +145,15 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
         if (!send(panel, Commands.SHUFFLE_PLAYLIST)) panel.setStatus('Not connected to the server. Reconnecting...', 4000);
       },
       { backgroundColor: '#1565c0' }
-    );
-    panel.loadDefaultBtn = await button(
+    ), TIPS.shuffle);
+    panel.loadDefaultBtn = tip(panel, await button(
       panel,
       hostRow,
       '↻ Load Default Playlist',
       () => loadDefaultList(panel),
       { backgroundColor: '#2e7d32' }
-    );
-    panel.savePlaylistBtn = await button(panel, hostRow, '★ Save Playlist for Now', () => saveRoomPlaylist(panel));
+    ), TIPS.loadDefault);
+    panel.savePlaylistBtn = tip(panel, await button(panel, hostRow, '★ Save Playlist for Now', () => saveRoomPlaylist(panel)), TIPS.savePlaylist);
     panel.savePlaylistNote = await note(panel.hostSection as PanelElement, "Saving puts a copy in Lists, for this room only. It's temporary: any host can remove it, and it goes when nobody has used this room for a week.");
   }
 
@@ -163,22 +164,22 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
   await note(panel.lyricsSection as PanelElement, "If the words come too early or too late, or they're another song's.");
   panel.lyricsShiftLabel = await label(panel, panel.lyricsSection as PanelElement, '', { fontSize: '20px', marginTop: '6px' });
   const lyricsRow = await buttons(panel.lyricsSection as PanelElement);
-  await button(panel, lyricsRow, 'Sooner 2s', () => setLyrics(panel, { shift: -2 }));
-  await button(panel, lyricsRow, 'Sooner 0.25s', () => setLyrics(panel, { shift: -0.25 }));
-  await button(panel, lyricsRow, 'Later 0.25s', () => setLyrics(panel, { shift: 0.25 }));
-  await button(panel, lyricsRow, 'Later 2s', () => setLyrics(panel, { shift: 2 }));
-  await button(panel, lyricsRow, 'Other lyrics', () => setLyrics(panel, { next: true }), { backgroundColor: '#1565c0' });
-  await button(panel, lyricsRow, 'Pick lyrics', () => { openLyricsList(panel).catch(e => console.warn('[PlaylistPanel] Could not open the list of lyrics:', e)); }, { backgroundColor: '#1565c0' });
-  await button(panel, lyricsRow, 'Reset', () => setLyrics(panel, { reset: true }));
+  tip(panel, await button(panel, lyricsRow, 'Sooner 2s', () => setLyrics(panel, { shift: -2 })), TIPS.sooner);
+  tip(panel, await button(panel, lyricsRow, 'Sooner 0.25s', () => setLyrics(panel, { shift: -0.25 })), TIPS.sooner);
+  tip(panel, await button(panel, lyricsRow, 'Later 0.25s', () => setLyrics(panel, { shift: 0.25 })), TIPS.later);
+  tip(panel, await button(panel, lyricsRow, 'Later 2s', () => setLyrics(panel, { shift: 2 })), TIPS.later);
+  tip(panel, await button(panel, lyricsRow, 'Other lyrics', () => setLyrics(panel, { next: true }), { backgroundColor: '#1565c0' }), TIPS.otherLyrics);
+  tip(panel, await button(panel, lyricsRow, 'Pick lyrics', () => { openLyricsList(panel).catch(e => console.warn('[PlaylistPanel] Could not open the list of lyrics:', e)); }, { backgroundColor: '#1565c0' }), TIPS.pickLyrics);
+  tip(panel, await button(panel, lyricsRow, 'Reset', () => setLyrics(panel, { reset: true })), TIPS.resetLyrics);
 
   // Just for you
   const mine = kitSurface(panel, col);
   kitHeading(panel, mine, "Just for you (nobody else's player changes)");
   const mineRow = await buttons(mine as PanelElement);
-  await button(panel, mineRow, '↻ Reload Video', () => panel.core.reloadScreen());
-  await button(panel, mineRow, '◀◀', () => { sendMine(panel, Commands.LOCAL_SKIP_BACK, Commands.SKIP_BACK); });
-  await button(panel, mineRow, '▶▶', () => { sendMine(panel, Commands.LOCAL_SKIP_FORWARD, Commands.SKIP_FORWARD); });
-  await button(panel, mineRow, '↻ Refresh List', () => refresh(panel, true));
+  tip(panel, await button(panel, mineRow, '↻ Reload Video', () => panel.core.reloadScreen()), TIPS.reload);
+  tip(panel, await button(panel, mineRow, '◀◀', () => { sendMine(panel, Commands.LOCAL_SKIP_BACK, Commands.SKIP_BACK); }), TIPS.backMe);
+  tip(panel, await button(panel, mineRow, '▶▶', () => { sendMine(panel, Commands.LOCAL_SKIP_FORWARD, Commands.SKIP_FORWARD); }), TIPS.forwardMe);
+  tip(panel, await button(panel, mineRow, '↻ Refresh List', () => refresh(panel, true)), TIPS.refreshList);
   panel.autoSyncBtn = kitToggle(panel, kitOption(panel, mine, 'Auto Sync', "Keeps your screen at the room's time."), v => {
     panel.autoSync = v;
     panel.core.autoSync = v; // kept for a video file, which plays without the screen page
@@ -266,11 +267,11 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
   });
   if (panel.core.params['hand-controls'] === 'true') {
     const handOption = kitOption(panel, mine, 'Hand', 'Your hand controls');
-    panel.handBtn = await button(panel, await optionRow(handOption), '☚', () => {
+    panel.handBtn = tip(panel, await button(panel, await optionRow(handOption), '☚', () => {
       Promise.resolve(panel.core.nextHandPlace())
         .then(() => panel.render())
         .catch(() => {});
-    });
+    }), TIPS.hand);
   }
 
   // Look & language: this viewer's panel only.
@@ -303,7 +304,7 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
       },
       () => addLink(panel)
     );
-    await button(panel, linkRow, '+ Add', () => addLink(panel), { backgroundColor: '#2e7d32' });
+    tip(panel, await button(panel, linkRow, '+ Add', () => addLink(panel), { backgroundColor: '#2e7d32' }), TIPS.addLink);
   }
 
   // Mode: switches everyone (see Core.switchMode). Shown to everyone; the server refuses anyone
@@ -312,8 +313,8 @@ export async function buildKitMore(panel: PanelState, rootEl: PanelElement, row:
   kitHeading(panel, panel.adminSection, 'Space admins only');
   const adminRow = await row(panel.adminSection as PanelElement, { flexWrap: 'wrap' });
   panel.modeLabel = await label(panel, adminRow, '', { fontSize: '18px', marginRight: '12px' });
-  panel.modeSwitchBtn = await button(panel, adminRow, '', () => switchMode(panel));
-  panel.modeDefaultBtn = await button(panel, adminRow, 'Use Snippet Default', () => useDefaultMode(panel));
+  panel.modeSwitchBtn = tip(panel, await button(panel, adminRow, '', () => switchMode(panel)), TIPS.modeSwitch);
+  panel.modeDefaultBtn = tip(panel, await button(panel, adminRow, 'Use Snippet Default', () => useDefaultMode(panel)), TIPS.modeDefault);
   await note(
     panel.adminSection as PanelElement,
     'These only work for space admins (the world owner and community moderators). The mode switches everyone in the space. Admin Take Over is under Who controls the player, beside the host.'

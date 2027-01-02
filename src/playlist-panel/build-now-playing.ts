@@ -10,6 +10,7 @@ import { livePercent, progressWidth, setTimeText, updateTime } from './render';
 import type { PanelState } from './types';
 import { GREY } from './build-common';
 import type { RowBuilder } from './build-common';
+import { tip, TIPS } from './tips';
 
 // The host can click the progress bar, or press on it and drag, to move everyone to that point.
 // While dragging, the bar and time show where it will go; letting go (or leaving the bar) seeks.
@@ -163,54 +164,54 @@ export async function buildNowPlaying(panel: PanelState, rootEl: PanelElement, r
   const controls = (panel.controlsRow = await row(rootEl, { marginTop: '6px' }));
   const sym = { minWidth: '64px', kitSize: 'lg', kitIconSize: 'lg', marginRight: '6px' };
   const symBtn = (text: string, fn: () => void, styles?: BSStyleMap) => button(panel, controls, text, fn, Object.assign({}, sym, styles || {}));
-  panel.prevTrackBtn = await symBtn('|◀', () => changeTrack(panel, -1));
+  panel.prevTrackBtn = tip(panel, await symBtn('|◀', () => changeTrack(panel, -1)), TIPS.previous);
   if (panel.karaoke) {
     // The host or the person singing can start the song again or stop it.
-    panel.restartBtn = await symBtn('|◀', () => {
+    panel.restartBtn = tip(panel, await symBtn('|◀', () => {
       stopPreview(panel, true);
       send(panel, Commands.RESTART_SONG);
-    });
+    }), TIPS.restart);
   }
-  panel.rewBtn = await symBtn('◀◀', () => panel.core.back());
-  panel.pauseBtn = await symBtn('❚❚', () => { send(panel, Commands.TOGGLE_PAUSE); });
-  panel.ffBtn = await symBtn('▶▶', () => panel.core.forward());
-  panel.nextTrackBtn = await symBtn('▶|', () => changeTrack(panel, 1));
+  panel.rewBtn = tip(panel, await symBtn('◀◀', () => panel.core.back()), () => (isHost(panel) && !panel.karaoke ? TIPS.backAll : TIPS.backMe));
+  panel.pauseBtn = tip(panel, await symBtn('❚❚', () => { send(panel, Commands.TOGGLE_PAUSE); }), () => (panel.core.player && panel.core.player.paused ? TIPS.play : TIPS.pause));
+  panel.ffBtn = tip(panel, await symBtn('▶▶', () => panel.core.forward()), () => (isHost(panel) && !panel.karaoke ? TIPS.forwardAll : TIPS.forwardMe));
+  panel.nextTrackBtn = tip(panel, await symBtn('▶|', () => changeTrack(panel, 1)), TIPS.next);
   if (panel.karaoke) {
-    panel.stopBtn = await symBtn(
+    panel.stopBtn = tip(panel, await symBtn(
       '■',
       () => {
         stopPreview(panel, true);
         send(panel, Commands.STOP);
       },
       { backgroundColor: '#c62828' }
-    );
+    ), TIPS.stop);
   }
   // Rebuilds only this viewer's screen, for a video that froze or didn't load for them.
-  await symBtn('↻', () => panel.core.reloadScreen(), { backgroundColor: '#5d4037' });
+  tip(panel, await symBtn('↻', () => panel.core.reloadScreen(), { backgroundColor: '#5d4037' }), TIPS.reload);
   if (!panel.karaoke) {
     // The playing video again when it ends, for everyone, until it's pressed again (the host's).
-    panel.repeatBtn = await symBtn('@fvp:repeat-one', () => toggleRepeat(panel), { display: 'none' });
+    panel.repeatBtn = tip(panel, await symBtn('@fvp:repeat-one', () => toggleRepeat(panel), { display: 'none' }), () => (panel.core.player && panel.core.player.repeat ? TIPS.repeatOff : TIPS.repeat));
   }
   // A live video only: everyone to its live point (see goLive).
-  panel.goLiveBtn = await symBtn('Go Live', () => goLive(panel), { backgroundColor: '#c62828', display: 'none' });
+  panel.goLiveBtn = tip(panel, await symBtn('Go Live', () => goLive(panel), { backgroundColor: '#c62828', display: 'none' }), TIPS.goLive);
   await div(panel, controls, { flexGrow: 1 });
   // This viewer's volume.
   const vol = { backgroundColor: GREY, kitSize: 'lg', kitIconSize: 'lg' };
-  await button(panel, controls, '@fvp:volume-down', () => {
+  tip(panel, await button(panel, controls, '@fvp:volume-down', () => {
     panel.core.volume(false);
     panel.renderSoon();
-  }, vol);
+  }, vol), TIPS.volumeDown);
   panel.volLabel = await label(panel, controls, '', { fontSize: '24px', width: '56px', textAlign: 'center' });
   // A slider between the buttons, with the volume beside it, in place of the number alone (on a
   // client with the kit's slider).
   panel.volSlider = kitSlider(panel, controls, v => panel.core.setOwnVolume(v));
   if (panel.volSlider) panel.display(panel.volLabel, false);
-  await button(panel, controls, '@volume-up', () => {
+  tip(panel, await button(panel, controls, '@volume-up', () => {
     panel.core.volume(true);
     panel.renderSoon();
-  }, vol);
-  panel.muteBtn = await button(panel, controls, '@volume-off', () => {
+  }, vol), TIPS.volumeUp);
+  panel.muteBtn = tip(panel, await button(panel, controls, '@volume-off', () => {
     panel.core.mute();
     panel.renderSoon();
-  }, vol);
+  }, vol), () => (panel.core.params.mute === 'true' ? TIPS.unmute : TIPS.mute));
 }

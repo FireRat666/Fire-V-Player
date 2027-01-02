@@ -192,6 +192,10 @@ export class FirePlaylistPanel implements PanelState {
   tickTimer: IntervalHandle | null;
   statusTimer: TimerHandle | null;
   scrollTimer?: TimerHandle | null;
+  /** The tip beside a button (see tips.ts), and the button it's for while the pointer is on it. */
+  tipEl?: PanelElement;
+  tipFor?: { el: PanelElement; say: () => string } | null;
+  tipTimer?: TimerHandle | null;
   thumbTimers?: TimerHandle[];
   logTimer?: TimerHandle | null;
   radioCheckTimer?: TimerHandle | null;

@@ -161,7 +161,7 @@ const { toggleFind, findFor, shownItems, tabStart, setTab, renderRows } = mod.ex
 
 function panelWith(playlist, waiting = []) {
   const text = el => { const e = { on: false }; return Object.assign(e, el); };
-  const rows = Array.from({ length: 3 }, () => ({ row: text(), title: text(), sub: text(), meta: text(), votes: text(), thumb: { SetStyles() {} }, buttons: Array.from({ length: 5 }, () => text()), actions: [] }));
+  const rows = Array.from({ length: 3 }, () => ({ row: text(), title: text(), sub: text(), meta: text(), votes: text(), thumb: { SetStyles() {} }, buttons: Array.from({ length: 5 }, () => text()), actions: [], tips: [] }));
   return {
     tab: 'playlist', page: 40, searchPage: 0, listsPage: 0, rows, cache: new Map(), sent: [], listCol: null, findField: {},
     tr: (t, v) => t.replace(/\{(\w+)\}/g, (m, k) => v[k]), render() {}, setStatus() {}, setStyle() {},

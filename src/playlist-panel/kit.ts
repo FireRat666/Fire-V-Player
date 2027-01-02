@@ -27,6 +27,7 @@ import type {
 import { changed, div, label } from './elements';
 import { trText } from './language';
 import { themeColour } from './theme';
+import { hideTip } from './tips';
 import type { PanelState } from './types';
 
 export type KitButtonStyles = {
@@ -275,6 +276,7 @@ export function bindClick(panel: PanelState, el: BSUIElementBase, onClick: () =>
       const now = Date.now();
       if (now - last < 350) return;
       last = now;
+      hideTip(panel);
       if (panel.core.blocked) return; // blacklisted: nothing works (see Core.setBlocked)
       try {
         onClick();

@@ -1733,6 +1733,198 @@ var __fvpPlaylistPanel = (() => {
     if (typeof panel.core.updateHandVolume === "function") panel.core.updateHandVolume();
   }
 
+  // src/playlist-panel/tips.ts
+  var TIP_WAIT_MS = 400;
+  var TIP_WIDTH = 420;
+  var EDGE = 3;
+  var ROOM_ABOVE = 110;
+  var BELOW = 62;
+  var TIPS = {
+    // The header
+    host: "See who controls the player, or take over",
+    back: "Back to the main page",
+    info: "How to use the player",
+    more: "Settings and host controls",
+    close: "Close this panel",
+    // What plays now
+    previous: "Previous video, for everyone",
+    next: "Next video, for everyone",
+    restart: "Start the song again, for everyone",
+    stop: "Stop the song, for everyone",
+    play: "Play, for everyone",
+    pause: "Pause, for everyone",
+    backAll: "Skip back, for everyone",
+    forwardAll: "Skip forward, for everyone",
+    backMe: "Skip back, on your screen only",
+    forwardMe: "Skip forward, on your screen only",
+    reload: "Reload the video, for you only, if it froze",
+    repeat: "Repeat this video until you turn it off",
+    repeatOff: "Turn repeat off",
+    goLive: "Take everyone to the live point",
+    volumeDown: "Turn your volume down",
+    volumeUp: "Turn your volume up",
+    mute: "Mute, for you only",
+    unmute: "Unmute, for you only",
+    // The bars that show when needed
+    replace: "Play the other video instead, for everyone",
+    replaceNo: "Keep the video as it is",
+    updateNow: "Load the new version now",
+    updateLater: "Not now. You get the new version the next time you join.",
+    sing: "Join the singer queue with this song",
+    previewStop: "Stop the preview",
+    sooner: "Show the words sooner",
+    later: "Show the words later",
+    otherLyrics: "Try other lyrics found for this song",
+    pickLyrics: "See all the lyrics found, and pick one",
+    resetLyrics: "Undo your changes to the lyrics",
+    useLyrics: "Use these lyrics",
+    listReplace: "Play this list instead of the playlist, for everyone",
+    listAppend: "Add all of it to the end of the playlist",
+    listShare: "Save it in Lists, for everyone in this room",
+    listSave: "Save it in Lists, just for you",
+    listVideo: "Add only the video from the link",
+    listCancel: "Do nothing with this playlist",
+    episodes: "See its episodes, to pick from",
+    songs: "See its songs, to pick from",
+    hide: "Hide this",
+    // Search
+    source: "Pick which site to search",
+    sourceTile: "Pick this site",
+    browse: "Open the picked site beside the panel",
+    browseClose: "Close the browser window",
+    browseMove: "Move the browser window around the panel",
+    search: "Search the picked site",
+    phone: "Send a link from your phone, without typing here",
+    phoneDone: "Hide the code",
+    phoneLink: "Open this page in your browser",
+    speak: "Say what to search for",
+    word: "Add this to your search",
+    again: "Search for this",
+    clearRecent: "Forget your recent searches",
+    clearResults: "Clear the search results",
+    openSearch: "Open Search",
+    // The list
+    now: "Go to the playing video in the list",
+    firstPage: "First page",
+    prevPage: "Previous page",
+    nextPage: "Next page",
+    lastPage: "Last page",
+    find: "Find a video in the playlist",
+    findClose: "Close Find and show the whole playlist",
+    loadDefault: "Load this world's default playlist",
+    rowPlay: "Play this now, for everyone",
+    rowNext: "Play this next",
+    rowAdd: "Add to the end of the playlist",
+    rowAsk: "Ask the host to add this",
+    voteUp: "Vote this up",
+    voteDown: "Vote this down",
+    up: "Move up the list",
+    down: "Move down the list",
+    remove: "Remove from the playlist",
+    approve: "Approve this",
+    reject: "Turn this down",
+    takeBack: "Take back your video",
+    startSong: "Start this song",
+    leave: "Leave the singer queue",
+    removeSinger: "Remove from the singer queue",
+    preview: "Play it on your screen only, to check it first",
+    listOpen: "See what is in this list",
+    listClose: "Hide what is in this list",
+    listRetry: "Try loading this list again",
+    listRemoveAll: "Remove this list, for everyone",
+    listRemove: "Remove this list from your Lists",
+    // Info
+    guide: "Open the setup guide in your browser",
+    donate: "Support the person who makes this player",
+    logRefresh: "Show the newest lines",
+    logShare: "Get an address for this log, to send to whoever is helping you",
+    logOpen: "Open the shared log in your browser",
+    // Settings
+    takeOver: "Become the host, who runs the player",
+    adminTakeOver: "Become the host, for space admins",
+    control: "Choose who controls the player",
+    seek: "Take everyone to this time",
+    seekBack: "Take everyone back 30 seconds",
+    seekForward: "Take everyone forward 30 seconds",
+    clear: "Remove every video from the playlist",
+    shuffle: "Mix up the order of the playlist",
+    savePlaylist: "Keep a copy in Lists for a while, for this room",
+    refreshList: "Get the playlist from the server again",
+    hand: "Move your hand controls, or turn them off",
+    addLink: "Add this link to the playlist",
+    modeSwitch: "Switch everyone to the other mode",
+    modeDefault: "Go back to the mode this world starts in"
+  };
+  function tip(panel, el, text) {
+    if (typeof el.OnMouseEnter !== "function" || typeof el.OnMouseLeave !== "function") return el;
+    const say = typeof text === "function" ? text : () => text;
+    el.OnMouseEnter((e) => {
+      hideTip(panel);
+      if (!e || !Number.isFinite(e.screenX) || !Number.isFinite(e.screenY)) return;
+      panel.tipFor = { el, say };
+      panel.tipTimer = setTimeout(() => {
+        panel.tipTimer = null;
+        showTip(panel, e).catch((err) => console.warn("[PlaylistPanel] Could not show a tip:", err));
+      }, TIP_WAIT_MS);
+    });
+    el.OnMouseLeave(() => {
+      if (panel.tipFor && panel.tipFor.el === el) hideTip(panel);
+    });
+    return el;
+  }
+  function tipText(panel) {
+    if (!panel.tipFor) return "";
+    const c = panel.cache.get(panel.tipFor.el);
+    return c && c.display === "none" ? "" : panel.tipFor.say();
+  }
+  async function showTip(panel, e) {
+    const text = tipText(panel);
+    if (!text || panel.destroyed || !panel.visible || !panel.themeRoot) return;
+    if (!panel.tipEl) {
+      panel.tipEl = await label(panel, panel.themeRoot, "", {
+        display: "none",
+        position: "absolute",
+        maxWidth: `${TIP_WIDTH}px`,
+        fontSize: "20px",
+        whiteSpace: "normal",
+        color: "rgb(245, 245, 250)",
+        backgroundColor: "rgb(16, 17, 22)",
+        borderWidth: "2px",
+        borderColor: "rgb(120, 124, 138)",
+        borderRadius: "10px",
+        paddingLeft: "12px",
+        paddingRight: "12px",
+        paddingTop: "6px",
+        paddingBottom: "6px"
+      });
+    }
+    if (!panel.tipFor) return;
+    panel.setText(panel.tipEl, text);
+    const x = e.screenX || 0;
+    const top = (e.screenY || 0) - (e.clientY || 0);
+    const right = x > panel.W / 2;
+    const under = top < ROOM_ABOVE;
+    panel.tipEl.SetStyles({
+      left: right ? "auto" : `${Math.round(Math.max(6, x - (e.clientX || 0) - EDGE))}px`,
+      right: right ? `${Math.round(Math.max(6, panel.W - EDGE - x - 30))}px` : "auto",
+      top: under ? `${Math.round(top + BELOW - EDGE)}px` : "auto",
+      bottom: under ? "auto" : `${Math.round(panel.H - EDGE - top + 6)}px`
+    });
+    panel.display(panel.tipEl, true);
+  }
+  function hideTip(panel) {
+    if (panel.tipTimer) clearTimeout(panel.tipTimer);
+    panel.tipTimer = null;
+    panel.tipFor = null;
+    if (panel.tipEl) panel.display(panel.tipEl, false);
+  }
+  function renderTip(panel) {
+    if (!panel.tipFor || panel.tipTimer || !panel.tipEl) return;
+    const text = tipText(panel);
+    if (text) panel.setText(panel.tipEl, text);
+    else hideTip(panel);
+  }
+
   // src/playlist-panel/kit.ts
   function kitIconUrl(panel, name) {
     return `${panel.core.assetUrl(`kit-icons/${name}.png`)}?fvp=${THUMB_VISIT}`;
@@ -1909,6 +2101,7 @@ var __fvpPlaylistPanel = (() => {
         const now = Date.now();
         if (now - last < 350) return;
         last = now;
+        hideTip(panel);
         if (panel.core.blocked) return;
         try {
           onClick();
@@ -2943,7 +3136,7 @@ var __fvpPlaylistPanel = (() => {
       const n = rows.length;
       const slot = {};
       rows.push(slot);
-      slot.row = await button(panel, panel.lyricsListCol, "", () => {
+      slot.row = tip(panel, await button(panel, panel.lyricsListCol, "", () => {
         const pick = (panel.lyricsOptions || [])[n];
         if (pick) setLyrics(panel, { id: pick.id });
       }, {
@@ -2963,7 +3156,7 @@ var __fvpPlaylistPanel = (() => {
         borderRadius: "14px",
         borderWidth: "3px",
         borderColor: "rgba(0,0,0,0)"
-      });
+      }), TIPS.useLyrics);
       const line = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textAlign: "left" };
       slot.name = await label(panel, slot.row, "", __spreadProps(__spreadValues({}, line), { fontSize: "21px" }));
       slot.about = await label(panel, slot.row, "", __spreadProps(__spreadValues({}, line), { fontSize: "17px", color: "#b0b4c0", marginTop: "2px" }));
@@ -3086,7 +3279,7 @@ var __fvpPlaylistPanel = (() => {
     return `url("${panel.core.assetUrl(`source-icons/${file}.png`)}?fvp=${THUMB_VISIT}")`;
   }
   async function buildSourceButton(panel, parent) {
-    const btn = panel.sourceBtn = await button(panel, parent, "", () => {
+    const btn = panel.sourceBtn = tip(panel, await button(panel, parent, "", () => {
       toggleSourceGrid(panel).catch((e) => console.warn("[PlaylistPanel] Could not make the grid of sites:", e));
     }, {
       plain: true,
@@ -3103,7 +3296,7 @@ var __fvpPlaylistPanel = (() => {
       paddingBottom: "0px",
       marginLeft: "0px",
       marginRight: "6px"
-    });
+    }), TIPS.source);
     panel.sourceBtnIcon = await div(panel, btn, { width: "32px", height: "32px", flexShrink: 0, marginRight: "8px" });
     panel.sourceBtnLabel = await label(panel, btn, "", {
       fontSize: "20px",
@@ -3152,7 +3345,7 @@ var __fvpPlaylistPanel = (() => {
           await div(panel, line, { flexGrow: 1, flexShrink: 1, flexBasis: "0px", paddingLeft: "7px", paddingRight: "7px", marginLeft: "4px", marginRight: "4px" });
           continue;
         }
-        const tile = await button(panel, line, "", () => pickSource(panel, key), {
+        const tile = tip(panel, await button(panel, line, "", () => pickSource(panel, key), {
           plain: true,
           display: "flex",
           flexDirection: "column",
@@ -3169,7 +3362,7 @@ var __fvpPlaylistPanel = (() => {
           borderColor: "rgba(0,0,0,0)",
           paddingLeft: "4px",
           paddingRight: "4px"
-        });
+        }), TIPS.sourceTile);
         await div(panel, tile, { width: icon, height: icon, flexShrink: 0, backgroundImage: sourceIcon(panel, key) });
         const name = await label(panel, tile, "", { fontSize: "17px", marginTop: small ? "2px" : "4px", whiteSpace: "nowrap", textAlign: "center" });
         panel.setText(name, SEARCH_SOURCES[key].label, true);
@@ -3519,6 +3712,7 @@ var __fvpPlaylistPanel = (() => {
       const btn = slot.buttons[b];
       panel.display(btn, !!d);
       slot.actions[b] = d ? d.fn : null;
+      slot.tips[b] = d ? d.tip : "";
       if (d) {
         panel.setText(btn, d.text);
         panel.setStyle(btn, "backgroundColor", d.color || "#455a64");
@@ -3539,14 +3733,14 @@ var __fvpPlaylistPanel = (() => {
     setThumb(panel, slot, v.thumbnail, v.link);
     const defs = [];
     if (!isCurrent) {
-      if (host) defs.push({ text: "▶", color: "#2e7d32", fn: () => {
+      if (host) defs.push({ text: "▶", tip: TIPS.rowPlay, color: "#2e7d32", fn: () => {
         send(panel, Commands.SET_TRACK, { index: i, link: v.link });
       } });
       if (player.canVote) {
-        defs.push({ text: "▲", fn: () => {
+        defs.push({ text: "▲", tip: TIPS.voteUp, fn: () => {
           send(panel, Commands.UP_VOTE, v.link);
         } });
-        defs.push({ text: "▼", fn: () => {
+        defs.push({ text: "▼", tip: TIPS.voteDown, fn: () => {
           send(panel, Commands.DOWN_VOTE, v.link);
         } });
       } else if (host) {
@@ -3555,19 +3749,20 @@ var __fvpPlaylistPanel = (() => {
         if (i !== (now + 1) % len) {
           defs.push({
             text: "▶|",
+            tip: TIPS.rowNext,
             fn: () => {
               if (send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, next: true })) panel.setStatus(`"${v.title}" plays next`);
             }
           });
         }
-        if (i > 0) defs.push({ text: "⬆", fn: () => {
+        if (i > 0) defs.push({ text: "⬆", tip: TIPS.up, fn: () => {
           send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i - 1 });
         } });
-        if (i < len - 1) defs.push({ text: "⬇", fn: () => {
+        if (i < len - 1) defs.push({ text: "⬇", tip: TIPS.down, fn: () => {
           send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i + 1 });
         } });
       }
-      if (host) defs.push({ text: "✕", color: "#c62828", fn: () => {
+      if (host) defs.push({ text: "✕", tip: TIPS.remove, color: "#c62828", fn: () => {
         send(panel, Commands.REMOVE_PLAYLIST_ITEM, { index: i, link: v.link });
       } });
     }
@@ -3587,10 +3782,10 @@ var __fvpPlaylistPanel = (() => {
     );
     setThumb(panel, slot, v.thumbnail, v.link);
     const defs = [];
-    if (host) defs.push({ text: "✓", color: "#2e7d32", fn: () => {
+    if (host) defs.push({ text: "✓", tip: TIPS.approve, color: "#2e7d32", fn: () => {
       send(panel, Commands.APPROVE_VIDEO, v.link);
     } });
-    if (host || me) defs.push({ text: "✕", color: "#c62828", fn: () => {
+    if (host || me) defs.push({ text: "✕", tip: host ? TIPS.reject : TIPS.takeBack, color: "#c62828", fn: () => {
       send(panel, Commands.REJECT_VIDEO, v.link);
     } });
     setButtons(panel, slot, defs);
@@ -3612,14 +3807,14 @@ var __fvpPlaylistPanel = (() => {
     const defs = [];
     if (waiting) {
       if (host) {
-        defs.push({ text: "✓", color: "#2e7d32", fn: () => {
+        defs.push({ text: "✓", tip: TIPS.approve, color: "#2e7d32", fn: () => {
           send(panel, Commands.APPROVE_SINGER, s.id);
         } });
-        defs.push({ text: "✕", color: "#c62828", fn: () => {
+        defs.push({ text: "✕", tip: TIPS.reject, color: "#c62828", fn: () => {
           send(panel, Commands.REMOVE_FROM_PLAYERS, s.id);
         } });
       } else if (me) {
-        defs.push({ text: "✕ Leave", color: "#c62828", fn: () => {
+        defs.push({ text: "✕ Leave", tip: TIPS.leave, color: "#c62828", fn: () => {
           send(panel, Commands.REMOVE_FROM_PLAYERS, s.id);
         } });
       }
@@ -3630,6 +3825,7 @@ var __fvpPlaylistPanel = (() => {
       if (host || me && next === s && !p.locked && !playing) {
         defs.push({
           text: "▶ Sing",
+          tip: TIPS.startSong,
           color: "#2e7d32",
           fn: () => {
             stopPreview(panel, true);
@@ -3638,16 +3834,16 @@ var __fvpPlaylistPanel = (() => {
         });
       }
       if (host || me) {
-        defs.push({ text: me ? "✕ Leave" : "✕", color: "#c62828", fn: () => {
+        defs.push({ text: me ? "✕ Leave" : "✕", tip: me ? TIPS.leave : TIPS.removeSinger, color: "#c62828", fn: () => {
           send(panel, Commands.REMOVE_FROM_PLAYERS, s.id);
         } });
       }
     }
     if (host) {
-      if (i > 0) defs.push({ text: "⬆", fn: () => {
+      if (i > 0) defs.push({ text: "⬆", tip: TIPS.up, fn: () => {
         send(panel, Commands.MOVE_SINGER, { userId: s.id, direction: "up" });
       } });
-      if (i < singers.length - 1) defs.push({ text: "⬇", fn: () => {
+      if (i < singers.length - 1) defs.push({ text: "⬇", tip: TIPS.down, fn: () => {
         send(panel, Commands.MOVE_SINGER, { userId: s.id, direction: "down" });
       } });
     }
@@ -3672,23 +3868,25 @@ var __fvpPlaylistPanel = (() => {
       const defs2 = [
         {
           text: previewing ? "■ Stop" : "▶ Preview",
+          tip: previewing ? TIPS.previewStop : TIPS.preview,
           color: previewing ? "#c62828" : "#00838f",
           fn: () => previewSong(panel, v)
         }
       ];
-      if (!isInQueue(panel)) defs2.push({ text: "♪ Sing It", color: "#2e7d32", fn: () => singIt(panel, v) });
+      if (!isInQueue(panel)) defs2.push({ text: "♪ Sing It", tip: TIPS.sing, color: "#2e7d32", fn: () => singIt(panel, v) });
       setButtons(panel, slot, defs2);
       return;
     }
     const media = window.MediaSources ? MediaSources.detect(v.link) : null;
     if (media && media.type === "tubi" && media.kind === "series") {
-      setButtons(panel, slot, [{ text: "▼ Episodes", color: "#6a1b9a", fn: () => showEpisodes(panel, v.link) }]);
+      setButtons(panel, slot, [{ text: "▼ Episodes", tip: TIPS.episodes, color: "#6a1b9a", fn: () => showEpisodes(panel, v.link) }]);
       return;
     }
     const defs = [];
     if (host) {
       defs.push({
         text: "▶ Now",
+        tip: TIPS.rowPlay,
         color: "#2e7d32",
         fn: () => {
           send(panel, Commands.ADD_AND_PLAY, v);
@@ -3696,10 +3894,11 @@ var __fvpPlaylistPanel = (() => {
         }
       });
     }
-    if (!added && !waits && (canAdd(panel) || addWaits(panel))) defs.push({ text: "+ Add", fn: () => addVideo(panel, v) });
+    if (!added && !waits && (canAdd(panel) || addWaits(panel))) defs.push({ text: "+ Add", tip: addWaits(panel) ? TIPS.rowAsk : TIPS.rowAdd, fn: () => addVideo(panel, v) });
     if (host) {
       defs.push({
         text: "▶| Next",
+        tip: TIPS.rowNext,
         fn: () => {
           send(panel, Commands.ADD_AND_PLAY_NEXT, v);
           panel.setStatus(`"${v.title}" plays next`);
@@ -3734,27 +3933,27 @@ var __fvpPlaylistPanel = (() => {
     const first = data.state === "ready" && data.items[0];
     setThumb(panel, slot, first ? first.thumbnail : "", first ? first.link : "");
     const isDevice = data.state === "ready" && !!data.device;
-    const defs = [{ text: isOpen ? "▲ Close" : "▼ Open", color: "#455a64", fn: () => toggleList(panel, list.id) }];
-    if (data.state === "error") defs.push({ text: "↻ Retry", fn: () => requestList(panel, list.id, true) });
+    const defs = [{ text: isOpen ? "▲ Close" : "▼ Open", tip: isOpen ? TIPS.listClose : TIPS.listOpen, color: "#455a64", fn: () => toggleList(panel, list.id) }];
+    if (data.state === "error") defs.push({ text: "↻ Retry", tip: TIPS.listRetry, fn: () => requestList(panel, list.id, true) });
     else {
       const reading = readingHere(panel, list.id);
-      if (allowAdd && !reading) defs.push({ text: "+ All", fn: () => appendList(panel, list.id) });
+      if (allowAdd && !reading) defs.push({ text: "+ All", tip: TIPS.listAppend, fn: () => appendList(panel, list.id) });
       if (host && !list.user && !isDevice && !reading) {
-        defs.push({ text: "⇄ Replace", color: "#2e7d32", fn: () => replaceWithList(panel, list.id) });
+        defs.push({ text: "⇄ Replace", tip: TIPS.listReplace, color: "#2e7d32", fn: () => replaceWithList(panel, list.id) });
       }
     }
     if (list.shared) {
-      if (list.room ? host : allowAdd) defs.push({ text: "✕", color: "#c62828", fn: () => unshareList(panel, list) });
+      if (list.room ? host : allowAdd) defs.push({ text: "✕", tip: TIPS.listRemoveAll, color: "#c62828", fn: () => unshareList(panel, list) });
     } else if (list.user) {
       if (allowAdd && data.state !== "error" && !isDevice && !readingHere(panel, list.id)) {
-        defs.push({ text: "★ Share", color: "#6a1b9a", fn: () => shareList(panel, list.id) });
+        defs.push({ text: "★ Share", tip: TIPS.listShare, color: "#6a1b9a", fn: () => shareList(panel, list.id) });
       }
-      defs.push({ text: "✕", color: "#c62828", fn: () => removeList(panel, list.id) });
+      defs.push({ text: "✕", tip: TIPS.listRemove, color: "#c62828", fn: () => removeList(panel, list.id) });
     } else if (panel.extraLists.some((l) => l.id === list.id)) {
-      defs.push({ text: "✕", color: "#c62828", fn: () => removeExtraList(panel, list.id) });
+      defs.push({ text: "✕", tip: TIPS.listRemove, color: "#c62828", fn: () => removeExtraList(panel, list.id) });
     }
     if (data.state === "ready" && data.partial && defs.length < slot.buttons.length) {
-      defs.splice(1, 0, { text: "↻ Retry", fn: () => requestList(panel, list.id, true) });
+      defs.splice(1, 0, { text: "↻ Retry", tip: TIPS.listRetry, fn: () => requestList(panel, list.id, true) });
     }
     setButtons(panel, slot, defs);
   }
@@ -3768,10 +3967,11 @@ var __fvpPlaylistPanel = (() => {
     setRowLines(panel, slot, [panel.tr(added ? "In the playlist" : waits ? "Waiting for the host" : ""), panel.tr(sourceName(v.link))], dur);
     setThumb(panel, slot, v.thumbnail, v.link);
     const defs = [];
-    if ((allowAdd || addWaits(panel)) && !added && !waits) defs.push({ text: "+ Add", fn: () => addVideo(panel, v) });
+    if ((allowAdd || addWaits(panel)) && !added && !waits) defs.push({ text: "+ Add", tip: addWaits(panel) ? TIPS.rowAsk : TIPS.rowAdd, fn: () => addVideo(panel, v) });
     if (host && added) {
       defs.push({
         text: "▶",
+        tip: TIPS.rowPlay,
         color: "#2e7d32",
         fn: () => {
           const p = panel.core.player;
@@ -3782,6 +3982,7 @@ var __fvpPlaylistPanel = (() => {
     } else if (host) {
       defs.push({
         text: "▶ Now",
+        tip: TIPS.rowPlay,
         color: "#2e7d32",
         fn: () => {
           send(panel, Commands.ADD_AND_PLAY, v);
@@ -3790,6 +3991,7 @@ var __fvpPlaylistPanel = (() => {
       });
       defs.push({
         text: "▶| Next",
+        tip: TIPS.rowNext,
         fn: () => {
           send(panel, Commands.ADD_AND_PLAY_NEXT, v);
           panel.setStatus(`"${v.title}" plays next`);
@@ -4027,6 +4229,7 @@ var __fvpPlaylistPanel = (() => {
     renderRows(panel, player, playlist, list, listItemsForTab, host, onSearch, onLists);
     renderEmpty(panel, listItemsForTab, host, onSearch, onLists);
     showSourceGrid(panel, onSearch);
+    renderTip(panel);
   }
 
   // src/playlist-panel/placement-open.ts
@@ -4106,6 +4309,7 @@ var __fvpPlaylistPanel = (() => {
     panel.held = false;
     setKinematic(panel, true);
     panel.visible = false;
+    hideTip(panel);
     followPlayer(panel);
     if (panel.tickTimer !== null) clearInterval(panel.tickTimer);
     panel.tickTimer = null;
@@ -4757,37 +4961,37 @@ var __fvpPlaylistPanel = (() => {
       overflow: "hidden",
       textOverflow: "ellipsis"
     });
-    panel.hostChip = await button(panel, header, "", () => setView(panel, panel.view === "more" ? "main" : "more"), {
+    panel.hostChip = tip(panel, await button(panel, header, "", () => setView(panel, panel.view === "more" ? "main" : "more"), {
       backgroundColor: "#2e7d32",
       maxWidth: "340px",
       flexShrink: 1,
       minWidth: "0px",
       kitSize: "lg"
-    });
+    }), TIPS.host);
     const headIcon = { backgroundColor: GREY, round: true, kitSize: "lg", marginLeft: "6px" };
-    panel.backBtn = await button(panel, header, "↩ Back", () => setView(panel, "main"), {
+    panel.backBtn = tip(panel, await button(panel, header, "↩ Back", () => setView(panel, "main"), {
       kitSize: "lg",
       kitVariant: "primary",
       marginLeft: "6px"
-    });
+    }), TIPS.back);
     panel.display(panel.backBtn, false);
-    panel.infoBtn = await button(
+    panel.infoBtn = tip(panel, await button(
       panel,
       header,
       "ⓘ",
       () => setView(panel, panel.view === "info" ? "main" : "info"),
       Object.assign({}, headIcon, { kitVariant: "secondary" })
-    );
-    panel.moreBtn = await button(
+    ), TIPS.info);
+    panel.moreBtn = tip(panel, await button(
       panel,
       header,
       "@settings",
       () => setView(panel, panel.view === "more" ? "main" : "more"),
       Object.assign({}, headIcon, { backgroundColor: "#2e7d32", kitVariant: "secondary" })
-    );
-    await button(panel, header, "✕", () => {
+    ), TIPS.more);
+    tip(panel, await button(panel, header, "✕", () => {
       close(panel);
-    }, Object.assign({}, headIcon, { marginLeft: "14px", kitVariant: "ghost" }));
+    }, Object.assign({}, headIcon, { marginLeft: "14px", kitVariant: "ghost" })), TIPS.close);
   }
 
   // src/playlist-panel/build-now-playing.ts
@@ -4927,51 +5131,51 @@ var __fvpPlaylistPanel = (() => {
     const controls = panel.controlsRow = await row(rootEl, { marginTop: "6px" });
     const sym = { minWidth: "64px", kitSize: "lg", kitIconSize: "lg", marginRight: "6px" };
     const symBtn = (text, fn, styles) => button(panel, controls, text, fn, Object.assign({}, sym, styles || {}));
-    panel.prevTrackBtn = await symBtn("|◀", () => changeTrack(panel, -1));
+    panel.prevTrackBtn = tip(panel, await symBtn("|◀", () => changeTrack(panel, -1)), TIPS.previous);
     if (panel.karaoke) {
-      panel.restartBtn = await symBtn("|◀", () => {
+      panel.restartBtn = tip(panel, await symBtn("|◀", () => {
         stopPreview(panel, true);
         send(panel, Commands.RESTART_SONG);
-      });
+      }), TIPS.restart);
     }
-    panel.rewBtn = await symBtn("◀◀", () => panel.core.back());
-    panel.pauseBtn = await symBtn("❚❚", () => {
+    panel.rewBtn = tip(panel, await symBtn("◀◀", () => panel.core.back()), () => isHost(panel) && !panel.karaoke ? TIPS.backAll : TIPS.backMe);
+    panel.pauseBtn = tip(panel, await symBtn("❚❚", () => {
       send(panel, Commands.TOGGLE_PAUSE);
-    });
-    panel.ffBtn = await symBtn("▶▶", () => panel.core.forward());
-    panel.nextTrackBtn = await symBtn("▶|", () => changeTrack(panel, 1));
+    }), () => panel.core.player && panel.core.player.paused ? TIPS.play : TIPS.pause);
+    panel.ffBtn = tip(panel, await symBtn("▶▶", () => panel.core.forward()), () => isHost(panel) && !panel.karaoke ? TIPS.forwardAll : TIPS.forwardMe);
+    panel.nextTrackBtn = tip(panel, await symBtn("▶|", () => changeTrack(panel, 1)), TIPS.next);
     if (panel.karaoke) {
-      panel.stopBtn = await symBtn(
+      panel.stopBtn = tip(panel, await symBtn(
         "■",
         () => {
           stopPreview(panel, true);
           send(panel, Commands.STOP);
         },
         { backgroundColor: "#c62828" }
-      );
+      ), TIPS.stop);
     }
-    await symBtn("↻", () => panel.core.reloadScreen(), { backgroundColor: "#5d4037" });
+    tip(panel, await symBtn("↻", () => panel.core.reloadScreen(), { backgroundColor: "#5d4037" }), TIPS.reload);
     if (!panel.karaoke) {
-      panel.repeatBtn = await symBtn("@fvp:repeat-one", () => toggleRepeat(panel), { display: "none" });
+      panel.repeatBtn = tip(panel, await symBtn("@fvp:repeat-one", () => toggleRepeat(panel), { display: "none" }), () => panel.core.player && panel.core.player.repeat ? TIPS.repeatOff : TIPS.repeat);
     }
-    panel.goLiveBtn = await symBtn("Go Live", () => goLive(panel), { backgroundColor: "#c62828", display: "none" });
+    panel.goLiveBtn = tip(panel, await symBtn("Go Live", () => goLive(panel), { backgroundColor: "#c62828", display: "none" }), TIPS.goLive);
     await div(panel, controls, { flexGrow: 1 });
     const vol = { backgroundColor: GREY, kitSize: "lg", kitIconSize: "lg" };
-    await button(panel, controls, "@fvp:volume-down", () => {
+    tip(panel, await button(panel, controls, "@fvp:volume-down", () => {
       panel.core.volume(false);
       panel.renderSoon();
-    }, vol);
+    }, vol), TIPS.volumeDown);
     panel.volLabel = await label(panel, controls, "", { fontSize: "24px", width: "56px", textAlign: "center" });
     panel.volSlider = kitSlider(panel, controls, (v) => panel.core.setOwnVolume(v));
     if (panel.volSlider) panel.display(panel.volLabel, false);
-    await button(panel, controls, "@volume-up", () => {
+    tip(panel, await button(panel, controls, "@volume-up", () => {
       panel.core.volume(true);
       panel.renderSoon();
-    }, vol);
-    panel.muteBtn = await button(panel, controls, "@volume-off", () => {
+    }, vol), TIPS.volumeUp);
+    panel.muteBtn = tip(panel, await button(panel, controls, "@volume-off", () => {
       panel.core.mute();
       panel.renderSoon();
-    }, vol);
+    }, vol), () => panel.core.params.mute === "true" ? TIPS.unmute : TIPS.mute);
   }
 
   // src/playlist-panel/build-prompts.ts
@@ -4984,8 +5188,8 @@ var __fvpPlaylistPanel = (() => {
       paddingRight: "6px"
     });
     panel.noticeLabel = await label(panel, panel.noticeRow, "", { fontSize: "18px", flexGrow: 1, flexShrink: 1, whiteSpace: "normal" });
-    panel.replaceConfirmBtn = await button(panel, panel.noticeRow, "⇄ Replace", () => confirmReplace(panel), { backgroundColor: "#2e7d32" });
-    await button(panel, panel.noticeRow, "✕", () => dismissReplace(panel), { backgroundColor: "#c62828" });
+    panel.replaceConfirmBtn = tip(panel, await button(panel, panel.noticeRow, "⇄ Replace", () => confirmReplace(panel), { backgroundColor: "#2e7d32" }), TIPS.replace);
+    tip(panel, await button(panel, panel.noticeRow, "✕", () => dismissReplace(panel), { backgroundColor: "#c62828" }), TIPS.replaceNo);
     panel.updateRow = await row(rootEl, {
       display: "none",
       marginTop: "6px",
@@ -5000,10 +5204,10 @@ var __fvpPlaylistPanel = (() => {
       flexShrink: 1,
       whiteSpace: "normal"
     });
-    await button(panel, panel.updateRow, "Update Now", () => {
+    tip(panel, await button(panel, panel.updateRow, "Update Now", () => {
       updateNow(panel);
-    }, { backgroundColor: "#2e7d32" });
-    await button(panel, panel.updateRow, "✕", () => updateLater(panel), { backgroundColor: "#c62828" });
+    }, { backgroundColor: "#2e7d32" }), TIPS.updateNow);
+    tip(panel, await button(panel, panel.updateRow, "✕", () => updateLater(panel), { backgroundColor: "#c62828" }), TIPS.updateLater);
     if (panel.karaoke) {
       panel.previewRow = await row(rootEl, {
         display: "none",
@@ -5023,9 +5227,9 @@ var __fvpPlaylistPanel = (() => {
         overflow: "hidden",
         textOverflow: "ellipsis"
       });
-      await button(panel, panel.previewRow, "◀◀", () => panel.core.back());
-      await button(panel, panel.previewRow, "▶▶", () => panel.core.forward());
-      panel.previewSingBtn = await button(
+      tip(panel, await button(panel, panel.previewRow, "◀◀", () => panel.core.back()), TIPS.backMe);
+      tip(panel, await button(panel, panel.previewRow, "▶▶", () => panel.core.forward()), TIPS.forwardMe);
+      panel.previewSingBtn = tip(panel, await button(
         panel,
         panel.previewRow,
         "♪ Sing It",
@@ -5033,8 +5237,8 @@ var __fvpPlaylistPanel = (() => {
           if (panel.core.previewVideo) singIt(panel, panel.core.previewVideo);
         },
         { backgroundColor: "#2e7d32" }
-      );
-      await button(panel, panel.previewRow, "■ Stop", () => stopPreview(panel), { backgroundColor: "#c62828" });
+      ), TIPS.sing);
+      tip(panel, await button(panel, panel.previewRow, "■ Stop", () => stopPreview(panel), { backgroundColor: "#c62828" }), TIPS.previewStop);
     }
     const pickLyrics = () => {
       openLyricsList(panel).catch((e) => console.warn("[PlaylistPanel] Could not open the list of lyrics:", e));
@@ -5051,10 +5255,10 @@ var __fvpPlaylistPanel = (() => {
         paddingBottom: "4px"
       });
       panel.lyricsBarLabel = await label(panel, panel.lyricsBar, "", { fontSize: "20px", flexGrow: 1, flexShrink: 1 });
-      await button(panel, panel.lyricsBar, "Sooner 0.25s", () => setLyrics(panel, { shift: -0.25 }));
-      await button(panel, panel.lyricsBar, "Later 0.25s", () => setLyrics(panel, { shift: 0.25 }));
-      await button(panel, panel.lyricsBar, "Other lyrics", () => setLyrics(panel, { next: true }), { backgroundColor: "#1565c0" });
-      await button(panel, panel.lyricsBar, "Pick lyrics", pickLyrics, { backgroundColor: "#1565c0" });
+      tip(panel, await button(panel, panel.lyricsBar, "Sooner 0.25s", () => setLyrics(panel, { shift: -0.25 })), TIPS.sooner);
+      tip(panel, await button(panel, panel.lyricsBar, "Later 0.25s", () => setLyrics(panel, { shift: 0.25 })), TIPS.later);
+      tip(panel, await button(panel, panel.lyricsBar, "Other lyrics", () => setLyrics(panel, { next: true }), { backgroundColor: "#1565c0" }), TIPS.otherLyrics);
+      tip(panel, await button(panel, panel.lyricsBar, "Pick lyrics", pickLyrics, { backgroundColor: "#1565c0" }), TIPS.pickLyrics);
       panel.previewLyricsRow = await row(rootEl, {
         display: "none",
         marginTop: "2px",
@@ -5066,9 +5270,9 @@ var __fvpPlaylistPanel = (() => {
         paddingBottom: "4px"
       });
       await label(panel, panel.previewLyricsRow, "Everyone sees them like this when you sing it.", { fontSize: "18px", flexGrow: 1, flexShrink: 1, whiteSpace: "normal" });
-      await button(panel, panel.previewLyricsRow, "Sooner 2s", () => setLyrics(panel, { shift: -2 }));
-      await button(panel, panel.previewLyricsRow, "Later 2s", () => setLyrics(panel, { shift: 2 }));
-      await button(panel, panel.previewLyricsRow, "Reset", () => setLyrics(panel, { reset: true }));
+      tip(panel, await button(panel, panel.previewLyricsRow, "Sooner 2s", () => setLyrics(panel, { shift: -2 })), TIPS.sooner);
+      tip(panel, await button(panel, panel.previewLyricsRow, "Later 2s", () => setLyrics(panel, { shift: 2 })), TIPS.later);
+      tip(panel, await button(panel, panel.previewLyricsRow, "Reset", () => setLyrics(panel, { reset: true })), TIPS.resetLyrics);
     }
     panel.listPromptRow = await div(panel, rootEl, {
       display: "none",
@@ -5084,12 +5288,12 @@ var __fvpPlaylistPanel = (() => {
     });
     panel.listPromptLabel = await label(panel, panel.listPromptRow, "", { fontSize: "20px", whiteSpace: "normal" });
     const promptBtns = await row(panel.listPromptRow, { marginTop: "4px", flexWrap: "wrap" });
-    panel.promptReplaceBtn = await button(panel, promptBtns, "⇄ Replace Playlist", () => answerListPrompt(panel, "replace"), { backgroundColor: "#2e7d32" });
-    panel.promptAppendBtn = await button(panel, promptBtns, "+ Add All to End", () => answerListPrompt(panel, "append"));
-    panel.promptShareBtn = await button(panel, promptBtns, "★ Save for Everyone", () => answerListPrompt(panel, "share"), { backgroundColor: "#6a1b9a" });
-    panel.promptSaveBtn = await button(panel, promptBtns, "☆ Save for Me", () => answerListPrompt(panel, "save"), { backgroundColor: "#4a148c" });
-    panel.promptVideoBtn = await button(panel, promptBtns, "+ Just This Video", () => answerListPrompt(panel, "video"));
-    await button(panel, promptBtns, "✕ Cancel", () => answerListPrompt(panel, null), { backgroundColor: GREY });
+    panel.promptReplaceBtn = tip(panel, await button(panel, promptBtns, "⇄ Replace Playlist", () => answerListPrompt(panel, "replace"), { backgroundColor: "#2e7d32" }), TIPS.listReplace);
+    panel.promptAppendBtn = tip(panel, await button(panel, promptBtns, "+ Add All to End", () => answerListPrompt(panel, "append")), TIPS.listAppend);
+    panel.promptShareBtn = tip(panel, await button(panel, promptBtns, "★ Save for Everyone", () => answerListPrompt(panel, "share"), { backgroundColor: "#6a1b9a" }), TIPS.listShare);
+    panel.promptSaveBtn = tip(panel, await button(panel, promptBtns, "☆ Save for Me", () => answerListPrompt(panel, "save"), { backgroundColor: "#4a148c" }), TIPS.listSave);
+    panel.promptVideoBtn = tip(panel, await button(panel, promptBtns, "+ Just This Video", () => answerListPrompt(panel, "video")), TIPS.listVideo);
+    tip(panel, await button(panel, promptBtns, "✕ Cancel", () => answerListPrompt(panel, null), { backgroundColor: GREY }), TIPS.listCancel);
     panel.browseOfferRow = await div(panel, rootEl, {
       display: "none",
       flexDirection: "row",
@@ -5111,13 +5315,13 @@ var __fvpPlaylistPanel = (() => {
       overflow: "hidden",
       textOverflow: "ellipsis"
     });
-    panel.browseNowBtn = await button(panel, panel.browseOfferRow, "▶ Now", () => {
+    panel.browseNowBtn = tip(panel, await button(panel, panel.browseOfferRow, "▶ Now", () => {
       addBrowseOffer(panel, true);
-    }, { backgroundColor: "#2e7d32" });
-    panel.browseAddBtn = await button(panel, panel.browseOfferRow, "+ Add", () => {
+    }, { backgroundColor: "#2e7d32" }), TIPS.rowPlay);
+    panel.browseAddBtn = tip(panel, await button(panel, panel.browseOfferRow, "+ Add", () => {
       addBrowseOffer(panel, false);
-    });
-    panel.browseEpisodesBtn = await button(
+    }), () => panel.karaoke ? TIPS.sing : addWaits(panel) ? TIPS.rowAsk : TIPS.rowAdd);
+    panel.browseEpisodesBtn = tip(panel, await button(
       panel,
       panel.browseOfferRow,
       "▼ Episodes",
@@ -5126,8 +5330,8 @@ var __fvpPlaylistPanel = (() => {
         else showEpisodes(panel, panel.browseOffer && panel.browseOffer.link);
       },
       { backgroundColor: "#6a1b9a" }
-    );
-    await button(panel, panel.browseOfferRow, "✕", () => setBrowseOffer(panel, null), { backgroundColor: GREY });
+    ), () => panel.browseOffer && panel.browseOffer.kind === "album" ? TIPS.songs : TIPS.episodes);
+    tip(panel, await button(panel, panel.browseOfferRow, "✕", () => setBrowseOffer(panel, null), { backgroundColor: GREY }), TIPS.hide);
   }
 
   // src/playlist-panel/build-search.ts
@@ -5138,20 +5342,20 @@ var __fvpPlaylistPanel = (() => {
       panel.searchQuery = v;
     }, () => doSearch(panel), true);
     await buildSourceButton(panel, panel.searchRow);
-    panel.browseBtn = await button(panel, panel.searchRow, "@fvp:web Browse", () => {
+    panel.browseBtn = tip(panel, await button(panel, panel.searchRow, "@fvp:web Browse", () => {
       toggleBrowse(panel);
-    }, { backgroundColor: "#00838f" });
+    }, { backgroundColor: "#00838f" }), () => panel.siteBrowser || panel.browseOpening ? TIPS.browseClose : TIPS.browse);
     panel.searchSpinner = panel.ui.CreateKitSpinner(panel.searchRow);
     panel.searchSpinner.size = "lg";
     panel.searchSpinner.tone = "accent";
     panel.searchSpinner.SetStyles({ display: "none", flexShrink: 0, marginLeft: "4px", marginRight: "10px" });
-    panel.searchGoBtn = await button(panel, panel.searchRow, "@search Search", () => doSearch(panel), { backgroundColor: "#1565c0" });
-    panel.moveBrowseBtn = await button(panel, panel.searchRow, "⇄ Move Browser", () => moveBrowse(panel), { backgroundColor: "#00838f" });
+    panel.searchGoBtn = tip(panel, await button(panel, panel.searchRow, "@search Search", () => doSearch(panel), { backgroundColor: "#1565c0" }), TIPS.search);
+    panel.moveBrowseBtn = tip(panel, await button(panel, panel.searchRow, "⇄ Move Browser", () => moveBrowse(panel), { backgroundColor: "#00838f" }), TIPS.browseMove);
     panel.display(panel.moveBrowseBtn, false);
-    await button(panel, panel.searchRow, "☎ Phone", () => askPasteCode(panel), { backgroundColor: "#6a1b9a" });
+    tip(panel, await button(panel, panel.searchRow, "☎ Phone", () => askPasteCode(panel), { backgroundColor: "#6a1b9a" }), TIPS.phone);
     const scene = panel.core.banterScene();
     if (SPEAK_ENABLED && scene && typeof scene.StartTTS === "function" && typeof scene.StopTTS === "function") {
-      panel.speakBtn = await button(panel, panel.searchRow, "Speak", () => toggleSpeech(panel), { backgroundColor: "#ad1457" });
+      panel.speakBtn = tip(panel, await button(panel, panel.searchRow, "Speak", () => toggleSpeech(panel), { backgroundColor: "#ad1457" }), TIPS.speak);
     }
     if (panel.searchQuery) setSearchText(panel, panel.searchQuery);
   }
@@ -5176,13 +5380,13 @@ var __fvpPlaylistPanel = (() => {
     panel.phoneQrBoxes = [];
     const phoneText = await div(panel, panel.phoneCard, { display: "flex", flexDirection: "column", alignItems: "center", flexShrink: 1 });
     panel.phoneScanLabel = await label(panel, phoneText, "Scan this with your phone, or go to", { fontSize: "28px", color: "#e1bee7" });
-    panel.phoneUrlLabel = await link(
+    panel.phoneUrlLabel = tip(panel, await link(
       panel,
       phoneText,
       "",
       () => panel.pasteCode ? `${panel.core.getProtocol()}://${panel.core.hostUrl}/p/${panel.pasteCode}` : null,
       { fontSize: "46px", fontWeight: "bold", color: "#80deea", marginTop: "4px" }
-    );
+    ), TIPS.phoneLink);
     await label(panel, phoneText, "and enter this code:", { fontSize: "28px", color: "#e1bee7", marginTop: "8px" });
     panel.phoneCodeLabel = await label(panel, phoneText, "", {
       fontSize: "96px",
@@ -5196,13 +5400,13 @@ var __fvpPlaylistPanel = (() => {
     });
     const phoneFoot = await row(phoneText, { marginTop: "10px" });
     panel.phoneExpiryLabel = await label(panel, phoneFoot, "", { fontSize: "22px", color: "#bbbbbb", marginRight: "16px" });
-    await button(panel, phoneFoot, "✓ Done", () => hidePasteCode(panel), { backgroundColor: "#455a64" });
+    tip(panel, await button(panel, phoneFoot, "✓ Done", () => hidePasteCode(panel), { backgroundColor: "#455a64" }), TIPS.phoneDone);
   }
   async function buildSearchTools(panel, row) {
     panel.searchToolsRow = await row(panel.mainView, { flexWrap: "wrap", overflow: "hidden" });
     if (panel.karaoke) {
       const options = Array.isArray(panel.core.karaokeSearchOptions) ? panel.core.karaokeSearchOptions : ["karaoke", "lyrics", "zoom karaoke", "edkara", "silence"];
-      panel.searchOptionChips = options.map((option) => kitChip(panel, panel.searchToolsRow, option, () => searchOption(panel, option), "add", "add"));
+      panel.searchOptionChips = options.map((option) => tip(panel, kitChip(panel, panel.searchToolsRow, option, () => searchOption(panel, option), "add", "add"), String(option).trim().toLowerCase() === "silence" ? TIPS.again : TIPS.word));
     }
     panel.recentLabel = await label(panel, panel.searchToolsRow, "Recent:", {
       fontSize: "18px",
@@ -5214,7 +5418,7 @@ var __fvpPlaylistPanel = (() => {
     panel.recentBtns = [];
     for (let k = 0; k < 5; k++) {
       const idx = k;
-      const chip = kitChip(
+      const chip = tip(panel, kitChip(
         panel,
         panel.searchToolsRow,
         "",
@@ -5226,12 +5430,12 @@ var __fvpPlaylistPanel = (() => {
         },
         "filter",
         "schedule"
-      );
+      ), TIPS.again);
       chip.SetStyles({ maxWidth: "200px", overflow: "hidden" });
       panel.recentBtns.push(chip);
     }
-    panel.clearRecentBtn = kitChip(panel, panel.searchToolsRow, "Clear", () => clearRecent(panel), "danger", "close");
-    panel.clearResultsBtn = kitChip(panel, panel.searchToolsRow, "Clear Results", () => clearResults(panel), "danger", "close");
+    panel.clearRecentBtn = tip(panel, kitChip(panel, panel.searchToolsRow, "Clear", () => clearRecent(panel), "danger", "close"), TIPS.clearRecent);
+    panel.clearResultsBtn = tip(panel, kitChip(panel, panel.searchToolsRow, "Clear Results", () => clearResults(panel), "danger", "close"), TIPS.clearResults);
     panel.sourceWarning = await label(panel, panel.mainView, "", {
       display: "none",
       color: "#ffd54f",
@@ -5249,18 +5453,18 @@ var __fvpPlaylistPanel = (() => {
   // src/playlist-panel/build-list.ts
   async function buildPageNav(panel, parent) {
     const pageBtn = { marginLeft: "2px", marginRight: "2px", round: true, kitSize: "md", kitVariant: "outline" };
-    panel.nowBtn = panel.karaoke ? null : await button(
+    panel.nowBtn = panel.karaoke ? null : tip(panel, await button(
       panel,
       parent,
       "◉ Now",
       () => showCurrent(panel),
       Object.assign({}, pageBtn, { round: false, kitVariant: "secondary", kitIconSize: "md", marginRight: "6px" })
-    );
-    panel.firstPageBtn = await button(panel, parent, "⇤", () => changePage(panel, -Infinity), pageBtn);
-    panel.prevPageBtn = await button(panel, parent, "‹", () => changePage(panel, -1), pageBtn);
+    ), TIPS.now);
+    panel.firstPageBtn = tip(panel, await button(panel, parent, "⇤", () => changePage(panel, -Infinity), pageBtn), TIPS.firstPage);
+    panel.prevPageBtn = tip(panel, await button(panel, parent, "‹", () => changePage(panel, -1), pageBtn), TIPS.prevPage);
     panel.pageLabel = await label(panel, parent, "1 / 1", { fontSize: "19px", width: "104px", textAlign: "center", flexShrink: 0 });
-    panel.nextPageBtn = await button(panel, parent, "›", () => changePage(panel, 1), pageBtn);
-    panel.lastPageBtn = await button(panel, parent, "⇥", () => changePage(panel, Infinity), pageBtn);
+    panel.nextPageBtn = tip(panel, await button(panel, parent, "›", () => changePage(panel, 1), pageBtn), TIPS.nextPage);
+    panel.lastPageBtn = tip(panel, await button(panel, parent, "⇥", () => changePage(panel, Infinity), pageBtn), TIPS.lastPage);
   }
   async function makeRow(panel, parent) {
     const w = await div(panel, parent, {
@@ -5311,10 +5515,10 @@ var __fvpPlaylistPanel = (() => {
     votes.size = "md";
     votes.interactive = false;
     votes.SetStyles({ flexShrink: 0, marginLeft: "6px", marginRight: "6px", display: "none" });
-    const slot = { row: w, thumb, thumbIcon, title, sub, meta, votes, buttons: [], actions: [] };
+    const slot = { row: w, thumb, thumbIcon, title, sub, meta, votes, buttons: [], actions: [], tips: [] };
     for (let b = 0; b < (panel.karaoke ? 4 : 5); b++) {
       const idx = b;
-      const btn = await button(
+      const btn = tip(panel, await button(
         panel,
         w,
         "",
@@ -5323,7 +5527,7 @@ var __fvpPlaylistPanel = (() => {
           if (fn) fn();
         },
         { kitSize: "md", marginLeft: "3px", marginRight: "3px" }
-      );
+      ), () => slot.tips[idx] || "");
       slot.buttons.push(btn);
     }
     panel.display(w, false);
@@ -5373,17 +5577,17 @@ var __fvpPlaylistPanel = (() => {
     });
     applyTabsLook(panel);
     if (!panel.karaoke) {
-      panel.findBtn = await button(panel, tabs, "@search", () => toggleFind(panel, true), { round: true, kitSize: "md", kitVariant: "outline", marginLeft: "2px", display: "none" });
+      panel.findBtn = tip(panel, await button(panel, tabs, "@search", () => toggleFind(panel, true), { round: true, kitSize: "md", kitVariant: "outline", marginLeft: "2px", display: "none" }), TIPS.find);
       panel.findRow = await div(panel, tabs, { display: "none", flexDirection: "row", alignItems: "center", flexGrow: 1, flexShrink: 1, flexBasis: "0px", minWidth: "0px", marginRight: "8px" });
       panel.findField = await textField(panel, panel.findRow, "Find in the playlist", (v) => findFor(panel, v), () => {
       }, true);
-      await button(panel, panel.findRow, "✕", () => toggleFind(panel, false), { round: true, kitSize: "md", kitVariant: "outline" });
+      tip(panel, await button(panel, panel.findRow, "✕", () => toggleFind(panel, false), { round: true, kitSize: "md", kitVariant: "outline" }), TIPS.findClose);
     }
     panel.tabsSpacer = await div(panel, tabs, { flexGrow: 1 });
     await buildPageNav(panel, tabs);
     panel.searchFound = loadSetting("fvpSearchFound", ["1"], "") === "1";
     panel.searchNudgeRow = await row(panel.mainView, { display: "none", marginTop: "2px" });
-    panel.searchNudgeBtn = await button(panel, panel.searchNudgeRow, "", () => openSearch(panel), {
+    panel.searchNudgeBtn = tip(panel, await button(panel, panel.searchNudgeRow, "", () => openSearch(panel), {
       plain: true,
       backgroundColor: SEARCH_NUDGE_PINKS[0],
       color: "#ffffff",
@@ -5393,7 +5597,7 @@ var __fvpPlaylistPanel = (() => {
       borderWidth: "3px",
       borderColor: SEARCH_NUDGE_GLOWS[0],
       marginLeft: "2px"
-    });
+    }), TIPS.openSearch);
   }
   async function buildList(panel) {
     const made = await kitScrollColumn(panel, panel.mainView, { marginTop: "6px" });
@@ -5412,12 +5616,12 @@ var __fvpPlaylistPanel = (() => {
     panel.emptyLabel.fvpTextProp = "message";
     panel.emptyLabel.SetStyles({ flexShrink: 0, marginTop: "12px" });
     if (!panel.karaoke) {
-      panel.emptyDefaultBtn = await button(panel, list, "↻ Load Default Playlist", () => loadDefaultList(panel), {
+      panel.emptyDefaultBtn = tip(panel, await button(panel, list, "↻ Load Default Playlist", () => loadDefaultList(panel), {
         display: "none",
         alignSelf: "center",
         marginTop: "16px",
         backgroundColor: "#2e7d32"
-      });
+      }), TIPS.loadDefault);
     }
     panel.madeWithRow = await div(panel, list, {
       display: "none",
@@ -5480,8 +5684,8 @@ var __fvpPlaylistPanel = (() => {
     const TABS = { "+ Search Songs": "Search Songs", "+ Search & Add": "Search", "☰ Lists": "Lists" };
     const TIP_ICONS = { "♪ Sing It": "@mic", "♛ Host": "@lock", Browse: "@fvp:web" };
     for (const [name, text] of tips) {
-      const tip = await row(howCol, { alignItems: "flex-start", marginTop: "8px" });
-      const nameBox = await row(tip, { width: "190px", flexShrink: 0, alignItems: "center" });
+      const tip2 = await row(howCol, { alignItems: "flex-start", marginTop: "8px" });
+      const nameBox = await row(tip2, { width: "190px", flexShrink: 0, alignItems: "center" });
       const tabName = TABS[name];
       if (!tabName) await kitIcons(panel, nameBox, TIP_ICONS[name] || name.split(" ")[0]);
       const word = tabName || name.replace(/^[^\p{L}\p{N}]+\s/u, "");
@@ -5493,7 +5697,7 @@ var __fvpPlaylistPanel = (() => {
         flexShrink: 1,
         whiteSpace: "normal"
       });
-      await label(panel, tip, text, { fontSize: "21px", whiteSpace: "normal", flexGrow: 1, flexShrink: 1 });
+      await label(panel, tip2, text, { fontSize: "21px", whiteSpace: "normal", flexGrow: 1, flexShrink: 1 });
     }
     const guideCol = await div(panel, infoCols, { display: "flex", flexDirection: "column", alignItems: "center", width: "320px", flexShrink: 0 });
     await colText(guideCol, "Want this player in your own world?", { fontSize: "24px", fontWeight: "bold", textAlign: "center", marginTop: "0px" });
@@ -5505,26 +5709,26 @@ var __fvpPlaylistPanel = (() => {
       color: "#bbbbbb",
       marginTop: "8px"
     });
-    await link(panel, guideCol, SETUP_GUIDE_URL.replace(/^https:\/\//, ""), SETUP_GUIDE_URL, {
+    tip(panel, await link(panel, guideCol, SETUP_GUIDE_URL.replace(/^https:\/\//, ""), SETUP_GUIDE_URL, {
       fontSize: "30px",
       fontWeight: "bold",
       color: "#80deea",
       marginTop: "2px"
-    });
+    }), TIPS.guide);
     await colText(
       guideCol,
       "Move this panel by clicking the bar under it, then clicking again to put it down, or by grabbing the ball under the bar. Scroll down for more.",
       { fontSize: "19px", color: "#999999", marginTop: "16px", textAlign: "center" }
     );
     await colText(guideCol, "Made by FireRat", { fontSize: "19px", color: "#999999", marginTop: "8px", textAlign: "center" });
-    panel.donateBtn = await button(panel, guideCol, "♥ Donate", () => {
+    panel.donateBtn = tip(panel, await button(panel, guideCol, "♥ Donate", () => {
       toggleDonate(panel);
     }, {
       kitVariant: "primary",
       backgroundColor: "#ff7a1a",
       marginTop: "8px",
       alignSelf: "center"
-    });
+    }), TIPS.donate);
     panel.infoVersionLabel = await colText(guideCol, "", { fontSize: "17px", color: "#888888", marginTop: "4px", textAlign: "center" });
     const legendBox = panel.infoLegendBox = await infoBox();
     await heading(legendBox, "What the buttons mean");
@@ -5623,11 +5827,11 @@ var __fvpPlaylistPanel = (() => {
       { color: "#bbbbbb", fontSize: "19px" }
     );
     const logButtons = await row(logBox, { marginTop: "8px", alignItems: "center" });
-    await button(panel, logButtons, "↻ Refresh", () => showLog(panel));
-    panel.shareLogBtn = await button(panel, logButtons, "Share Log", () => {
+    tip(panel, await button(panel, logButtons, "↻ Refresh", () => showLog(panel)), TIPS.logRefresh);
+    panel.shareLogBtn = tip(panel, await button(panel, logButtons, "Share Log", () => {
       shareLog(panel);
-    }, { kitVariant: "primary", marginLeft: "8px" });
-    panel.logOpenBtn = await button(
+    }, { kitVariant: "primary", marginLeft: "8px" }), TIPS.logShare);
+    panel.logOpenBtn = tip(panel, await button(
       panel,
       logButtons,
       "Open",
@@ -5635,7 +5839,7 @@ var __fvpPlaylistPanel = (() => {
         if (panel.logUrl) openLink(panel, panel.logUrl);
       },
       { marginLeft: "8px", display: "none" }
-    );
+    ), TIPS.logOpen);
     panel.logLinkLabel = await label(panel, logButtons, "", {
       fontSize: "22px",
       color: "#80deea",
@@ -5668,7 +5872,7 @@ var __fvpPlaylistPanel = (() => {
     kitHeading(panel, control, "Who controls the player");
     const hostLine = await row(control, { marginTop: "2px" });
     panel.controlHostLabel = await label(panel, hostLine, "", { fontSize: "20px", color: "#ffd54f", marginRight: "12px", flexShrink: 1 });
-    panel.takeOverBtn = await button(
+    panel.takeOverBtn = tip(panel, await button(
       panel,
       hostLine,
       "♛ Take Over",
@@ -5676,12 +5880,12 @@ var __fvpPlaylistPanel = (() => {
         if (panel.core.player && !isHost(panel)) send(panel, Commands.TAKE_OVER);
       },
       { backgroundColor: "#2e7d32" }
-    );
-    panel.adminTakeOverBtn = await button(panel, hostLine, "♛ Admin Take Over", () => adminTakeOver(panel));
+    ), TIPS.takeOver);
+    panel.adminTakeOverBtn = tip(panel, await button(panel, hostLine, "♛ Admin Take Over", () => adminTakeOver(panel)), TIPS.adminTakeOver);
     const choices = await row(control, { marginTop: "8px", alignItems: "stretch" });
     panel.controlCards = {};
     for (const [level, isOpen, color, name] of controlLevels(panel)) {
-      const card = await button(panel, choices, "", () => setControl(panel, level), {
+      const card = tip(panel, await button(panel, choices, "", () => setControl(panel, level), {
         display: "flex",
         flexDirection: "column",
         alignItems: "flex-start",
@@ -5700,7 +5904,7 @@ var __fvpPlaylistPanel = (() => {
         borderColor: "rgba(0,0,0,0)",
         borderRadius: "16px",
         plain: true
-      });
+      }), TIPS.control);
       const top = await row(card, { alignSelf: "stretch" });
       await lockIcon(panel, top, isOpen, "md");
       await label(panel, top, name, {
@@ -5743,15 +5947,15 @@ var __fvpPlaylistPanel = (() => {
       panel.seekQuery = v;
     }, () => doSeek(panel));
     panel.seekField.SetStyles({ flexGrow: 1, flexBasis: "120px", width: "120px" });
-    await button(panel, seekRow, "▶ Go", () => doSeek(panel), { backgroundColor: "#1565c0" });
-    await button(panel, seekRow, "◀◀ 30s", () => seekBy(panel, -30));
-    await button(panel, seekRow, "30s ▶▶", () => seekBy(panel, 30));
+    tip(panel, await button(panel, seekRow, "▶ Go", () => doSeek(panel), { backgroundColor: "#1565c0" }), TIPS.seek);
+    tip(panel, await button(panel, seekRow, "◀◀ 30s", () => seekBy(panel, -30)), TIPS.seekBack);
+    tip(panel, await button(panel, seekRow, "30s ▶▶", () => seekBy(panel, 30)), TIPS.seekForward);
     if (!panel.karaoke) {
       const hostRow = await buttons(panel.hostSection);
-      panel.clearBtn = await button(panel, hostRow, "✕ Clear Playlist", () => {
+      panel.clearBtn = tip(panel, await button(panel, hostRow, "✕ Clear Playlist", () => {
         send(panel, Commands.CLEAR_PLAYLIST);
-      }, { backgroundColor: "#c62828" });
-      panel.shuffleBtn = await button(
+      }, { backgroundColor: "#c62828" }), TIPS.clear);
+      panel.shuffleBtn = tip(panel, await button(
         panel,
         hostRow,
         "⇄ Shuffle Playlist",
@@ -5759,15 +5963,15 @@ var __fvpPlaylistPanel = (() => {
           if (!send(panel, Commands.SHUFFLE_PLAYLIST)) panel.setStatus("Not connected to the server. Reconnecting...", 4e3);
         },
         { backgroundColor: "#1565c0" }
-      );
-      panel.loadDefaultBtn = await button(
+      ), TIPS.shuffle);
+      panel.loadDefaultBtn = tip(panel, await button(
         panel,
         hostRow,
         "↻ Load Default Playlist",
         () => loadDefaultList(panel),
         { backgroundColor: "#2e7d32" }
-      );
-      panel.savePlaylistBtn = await button(panel, hostRow, "★ Save Playlist for Now", () => saveRoomPlaylist(panel));
+      ), TIPS.loadDefault);
+      panel.savePlaylistBtn = tip(panel, await button(panel, hostRow, "★ Save Playlist for Now", () => saveRoomPlaylist(panel)), TIPS.savePlaylist);
       panel.savePlaylistNote = await note(panel.hostSection, "Saving puts a copy in Lists, for this room only. It's temporary: any host can remove it, and it goes when nobody has used this room for a week.");
     }
     panel.lyricsSection = kitSurface(panel, col);
@@ -5775,26 +5979,26 @@ var __fvpPlaylistPanel = (() => {
     await note(panel.lyricsSection, "If the words come too early or too late, or they're another song's.");
     panel.lyricsShiftLabel = await label(panel, panel.lyricsSection, "", { fontSize: "20px", marginTop: "6px" });
     const lyricsRow = await buttons(panel.lyricsSection);
-    await button(panel, lyricsRow, "Sooner 2s", () => setLyrics(panel, { shift: -2 }));
-    await button(panel, lyricsRow, "Sooner 0.25s", () => setLyrics(panel, { shift: -0.25 }));
-    await button(panel, lyricsRow, "Later 0.25s", () => setLyrics(panel, { shift: 0.25 }));
-    await button(panel, lyricsRow, "Later 2s", () => setLyrics(panel, { shift: 2 }));
-    await button(panel, lyricsRow, "Other lyrics", () => setLyrics(panel, { next: true }), { backgroundColor: "#1565c0" });
-    await button(panel, lyricsRow, "Pick lyrics", () => {
+    tip(panel, await button(panel, lyricsRow, "Sooner 2s", () => setLyrics(panel, { shift: -2 })), TIPS.sooner);
+    tip(panel, await button(panel, lyricsRow, "Sooner 0.25s", () => setLyrics(panel, { shift: -0.25 })), TIPS.sooner);
+    tip(panel, await button(panel, lyricsRow, "Later 0.25s", () => setLyrics(panel, { shift: 0.25 })), TIPS.later);
+    tip(panel, await button(panel, lyricsRow, "Later 2s", () => setLyrics(panel, { shift: 2 })), TIPS.later);
+    tip(panel, await button(panel, lyricsRow, "Other lyrics", () => setLyrics(panel, { next: true }), { backgroundColor: "#1565c0" }), TIPS.otherLyrics);
+    tip(panel, await button(panel, lyricsRow, "Pick lyrics", () => {
       openLyricsList(panel).catch((e) => console.warn("[PlaylistPanel] Could not open the list of lyrics:", e));
-    }, { backgroundColor: "#1565c0" });
-    await button(panel, lyricsRow, "Reset", () => setLyrics(panel, { reset: true }));
+    }, { backgroundColor: "#1565c0" }), TIPS.pickLyrics);
+    tip(panel, await button(panel, lyricsRow, "Reset", () => setLyrics(panel, { reset: true })), TIPS.resetLyrics);
     const mine = kitSurface(panel, col);
     kitHeading(panel, mine, "Just for you (nobody else's player changes)");
     const mineRow = await buttons(mine);
-    await button(panel, mineRow, "↻ Reload Video", () => panel.core.reloadScreen());
-    await button(panel, mineRow, "◀◀", () => {
+    tip(panel, await button(panel, mineRow, "↻ Reload Video", () => panel.core.reloadScreen()), TIPS.reload);
+    tip(panel, await button(panel, mineRow, "◀◀", () => {
       sendMine(panel, Commands.LOCAL_SKIP_BACK, Commands.SKIP_BACK);
-    });
-    await button(panel, mineRow, "▶▶", () => {
+    }), TIPS.backMe);
+    tip(panel, await button(panel, mineRow, "▶▶", () => {
       sendMine(panel, Commands.LOCAL_SKIP_FORWARD, Commands.SKIP_FORWARD);
-    });
-    await button(panel, mineRow, "↻ Refresh List", () => refresh(panel, true));
+    }), TIPS.forwardMe);
+    tip(panel, await button(panel, mineRow, "↻ Refresh List", () => refresh(panel, true)), TIPS.refreshList);
     panel.autoSyncBtn = kitToggle(panel, kitOption(panel, mine, "Auto Sync", "Keeps your screen at the room's time."), (v) => {
       panel.autoSync = v;
       panel.core.autoSync = v;
@@ -5879,10 +6083,10 @@ var __fvpPlaylistPanel = (() => {
     });
     if (panel.core.params["hand-controls"] === "true") {
       const handOption = kitOption(panel, mine, "Hand", "Your hand controls");
-      panel.handBtn = await button(panel, await optionRow(handOption), "☚", () => {
+      panel.handBtn = tip(panel, await button(panel, await optionRow(handOption), "☚", () => {
         Promise.resolve(panel.core.nextHandPlace()).then(() => panel.render()).catch(() => {
         });
-      });
+      }), TIPS.hand);
     }
     const look = kitSurface(panel, col);
     kitHeading(panel, look, "Look & language");
@@ -5913,14 +6117,14 @@ var __fvpPlaylistPanel = (() => {
         },
         () => addLink(panel)
       );
-      await button(panel, linkRow, "+ Add", () => addLink(panel), { backgroundColor: "#2e7d32" });
+      tip(panel, await button(panel, linkRow, "+ Add", () => addLink(panel), { backgroundColor: "#2e7d32" }), TIPS.addLink);
     }
     panel.adminSection = kitSurface(panel, col);
     kitHeading(panel, panel.adminSection, "Space admins only");
     const adminRow = await row(panel.adminSection, { flexWrap: "wrap" });
     panel.modeLabel = await label(panel, adminRow, "", { fontSize: "18px", marginRight: "12px" });
-    panel.modeSwitchBtn = await button(panel, adminRow, "", () => switchMode(panel));
-    panel.modeDefaultBtn = await button(panel, adminRow, "Use Snippet Default", () => useDefaultMode(panel));
+    panel.modeSwitchBtn = tip(panel, await button(panel, adminRow, "", () => switchMode(panel)), TIPS.modeSwitch);
+    panel.modeDefaultBtn = tip(panel, await button(panel, adminRow, "Use Snippet Default", () => useDefaultMode(panel)), TIPS.modeDefault);
     await note(
       panel.adminSection,
       "These only work for space admins (the world owner and community moderators). The mode switches everyone in the space. Admin Take Over is under Who controls the player, beside the host."
@@ -6028,6 +6232,7 @@ var __fvpPlaylistPanel = (() => {
       panel.radioCheckTimer,
       panel.nudgeTimer
     ];
+    hideTip(panel);
     timers.forEach((t) => {
       if (t != null) {
         clearTimeout(t);

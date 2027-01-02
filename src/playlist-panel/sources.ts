@@ -5,6 +5,7 @@ import { button, changed, div, label } from './elements';
 import type { PanelElement } from './external';
 import { searchSources } from './storage';
 import type { PanelState, SearchSourceKey } from './types';
+import { tip, TIPS } from './tips';
 
 // A site's own icon, in colour (public/assets/source-icons), from the assets host like the other
 // pictures. The address changes each visit, as applyIconText's does.
@@ -15,7 +16,7 @@ function sourceIcon(panel: PanelState, key: SearchSourceKey): string {
 
 // The button: the picked site's icon and name, and an arrow.
 export async function buildSourceButton(panel: PanelState, parent: PanelElement): Promise<void> {
-  const btn = (panel.sourceBtn = await button(panel, parent, '', () => { toggleSourceGrid(panel).catch(e => console.warn('[PlaylistPanel] Could not make the grid of sites:', e)); }, {
+  const btn = (panel.sourceBtn = tip(panel, await button(panel, parent, '', () => { toggleSourceGrid(panel).catch(e => console.warn('[PlaylistPanel] Could not make the grid of sites:', e)); }, {
     plain: true,
     display: 'flex',
     flexDirection: 'row',
@@ -30,7 +31,7 @@ export async function buildSourceButton(panel: PanelState, parent: PanelElement)
     paddingBottom: '0px',
     marginLeft: '0px',
     marginRight: '6px'
-  }));
+  }), TIPS.source));
   panel.sourceBtnIcon = await div(panel, btn, { width: '32px', height: '32px', flexShrink: 0, marginRight: '8px' });
   panel.sourceBtnLabel = await label(panel, btn, '', {
     fontSize: '20px',
@@ -86,7 +87,7 @@ async function buildSourceTiles(panel: PanelState, grid: PanelElement, keys: Sea
         await div(panel, line, { flexGrow: 1, flexShrink: 1, flexBasis: '0px', paddingLeft: '7px', paddingRight: '7px', marginLeft: '4px', marginRight: '4px' });
         continue;
       }
-      const tile = await button(panel, line, '', () => pickSource(panel, key), {
+      const tile = tip(panel, await button(panel, line, '', () => pickSource(panel, key), {
         plain: true,
         display: 'flex',
         flexDirection: 'column',
@@ -103,7 +104,7 @@ async function buildSourceTiles(panel: PanelState, grid: PanelElement, keys: Sea
         borderColor: 'rgba(0,0,0,0)',
         paddingLeft: '4px',
         paddingRight: '4px'
-      });
+      }), TIPS.sourceTile);
       await div(panel, tile, { width: icon, height: icon, flexShrink: 0, backgroundImage: sourceIcon(panel, key) });
       const name = await label(panel, tile, '', { fontSize: '17px', marginTop: small ? '2px' : '4px', whiteSpace: 'nowrap', textAlign: 'center' });
       panel.setText(name, SEARCH_SOURCES[key].label, true); // a site's name, the same in every language

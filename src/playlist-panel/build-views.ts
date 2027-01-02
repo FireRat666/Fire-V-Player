@@ -6,6 +6,7 @@ import { buildDragBar, endPanelDrag } from './drag';
 import { div, label } from './elements';
 import { warnMixedFiles } from './logs-qr';
 import { addGrabHandle, showContents } from './placement';
+import { hideTip } from './tips';
 import type { PanelState } from './types';
 import { checkAlive } from './build-common';
 import type { RowBuilder } from './build-common';
@@ -146,6 +147,7 @@ export function destroy(panel: PanelState): void {
     panel.radioCheckTimer,
     panel.nudgeTimer
   ];
+  hideTip(panel);
   timers.forEach(t => {
     if (t != null) {
       clearTimeout(t);

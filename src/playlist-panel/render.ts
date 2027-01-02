@@ -8,6 +8,7 @@ import { showLyricsList } from './lyrics-list';
 import { listEntries } from './saved-lists';
 import { dropGoneReplacement } from './actions-playback';
 import { showSearchSource, showSourceGrid } from './sources';
+import { renderTip } from './tips';
 import type { ListEntry, PanelState, PlaylistTabItem } from './types';
 import { renderHeader, renderNowPlaying } from './render-now-playing';
 import { renderMore } from './render-more';
@@ -146,4 +147,5 @@ export function render(panel: PanelState): void {
 
   renderEmpty(panel, listItemsForTab, host, onSearch, onLists);
   showSourceGrid(panel, onSearch);
+  renderTip(panel);
 }

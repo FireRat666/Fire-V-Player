@@ -9,6 +9,7 @@ import { clearRecent, clearResults, doSearch, searchOption, setSearchText } from
 import { buildSourceButton } from './sources';
 import type { PanelState } from './types';
 import type { RowBuilder } from './build-common';
+import { tip, TIPS } from './tips';
 
 // The search box and its buttons.
 export async function buildSearch(panel: PanelState, row: RowBuilder): Promise<void> {
@@ -23,23 +24,23 @@ export async function buildSearch(panel: PanelState, row: RowBuilder): Promise<v
   // searchSources). In karaoke, the ones with songs.
   await buildSourceButton(panel, panel.searchRow);
   // The picked site itself, in a browser window beside the panel (see toggleBrowse).
-  panel.browseBtn = await button(panel, panel.searchRow, '@fvp:web Browse', () => { toggleBrowse(panel); }, { backgroundColor: '#00838f' });
+  panel.browseBtn = tip(panel, await button(panel, panel.searchRow, '@fvp:web Browse', () => { toggleBrowse(panel); }, { backgroundColor: '#00838f' }), () => (panel.siteBrowser || panel.browseOpening ? TIPS.browseClose : TIPS.browse));
   // Turns while a search is waiting for its results (see render).
   panel.searchSpinner = panel.ui!.CreateKitSpinner(panel.searchRow);
   panel.searchSpinner.size = 'lg';
   panel.searchSpinner.tone = 'accent';
   panel.searchSpinner.SetStyles({ display: 'none', flexShrink: 0, marginLeft: '4px', marginRight: '10px' });
-  panel.searchGoBtn = await button(panel, panel.searchRow, '@search Search', () => doSearch(panel), { backgroundColor: '#1565c0' });
+  panel.searchGoBtn = tip(panel, await button(panel, panel.searchRow, '@search Search', () => doSearch(panel), { backgroundColor: '#1565c0' }), TIPS.search);
   // While Browse's window is open it takes Search's place: it moves the window round the panel.
-  panel.moveBrowseBtn = await button(panel, panel.searchRow, '⇄ Move Browser', () => moveBrowse(panel), { backgroundColor: '#00838f' });
+  panel.moveBrowseBtn = tip(panel, await button(panel, panel.searchRow, '⇄ Move Browser', () => moveBrowse(panel), { backgroundColor: '#00838f' }), TIPS.browseMove);
   panel.display(panel.moveBrowseBtn, false);
   // Typing a link on a headset is hard: get a code, and send the link from a phone instead.
-  await button(panel, panel.searchRow, '☎ Phone', () => askPasteCode(panel), { backgroundColor: '#6a1b9a' });
+  tip(panel, await button(panel, panel.searchRow, '☎ Phone', () => askPasteCode(panel), { backgroundColor: '#6a1b9a' }), TIPS.phone);
   // Speak (speech to text, toggleSpeech) stays hidden until Altspace answers StartTTS/StopTTS:
   // there it never does, which only confuses people. Set SPEAK_ENABLED to bring it back.
   const scene = panel.core.banterScene();
   if (SPEAK_ENABLED && scene && typeof scene.StartTTS === 'function' && typeof scene.StopTTS === 'function') {
-    panel.speakBtn = await button(panel, panel.searchRow, 'Speak', () => toggleSpeech(panel), { backgroundColor: '#ad1457' });
+    panel.speakBtn = tip(panel, await button(panel, panel.searchRow, 'Speak', () => toggleSpeech(panel), { backgroundColor: '#ad1457' }), TIPS.speak);
   }
   // The last search, when its results were kept on this device.
   if (panel.searchQuery) setSearchText(panel, panel.searchQuery);
@@ -70,13 +71,13 @@ export async function buildPhoneCard(panel: PanelState, row: RowBuilder): Promis
   const phoneText = await div(panel, panel.phoneCard, { display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 1 });
   panel.phoneScanLabel = await label(panel, phoneText, 'Scan this with your phone, or go to', { fontSize: '28px', color: '#e1bee7' });
   // Opens the page with the code already in, for someone at a computer rather than a phone.
-  panel.phoneUrlLabel = await link(
+  panel.phoneUrlLabel = tip(panel, await link(
     panel,
     phoneText,
     '',
     () => (panel.pasteCode ? `${panel.core.getProtocol()}://${panel.core.hostUrl}/p/${panel.pasteCode}` : null),
     { fontSize: '46px', fontWeight: 'bold', color: '#80deea', marginTop: '4px' }
-  );
+  ), TIPS.phoneLink);
   await label(panel, phoneText, 'and enter this code:', { fontSize: '28px', color: '#e1bee7', marginTop: '8px' });
   // White on black in either theme.
   panel.phoneCodeLabel = await label(panel, phoneText, '', {
@@ -91,7 +92,7 @@ export async function buildPhoneCard(panel: PanelState, row: RowBuilder): Promis
   });
   const phoneFoot = await row(phoneText, { marginTop: '10px' });
   panel.phoneExpiryLabel = await label(panel, phoneFoot, '', { fontSize: '22px', color: '#bbbbbb', marginRight: '16px' });
-  await button(panel, phoneFoot, '✓ Done', () => hidePasteCode(panel), { backgroundColor: '#455a64' });
+  tip(panel, await button(panel, phoneFoot, '✓ Done', () => hidePasteCode(panel), { backgroundColor: '#455a64' }), TIPS.phoneDone);
 }
 
 // The chips under the search box: karaoke's words, recent searches, and clearing.
@@ -104,7 +105,7 @@ export async function buildSearchTools(panel: PanelState, row: RowBuilder): Prom
     const options = Array.isArray(panel.core.karaokeSearchOptions)
       ? panel.core.karaokeSearchOptions
       : ['karaoke', 'lyrics', 'zoom karaoke', 'edkara', 'silence'];
-    panel.searchOptionChips = options.map(option => kitChip(panel, panel.searchToolsRow!, option, () => searchOption(panel, option), 'add', 'add'));
+    panel.searchOptionChips = options.map(option => tip(panel, kitChip(panel, panel.searchToolsRow!, option, () => searchOption(panel, option), 'add', 'add'), String(option).trim().toLowerCase() === 'silence' ? TIPS.again : TIPS.word));
   }
   panel.recentLabel = await label(panel, panel.searchToolsRow, 'Recent:', {
     fontSize: '18px',
@@ -116,7 +117,7 @@ export async function buildSearchTools(panel: PanelState, row: RowBuilder): Prom
   panel.recentBtns = [];
   for (let k = 0; k < 5; k++) {
     const idx = k;
-    const chip = kitChip(
+    const chip = tip(panel, kitChip(
       panel,
       panel.searchToolsRow,
       '',
@@ -128,13 +129,13 @@ export async function buildSearchTools(panel: PanelState, row: RowBuilder): Prom
       },
       'filter',
       'schedule'
-    );
+    ), TIPS.again);
     chip.SetStyles({ maxWidth: '200px', overflow: 'hidden' });
     panel.recentBtns.push(chip);
   }
-  panel.clearRecentBtn = kitChip(panel, panel.searchToolsRow, 'Clear', () => clearRecent(panel), 'danger', 'close');
+  panel.clearRecentBtn = tip(panel, kitChip(panel, panel.searchToolsRow, 'Clear', () => clearRecent(panel), 'danger', 'close'), TIPS.clearRecent);
   // Takes the results away, back to the page as it was before a search (for this viewer only).
-  panel.clearResultsBtn = kitChip(panel, panel.searchToolsRow, 'Clear Results', () => clearResults(panel), 'danger', 'close');
+  panel.clearResultsBtn = tip(panel, kitChip(panel, panel.searchToolsRow, 'Clear Results', () => clearResults(panel), 'danger', 'close'), TIPS.clearResults);
   // While a site that often doesn't work is picked (see showSearchSource).
   panel.sourceWarning = await label(panel, panel.mainView, '', {
     display: 'none',

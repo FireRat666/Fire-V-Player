@@ -6,6 +6,7 @@ import { build, resetScroll } from './build-views';
 import { endPanelDrag } from './drag';
 import { showLog } from './logs-qr';
 import { updateTime } from './render';
+import { hideTip } from './tips';
 import type { PanelState } from './types';
 import { setKinematic, stopDrift } from './placement-handle';
 import { frontPose, lookedAway, singerPose } from './placement-spots';
@@ -112,6 +113,7 @@ export async function close(panel: PanelState): Promise<void> {
   panel.held = false;
   setKinematic(panel, true);
   panel.visible = false;
+  hideTip(panel);
   followPlayer(panel);
   if (panel.tickTimer !== null) clearInterval(panel.tickTimer);
   panel.tickTimer = null;

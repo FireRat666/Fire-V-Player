@@ -31,7 +31,8 @@ function start(kit: any, el: Element): void {
   const spot = (local: number[]): number[] => kit.placed(local, position, rotation, [1, 1, 1]);
 
   let space = first.slice(), mine = first.slice(), following = true, admin = false, everyone = false, open = true, problem = '';
-  const now = () => following ? space : mine;
+  const all = (): boolean => everyone && admin;
+  const now = (): number[] => all() || following ? space : mine; // choosing for everyone shows just what is chosen; your own comes back after
 
   // What the graph needs: on, mesh, size %, height and distance in cm, then the shader's numbers.
   const screen = new kit.Part({
@@ -47,15 +48,14 @@ function start(kit: any, el: Element): void {
   const saved = kit.shared('fire-v-player-3d-screen', (value: string | null) => {
     const n = value ? value.split(',').map(Number) : [];
     space = n.length === first.length && n.every(Number.isInteger) ? n.map((v, i) => Math.min(HIGH[i], Math.max(LOW[i], v))) : first.slice();
-    if (following) send();
+    if (following || all()) send();
     render();
   });
   function change(edit: (s: number[]) => void): void {
     problem = '';
-    if (everyone && admin) {
+    if (all()) {
       space = space.slice();
       edit(space);
-      following = true; // so the admin sees what they're setting
       saved.save(space.join(',')).catch((e: unknown) => { problem = "Couldn't save that for everyone"; console.warn('3D Screen: could not save for everyone', e); render(); });
     } else {
       mine = now().slice();
@@ -73,11 +73,11 @@ function start(kit: any, el: Element): void {
   let panel: any = null;
   function render(): void {
     if (!panel || !panel.up) return;
-    const p = panel, all = everyone && admin, s = all ? space : now(), lit = all ? C.orange : C.blue;
+    const p = panel, both = all(), s = now(), lit = both ? C.orange : C.blue;
     const on = s[ON] === 1, round = s[SHAPE] >= HALF_DOME, threeD = s[STEREO] > 0;
     p.visible(u.card, open);
     p.visible(u.small, !open);
-    u.scope(admin, all);
+    u.scope(admin, both);
     p.write(u.on, on ? 'Screen: On' : 'Screen: Off');
     p.lit(u.on, on, C.green);
     p.visible(u.body, on);
@@ -93,8 +93,8 @@ function start(kit: any, el: Element): void {
     p.lit(u.trim, s[TRIM], lit);
     p.visible(u.sizeRow, !round);
     p.visible(u.turnRow, round);
-    p.visible(u.follow, !all && !following);
-    p.write(u.note, problem || (all ? "For everyone who hasn't chosen their own" : !on ? 'The screen is off' : threeD ? 'In VR each eye sees its own picture. Without a headset you see one of them.'
+    p.visible(u.follow, !both && !following);
+    p.write(u.note, problem || (both ? "For everyone who hasn't chosen their own" : !on ? 'The screen is off' : threeD ? 'In VR each eye sees its own picture. Without a headset you see one of them.'
       : "Seeing two pictures? It's a 3D video: pick side by side or over-under."));
   }
   async function fill(p: any): Promise<{ card: any; header: any }> {
@@ -105,7 +105,7 @@ function start(kit: any, el: Element): void {
     u.on = await p.button(head, '', toggle(ON), { width: '210px', height: '60px' });
     await p.button(head, 'Hide panel', () => { open = false; render(); }, { width: '170px', height: '60px' });
     await p.div(head, { flexGrow: '1' });
-    u.scope = await p.scope(head, (on: boolean) => { everyone = on; problem = ''; render(); });
+    u.scope = await p.scope(head, (on: boolean) => { everyone = on; problem = ''; send(); render(); });
     const body = u.body = await p.div(card, { flexDirection: 'column', width: '100%' });
     const named = async (name: string, names: string[], click: (i: number) => void): Promise<[any, any[]]> => {
       const row = await p.row(body, '74px', '10px', { alignItems: 'center' });
@@ -134,7 +134,7 @@ function start(kit: any, el: Element): void {
   });
   setInterval(() => {
     const is = kit.isAdmin();
-    if (is !== admin) { admin = is; if (!is) everyone = false; render(); }
+    if (is !== admin) { admin = is; if (!is) everyone = false; send(); render(); }
   }, 1000);
 }
 

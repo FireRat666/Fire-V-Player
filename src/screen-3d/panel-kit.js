@@ -122,17 +122,22 @@
   // ---- settings an admin makes for everyone: protected space state, which only admins can write
 
   function shared(key, changed) {
-    const take = value => { if (typeof value === 'string' || value == null) changed(value || null); };
+    // After saving, what was there before can still arrive for a moment: it mustn't undo what was just chosen.
+    let last, sent = null;
+    const take = value => {
+      if (sent && value !== sent.value && Date.now() < sent.until) return;
+      sent = null;
+      if (typeof value === 'string' || value == null) { last = value; changed(value || null); }
+    };
     const now = () => ((scene().spaceStateJson || {}).protected || {})[key];
     scene().On('space-state', e => {
       for (const c of (e && e.detail && e.detail.changes) || []) if (c.path === key && c.scope === 'protected') take(c.deleted ? null : c.value);
     });
-    let last;
-    const look = () => { const v = now(); if (v !== undefined && v !== last) take(last = v); };
+    const look = () => { const v = now(); if (v !== undefined && v !== last) take(v); };
     const timer = setInterval(look, 2000);
     look();
     return {
-      save: value => { last = value; return Promise.resolve(scene().SpaceStateSet(key, value, { protected: true })); },
+      save: value => { last = value; sent = { value, until: Date.now() + 6000 }; return Promise.resolve(scene().SpaceStateSet(key, value, { protected: true })); },
       stop: () => clearInterval(timer)
     };
   }

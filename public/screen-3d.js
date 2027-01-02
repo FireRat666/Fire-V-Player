@@ -143,23 +143,29 @@
       }
     }
     function shared(key, changed) {
+      let last, sent = null;
       const take = (value) => {
-        if (typeof value === "string" || value == null) changed(value || null);
+        if (sent && value !== sent.value && Date.now() < sent.until) return;
+        sent = null;
+        if (typeof value === "string" || value == null) {
+          last = value;
+          changed(value || null);
+        }
       };
       const now = () => ((scene().spaceStateJson || {}).protected || {})[key];
       scene().On("space-state", (e) => {
         for (const c of e && e.detail && e.detail.changes || []) if (c.path === key && c.scope === "protected") take(c.deleted ? null : c.value);
       });
-      let last;
       const look = () => {
         const v = now();
-        if (v !== void 0 && v !== last) take(last = v);
+        if (v !== void 0 && v !== last) take(v);
       };
       const timer = setInterval(look, 2e3);
       look();
       return {
         save: (value) => {
           last = value;
+          sent = { value, until: Date.now() + 6e3 };
           return Promise.resolve(scene().SpaceStateSet(key, value, { protected: true }));
         },
         stop: () => clearInterval(timer)
@@ -807,7 +813,8 @@
     ];
     const spot = (local) => kit.placed(local, position, rotation, [1, 1, 1]);
     let space = first.slice(), mine = first.slice(), following = true, admin = false, everyone = false, open = true, problem = "";
-    const now = () => following ? space : mine;
+    const all = () => everyone && admin;
+    const now = () => all() || following ? space : mine;
     const screen = new kit.Part({
       key: "3d-screen",
       url: FILE,
@@ -837,15 +844,14 @@
     const saved = kit.shared("fire-v-player-3d-screen", (value) => {
       const n = value ? value.split(",").map(Number) : [];
       space = n.length === first.length && n.every(Number.isInteger) ? n.map((v, i) => Math.min(HIGH[i], Math.max(LOW[i], v))) : first.slice();
-      if (following) send();
+      if (following || all()) send();
       render();
     });
     function change(edit) {
       problem = "";
-      if (everyone && admin) {
+      if (all()) {
         space = space.slice();
         edit(space);
-        following = true;
         saved.save(space.join(",")).catch((e) => {
           problem = "Couldn't save that for everyone";
           console.warn("3D Screen: could not save for everyone", e);
@@ -866,11 +872,11 @@
     let panel = null;
     function render() {
       if (!panel || !panel.up) return;
-      const p = panel, all = everyone && admin, s = all ? space : now(), lit = all ? C.orange : C.blue;
+      const p = panel, both = all(), s = now(), lit = both ? C.orange : C.blue;
       const on = s[ON] === 1, round = s[SHAPE] >= HALF_DOME, threeD = s[STEREO] > 0;
       p.visible(u.card, open);
       p.visible(u.small, !open);
-      u.scope(admin, all);
+      u.scope(admin, both);
       p.write(u.on, on ? "Screen: On" : "Screen: Off");
       p.lit(u.on, on, C.green);
       p.visible(u.body, on);
@@ -886,8 +892,8 @@
       p.lit(u.trim, s[TRIM], lit);
       p.visible(u.sizeRow, !round);
       p.visible(u.turnRow, round);
-      p.visible(u.follow, !all && !following);
-      p.write(u.note, problem || (all ? "For everyone who hasn't chosen their own" : !on ? "The screen is off" : threeD ? "In VR each eye sees its own picture. Without a headset you see one of them." : "Seeing two pictures? It's a 3D video: pick side by side or over-under."));
+      p.visible(u.follow, !both && !following);
+      p.write(u.note, problem || (both ? "For everyone who hasn't chosen their own" : !on ? "The screen is off" : threeD ? "In VR each eye sees its own picture. Without a headset you see one of them." : "Seeing two pictures? It's a 3D video: pick side by side or over-under."));
     }
     async function fill(p) {
       const root = await p.div(void 0, { width: "100%", height: "100%", display: "flex", flexDirection: "column", justifyContent: "flex-end" });
@@ -903,6 +909,7 @@
       u.scope = await p.scope(head, (on) => {
         everyone = on;
         problem = "";
+        send();
         render();
       });
       const body = u.body = await p.div(card, { flexDirection: "column", width: "100%" });
@@ -963,6 +970,7 @@
       if (is !== admin) {
         admin = is;
         if (!is) everyone = false;
+        send();
         render();
       }
     }, 1e3);

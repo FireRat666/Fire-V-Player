@@ -1,47 +1,27 @@
-/**
- * @fileoverview Sequelize model loader and association registry.
- * Dynamically discovers and initializes all model definitions in this directory.
- * @module server/models
- */
+// Generated from src/server/models/index.ts by `npm run build`. Do not edit directly.
 
-'use strict';
-
-const fs = require('fs');
-const path = require('path');
-const { Sequelize, DataTypes } = require('sequelize');
-const { sequelize } = require('../db'); // Import the singleton instance
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const { Sequelize, DataTypes } = require("sequelize");
+const { sequelize } = require("../db");
 const basename = path.basename(__filename);
-
-/**
- * Container object holding initialized Sequelize models and the Sequelize instance.
- * @type {Record<string, any> & { sequelize?: import('sequelize').Sequelize, Sequelize: typeof Sequelize }}
- */
 const db = {};
-
 if (sequelize) {
-  fs
-    .readdirSync(__dirname)
-    .filter(file => {
-      return (
-        file.indexOf('.') !== 0 &&
-        file !== basename &&
-        file.slice(-3) === '.js' &&
-        file.indexOf('.test.js') === -1
-      );
-    })
-    .forEach(file => {
-      const model = require(path.join(__dirname, file))(sequelize, DataTypes);
-      db[model.name] = model;
-    });
-
-  Object.keys(db).forEach(modelName => {
-    if (db[modelName].associate) {
-      db[modelName].associate(db);
+  fs.readdirSync(__dirname).filter((file) => {
+    return file.indexOf(".") !== 0 && file !== basename && file.slice(-3) === ".js" && file.indexOf(".test.js") === -1;
+  }).forEach((file) => {
+    const factory = require(path.join(__dirname, file));
+    const model = factory(sequelize, DataTypes);
+    db[model.name] = model;
+  });
+  Object.keys(db).forEach((modelName) => {
+    const entry = db[modelName];
+    if (entry && entry.associate) {
+      entry.associate(db);
     }
   });
 }
-
 db.sequelize = sequelize;
 db.Sequelize = Sequelize;
-
 module.exports = db;

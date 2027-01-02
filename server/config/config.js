@@ -1,19 +1,9 @@
-/**
- * @fileoverview Database environment configurations for Sequelize CLI and migrations.
- * Defines connection settings and SSL parameters for development, test, and production.
- * @module server/config/config
- */
+// Generated from src/server/config/config.ts by `npm run build`. Do not edit directly.
 
-const path = require('path');
-
-/**
- * Common base configuration across all environments.
- * Uses the DATABASE_URL environment variable with PostgreSQL SSL enabled.
- * @type {import('sequelize').Options}
- */
+const path = require("path");
 const baseConfig = {
   use_env_variable: "DATABASE_URL",
-  dialect: 'postgres',
+  dialect: "postgres",
   dialectOptions: {
     ssl: {
       require: true,
@@ -21,18 +11,21 @@ const baseConfig = {
     }
   }
 };
-
-module.exports = {
+const config = {
   development: {
     ...baseConfig,
-    logging: console.log, // Log all queries in development
+    logging: console.log
+    // Log all queries in development
   },
   test: {
     ...baseConfig,
-    logging: false, // Disable logging for tests
+    logging: false
+    // Disable logging for tests
   },
   production: {
     ...baseConfig,
-    logging: false, // Disable logging in production
+    logging: false
+    // Disable logging in production
   }
 };
+module.exports = config;

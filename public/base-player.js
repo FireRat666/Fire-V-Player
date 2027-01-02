@@ -1,188 +1,274 @@
-/**
- * @fileoverview Base player bootstrap class for loading configuration, core runtime,
- * and initializing in-world widgets or standalone players.
- * @module public/base-player
- */
-
+// Generated from src/bootstrap/ by `npm run build`. Do not edit directly.
 // Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
 if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['base-player'] = '__FVP_BUILD__';
 
-// Loading the player's own scripts so that a browser can't mix builds. Banter's browsers can keep a
-// script and hand it out again even though the server asks them to check back each time, so a
-// page could get core.js from one build and playlist-panel.js from another, which breaks in odd
-// ways ("this.core.youtubeTracks is not a function"). Each script says which build it's from (the
-// line at its top). This file is always loaded by an address with the time in it (see
-// playlist-player.js, player.js), so nothing has kept it and its build is this page's build.
-(() => {
-  const FVP = window.FireVPlayer = window.FireVPlayer || {};
-  /** Whether a build mark is a real build: not empty, and not the mark itself (a file the server didn't stamp, as in tests). */
-  FVP.realBuild = b => typeof b === 'string' && b !== '' && b.indexOf('__FVP') === -1;
-  const own = FVP.builds && FVP.builds['base-player'];
-  if (FVP.realBuild(own)) FVP.build = own;
-
-  /**
-   * Notes a script that is still from another build after loading it again, for the warning the
-   * viewer gets (Core.warnStaleFiles, and the panel's own check).
-   * @param {string} name - The script's name in FVP.builds.
-   * @param {string} [build] - The build it came from, if it says.
-   */
-  FVP.addStaleFile = (name, build) => {
-    const list = FVP.staleFiles = FVP.staleFiles || [];
-    if (list.some(x => x.name === name)) return;
-    list.push({ name, build: build || '' });
-    console.error(`Vidya: ${name}.js is still from ${build ? `build ${build}` : 'an older build'}, not ${FVP.build}: this device keeps handing out an old copy, so parts of the player may not work.`);
+var BasePlayer = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
   };
-
-  /**
-   * Loads one of the player's own scripts by an address with this page's build in it (?v=), which
-   * no browser has kept from another build. A script that still says it's from another build is
-   * loaded once more by an address with the time in it (&r=), and if it's still from another
-   * build it goes in FVP.staleFiles.
-   * @param {string} url - The script's address, with no query.
-   * @param {string} name - Its name in FVP.builds (its file name without .js).
-   * @param {{attrs: Object, check: boolean, track: function(HTMLScriptElement)}} [options] -
-   *   Attributes to put on the script element; check: false for a script that can't run twice,
-   *   which is only loaded by the address with the build; track is given each element made.
-   * @returns {Promise<boolean>} Whether it loaded.
-   */
-  FVP.loadOwnScript = async (url, name, { attrs, check = true, track } = {}) => {
-    const build = FVP.realBuild(FVP.build) ? FVP.build : '';
-    const builds = FVP.builds = FVP.builds || {};
-    const load = fresh => new Promise(resolve => {
-      const query = [build && `v=${encodeURIComponent(build)}`, fresh && `r=${Date.now()}`].filter(Boolean).join('&');
-      const s = document.createElement('script');
-      s.setAttribute('src', query ? `${url}?${query}` : url);
-      if (attrs) Object.keys(attrs).forEach(k => s.setAttribute(k, attrs[k]));
-      s.addEventListener('load', () => resolve(true), false);
-      s.addEventListener('error', () => resolve(false), false);
-      if (track) track(s);
-      document.body.appendChild(s);
-    });
-    // Its mark goes first, so a copy from before builds were marked (which sets none) shows.
-    if (check) delete builds[name];
-    if (!(await load(false))) return false;
-    // Up to date now: an earlier note that it wasn't (an earlier load of it) goes.
-    const fresh = () => { if (FVP.staleFiles) FVP.staleFiles = FVP.staleFiles.filter(x => x.name !== name); return true; };
-    if (!check || !build) return true;
-    if (builds[name] === build) return fresh();
-    const first = builds[name];
-    console.warn(`Vidya: ${name}.js came from ${first ? `build ${first}` : 'an older build'}, not ${build}, so it's loaded again.`);
-    delete builds[name];
-    const again = await load(true);
-    if (builds[name] === build) {
-      console.log(`Vidya: ${name}.js is from build ${build} now.`);
-      return fresh();
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
     }
-    // Not loaded again: the first copy is still the one here. One that loaded without a mark is older than marks.
-    if (!again && first !== undefined) builds[name] = first;
-    FVP.addStaleFile(name, builds[name]);
-    return true;
+    return to;
   };
-})();
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-/**
- * Abstract foundation class for specialized players (e.g. PlaylistPlayer, KaraokePlayer).
- * Handles host URL resolution, protocol determination, script injection, and core initialization.
- * @class BasePlayer
- */
-var BasePlayer = class {
-  /**
-   * Constructs a BasePlayer instance.
-   * @param {HTMLScriptElement} currentScript - The DOM script element that loaded the specialized player.
-   */
-  constructor(currentScript) {
-    // The 'currentScript' is passed in from the child class (e.g., PlaylistPlayer)
-    // because document.currentScript would be null for this dynamically loaded script.
-    /** @type {HTMLScriptElement} */
-    this.currentScript = currentScript;
+  // src/bootstrap/base-player.ts
+  var base_player_exports = {};
+  __export(base_player_exports, {
+    BasePlayer: () => BasePlayer
+  });
+
+  // src/shared/open-playlist.ts
+  var PENDING_OPEN_MS = 15e3;
+  var STATE_KEY = "__fvpOpenPlaylist";
+  function safeLog(level, message, err) {
+    try {
+      if (typeof console === "undefined") return;
+      const fn = console[level];
+      if (typeof fn !== "function") return;
+      if (err !== void 0) fn.call(console, message, err);
+      else fn.call(console, message);
+    } catch (_) {
+    }
+  }
+  function getFvp() {
+    if (typeof window === "undefined") return null;
+    const win = window;
+    return win.FireVPlayer || (win.FireVPlayer = {});
+  }
+  function getState(fvp) {
+    const holder = fvp;
+    const existing = holder[STATE_KEY];
+    if (existing && typeof existing === "object") return existing;
+    const state = {
+      pendingAt: 0,
+      timer: null,
+      destroyed: false,
+      starting: false,
+      readyCore: null
+    };
+    try {
+      Object.defineProperty(fvp, STATE_KEY, {
+        value: state,
+        writable: true,
+        configurable: true,
+        enumerable: false
+      });
+    } catch (_) {
+      holder[STATE_KEY] = state;
+    }
+    return state;
+  }
+  function clearPending(state) {
+    if (state.timer !== null) {
+      try {
+        if (typeof clearTimeout === "function") clearTimeout(state.timer);
+      } catch (_) {
+      }
+      state.timer = null;
+    }
+    state.pendingAt = 0;
+  }
+  function openPlaylistCommand() {
+    try {
+      const fvp = getFvp();
+      if (!fvp) return;
+      const state = getState(fvp);
+      const win = window;
+      const rawCore = win.videoPlayerCore;
+      const core = rawCore && typeof rawCore === "object" ? rawCore : null;
+      if (core && core.blocked) {
+        clearPending(state);
+        return;
+      }
+      if (core && core.destroyed || !core && state.destroyed) {
+        clearPending(state);
+        safeLog("warn", "[Core] FireVPlayer.openPlaylist(): cannot open the playlist panel because the player was destroyed.");
+        return;
+      }
+      const ready = !!(core && typeof core.openPlaylist === "function" && !state.starting && (core.playlistPanel || core.playlistPanelFailed || state.readyCore === core));
+      if (ready) {
+        clearPending(state);
+        core.openPlaylist("front");
+        return;
+      }
+      clearPending(state);
+      state.pendingAt = Date.now();
+      safeLog("log", "[Core] FireVPlayer.openPlaylist(): player is not ready yet; will open the panel when ready.");
+      if (typeof setTimeout === "function") {
+        state.timer = setTimeout(() => {
+          state.timer = null;
+          if (!state.pendingAt) return;
+          state.pendingAt = 0;
+          safeLog("warn", "[Core] FireVPlayer.openPlaylist(): player did not become ready in time, dropping the press.");
+        }, PENDING_OPEN_MS);
+      }
+    } catch (e) {
+      safeLog("error", "[Core] FireVPlayer.openPlaylist(): could not open the playlist panel:", e);
+    }
+  }
+  function installOpenPlaylist() {
+    const fvp = getFvp();
+    if (!fvp) return;
+    getState(fvp);
+    fvp.openPlaylist = openPlaylistCommand;
   }
 
-  /**
-   * Resolves the authoritative backend host URL from APP_CONFIG or script origin.
-   * @returns {string} Sanitized host domain (e.g. "localhost:3000" or "vidya.firer.at").
-   */
-  getHostUrl() {
-    let host = window.APP_CONFIG ? window.APP_CONFIG.HOST_URL : '';
-    if (window.APP_CONFIG && typeof window.APP_CONFIG.resolveHostUrl === 'function') {
-      host = window.APP_CONFIG.resolveHostUrl(host);
-    } else if (Array.isArray(host)) {
-      let currentScriptHost = '';
+  // src/bootstrap/build-loader.ts
+  function installBuildLoader() {
+    const FVP = window.FireVPlayer = window.FireVPlayer || {};
+    installOpenPlaylist();
+    FVP.realBuild = (b) => typeof b === "string" && b !== "" && b.indexOf("__FVP") === -1;
+    const own = FVP.builds && FVP.builds["base-player"];
+    if (FVP.realBuild(own)) FVP.build = own;
+    FVP.addStaleFile = (name, build) => {
+      const list = FVP.staleFiles = FVP.staleFiles || [];
+      if (list.some((x) => x.name === name)) return;
+      list.push({ name, build: build || "" });
+      console.error(`Vidya: ${name}.js is still from ${build ? `build ${build}` : "an older build"}, not ${FVP.build}: this device keeps handing out an old copy, so parts of the player may not work.`);
+    };
+    const address = (url, fresh = false) => {
+      const build = FVP.realBuild(FVP.build) ? FVP.build : "";
+      const query = [build && `v=${encodeURIComponent(build)}`, fresh && `r=${Date.now()}`].filter(Boolean).join("&");
+      return query ? `${url}?${query}` : url;
+    };
+    FVP.preloadScripts = (urls, own2 = true) => {
+      urls.forEach((url) => {
+        const link = document.createElement("link");
+        link.setAttribute("rel", "preload");
+        link.setAttribute("as", "script");
+        link.setAttribute("href", own2 ? address(url) : url);
+        document.body.appendChild(link);
+      });
+    };
+    FVP.loadOwnScript = async (url, name, { attrs, check = true, track } = {}) => {
+      const build = FVP.realBuild(FVP.build) ? FVP.build : "";
+      const builds = FVP.builds = FVP.builds || {};
+      const load = (fresh2) => new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.setAttribute("src", address(url, fresh2));
+        if (attrs) Object.keys(attrs).forEach((k) => s.setAttribute(k, attrs[k]));
+        s.addEventListener("load", () => resolve(true), false);
+        s.addEventListener("error", () => resolve(false), false);
+        if (track) track(s);
+        document.body.appendChild(s);
+      });
+      if (check) delete builds[name];
+      if (!await load(false)) return false;
+      const fresh = () => {
+        if (FVP.staleFiles) FVP.staleFiles = FVP.staleFiles.filter((x) => x.name !== name);
+        return true;
+      };
+      if (!check || !build) return true;
+      if (builds[name] === build) return fresh();
+      const first = builds[name];
+      console.warn(`Vidya: ${name}.js came from ${first ? `build ${first}` : "an older build"}, not ${build}, so it's loaded again.`);
+      delete builds[name];
+      const again = await load(true);
+      if (builds[name] === build) {
+        console.log(`Vidya: ${name}.js is from build ${build} now.`);
+        return fresh();
+      }
+      if (!again && first !== void 0) builds[name] = first;
+      FVP.addStaleFile(name, builds[name]);
+      return true;
+    };
+  }
+
+  // src/bootstrap/base-player.ts
+  installBuildLoader();
+  var BasePlayer = class {
+    constructor(currentScript) {
+      this.currentScript = currentScript;
+    }
+    /**
+     * Resolves the authoritative backend host URL from APP_CONFIG or script origin.
+     */
+    getHostUrl() {
+      let host = window.APP_CONFIG ? window.APP_CONFIG.HOST_URL : "";
+      if (window.APP_CONFIG && typeof window.APP_CONFIG.resolveHostUrl === "function") {
+        host = window.APP_CONFIG.resolveHostUrl(host);
+      } else if (Array.isArray(host)) {
+        let currentScriptHost = "";
+        if (this.currentScript && this.currentScript.src) {
+          try {
+            currentScriptHost = new URL(this.currentScript.src).host;
+          } catch (_) {
+          }
+        }
+        const clean = (h) => String(h).replace(/^[a-zA-Z]+:\/\//, "").replace(/\/+$/, "").trim();
+        host = host.find((h) => clean(h) === currentScriptHost) || host[0];
+      }
+      if (typeof host === "string") {
+        host = host.replace(/^[a-zA-Z]+:\/\//, "").replace(/\/+$/, "").trim();
+      }
+      return host;
+    }
+    /**
+     * Determines the network protocol ('http' or 'https') for connecting to the host.
+     */
+    getProtocol(host) {
+      const targetHost = host || this.getHostUrl();
       if (this.currentScript && this.currentScript.src) {
         try {
-          currentScriptHost = new URL(this.currentScript.src).host;
-        } catch (_) {}
-      }
-      const clean = h => String(h).replace(/^[a-zA-Z]+:\/\//, '').replace(/\/+$/, '').trim();
-      host = host.find(h => clean(h) === currentScriptHost) || host[0];
-    }
-    if (typeof host === 'string') {
-      host = host.replace(/^[a-zA-Z]+:\/\//, '').replace(/\/+$/, '').trim();
-    }
-    return host;
-  }
-
-  /**
-   * Determines the network protocol ('http' or 'https') for connecting to the host.
-   * @param {string} [host] - Optional target host to test for localhost / IP.
-   * @returns {'http'|'https'} The resolved protocol without colon.
-   */
-  getProtocol(host) {
-    const targetHost = host || this.getHostUrl();
-    if (this.currentScript && this.currentScript.src) {
-      try {
-        const scriptProto = new URL(this.currentScript.src).protocol;
-        if (scriptProto === 'http:' || scriptProto === 'https:') {
-          return scriptProto.replace(':', '');
+          const scriptProto = new URL(this.currentScript.src).protocol;
+          if (scriptProto === "http:" || scriptProto === "https:") {
+            return scriptProto.replace(":", "");
+          }
+        } catch (_) {
         }
-      } catch (_) {}
+      }
+      if (targetHost && (targetHost.startsWith("localhost") || targetHost.startsWith("127.0.0.1"))) {
+        return "http";
+      }
+      if (typeof location !== "undefined" && location.protocol === "http:") {
+        return "http";
+      }
+      return "https";
     }
-    if (targetHost && (targetHost.startsWith('localhost') || targetHost.startsWith('127.0.0.1'))) {
-      return 'http';
+    /**
+     * Executes the common bootstrapping sequence: loads config, injects core.js,
+     * configures parameters, and initiates core engine.
+     */
+    async init() {
+      await this.setupConfigScript();
+      const hostUrl = this.getHostUrl();
+      if (window.APP_CONFIG) {
+        window.APP_CONFIG.HOST_URL = hostUrl;
+      }
+      await this.setupCoreScript();
+      if (!window.videoPlayerCore) throw new Error("core.js did not load.");
+      this.core = window.videoPlayerCore;
+      this.core.hostUrl = hostUrl;
+      this.core.hostProtocol = this.getProtocol(hostUrl);
+      this.core.parseParams(this.currentScript);
+      await this.core.setupCommandsScript();
+      await this.core.init();
     }
-    if (typeof location !== 'undefined' && location.protocol === 'http:') {
-      return 'http';
+    /**
+     * Injects the `core.js` engine script element into the document.
+     */
+    setupCoreScript() {
+      const host = this.getHostUrl();
+      const proto = this.getProtocol(host);
+      return window.FireVPlayer.loadOwnScript(`${proto}://${host}/core.js`, "core");
     }
-    return 'https';
-  }
-
-  /**
-   * Executes the common bootstrapping sequence: loads config, injects core.js,
-   * configures parameters, and initiates core engine.
-   * @returns {Promise<void>}
-   */
-  async init() {
-    // This is the common initialization sequence shared by all player types.
-    await this.setupConfigScript();
-    const hostUrl = this.getHostUrl();
-    if (window.APP_CONFIG) {
-      window.APP_CONFIG.HOST_URL = hostUrl;
+    /**
+     * Injects the `config.js` script element into the document.
+     */
+    setupConfigScript() {
+      const currentScriptUrl = new URL(this.currentScript.src);
+      return window.FireVPlayer.loadOwnScript(`${currentScriptUrl.origin}/config.js`, "config");
     }
-    await this.setupCoreScript();
-    if (!window.videoPlayerCore) throw new Error('core.js did not load.');
-    this.core = window.videoPlayerCore;
-    this.core.hostUrl = hostUrl;
-    this.core.hostProtocol = this.getProtocol(hostUrl);
-    this.core.parseParams(this.currentScript);
-    await this.core.setupCommandsScript();
-    await this.core.init();
-  }
-
-  /**
-   * Injects the `core.js` engine script element into the document.
-   * @returns {Promise<boolean>} Resolves when core script has loaded (true) or failed to (false).
-   */
-  setupCoreScript() {
-    const host = this.getHostUrl();
-    const proto = this.getProtocol(host);
-    return window.FireVPlayer.loadOwnScript(`${proto}://${host}/core.js`, 'core');
-  }
-
-  /**
-   * Injects the `config.js` script element into the document.
-   * @returns {Promise<boolean>} Resolves when the configuration script has loaded (true) or failed to (false).
-   */
-  setupConfigScript() {
-    const currentScriptUrl = new URL(this.currentScript.src);
-    return window.FireVPlayer.loadOwnScript(`${currentScriptUrl.origin}/config.js`, 'config');
-  }
-};
+  };
+  return __toCommonJS(base_player_exports);
+})().BasePlayer;

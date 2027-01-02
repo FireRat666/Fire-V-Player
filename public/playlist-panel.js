@@ -1,485 +1,1961 @@
+// Generated from src/playlist-panel/ by `npm run build`. Do not edit directly.
 // Which build this file is from: the server puts it in as it sends the file (server/build-stamp.js).
 if (typeof window !== 'undefined') ((window.FireVPlayer = window.FireVPlayer || {}).builds = window.FireVPlayer.builds || {})['playlist-panel'] = '__FVP_BUILD__';
 
-// In-world playlist panel, built with the SDK's UI system (Unity UI Toolkit underneath).
-//
-// The new SideQuest/Altspace client may not open 2D "menu browser" pages, so this panel gives
-// every user playback controls, the playlist and YouTube search inside the world. It shares the
-// in-world script's websocket (core.ws); the server already sends that socket every playlist
-// update, and replies to searches on the socket that asked.
-//
-// In karaoke mode (core.isKaraoke) the same panel is the Singers panel: the list is the singer
-// queue, search results have "Sing It" to join the queue, and the host controls include Auto
-// Advance instead of the playlist ones.
-//
-// Each user gets their own local panel. It sits beside the screen and is shown/hidden by the
-// playlist button. It hides by moving out of view, because deactivating a UI Toolkit document
-// can drop the elements created at runtime. The hand's Playlist button puts it in
-// front of the player. Players move it by pressing on the bar under it and dragging it with the
-// mouse or a controller's pointer (see startPanelDrag), or by grabbing the ball under the bar.
-// The list scrolls (the kit's scroll view) through this many rows at a time; the page buttons
-// move this window through longer lists. Each row is about ten UI elements, and Unity is slow to
-// make hundreds of them, so the rows are a fixed pool, built a few at a time after the panel
-// opens, and refilled as the window moves.
-var LIST_WINDOW = 20;
-// The drag bar under the panel (see buildDragBar), in its UI's pixels, and its grip's colour when
-// it isn't being dragged (it's the accent while it is).
-var DRAG_BAR_W = 440;
-var DRAG_BAR_H = 44;
-var DRAG_GRIP_IDLE = '#9a9aa0';
-var DRAG_GRIP_HOVER = '#d8d8de'; // under the pointer
-// The invisible screen that follows the mouse during a drag on desktop (see ensureCatchPlane):
-// its pixels, its width in metres, and how far in front of the eyes it is. At 0.3 m, 3 m wide
-// covers about 160 degrees, so the cursor can't leave it.
-var CATCH_PX = 512;
-var CATCH_W_M = 3;
-var CATCH_DEPTH_M = 0.3;
-var FIRST_ROWS = 8; // rows built with the panel; the rest follow in chunks of ROW_CHUNK
-var ROW_CHUNK = 4;
-// Successful searches kept on this device: how many, and for how long.
-var SEARCH_CACHE_SIZE = 10;
-var SEARCH_CACHE_MS = 6 * 60 * 60 * 1000;
-// The Speak button (speech to text). Off until Altspace supports it.
-var SPEAK_ENABLED = false;
-// The Info view's QR code: pixels per square, and the white border in squares.
-var QR_MODULE_PX = 9;
-var QR_MARGIN = 3;
-// Where the Info view sends people who want the player in their own world.
-var SETUP_GUIDE_URL = 'https://firer.at/fvp'; // redirects to firer.at/pages/FireVPlayer/
-// The Info view's Donate button opens this page (the in-world donate panel) in a window in front of
-// the panel, just for this viewer. It messages back { from: 'donate-panel', action: 'close' | 'open', url }.
-var DONATE_URL = 'https://firer.at/donate/?embed=1';
-var DONATE_PAGE_W = 1200;
-var DONATE_PAGE_H = 760;
-// How many of the log's last lines Info shows (see showLog).
-var LOG_SHOWN = 40;
-// How far in front of the panel the donate window opens, in metres: close, but clear of its surface.
-var DONATE_FRONT_M = 0.15;
-var DONATE_SAFE_HOSTS = /(^|\.)(ko-fi\.com|paypal\.me|paypal\.com|patreon\.com|buymeacoffee\.com|liberapay\.com|firer\.at)$/i;
-// SETUP_GUIDE_URL's QR code (1 = dark), drawn from boxes on the Info view, as a picture there
-// didn't reliably show. Made with: qrencode -t ASCII -m 0 -l Q 'https://firer.at/fvp'
-var SETUP_GUIDE_QR = [
-  '1111111011000011001111111',
-  '1000001000111111001000001',
-  '1011101010110001001011101',
-  '1011101011110010001011101',
-  '1011101000000101001011101',
-  '1000001011001001001000001',
-  '1111111010101010101111111',
-  '0000000011010001000000000',
-  '0101011111110110011101101',
-  '0010000010111110111000001',
-  '0100001011011110100100011',
-  '1000100001000111010010000',
-  '1110111110011010111001011',
-  '0101000110101000001101101',
-  '1000001100001010111110101',
-  '0110010111111100111010010',
-  '1111011001000011111111100',
-  '0000000011100101100011001',
-  '1111111010100001101011011',
-  '1000001011101101100011110',
-  '1011101000101010111111001',
-  '1011101010000001100111100',
-  '1011101001011110000110101',
-  '1000001011100010110001000',
-  '1111111001110111111100011'
-];
-// Sources whose site can be opened in a browser window beside the panel (Browse, site-browser.js).
-var BROWSE_SITES = ['shoutcast', 'internetradio', 'tubi'];
-// What Search can search, in the order its dropdown lists them.
-var SEARCH_SOURCES = {
-  youtube: { label: 'YouTube', status: 'Searching YouTube.' },
-  archive: { label: 'Archive Films', status: 'Searching Internet Archive films and TV.' },
-  tubi: { label: 'Tubi', status: 'Searching Tubi. The first search takes a few seconds.' },
-  nasa: { label: 'NASA+', status: 'Searching NASA+.' },
-  eso: { label: 'ESO', status: "Searching ESO's videos." },
-  esodome: { label: 'ESO Fulldome', status: "Searching ESO's fulldome videos, for domes." },
-  shoutcast: { label: 'Shoutcast', status: "Searching Shoutcast's radio stations." },
-  radiobrowser: { label: 'Radio Browser', status: "Searching Radio Browser's radio stations." },
-  somafm: { label: 'SomaFM', status: "Searching SomaFM's radio channels. Search somafm to see them all." },
-  internetradio: { label: 'internet-radio.com', status: "Searching internet-radio.com's radio stations." },
-  // A room on screen.sdq.st, by its code or a link to it. Only with untrusted-links, as screen
-  // shares can't play without it (see searchSources).
-  screen: { label: 'Screen Share', status: 'Searching screen.sdq.st: type a room code, or paste its link.' }
-};
-// How to share a screen with screen.sdq.st, shown on Search while Screen Share is picked and there
-// are no results: the page to open on the PC, and the link a room's name gives.
-var SCREEN_SHARE_PUBLISH = 'https://screen.sdq.st:8443/publish.html?room=YOURNAME&fps=30&width=1920&height=1080';
-var SCREEN_SHARE_WATCH = 'https://screen.sdq.st:8443/?room=YOURNAME';
-// The server works on 3 list previews at a time per connection and refuses more, so the rest wait.
-/** Where Browse's window can go round the panel, in the order Move Browser takes them. */
-var BROWSE_PLACES = ['right', 'left', 'front'];
-// The hot pink button that points new viewers at the Search tab (see pulseSearchNudge): its fill
-// and its glowing edge, in step, deep then bright.
-var SEARCH_NUDGE_PINKS = ['#ff1493', '#ff4fb0'];
-var SEARCH_NUDGE_GLOWS = ['#ff80c8', '#ffd6ee'];
-// How long Browse waits for the server to say whether a station can play before asking again.
-var RADIO_CHECK_RETRY_MS = 15000;
-var LIST_PREVIEWS_AT_ONCE = 3;
-// A list preview older than this is loaded again when it's next shown (the server re-reads lists
-// after 5 minutes too), and a request with no reply after LIST_REPLY_MS is given up on.
-var LIST_FRESH_MS = 5 * 60 * 1000;
-var LIST_REPLY_MS = 120000;
-// The progress bar's width in pixels is the panel's (W) less PROGRESS_SPARE: its padding and
-// borders (42), the now-playing card's padding (28), the time label (190) and the gap before the
-// bar (10). A long time (a live stream months in) widens the label and narrows the bar (see
-// setTimeText).
-var PROGRESS_SPARE = 270;
-var TIME_WIDTH = 190;
-// Added to thumbnail links, new each time the space loads. Unity keeps the pictures it has
-// downloaded for as long as the client runs (UIElementBridge's texture cache) and never checks one
-// is still there, so after a rejoin a cached link can show nothing and never download again.
-var THUMB_VISIT = Date.now().toString(36);
-// Symbols drawn as pictures (public/assets/icons, served from the assets host) when a button's or label's text starts with
-// one (see setIconText): pause, cross, crown (the host), menu, fade, hand.
-var ICON_FILES = { '\u275A\u275A': 'pause', '\u2715': 'close', '\u265B': 'host', '\u2630': 'menu', '\u25D4': 'fade', '\u261A': 'hand' };
-var ICON_TINTS = { '#80deea': '-80deea', '#ffd54f': '-ffd54f' };
-var ICON_START = /^(\u275A\u275A|[\u2715\u265B\u2630\u25D4\u261A])\s?([\s\S]*)$/;
-// What the panel shows for those symbols in the middle of a sentence, where a picture can't go:
-// pause bars, cross, crown (the host), menu, fade, pointing hand.
-var PLAIN_SYMBOLS = { '\u275A': '|', '\u2715': '\u00D7', '\u265B': '\u25C9', '\u2630': '=', '\u25D4': '~', '\u261A': '\u25C0' };
+var __fvpPlaylistPanel = (() => {
+  var __defProp = Object.defineProperty;
+  var __defProps = Object.defineProperties;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropDescs = Object.getOwnPropertyDescriptors;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __getOwnPropSymbols = Object.getOwnPropertySymbols;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __propIsEnum = Object.prototype.propertyIsEnumerable;
+  var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+  var __spreadValues = (a, b) => {
+    for (var prop in b || (b = {}))
+      if (__hasOwnProp.call(b, prop))
+        __defNormalProp(a, prop, b[prop]);
+    if (__getOwnPropSymbols)
+      for (var prop of __getOwnPropSymbols(b)) {
+        if (__propIsEnum.call(b, prop))
+          __defNormalProp(a, prop, b[prop]);
+      }
+    return a;
+  };
+  var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// ---- The Altspace UI Kit (SDK 4.0.29 and an app that has it; see docs/components/ui-kit.md in the
-// creator SDK). Buttons are the kit's pill and round buttons, and the symbols that start a button's
-// text become the kit's icons. An app without the kit gets the menu page instead (see
-// Core.shouldUsePlaylistPanel).
-//
-// The symbol at the start of a button's text, and the icon it becomes: a name from the kit's icon
-// set, or 'fvp:name' for one of ours (public/assets/kit-icons, white Material icons like the kit's,
-// tinted by the kit). Longest first, so '\u25B6|' isn't read as '\u25B6'.
-var KIT_SYMBOLS = [
-  ['\u275A\u275A \u25B6', 'pause'], ['\u25C0\u25C0 \u25B6\u25B6', 'fvp:fast-forward'],
-  ['\u25C0\u25C0', 'fvp:fast-rewind'], ['\u25B6\u25B6', 'fvp:fast-forward'],
-  ['|\u25C0', 'fvp:skip-previous'], ['\u25B6|', 'fvp:skip-next'], ['\u275A\u275A', 'pause'],
-  ['\u25B2 \u25BC', 'chevron-up'], ['\u2B06 \u2B07', 'chevron-up'],
-  ['\u25B6', 'play'], ['\u25A0', 'stop'], ['\u2715', 'close'], ['\u2713', 'check'], ['+', 'add'], ['\u2212', 'remove'],
-  ['\u2B06', 'chevron-up'], ['\u2B07', 'chevron-down'], ['\u25B2', 'chevron-up'], ['\u25BC', 'chevron-down'],
-  ['\u21BB', 'refresh'], ['\u21C4', 'fvp:swap'], ['\u2605', 'bookmark-add'], ['\u2606', 'bookmark'],
-  ['\u266A', 'mic'], ['\u266B', 'volume-up'], ['\u260E', 'smartphone'], ['\u265B', 'crown'],
-  ['\u2630', 'menu'], ['\u24D8', 'info'], ['\u21A9', 'arrow-back'], ['\u25C9', 'location'],
-  ['\u21E4', 'fvp:first-page'], ['\u21E5', 'fvp:last-page'],
-  ['\u2039', 'chevron-left'], ['\u203A', 'chevron-right'], ['\u25A3', 'fullscreen'], ['\u25D4', 'tune'], ['\u261A', 'back-hand']
-];
-// The colours the panel's code gives buttons, and the kit button look each becomes.
-var KIT_VARIANTS = {
-  '#2e7d32': 'primary', '#1565c0': 'primary', '#00897b': 'primary',
-  '#c62828': 'danger',
-  '#6a1b9a': 'outline', '#4a148c': 'outline', '#ad1457': 'outline', '#5d2a2a': 'outline'
-};
-// Styles a kit button keeps from the ones it is given: where it sits and how big it is. Its colours,
-// font, padding and corners are the kit's.
-var KIT_LAYOUT_KEYS = ['display', 'width', 'minWidth', 'maxWidth', 'flexGrow', 'flexShrink', 'flexBasis', 'alignSelf',
-  'marginLeft', 'marginRight', 'marginTop', 'marginBottom', 'position', 'left', 'right', 'top', 'bottom'];
-// The panel's own surfaces and text in each theme, from the kit's tokens (dark is the kit's own).
-// A script can't change the kit's tokens, so these are set on the panel's plain elements; kit
-// controls keep their own look in both.
-var THEMES = {
-  dark: {
-    page: 'rgba(28, 28, 28, 0.97)', line: 'rgb(60, 60, 66)', card: 'rgb(36, 36, 40)',
-    row: 'rgb(50, 50, 50)', rowAlt: 'rgb(44, 44, 50)', rowWaiting: 'rgba(200, 150, 40, 0.22)', rowMine: 'rgba(46, 160, 92, 0.22)',
-    rowPreview: 'rgba(66, 120, 200, 0.25)', rowAdded: 'rgba(46, 160, 92, 0.16)', track: 'rgb(70, 70, 78)', thumb: 'rgb(30, 32, 40)',
-    text: 'rgb(245, 245, 250)', text2: 'rgb(210, 214, 224)', muted: 'rgb(150, 154, 170)', gold: 'rgb(245, 214, 138)'
-  },
-  light: {
-    page: 'rgba(244, 245, 249, 0.98)', line: 'rgb(208, 211, 220)', card: 'rgb(255, 255, 255)',
-    row: 'rgb(232, 235, 241)', rowAlt: 'rgb(224, 228, 236)', rowWaiting: 'rgba(200, 150, 40, 0.28)', rowMine: 'rgba(46, 160, 92, 0.24)',
-    rowPreview: 'rgba(66, 120, 200, 0.22)', rowAdded: 'rgba(46, 160, 92, 0.18)', track: 'rgb(200, 204, 214)', thumb: 'rgb(30, 32, 40)',
-    text: 'rgb(24, 24, 30)', text2: 'rgb(56, 60, 72)', muted: 'rgb(100, 106, 122)', gold: 'rgb(150, 105, 10)'
+  // src/playlist-panel/index.ts
+  var index_exports = {};
+  __export(index_exports, {
+    ACCENTS: () => ACCENTS,
+    FirePlaylistPanel: () => FirePlaylistPanel
+  });
+
+  // src/playlist-panel/constants.ts
+  var LIST_WINDOW = 20;
+  var RESOLUTION_SLOW = 3840;
+  var DRAG_BAR_W = 440;
+  var DRAG_BAR_H = 44;
+  var DRAG_GRIP_IDLE = "#9a9aa0";
+  var DRAG_GRIP_HOVER = "#d8d8de";
+  var CATCH_PX = 512;
+  var CATCH_W_M = 3;
+  var CATCH_DEPTH_M = 0.3;
+  var FIRST_ROWS = 8;
+  var ROW_CHUNK = 4;
+  var SEARCH_CACHE_SIZE = 10;
+  var SEARCH_CACHE_MS = 6 * 60 * 60 * 1e3;
+  var SPEAK_ENABLED = false;
+  var QR_MODULE_PX = 9;
+  var QR_MARGIN = 3;
+  var SETUP_GUIDE_URL = "https://firer.at/fvp";
+  var DONATE_URL = "https://firer.at/donate/?embed=1";
+  var DONATE_PAGE_W = 1200;
+  var DONATE_PAGE_H = 760;
+  var LOG_SHOWN = 40;
+  var DONATE_FRONT_M = 0.15;
+  var DONATE_SAFE_HOSTS = /(^|\.)(ko-fi\.com|paypal\.me|paypal\.com|patreon\.com|buymeacoffee\.com|liberapay\.com|firer\.at)$/i;
+  var SETUP_GUIDE_QR = [
+    "1111111011000011001111111",
+    "1000001000111111001000001",
+    "1011101010110001001011101",
+    "1011101011110010001011101",
+    "1011101000000101001011101",
+    "1000001011001001001000001",
+    "1111111010101010101111111",
+    "0000000011010001000000000",
+    "0101011111110110011101101",
+    "0010000010111110111000001",
+    "0100001011011110100100011",
+    "1000100001000111010010000",
+    "1110111110011010111001011",
+    "0101000110101000001101101",
+    "1000001100001010111110101",
+    "0110010111111100111010010",
+    "1111011001000011111111100",
+    "0000000011100101100011001",
+    "1111111010100001101011011",
+    "1000001011101101100011110",
+    "1011101000101010111111001",
+    "1011101010000001100111100",
+    "1011101001011110000110101",
+    "1000001011100010110001000",
+    "1111111001110111111100011"
+  ];
+  var BROWSE_SITES = [
+    "youtube",
+    "twitch",
+    "vimeo",
+    "tubi",
+    "archive",
+    "loc",
+    "nasa",
+    "eso",
+    "esodome",
+    "bilibili",
+    "owncast",
+    "peertube",
+    "soundcloud",
+    "audiomack",
+    "audius",
+    "archiveaudio",
+    "beatsaver",
+    "mixcloud",
+    "hayasaka",
+    "monochrome",
+    "amhook",
+    "fantastic",
+    "shoutcast",
+    "radiobrowser",
+    "somafm",
+    "internetradio",
+    "rcast",
+    "ondacast"
+  ];
+  var SITE_SEARCHES = ["soundcloud", "audiomack", "twitch", "vimeo", "loc", "bilibili", "rcast", "ondacast"];
+  var SEARCH_SOURCES = {
+    youtube: { label: "YouTube", group: "Video" },
+    archive: { label: "Archive Films", group: "Video" },
+    // Only where titles for adults are allowed, as its videos have no ratings (see searchSources).
+    bilibili: { label: "Bilibili", group: "Video" },
+    eso: { label: "ESO", group: "Video" },
+    esodome: { label: "ESO Fulldome", icon: "eso", group: "Video" },
+    loc: { label: "Library of Congress", group: "Video" },
+    nasa: { label: "NASA+", group: "Video" },
+    owncast: { label: "Owncast", group: "Video" },
+    peertube: { label: "PeerTube", group: "Video" },
+    // A room on screen.sdq.st, by its code or a link to it. Only with untrusted-links, as screen
+    // shares can't play without it (see searchSources).
+    screen: { label: "Screen Share", group: "Video" },
+    tubi: { label: "Tubi", group: "Video" },
+    twitch: { label: "Twitch", group: "Video" },
+    vimeo: { label: "Vimeo", group: "Video" },
+    archiveaudio: { label: "Archive Music", icon: "archive", group: "Music" },
+    audiomack: { label: "Audiomack", group: "Music" },
+    amhook: { label: "am-hook", group: "Music" },
+    audius: { label: "Audius", group: "Music" },
+    beatsaver: { label: "BeatSaver", group: "Music" },
+    fantastic: { label: "Fantastic", group: "Music" },
+    hayasaka: { label: "Hayasaka", group: "Music" },
+    mixcloud: { label: "Mixcloud", group: "Music" },
+    monochrome: { label: "Monochrome", group: "Music", unreliable: true },
+    soundcloud: { label: "SoundCloud", group: "Music" },
+    internetradio: { label: "internet-radio.com", group: "Radio" },
+    ondacast: { label: "OndaCast", group: "Radio" },
+    radiobrowser: { label: "Radio Browser", group: "Radio" },
+    rcast: { label: "Rcast", group: "Radio" },
+    shoutcast: { label: "Shoutcast", group: "Radio" },
+    somafm: { label: "SomaFM", group: "Radio" }
+  };
+  var SOURCE_GROUPS = ["Video", "Music", "Radio"];
+  var SOURCE_COLUMNS = 6;
+  var SOURCE_LINES = 5;
+  var SCREEN_SHARE_PUBLISH = "https://screen.sdq.st:8443/publish.html?room=YOURNAME&fps=30&width=1920&height=1080";
+  var SCREEN_SHARE_WATCH = "https://screen.sdq.st:8443/?room=YOURNAME";
+  var BROWSE_PLACES = ["right", "left", "front"];
+  var SEARCH_NUDGE_PINKS = ["#ff1493", "#ff4fb0"];
+  var SEARCH_NUDGE_GLOWS = ["#ff80c8", "#ffd6ee"];
+  var RADIO_CHECK_RETRY_MS = 15e3;
+  var LIST_PREVIEWS_AT_ONCE = 3;
+  var LIST_FRESH_MS = 5 * 60 * 1e3;
+  var LIST_REPLY_MS = 12e4;
+  var PROGRESS_SPARE = 270;
+  var TIME_WIDTH = 190;
+  var THUMB_VISIT = Date.now().toString(36);
+  var ICON_FILES = {
+    "❚❚": "pause",
+    "✕": "close",
+    "♛": "host",
+    "☰": "menu",
+    "◔": "fade",
+    "☚": "hand"
+  };
+  var ICON_TINTS = { "#80deea": "-80deea", "#ffd54f": "-ffd54f" };
+  var ICON_START = /^(\u275A\u275A|[\u2715\u265B\u2630\u25D4\u261A])\s?([\s\S]*)$/;
+  var PLAIN_SYMBOLS = {
+    "❚": "|",
+    "✕": "×",
+    "♛": "◉",
+    "☰": "=",
+    "◔": "~",
+    "☚": "◀"
+  };
+  var KIT_SYMBOLS = [
+    ["❚❚ ▶", "pause"],
+    ["◀◀ ▶▶", "fvp:fast-forward"],
+    ["◀◀", "fvp:fast-rewind"],
+    ["▶▶", "fvp:fast-forward"],
+    ["|◀", "fvp:skip-previous"],
+    ["▶|", "fvp:skip-next"],
+    ["❚❚", "pause"],
+    ["▲ ▼", "chevron-up"],
+    ["⬆ ⬇", "chevron-up"],
+    ["▶", "play"],
+    ["■", "stop"],
+    ["✕", "close"],
+    ["✓", "check"],
+    ["+", "add"],
+    ["−", "remove"],
+    ["⬆", "chevron-up"],
+    ["⬇", "chevron-down"],
+    ["▲", "chevron-up"],
+    ["▼", "chevron-down"],
+    ["↻", "refresh"],
+    ["⇄", "fvp:swap"],
+    ["★", "bookmark-add"],
+    ["☆", "bookmark"],
+    ["♪", "mic"],
+    ["♫", "volume-up"],
+    ["☎", "smartphone"],
+    ["♛", "crown"],
+    ["☰", "menu"],
+    ["ⓘ", "info"],
+    ["↩", "arrow-back"],
+    ["◉", "location"],
+    ["⇤", "fvp:first-page"],
+    ["⇥", "fvp:last-page"],
+    ["‹", "chevron-left"],
+    ["›", "chevron-right"],
+    ["▣", "fullscreen"],
+    ["◔", "tune"],
+    ["☚", "back-hand"]
+  ];
+  var KIT_VARIANTS = {
+    "#2e7d32": "primary",
+    "#1565c0": "primary",
+    "#00897b": "primary",
+    "#c62828": "danger",
+    "#6a1b9a": "outline",
+    "#4a148c": "outline",
+    "#ad1457": "outline",
+    "#5d2a2a": "outline"
+  };
+  var KIT_LAYOUT_KEYS = [
+    "display",
+    "width",
+    "minWidth",
+    "maxWidth",
+    "flexGrow",
+    "flexShrink",
+    "flexBasis",
+    "alignSelf",
+    "marginLeft",
+    "marginRight",
+    "marginTop",
+    "marginBottom",
+    "position",
+    "left",
+    "right",
+    "top",
+    "bottom"
+  ];
+  var THEMES = {
+    dark: {
+      page: "rgba(28, 28, 28, 0.97)",
+      line: "rgb(60, 60, 66)",
+      card: "rgb(36, 36, 40)",
+      row: "rgb(50, 50, 50)",
+      rowAlt: "rgb(44, 44, 50)",
+      rowWaiting: "rgba(200, 150, 40, 0.22)",
+      rowMine: "rgba(46, 160, 92, 0.22)",
+      rowPreview: "rgba(66, 120, 200, 0.25)",
+      rowAdded: "rgba(46, 160, 92, 0.16)",
+      track: "rgb(70, 70, 78)",
+      thumb: "rgb(30, 32, 40)",
+      text: "rgb(245, 245, 250)",
+      text2: "rgb(210, 214, 224)",
+      muted: "rgb(150, 154, 170)",
+      gold: "rgb(245, 214, 138)"
+    },
+    light: {
+      page: "rgba(244, 245, 249, 0.98)",
+      line: "rgb(208, 211, 220)",
+      card: "rgb(255, 255, 255)",
+      row: "rgb(232, 235, 241)",
+      rowAlt: "rgb(224, 228, 236)",
+      rowWaiting: "rgba(200, 150, 40, 0.28)",
+      rowMine: "rgba(46, 160, 92, 0.24)",
+      rowPreview: "rgba(66, 120, 200, 0.22)",
+      rowAdded: "rgba(46, 160, 92, 0.18)",
+      track: "rgb(200, 204, 214)",
+      thumb: "rgb(30, 32, 40)",
+      text: "rgb(24, 24, 30)",
+      text2: "rgb(56, 60, 72)",
+      muted: "rgb(100, 106, 122)",
+      gold: "rgb(150, 105, 10)"
+    }
+  };
+  var THEME_COLOURS = {
+    backgroundColor: {
+      "rgba(18, 18, 24, 0.96)": "page",
+      "#23232d": "card",
+      "#311b4f": "card",
+      "#2a2a33": "row",
+      "#31313c": "rowAlt",
+      "#37474f": "row",
+      "#37404a": "rowAlt",
+      "#3949ab": "rowCurrent",
+      "#283593": "rowCurrent",
+      "#4a3f1e": "rowWaiting",
+      "#4e342e": "rowWaiting",
+      "#2e4a3a": "rowMine",
+      "#1e3a5f": "rowPreview",
+      "#1a237e": "rowPreview",
+      "#1b3a2a": "rowAdded",
+      "#444444": "track",
+      "#000000": "thumb",
+      "#e53935": "accent"
+    },
+    borderColor: { "#555555": "line", "#ab47bc": "accent" },
+    color: {
+      "#ffffff": "text",
+      "#cccccc": "text2",
+      "#eeeeee": "text2",
+      "#e1bee7": "text2",
+      "#bbbbbb": "muted",
+      "#aaaaaa": "muted",
+      "#999999": "muted",
+      "#888888": "muted",
+      "#80deea": "accentText",
+      "#ffd54f": "gold",
+      "#ffcc66": "gold"
+    }
+  };
+  var ACCENTS = {
+    teal: { name: "Teal", kit: "", colour: "rgb(45, 140, 143)", bright: "rgb(120, 220, 222)" },
+    violet: { name: "Violet", kit: "alt-theme--violet", colour: "rgb(139, 92, 246)", bright: "rgb(196, 181, 253)" },
+    amber: { name: "Amber", kit: "alt-theme--amber", colour: "rgb(200, 150, 40)", bright: "rgb(240, 196, 92)" },
+    rose: { name: "Rose", kit: "alt-theme--rose", colour: "rgb(214, 74, 122)", bright: "rgb(248, 168, 198)" },
+    red: { name: "Red", kit: "alt-theme--rose", colour: "rgb(198, 48, 48)", bright: "rgb(240, 130, 130)", own: true },
+    green: { name: "Green", kit: "", colour: "rgb(46, 150, 82)", bright: "rgb(110, 214, 140)", own: true },
+    blue: { name: "Blue", kit: "alt-theme--violet", colour: "rgb(40, 110, 214)", bright: "rgb(130, 180, 250)", own: true }
+  };
+  var LIGHT_ROW_TINTS = {
+    rowWaiting: "rgb(98, 76, 30)",
+    rowMine: "rgb(30, 82, 54)",
+    rowPreview: "rgb(34, 62, 106)",
+    rowAdded: "rgb(30, 72, 50)"
+  };
+  var KIT_BUTTON_COLOURS = {
+    primary: "",
+    secondary: "rgb(50, 50, 56)",
+    danger: "rgb(190, 64, 64)",
+    warning: "rgb(200, 150, 40)",
+    outline: "rgba(0, 0, 0, 0)",
+    ghost: "rgba(0, 0, 0, 0)"
+  };
+
+  // src/lyrics/feed.ts
+  var HAS_WORDS = /karaoke|lyric|sing[ -]?along|with words|カラオケ|歌詞|歌词|伴奏|노래방|가사|\bletras?\b|\bparoles\b|\btesto\b|караоке|текст/i;
+  var NOT_SONGS = ["sdq", "vdoninja", "image", "radio", "twitch", "mpegts", "mixcloud", "owncast"];
+  var SONG_SITES = ["beatsaver", "soundcloud", "audiomack", "audius", "hayasaka", "monochrome", "amhook"];
+  var SOUND_FILE = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
+  var NEXT_EARLY_MS = 6e3;
+  var RETRY_MS = 15e3;
+  var MAX_TRIES = 4;
+  function wantsLyrics(video, mode, karaoke) {
+    if (!video || !video.link || !video.title || video.live || !mode || mode === "off") return false;
+    const media = window.MediaSources ? window.MediaSources.detect(video.link) : null;
+    const type = media ? media.type || "" : "";
+    if (NOT_SONGS.includes(type)) return false;
+    const sound = type === "file" && SOUND_FILE.test(video.link.split(/[?#]/)[0]);
+    return mode === "on" || SONG_SITES.includes(type) || karaoke && (sound || !HAS_WORDS.test(video.title));
   }
-};
-// The colours the panel's code gives its plain elements, and the theme colour each becomes, by style.
-var THEME_COLOURS = {
-  backgroundColor: {
-    'rgba(18, 18, 24, 0.96)': 'page', '#23232d': 'card', '#311b4f': 'card', '#2a2a33': 'row', '#31313c': 'rowAlt', '#37474f': 'row',
-    '#37404a': 'rowAlt', '#3949ab': 'rowCurrent', '#283593': 'rowCurrent', '#4a3f1e': 'rowWaiting', '#4e342e': 'rowWaiting',
-    '#2e4a3a': 'rowMine', '#1e3a5f': 'rowPreview', '#1a237e': 'rowPreview', '#1b3a2a': 'rowAdded', '#444444': 'track',
-    '#000000': 'thumb', '#e53935': 'accent'
-  },
-  borderColor: { '#555555': 'line', '#ab47bc': 'accent' },
-  color: {
-    '#ffffff': 'text', '#cccccc': 'text2', '#eeeeee': 'text2', '#e1bee7': 'text2',
-    '#bbbbbb': 'muted', '#aaaaaa': 'muted', '#999999': 'muted', '#888888': 'muted',
-    '#80deea': 'accentText', '#ffd54f': 'gold', '#ffcc66': 'gold'
+  function lyricsAt(song, ms) {
+    const lines = song.lines;
+    let at = -1;
+    while (at + 1 < lines.length && lines[at + 1][0] <= ms) at++;
+    const current = at >= 0 && ms < lines[at][1] ? lines[at] : null;
+    const after = lines[at + 1];
+    const next = after && (current || after[0] - ms <= NEXT_EARLY_MS) ? after[2] : "";
+    const name = song.track.toLowerCase().includes(song.artist.toLowerCase()) ? song.track : `${song.artist} - ${song.track}`;
+    const credit = at < 0 ? `♪ ${name} (lyrics from ${song.from || "LRCLIB"})` : "";
+    if (!current && !next && !credit) return null;
+    let sung = -1;
+    if (current && current[3]) {
+      sung = 0;
+      for (const w of current[3]) if (w[0] <= ms) sung += w[1].length;
+      sung = Math.min(sung, current[2].length);
+    }
+    return { line: current ? current[2] : "", sung, next, credit };
   }
-};
-// Accent colours. The first four are the kit's own (its accent classes, so its tabs, dropdowns and
-// switches follow); the rest are set on the panel's primary buttons, which then lose the kit's
-// hover colour, and use the nearest kit class for the rest.
-var ACCENTS = {
-  teal: { name: 'Teal', kit: '', colour: 'rgb(45, 140, 143)', bright: 'rgb(120, 220, 222)' },
-  violet: { name: 'Violet', kit: 'alt-theme--violet', colour: 'rgb(139, 92, 246)', bright: 'rgb(196, 181, 253)' },
-  amber: { name: 'Amber', kit: 'alt-theme--amber', colour: 'rgb(200, 150, 40)', bright: 'rgb(240, 196, 92)' },
-  rose: { name: 'Rose', kit: 'alt-theme--rose', colour: 'rgb(214, 74, 122)', bright: 'rgb(248, 168, 198)' },
-  red: { name: 'Red', kit: 'alt-theme--rose', colour: 'rgb(198, 48, 48)', bright: 'rgb(240, 130, 130)', own: true },
-  green: { name: 'Green', kit: '', colour: 'rgb(46, 150, 82)', bright: 'rgb(110, 214, 140)', own: true },
-  blue: { name: 'Blue', kit: 'alt-theme--violet', colour: 'rgb(40, 110, 214)', bright: 'rgb(130, 180, 250)', own: true }
-};
-// The kit's button colours, to put back on a primary button when an accent of our own is changed
-// for one of the kit's (see kitVariant).
-// On the light theme list rows stay dark (as the kit's buttons on them are): these
-// are the tinted rows' colours there.
-var LIGHT_ROW_TINTS = { rowWaiting: 'rgb(98, 76, 30)', rowMine: 'rgb(30, 82, 54)', rowPreview: 'rgb(34, 62, 106)', rowAdded: 'rgb(30, 72, 50)' };
-var KIT_BUTTON_COLOURS = { primary: '', secondary: 'rgb(50, 50, 56)', danger: 'rgb(190, 64, 64)', warning: 'rgb(200, 150, 40)', outline: 'rgba(0, 0, 0, 0)', ghost: 'rgba(0, 0, 0, 0)' };
-var FirePlaylistPanel = class {
-  constructor(core) {
-    this.core = core;
-    this.karaoke = !!core.isKaraoke;
-    // The panel's resolution in pixels. It is laid out on fewer pixels than its size in the world
-    // would suggest, so everything on it comes out bigger: the kit's controls are sized for a panel
-    // seen closer up, and its text sizes are its own (a script can't change them), so this is what
-    // makes them easy to read in VR.
-    this.W = 1080;
-    this.H = 855;
-    this.tab = 'playlist';    // 'playlist' (the singer queue in karaoke mode) | 'lists' | 'search'
-    // Where each tab's rows start, as an item index (see LIST_WINDOW).
-    this.page = 0;
-    this.searchPage = 0;
-    this.listsPage = 0;
-    // Saved lists (the Lists tab): the snippet's playlist and playlists settings, plus links
-    // opened from Add by link this visit. listData holds what the server sent for each.
-    this.savedLists = null;
-    this.extraLists = [];
-    this.listData = new Map();
-    this.listQueue = []; // list ids waiting to be asked for (see pumpLists)
-    this.listsOut = new Map(); // list id -> when it was asked for, still waiting for a reply
-    this.listsSocket = null;
-    this.searchId = 0; // the latest search's ID: only its reply is shown (see doSearch)
-    this.openListId = null;
-    this.searchResults = [];
-    this.searchHidden = 0; // results left out as titles for adults (see the note under the results)
-    this.searchQuery = '';
-    this.searchSource = 'youtube'; // a key of SEARCH_SOURCES
-    // Recent searches, kept on this device (like the full playlist page did).
-    this.recentKey = `recent${this.karaoke ? 'Karaoke' : 'Playlist'}Searches`;
-    this.recentSearches = this.loadRecent();
-    // Results of recent successful searches, kept on this device so going back to one shows it
-    // straight away instead of searching again.
-    // (Version 2: kept per mature-links setting. Older results weren't, so they're dropped.)
-    try { localStorage.removeItem(`fvpSearchCache${this.karaoke ? 'Karaoke' : ''}`); } catch (e) {}
-    this.searchCacheKey = `fvpSearchCache2${this.karaoke ? 'Karaoke' : ''}`;
-    this.pendingSearchKey = null;
-    this.restoreLastSearch();
-    // Lists this viewer saved from a link, kept on this device for this world.
-    // The world's room, not a private instance's (core.js joinInstanceRoom): the same lists in every
-    // instance of the world.
-    this.userListsKey = `fvpSavedLists:${(core.params && (core.params['world-instance'] || core.params.instance)) || ''}`;
-    // Where they were kept before the room took in the space's address (core.js setRoom).
-    // In a private instance, the world's old code (core.js joinInstanceRoom), not the room's (none).
-    const legacyLists = core.params && (core.params['world-legacy-instance'] || core.params['legacy-instance']);
-    this.legacyListsKey = legacyLists ? `fvpSavedLists:${legacyLists}` : null;
-    this.userLists = this.loadUserLists();
-    // A pasted playlist waiting for its Replace / Add All / Save choice.
-    this.pendingList = null;
-    this.visible = false;
-    this.built = false;
-    this.failed = false;
-    this.clockSkew = 0;
-    this.cache = new Map();
-    this.iconParts = new Map(); // elements whose text starts with a picture icon (see setIconText)
-    this.renderTimer = null;
-    this.tickTimer = null;
-    this.statusTimer = null;
-    this.view = 'main';       // 'main' | 'more' | 'info'
-    this.autoSync = false;
-    this.seekQuery = '';
-    this.linkQuery = '';
-    this.pendingReplacement = null;
-    this.searchTimer = null;
-    // The theme and accent picked on this device, and the panel's language.
-    this.theme = this.loadSetting('fvpPanelTheme', Object.keys(THEMES), 'dark');
-    this.accent = this.loadSetting('fvpPanelAccent', Object.keys(ACCENTS), 'teal');
-    this.themedEls = new Set(); // elements with a colour that follows the theme (see themed)
-    this.textEls = new Set();   // elements with text, put in the new language when it changes
-    this.kitButtons = new Set();
-    this.i18n = typeof FvpI18n !== 'undefined' ? new FvpI18n(name => core.setupScript(null, name)) : null;
-    this.onMessageFn = msg => this.onMessage(msg);
-    core.addMessageListener(this.onMessageFn);
+  var LyricsFeed = class {
+    /** `base`: the server's address, as the world's own page is on another site. `onLoad`: called once lyrics come, or none do. */
+    constructor(base, onLoad) {
+      this.base = base;
+      this.onLoad = onLoad;
+      this.key = "";
+      this.song = null;
+      this.offset = 0;
+      this.tries = 0;
+      this.looked = false;
+    }
+    /** The video playing now, or null when it shows no lyrics. Looks its lyrics up when it's a new one. */
+    follow(video) {
+      const chosen = video && video.lyrics || {};
+      this.offset = Number(chosen.offset) || 0;
+      const key = video ? JSON.stringify([video.link, video.title, video.duration || 0, chosen.id || 0]) : "";
+      if (key === this.key) return;
+      const same = !!video && !!this.key && JSON.parse(this.key)[0] === video.link;
+      this.key = key;
+      if (!same) this.song = null;
+      this.looked = false;
+      this.tries = 0;
+      clearTimeout(this.timer);
+      if (video) this.load(video, chosen.id);
+    }
+    load(video, id) {
+      const key = this.key;
+      const query = `title=${encodeURIComponent(video.title || "")}&duration=${Math.round(Number(video.duration) || 0)}`;
+      fetch(`${this.base}/api/lyrics?${query}${id ? `&id=${id}` : ""}`).then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      }).then((got) => {
+        if (this.key !== key) return;
+        this.song = got && got.found && Array.isArray(got.lines) ? got : null;
+        this.looked = true;
+        if (this.onLoad) this.onLoad();
+        console.log(this.song ? `[Lyrics] "${got.track}" by ${got.artist} from ${got.from || "LRCLIB"}.` : `[Lyrics] None found for "${video.title}".`);
+      }).catch((e) => {
+        if (this.key !== key) return;
+        console.warn("[Lyrics] Couldn't get the lyrics:", e.message);
+        if (++this.tries < MAX_TRIES) this.timer = setTimeout(() => this.load(video, id), RETRY_MS);
+      });
+    }
+    /** Whether the video has lyrics here to show. */
+    get ready() {
+      return !!this.song;
+    }
+    /** Whose words they are and the site they're from; null when none were found, undefined until that's known. */
+    get source() {
+      if (!this.looked) return void 0;
+      const s = this.song;
+      return s && { id: s.id, track: s.track, artist: s.artist, from: s.from || "LRCLIB" };
+    }
+    /** What to show at `seconds` into the video. */
+    at(seconds) {
+      return this.song && Number.isFinite(seconds) ? lyricsAt(this.song, (seconds - this.offset) * 1e3) : null;
+    }
+    stop() {
+      this.key = "";
+      this.song = null;
+      this.looked = false;
+      clearTimeout(this.timer);
+    }
+  };
+
+  // src/playlist-panel/math.ts
+  function vec3(str, def) {
+    const p = String(str || "").trim().split(/[\s,]+/).filter(Boolean).map(Number);
+    if (p.length === 1 && !isNaN(p[0])) return [p[0], p[0], p[0]];
+    return p.length >= 3 && !p.slice(0, 3).some(isNaN) ? p.slice(0, 3) : def;
+  }
+  function toUnityPos([x, y, z]) {
+    return new BS.Vector3(x, y, -z);
+  }
+  function toUnityEuler([x, y, z]) {
+    return new BS.Vector3(-x, -y, z);
+  }
+  function v3(p) {
+    return Array.isArray(p) ? p.slice() : [p.x, p.y, p.z];
+  }
+  function q4(q) {
+    return Array.isArray(q) ? q.slice() : [q.x, q.y, q.z, q.w];
+  }
+  function qInv(q) {
+    return [-q[0], -q[1], -q[2], q[3]];
+  }
+  function qMul(a, b) {
+    return [
+      a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+      a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+      a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+      a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
+    ];
+  }
+  function qEuler(e) {
+    const D = Math.PI / 360;
+    const ax = (i, deg) => {
+      const q = [0, 0, 0, Math.cos(deg * D)];
+      q[i] = Math.sin(deg * D);
+      return q;
+    };
+    const v = Array.isArray(e) ? e : [e.x, e.y, e.z];
+    return qMul(qMul(ax(1, v[1]), ax(0, v[0])), ax(2, v[2]));
+  }
+  function qRotate(q, v) {
+    const p = qMul(qMul(q, [v[0], v[1], v[2], 0]), [-q[0], -q[1], -q[2], q[3]]);
+    return [p[0], p[1], p[2]];
+  }
+  function qToEuler(q) {
+    const [x, y, z, w] = q;
+    const R = 180 / Math.PI;
+    const sx = Math.max(-1, Math.min(1, 2 * (w * x - y * z)));
+    if (Math.abs(sx) > 1 - 1e-9) return new BS.Vector3(Math.sign(sx) * 90, 2 * Math.atan2(y, w) * R, 0);
+    return new BS.Vector3(
+      Math.asin(sx) * R,
+      Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)) * R,
+      Math.atan2(2 * (w * z + x * y), 1 - 2 * (x * x + z * z)) * R
+    );
+  }
+  function poseOf(pos, euler) {
+    const toVec = (p) => Array.isArray(p) ? p.slice() : [p.x, p.y, p.z];
+    return { pos: toVec(pos), q: qEuler(euler) };
+  }
+  function timeCode(seconds) {
+    const secs = Math.max(0, Math.floor(seconds || 0));
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor(secs % 3600 / 60);
+    const s = secs % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+  }
+  function parseTime(str) {
+    const t = String(str || "").trim();
+    if (!t) return null;
+    if (/^\d+(\.\d+)?$/.test(t)) return Number(t);
+    if (!/^\d+(:\d{1,2}){1,2}$/.test(t)) return null;
+    return t.split(":").map(Number).reduce((acc, n) => acc * 60 + n, 0);
+  }
+  function withTimeout(promise, ms, what) {
+    let timer;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms / 1e3}s`)), ms);
+      })
+    ]).finally(() => clearTimeout(timer));
+  }
+  function plainSymbols(text) {
+    return text.replace(/[\u275A\u2715\u265B\u2630\u25D4\u261A]/g, (ch) => PLAIN_SYMBOLS[ch]);
+  }
+  function sourceName(link2) {
+    const m = window.MediaSources ? MediaSources.detect(link2 || "") : null;
+    if (!m) return "";
+    if (m.drive) return "Google Drive";
+    if (/dropbox/i.test(String(link2))) return "Dropbox";
+    if (/archive\.org/i.test(String(link2))) return "archive.org";
+    if (m.bilibili) return "Bilibili";
+    const names = {
+      youtube: "YouTube",
+      twitch: "Twitch",
+      twitchclip: "Twitch clip",
+      vimeo: "Vimeo",
+      vdoninja: "VDO.Ninja",
+      sdq: "Screen share",
+      hls: "Stream",
+      mpegts: "Stream",
+      file: "File",
+      radio: "Radio",
+      tubi: "Tubi",
+      bilibili: "Bilibili",
+      peertube: "PeerTube",
+      owncast: "Owncast",
+      streamable: "Streamable",
+      beatsaver: "BeatSaver",
+      soundcloud: "SoundCloud",
+      audiomack: "Audiomack",
+      mixcloud: "Mixcloud",
+      audius: "Audius",
+      hayasaka: "Hayasaka",
+      monochrome: "Monochrome",
+      amhook: "am-hook",
+      fantastic: "Fantastic",
+      image: "Image"
+    };
+    return names[m.type] || "";
   }
 
-  loadSetting(key, choices, def) {
+  // src/playlist-panel/storage.ts
+  function loadSetting(key, choices, def) {
     try {
       const v = localStorage.getItem(key);
-      return choices.includes(v) ? v : def;
+      return v !== null && choices.includes(v) ? v : def;
     } catch (e) {
       return def;
     }
   }
-  saveSetting(key, value) {
-    try { localStorage.setItem(key, value); } catch (e) {}
-  }
-
-  // ---------------------------------------------------------------- language
-
-  // The translation of an English string, {words} filled in (see i18n.js).
-  tr(text, vars) {
-    if (this.i18n) return this.i18n.tr(text, vars);
-    return vars ? String(text).replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? String(vars[k]) : m)) : text;
-  }
-  // Text for setText: one of the panel's strings in the current language, a symbol in front kept
-  // ("+ Add" is "+" and "Add"). Anything else (a title, a name) stays as it is.
-  trText(text) {
-    if (!this.i18n || this.i18n.lang === 'en' || !text) return text;
-    const whole = this.i18n.lookup(text);
-    if (whole) return whole;
-    const m = /^([^\p{L}\p{N}]+?\s)([\s\S]+)$/u.exec(text);
-    const rest = m && this.i18n.lookup(m[2]);
-    if (rest) return m[1] + rest;
-    // Sentences put together (controlText's), each one of the panel's strings.
-    const parts = text.split(/(?<=[.!?])\s+/);
-    // A string can be more than one sentence, so the longest run that is one is taken each time.
-    const done = [];
-    for (let i = 0; parts.length > 1 && i < parts.length;) {
-      let j = parts.length;
-      while (j > i && !this.i18n.lookup(parts.slice(i, j).join(' '))) j--;
-      if (j === i) return text;
-      done.push(this.i18n.lookup(parts.slice(i, j).join(' ')));
-      i = j;
-    }
-    return done.length ? done.join(' ') : text;
-  }
-  // Switches the panel's language: loads its strings, then sets every text again.
-  async setLanguage(code) {
-    if (!this.i18n) return;
-    let applied;
-    const request = this.i18n.request + 1; // the one use() is about to start
+  function saveSetting(key, value) {
     try {
-      applied = await this.withTimeout(this.i18n.use(code), 8000, 'Loading the panel language');
+      localStorage.setItem(key, value);
     } catch (e) {
-      if (this.i18n.request !== request) return; // a later choice is loading
-      // The language it had stays, and the dropdown shows it again; picking it once more retries.
-      this.i18n.cancel();
-      console.warn(`[PlaylistPanel] Could not load the language ${code}:`, e);
-      if (this.languageDropdown) {
-        const c = this.cache.get(this.languageDropdown);
-        if (c) delete c.value;
-        this.setDropdownValue(this.languageDropdown, this.i18n.lang);
+    }
+  }
+  function withoutMature(panel, items) {
+    return panel.core.allowMature === true ? items : items.filter((item) => !(item && item.mature === true));
+  }
+  function searchSources(panel) {
+    if (panel.karaoke) return ["youtube", "archiveaudio", "audiomack", "audius", "beatsaver", "hayasaka", "monochrome", "soundcloud"];
+    return Object.keys(SEARCH_SOURCES).filter((k) => (k !== "screen" || panel.core.allowUntrusted === true) && (k !== "bilibili" || panel.core.allowMature === true));
+  }
+  function loadRecent(panel) {
+    try {
+      const list = JSON.parse(localStorage.getItem(panel.recentKey) || "[]");
+      return Array.isArray(list) ? list.filter((q) => typeof q === "string" && !!q.trim()).slice(0, 5) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+  function saveRecent(panel, query) {
+    panel.recentSearches = [query, ...panel.recentSearches.filter((q) => q.toLowerCase() !== query.toLowerCase())].slice(0, 5);
+    try {
+      localStorage.setItem(panel.recentKey, JSON.stringify(panel.recentSearches));
+    } catch (e) {
+    }
+  }
+  function searchKey(panel, query, source) {
+    return `${source || "youtube"}:${matureTag(panel)}:${String(query || "").trim().toLowerCase()}`;
+  }
+  function matureTag(panel) {
+    return panel.core.allowMature === true ? "all" : "safe";
+  }
+  function keptResults(panel, hit) {
+    const results = withoutMature(panel, hit.results);
+    return { results, hidden: (Number(hit.hidden) || 0) + hit.results.length - results.length };
+  }
+  function readSearchCache(panel) {
+    try {
+      const all = JSON.parse(localStorage.getItem(panel.searchCacheKey) || "{}");
+      return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+    } catch (e) {
+      return {};
+    }
+  }
+  function cachedSearch(panel, key) {
+    const hit = readSearchCache(panel)[key];
+    if (!hit || !Array.isArray(hit.results) || !hit.results.length) return null;
+    if (Date.now() - (hit.at || 0) > SEARCH_CACHE_MS) return null;
+    return hit;
+  }
+  function saveSearch(panel, key, query, results, hidden) {
+    const all = readSearchCache(panel);
+    all[key] = { query, at: Date.now(), results, hidden: Number(hidden) || 0 };
+    const keys = Object.keys(all).sort((a, b) => (all[b].at || 0) - (all[a].at || 0));
+    keys.slice(SEARCH_CACHE_SIZE).forEach((k) => delete all[k]);
+    try {
+      localStorage.setItem(panel.searchCacheKey, JSON.stringify(all));
+    } catch (e) {
+      try {
+        localStorage.setItem(panel.searchCacheKey, JSON.stringify({ [key]: all[key] }));
+      } catch (e2) {
+      }
+    }
+  }
+  function markShown(panel, key) {
+    const all = readSearchCache(panel);
+    if (!all[key]) return;
+    all[key].shown = Date.now();
+    try {
+      localStorage.setItem(panel.searchCacheKey, JSON.stringify(all));
+    } catch (e) {
+    }
+  }
+  function restoreLastSearch(panel) {
+    const all = readSearchCache(panel);
+    const tag = matureTag(panel);
+    const last = (k) => Math.max(all[k].at || 0, all[k].shown || 0);
+    const newest = Object.keys(all).filter((k) => k.split(":")[1] === tag).sort((a, b) => last(b) - last(a))[0];
+    const hit = newest ? cachedSearch(panel, newest) : null;
+    if (!hit) return;
+    let cleared = 0;
+    try {
+      cleared = Number(localStorage.getItem(`${panel.searchCacheKey}:cleared`)) || 0;
+    } catch (e) {
+    }
+    if (last(newest) <= cleared) return;
+    const kept = keptResults(panel, hit);
+    panel.searchResults = kept.results;
+    panel.searchHidden = kept.hidden;
+    panel.searchQuery = hit.query || "";
+    const source = newest.split(":")[0];
+    if (SEARCH_SOURCES[source] && searchSources(panel).includes(source)) panel.searchSource = source;
+  }
+  function loadUserLists(panel) {
+    try {
+      let saved = localStorage.getItem(panel.userListsKey);
+      if (saved == null && panel.legacyListsKey) saved = localStorage.getItem(panel.legacyListsKey);
+      const list = JSON.parse(saved || "[]");
+      return Array.isArray(list) ? list.filter((l) => !!l && typeof l === "object" && typeof l.id === "string").map((l) => ({ id: l.id, label: String(l.label || "Playlist"), user: true })) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+  function saveUserLists(panel) {
+    try {
+      localStorage.setItem(panel.userListsKey, JSON.stringify(panel.userLists.map((l) => ({ id: l.id, label: l.label }))));
+    } catch (e) {
+    }
+  }
+
+  // src/playlist-panel/saved-lists.ts
+  function listIn(panel, text) {
+    const q = String(text || "").trim();
+    if (!q || panel.karaoke) return null;
+    const id = panel.core.getPlaylistId(q) || (typeof panel.core.getListLink === "function" ? panel.core.getListLink(q) : null);
+    if (!id) return null;
+    return { id, link: q, video: !!panel.core.getId(q) };
+  }
+  function askAboutList(panel, text) {
+    const found = listIn(panel, text);
+    if (!found) return false;
+    const known = panel.listData.get(found.id);
+    if (known && known.state === "ready" && known.station && known.items.length === 1 && Date.now() - known.at < LIST_FRESH_MS) {
+      showStation(panel, known.items[0]);
+      return true;
+    }
+    found.searchId = panel.searchId;
+    panel.pendingList = found;
+    requestList(panel, found.id, false);
+    panel.view = "main";
+    panel.render();
+    return true;
+  }
+  function showStation(panel, item) {
+    panel.pendingList = null;
+    panel.pendingSearchKey = null;
+    panel.onMessage({ path: Commands.SEARCH_RESULTS, data: [item], searchId: ++panel.searchId });
+  }
+  function answerListPrompt(panel, choice) {
+    const found = panel.pendingList;
+    panel.pendingList = null;
+    if (!found || !choice) {
+      panel.render();
+      return;
+    }
+    if (choice === "replace") {
+      replaceWithList(panel, found.id);
+      closeSearch(panel);
+    } else if (choice === "append") {
+      appendList(panel, found.id);
+      closeSearch(panel);
+    } else if (choice === "share") {
+      shareList(panel, found.id);
+    } else if (choice === "save") {
+      saveList(panel, found.id);
+    } else if (choice === "video") {
+      if (!canAdd(panel) && !addWaits(panel)) panel.setStatus("The player is locked: only the host can add videos.");
+      else {
+        send(panel, Commands.ADD_TO_PLAYLIST, found.link);
+        panel.setStatus(addWaits(panel) ? "Asking the host..." : "Adding video...");
+      }
+    }
+    panel.render();
+  }
+  function sharedLists(panel) {
+    const p = panel.core.player;
+    const raw = p && Array.isArray(p.lists) ? p.lists : [];
+    return raw.filter((l) => l && typeof l.link === "string" && typeof l.id === "string").map((l) => {
+      const room = /^room-list:/.test(l.link);
+      return __spreadValues({
+        id: l.link,
+        label: room ? roomListName(panel, l.at) : String(l.title || "Playlist"),
+        shared: l.id,
+        by: l.by && l.by.name ? String(l.by.name) : ""
+      }, room ? { room } : {});
+    });
+  }
+  function roomListName(panel, at) {
+    let when = "";
+    try {
+      when = new Date(Number(at)).toLocaleString(panel.i18n && panel.i18n.lang || void 0, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    } catch (e) {
+    }
+    return panel.tr("Saved playlist, {time}", { time: when });
+  }
+  function saveRoomPlaylist(panel) {
+    if (send(panel, Commands.SAVE_LIST, { playlist: true })) panel.setStatus("Saving the playlist...", 0);
+    else panel.setStatus("Not connected to the server. Reconnecting...", 4e3);
+  }
+  function shareList(panel, id) {
+    if (!canAdd(panel)) {
+      panel.setStatus("The player is locked: only the host can save lists for everyone. Use Save for Me.");
+      return;
+    }
+    send(panel, Commands.SAVE_LIST, { link: id });
+    panel.setStatus("Saving the list for everyone...", 0);
+    panel.view = "main";
+    panel.tab = "lists";
+  }
+  function unshareList(panel, list) {
+    if (!canAdd(panel)) {
+      panel.setStatus("The player is locked: only the host can remove shared lists.");
+      return;
+    }
+    send(panel, Commands.REMOVE_LIST, { id: list.shared });
+    if (panel.openListId === list.id) panel.openListId = null;
+    panel.setStatus("Removed from the shared Lists.");
+  }
+  function saveList(panel, id) {
+    const snippetLists = panel.savedLists || [];
+    if (!panel.userLists.some((l) => l.id === id) && !snippetLists.some((l) => l.id === id)) {
+      const data = panel.listData.get(id);
+      const labelText = data && data.state === "ready" && data.title || (typeof panel.core.listLabel === "function" ? panel.core.listLabel(id) : "Playlist");
+      panel.userLists.push({ id, label: labelText, user: true });
+      saveUserLists(panel);
+    }
+    panel.extraLists = panel.extraLists.filter((l) => l.id !== id);
+    panel.setStatus("Saved to your own Lists, on this device.");
+    panel.view = "main";
+    panel.openListId = null;
+    toggleList(panel, id);
+  }
+  function removeList(panel, id) {
+    panel.userLists = panel.userLists.filter((l) => l.id !== id);
+    saveUserLists(panel);
+    if (panel.openListId === id) panel.openListId = null;
+    panel.setStatus("Removed from your own Lists.");
+    panel.render();
+  }
+  function removeExtraList(panel, id) {
+    panel.extraLists = panel.extraLists.filter((l) => l.id !== id);
+    if (panel.openListId === id) panel.openListId = null;
+    panel.render();
+  }
+  function getLists(panel) {
+    if (!panel.savedLists) {
+      panel.savedLists = typeof panel.core.getSavedLists === "function" ? panel.core.getSavedLists() : [];
+    }
+    const byId = /* @__PURE__ */ new Map();
+    const out = [];
+    panel.savedLists.concat(sharedLists(panel), panel.userLists, panel.extraLists).forEach((l) => {
+      const had = byId.get(l.id);
+      if (!had) {
+        const copy = Object.assign({}, l);
+        byId.set(l.id, copy);
+        out.push(copy);
+      } else if (l.shared && !had.shared) {
+        had.shared = l.shared;
+        had.by = l.by;
+      }
+    });
+    return out;
+  }
+  function listEntries(panel) {
+    const out = [];
+    for (const list of getLists(panel)) {
+      out.push({ kind: "list", list });
+      const data = panel.listData.get(list.id);
+      if (panel.openListId === list.id && data && data.state === "ready" && data.items) {
+        data.items.forEach((item, index) => out.push({ kind: "item", list, item, index }));
+      }
+    }
+    return out;
+  }
+  function loadSavedLists(panel) {
+    getLists(panel).forEach((list) => requestList(panel, list.id, false));
+  }
+  function requestList(panel, id, force) {
+    checkListRequests(panel);
+    if (panel.listsOut.has(id) || panel.listQueue.includes(id) || panel.deviceLists && panel.deviceLists.has(id)) return;
+    const had = panel.listData.get(id);
+    if (had && had.state === "ready" && !had.partial && !force && Date.now() - had.at < LIST_FRESH_MS) return;
+    if (!(had && had.state === "ready")) panel.listData.set(id, { state: "loading", at: Date.now() });
+    if (isTubiSeries(id) && window.isBanter && typeof panel.core.tubiResolver === "function") {
+      loadSeriesHere(panel, id);
+      return;
+    }
+    panel.listQueue.push(id);
+    pumpLists(panel);
+    panel.renderSoon();
+  }
+  function isTubiSeries(link2) {
+    const m = window.MediaSources ? MediaSources.detect(String(link2 || "")) : null;
+    return !!m && m.type === "tubi" && m.kind === "series";
+  }
+  async function loadSeriesHere(panel, id) {
+    const deviceLists = panel.deviceLists = panel.deviceLists || /* @__PURE__ */ new Set();
+    deviceLists.add(id);
+    let list = null;
+    try {
+      const tubi = panel.core.tubiResolver ? await panel.core.tubiResolver() : null;
+      if (tubi) list = await tubi.series(id);
+    } catch (e) {
+      console.warn("[PlaylistPanel] Tubi series on this device failed:", e);
+    }
+    deviceLists.delete(id);
+    if (panel.destroyed) return;
+    if (list && list.items.length) {
+      const items = withoutMature(panel, list.items);
+      if (!items.length && list.mature) {
+        const why = panel.tr("This series is for adults, and this world doesn't allow them.");
+        panel.listData.set(id, { state: "error", error: why });
+        if (panel.openListId === id) panel.setStatus(why, 6e3);
+        panel.renderSoon();
+        return;
+      }
+      if (items.length) {
+        panel.listData.set(id, {
+          state: "ready",
+          at: Date.now(),
+          title: list.title || "",
+          items,
+          skipped: list.items.length - items.length,
+          truncated: !!list.truncated,
+          device: true,
+          partial: !!list.partial
+        });
+        panel.renderSoon();
+        return;
+      }
+    }
+    panel.listQueue.push(id);
+    pumpLists(panel);
+    panel.renderSoon();
+  }
+  function pumpLists(panel) {
+    checkListRequests(panel);
+    const connected = typeof panel.core.connected === "function" ? panel.core.connected() : true;
+    while (connected && panel.listsOut.size < LIST_PREVIEWS_AT_ONCE && panel.listQueue.length) {
+      const id = panel.listQueue.shift();
+      panel.listsOut.set(id, Date.now());
+      send(panel, Commands.LIST_PREVIEW, { id });
+    }
+    scheduleListExpiry(panel);
+  }
+  function scheduleListExpiry(panel) {
+    if (panel.listExpiryTimer) clearTimeout(panel.listExpiryTimer);
+    panel.listExpiryTimer = null;
+    if (panel.destroyed || !panel.listsOut.size) return;
+    const oldest = Math.min(...panel.listsOut.values());
+    panel.listExpiryTimer = setTimeout(() => {
+      panel.listExpiryTimer = null;
+      pumpLists(panel);
+      panel.renderSoon();
+    }, Math.max(0, oldest + LIST_REPLY_MS - Date.now()) + 50);
+  }
+  function checkListRequests(panel) {
+    if (panel.core.ws !== panel.listsSocket) {
+      panel.listsSocket = panel.core.ws;
+      const lost = [...panel.listsOut.keys()].filter((id) => !panel.listQueue.includes(id));
+      panel.listsOut.clear();
+      panel.listQueue.unshift(...lost);
+    }
+    const now = Date.now();
+    for (const [id, at] of panel.listsOut) {
+      if (now - at < LIST_REPLY_MS) continue;
+      panel.listsOut.delete(id);
+      const d = panel.listData.get(id);
+      if (d && d.state === "loading") panel.listData.set(id, { state: "error", error: "No reply from the server. Try again." });
+    }
+  }
+  function onListPreview(panel, data) {
+    if (!data || typeof data.id !== "string") return;
+    panel.listsOut.delete(data.id);
+    pumpLists(panel);
+    if (data.error) {
+      panel.listData.set(data.id, { state: "error", error: String(data.error) });
+      if (panel.openListId === data.id) panel.setStatus(String(data.error), 6e3);
+      return;
+    }
+    const items = Array.isArray(data.items) ? data.items : [];
+    const pl = panel.pendingList;
+    if (data.station && items.length === 1 && pl && pl.id === data.id && pl.searchId === panel.searchId) showStation(panel, items[0]);
+    panel.listData.set(data.id, {
+      state: "ready",
+      at: Date.now(),
+      title: data.title || "",
+      items,
+      skipped: data.skipped || 0,
+      truncated: !!data.truncated,
+      partial: !!data.partial,
+      station: !!data.station
+    });
+    const mine = data.title ? panel.userLists.find((l) => l.id === data.id) : void 0;
+    if (mine && data.title && mine.label !== data.title) {
+      mine.label = data.title;
+      saveUserLists(panel);
+    }
+  }
+  function toggleList(panel, id) {
+    if (panel.openListId === id) {
+      panel.openListId = null;
+      panel.render();
+      return;
+    }
+    panel.openListId = id;
+    const data = panel.listData.get(id);
+    requestList(panel, id, !data || data.state === "error");
+    const entries = listEntries(panel);
+    const at = entries.findIndex((e) => e.kind === "list" && e.list.id === id);
+    panel.tab = "lists";
+    showFrom(panel, Math.max(0, Math.min(maxStart(entries.length), at)));
+  }
+  function readingHere(panel, id) {
+    return !!(panel.deviceLists && panel.deviceLists.has(id));
+  }
+  function appendList(panel, id) {
+    if (!canAdd(panel)) {
+      panel.setStatus("The player is locked: only the host can add videos.");
+      return;
+    }
+    if (readingHere(panel, id)) {
+      panel.setStatus("Still reading this series. Try again in a moment.", 4e3);
+      return;
+    }
+    const data = panel.listData.get(id);
+    if (data && data.state === "ready" && data.device) {
+      const inPlaylist = new Set((panel.core.player && panel.core.player.playlist || []).map((v) => v.link));
+      const items = data.items.filter((v) => !inPlaylist.has(v.link)).slice(0, 300);
+      if (!items.length) {
+        panel.setStatus("All of these are already in the playlist.", 4e3);
+        return;
+      }
+      const sent = items.filter((v) => send(panel, Commands.ADD_TO_PLAYLIST, v)).length;
+      if (sent < items.length) {
+        panel.setStatus("Not connected to the server. Reconnecting...", 4e3);
+        return;
+      }
+      panel.setStatus(panel.tr(sent === 1 ? "Adding {count} video..." : "Adding {count} videos...", { count: sent }), 6e3);
+      return;
+    }
+    send(panel, Commands.FROM_PLAYLIST, { id, append: true, fromPlaylist: true });
+    panel.setStatus("Adding the list to the playlist...", 0);
+  }
+  function replaceWithList(panel, id) {
+    if (!isHost(panel)) {
+      panel.setStatus("Only the host can load a playlist.");
+      return;
+    }
+    const data = panel.listData.get(id);
+    if (readingHere(panel, id)) {
+      panel.setStatus("Still reading this series. Try again in a moment.", 4e3);
+      return;
+    }
+    if (data && data.state === "ready" && data.device) {
+      panel.setStatus("Use + All to add these episodes.");
+      return;
+    }
+    send(panel, Commands.FROM_PLAYLIST, { id, shouldClear: true, fromPlaylist: true });
+    panel.setStatus("Loading playlist...", 0);
+  }
+  function browseList(panel, id) {
+    if (!getLists(panel).some((l) => l.id === id)) {
+      panel.extraLists.push({
+        id,
+        label: typeof panel.core.listLabel === "function" ? panel.core.listLabel(id) : "Playlist",
+        isDefault: false
+      });
+    }
+    panel.view = "main";
+    panel.openListId = null;
+    toggleList(panel, id);
+  }
+  function loadDefaultList(panel) {
+    const ok = send(panel, Commands.FROM_PLAYLIST, { id: panel.core.params.playlist, shouldClear: true, fromPlaylist: true });
+    if (ok) panel.setStatus("Loading playlist...");
+    else panel.setStatus("Not connected to the server. Reconnecting...", 4e3);
+  }
+
+  // src/playlist-panel/search.ts
+  function setSearchText(panel, text) {
+    panel.searchQuery = text;
+    if (panel.searchField) {
+      try {
+        panel.searchField.value = text;
+      } catch (e) {
+      }
+    }
+  }
+  function searchOption(panel, option) {
+    if (String(option).trim().toLowerCase() === "silence") {
+      setSearchText(panel, "silence");
+      doSearch(panel);
+      return;
+    }
+    addSearchWord(panel, option);
+  }
+  var KARAOKE_CHANNELS = ["zoom karaoke", "edkara"];
+  function addSearchWord(panel, word) {
+    let q = (panel.searchQuery || "").trim();
+    const escaped = String(word).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(^|\\s)${escaped}(\\s|$)`, "i").test(q)) return;
+    if (KARAOKE_CHANNELS.includes(String(word).toLowerCase())) {
+      for (const other of KARAOKE_CHANNELS) q = q.replace(new RegExp(`(^|\\s)${other}(?=\\s|$)`, "gi"), "").trim();
+    }
+    setSearchText(panel, q ? `${q} ${word}` : word);
+    if (panel.searchField && typeof panel.searchField.Focus === "function") {
+      try {
+        panel.searchField.Focus();
+      } catch (e) {
+      }
+    }
+  }
+  function clearResults(panel) {
+    if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
+    panel.searchTimer = null;
+    panel.searchId++;
+    panel.pendingSearchKey = null;
+    panel.searchResults = [];
+    panel.searchHidden = 0;
+    panel.searchPage = 0;
+    try {
+      localStorage.setItem(`${panel.searchCacheKey}:cleared`, String(Date.now()));
+    } catch (e) {
+    }
+    resetScroll(panel);
+    panel.setStatus("");
+    panel.render();
+  }
+  function clearRecent(panel) {
+    panel.recentSearches = [];
+    try {
+      localStorage.removeItem(panel.recentKey);
+    } catch (e) {
+    }
+    try {
+      localStorage.removeItem(panel.searchCacheKey);
+    } catch (e) {
+    }
+    panel.render();
+  }
+  function doSearch(panel, songs = false) {
+    const q = (panel.searchQuery || "").trim();
+    if (q.length < 2) {
+      panel.setStatus("Type at least two characters to search.");
+      return;
+    }
+    if (songs) panel.pendingList = null;
+    else if (askAboutList(panel, q)) return;
+    saveRecent(panel, q);
+    panel.tab = "search";
+    panel.sourceGridOpen = false;
+    const bareId = !/[\/.]/.test(q);
+    const isLink = /^(https?|rtspt?):\/\//i.test(q) || !!panel.core.getId(q) && (!bareId || panel.searchSource === "youtube") || panel.searchSource === "screen";
+    if (!isLink && SITE_SEARCHES.includes(panel.searchSource)) {
+      if (canBrowse(panel)) openBrowse(panel, panel.searchSource, q);
+      else {
+        panel.setStatus(
+          panel.tr("Search {site} on its own site, then paste the song's link here.", { site: SEARCH_SOURCES[panel.searchSource].label }),
+          8e3
+        );
+        panel.render();
       }
       return;
     }
-    if (!applied) return; // a later choice replaced this one
-    for (const el of this.textEls) {
+    const key = searchKey(panel, q, panel.searchSource);
+    const hit = !isLink ? cachedSearch(panel, key) : null;
+    const kept = hit ? keptResults(panel, hit) : null;
+    if (kept) {
+      if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
+      panel.searchTimer = null;
+      panel.searchId++;
+      panel.pendingSearchKey = null;
+      panel.searchResults = kept.results;
+      panel.searchHidden = Number(kept.hidden) || 0;
+      panel.searchPage = 0;
+      markShown(panel, key);
+      resetScroll(panel);
+      const n = kept.results.length;
+      panel.setStatus(
+        panel.tr(n === 1 ? "{count} result (from your recent searches)" : "{count} results (from your recent searches)", { count: n })
+      );
+      panel.render();
+      return;
+    }
+    const searchId = ++panel.searchId;
+    panel.pendingSearchKey = isLink ? null : { key, query: q };
+    const data = { term: q, searchId };
+    if (panel.searchSource !== "youtube") data.source = panel.searchSource;
+    if (panel.searchSource === "tubi" && !isLink && window.isBanter && typeof panel.core.tubiResolver === "function") {
+      searchTubiHere(panel, q, data);
+    } else if (!askServer(panel, data)) {
+      return;
+    }
+    console.log(`[PlaylistPanel] Searching for "${q}"...`);
+    panel.setStatus("Searching...", 0);
+    if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
+    const started = Date.now();
+    panel.searchTimer = setInterval(() => {
+      const secs = Math.round((Date.now() - started) / 1e3);
+      if (secs >= 120) {
+        if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
+        panel.searchTimer = null;
+        console.warn("[PlaylistPanel] No search results from the server after 120s.");
+        panel.setStatus("No reply from the server for that search. Try again.");
+        panel.renderSoon();
+      } else {
+        panel.setStatus(`${panel.tr("Searching...")} ${secs}s`, 0);
+      }
+    }, 1e3);
+    panel.tab = "search";
+    panel.render();
+  }
+  async function searchTubiHere(panel, q, data) {
+    let results = null;
+    try {
+      const tubi = panel.core.tubiResolver ? await panel.core.tubiResolver() : null;
+      if (tubi) results = await tubi.search(q);
+    } catch (e) {
+      console.warn("[PlaylistPanel] Tubi search on this device failed:", e);
+    }
+    if (panel.destroyed || data.searchId !== panel.searchId) return;
+    if (results && results.length) {
+      const allowed = withoutMature(panel, results);
+      panel.onMessage({ path: Commands.SEARCH_RESULTS, data: allowed, searchId: data.searchId, hidden: results.length - allowed.length });
+      return;
+    }
+    console.log("[PlaylistPanel] No Tubi results from this device, so the server searches.");
+    askServer(panel, data);
+  }
+  function askServer(panel, data) {
+    if (send(panel, Commands.SEARCH, data) !== false) return true;
+    if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
+    panel.searchTimer = null;
+    panel.pendingSearchKey = null;
+    panel.render();
+    return false;
+  }
+
+  // src/playlist-panel/browse-offer.ts
+  function onBrowseMessage(panel, msg) {
+    if (msg.type === "add" || msg.type === "now" || msg.type === "extra") {
+      const o = panel.browseOffer;
+      if (!o || msg.link !== o.link || msg.token !== o.token) {
+        if (o) panel.setStatus("That offer changed. Press it again.");
+        return;
+      }
+      if (msg.type === "extra" && o.kind !== "album") showEpisodes(panel, o.link);
+      else addBrowseOffer(panel, msg.type === "now");
+      return;
+    }
+    if (msg.type === "station" && msg.site === "internetradio") {
+      const name = String(msg.name || "").trim().slice(0, 120) || panel.tr("Radio station");
+      const id = String(msg.id || "");
+      const stream = String(msg.stream || "").replace(/#.*$/, "");
+      const link2 = /^[a-z0-9][a-z0-9._-]{0,79}$/.test(id) ? `https://www.internet-radio.com/station/${id}/` : /^https?:\/\/\S+$/i.test(stream) ? `${stream}#internet-radio` : "";
+      if (!link2) return;
+      setBrowseOffer(panel, { link: link2, title: name, kind: "station", check: "checking" });
+      askRadioCheck(panel, link2);
+      return;
+    }
+    if (msg.type === "station" && /^\d{1,12}$/.test(String(msg.id || ""))) {
+      const name = String(msg.name || "").trim().slice(0, 120) || panel.tr("Radio station");
+      const link2 = `https://directory.shoutcast.com/sbin/tunein-station.m3u?id=${msg.id}`;
+      setBrowseOffer(panel, { link: link2, title: name, kind: "station", check: "checking" });
+      askRadioCheck(panel, link2);
+      return;
+    }
+    if (msg.type === "playing") {
+      const before = panel.browsePlaying;
+      panel.browsePlaying = Array.isArray(msg.links) && msg.links.length ? msg : null;
+      if (!offerPlaying(panel) && !(before && before.pressed)) dropStopped(panel);
+      return;
+    }
+    if (msg.type !== "page") return;
+    panel.browsePage = msg;
+    panel.browsePageOffers = offerPage(panel, msg);
+    if (panel.browsePageOffers || offerPlaying(panel)) return;
+    if (panel.browseOffer && panel.browseOffer.kind !== "station") setBrowseOffer(panel, null);
+  }
+  function offerPlaying(panel) {
+    const playing = panel.browsePlaying;
+    const offered = !!playing && playing.links.slice(0, 40).some((l) => !!l && !(l.weak && panel.browsePageOffers) && offerPage(panel, { type: "page", url: l.url, title: l.title }));
+    if (offered) panel.browsePlayingLink = panel.browseOffer ? panel.browseOffer.link : "";
+    return offered;
+  }
+  function dropStopped(panel) {
+    const o = panel.browseOffer;
+    const link2 = panel.browsePlayingLink;
+    panel.browsePlayingLink = "";
+    if (!o || !link2 || o.link !== link2) return;
+    if (!(panel.browsePageOffers && panel.browsePage && offerPage(panel, panel.browsePage))) setBrowseOffer(panel, null);
+  }
+  function offerPage(panel, msg) {
+    const media = window.MediaSources ? MediaSources.detect(String(msg.url || "")) : null;
+    if (media && media.type === "radio" && media.site === "internetradio") {
+      const link2 = `https://www.internet-radio.com/station/${media.id}/`;
+      if (panel.browseOffer && panel.browseOffer.link === link2) return true;
+      const name = String(msg.title || "").replace(/\s+-\s+Internet Radio\s*$/i, "").trim().slice(0, 120) || panel.tr("Radio station");
+      setBrowseOffer(panel, { link: link2, title: name, kind: "station", check: "checking" });
+      askRadioCheck(panel, link2);
+      return true;
+    }
+    if (media && (media.type === "soundcloud" || media.type === "audiomack")) {
+      const link2 = media.type === "soundcloud" ? `https://soundcloud.com/${media.id}` : `https://audiomack.com/${String(media.id).replace("/", "/song/")}`;
+      if (panel.browseOffer && panel.browseOffer.link === link2) return true;
+      const title2 = String(msg.title || "").replace(/^Stream\s+/i, "").replace(/\s*\|\s*(Listen online|Audiomack|SoundCloud).*$/i, "").replace(/:\s*Listen on Audiomack.*$/i, "").trim().slice(0, 120) || panel.tr("Song");
+      setBrowseOffer(panel, { link: link2, title: title2, kind: "song" });
+      return true;
+    }
+    const found = media ? pageOffer(panel, media, msg) : null;
+    if (found) {
+      const old = panel.browseOffer;
+      if (old && old.link === found.link) {
+        if (old.title !== found.title) setBrowseOffer(panel, Object.assign({}, old, { title: found.title }));
+        return true;
+      }
+      setBrowseOffer(panel, found);
+      if (found.kind === "station") askRadioCheck(panel, found.link);
+      return true;
+    }
+    if (!media || media.type !== "tubi") return false;
+    const title = String(msg.title || "").replace(/^Watch\s+/i, "").replace(/\s*\|\s*Tubi.*$/i, "").replace(/\s+[-–]\s+Stream(ing)? Free.*$/i, "").replace(/\s+Streaming Online$/i, "").replace(/\s*\(\d{4}\)\s*$/, "").trim().slice(0, 120) || panel.tr(media.kind === "series" ? "Tubi series" : "Tubi video");
+    const path = media.kind === "series" ? "series" : media.kind === "episode" ? "tv-shows" : "movies";
+    const season = media.kind === "series" && Number.isInteger(media.season) ? media.season : null;
+    setBrowseOffer(panel, {
+      link: `https://tubitv.com/${path}/${media.id}${season != null ? `/season-${season}` : ""}`,
+      title: season != null && !/season\s*\d/i.test(title) ? `${title}, ${panel.tr("Season {n}", { n: season })}` : title,
+      kind: media.kind === "series" ? "series" : "video"
+    });
+    return true;
+  }
+  var PAGE_TYPES = ["twitch", "twitchclip", "vimeo", "loc", "nasa", "eso", "bilibili", "beatsaver", "audius", "mixcloud", "hayasaka", "monochrome", "peertube", "owncast", "streamable"];
+  var SONG_TYPES = ["beatsaver", "audius", "mixcloud", "hayasaka", "monochrome"];
+  var TITLE_EXTRAS = [
+    /^\(\d+\)\s+/,
+    // YouTube's count of notifications
+    /^SomaFM( Player)?\s*[:|-]\s*/i,
+    /\s+-\s+Song Download.*$/i,
+    // JioSaavn
+    /\s+:\s+Free Download.*$/i,
+    // the Internet Archive
+    /_(哔哩哔哩.*|Bilibili)$/i,
+    /\s+on Vimeo$/i,
+    /\s*[-–|•·@]\s*(YouTube|Twitch|Vimeo|Library of Congress|NASA\+?|ESO|ESA\/Hubble|BeatSaver(\.com)?|Audius|Mixcloud|JioSaavn|radio-browser\.info|SomaFM|Rcast(\.net)?|OndaCast)\s*$/i
+  ];
+  var ONLY_A_SITE = /^(YouTube|Twitch|Vimeo|NASA\+?|ESO|BeatSaver(\.com)?|Audius\b.*|Mixcloud|JioSaavn|radio-browser\.info|SomaFM|Rcast(\.net)?|OndaCast|Internet Archive.*|Just a moment\.*)$/i;
+  function pageTitle(panel, title, fallback) {
+    let t = String(title || "").trim();
+    for (const extra of TITLE_EXTRAS) t = t.replace(extra, "").trim();
+    return ONLY_A_SITE.test(t) ? panel.tr(fallback) : t.slice(0, 120) || panel.tr(fallback);
+  }
+  function pageOffer(panel, media, msg) {
+    const u = MediaSources.parseUrl(String(msg.url || ""));
+    if (!u) return null;
+    const page = u.origin + u.pathname;
+    if (media.type === "youtube") {
+      const id = MediaSources.youtubeId(u.href);
+      if (!id) return null;
+      const link2 = `https://www.youtube.com/${/^\/shorts\//.test(u.pathname) ? "shorts/" : "watch?v="}${id}`;
+      return { link: link2, title: pageTitle(panel, msg.title, "Video"), kind: "link" };
+    }
+    if (media.type === "radio" && media.site) {
+      return { link: page, title: pageTitle(panel, msg.title, "Radio station"), kind: "station", check: "checking" };
+    }
+    if (media.type === "archive" && media.id && u.hostname.replace(/^www\./, "") === "archive.org") {
+      const title = pageTitle(panel, msg.title, "Video");
+      if (media.file) {
+        const path = String(media.file).split("/").map(encodeURIComponent).join("/");
+        return { link: `https://archive.org/download/${media.id}/${path}`, title, kind: "link" };
+      }
+      const link2 = `https://archive.org/details/${media.id}`;
+      if (msg.media === "audio" || msg.media === "etree") return { link: link2, title, kind: "album" };
+      return !msg.media || msg.media === "movies" ? { link: link2, title, kind: "link" } : null;
+    }
+    if (!PAGE_TYPES.includes(media.type)) return null;
+    if (media.type === "bilibili" && panel.core.allowMature !== true) return null;
+    const song = SONG_TYPES.includes(media.type);
+    if (media.type === "vimeo" && media.hash && !u.pathname.split("/").includes(media.hash)) {
+      return { link: `https://vimeo.com/${media.id}/${media.hash}`, title: pageTitle(panel, msg.title, "Video"), kind: "link" };
+    }
+    if (media.type === "peertube") {
+      return { link: page, title: pageTitle(panel, String(msg.title || "").replace(/\s+-\s+(?:(?!\s-\s).)+$/, ""), "Video"), kind: "link" };
+    }
+    if (media.type === "owncast") {
+      return { link: `${page}#owncast`, title: pageTitle(panel, msg.title, "Live stream"), kind: "link" };
+    }
+    if (media.type === "bilibili") {
+      const part = Number(media.part) > 1 ? `?p=${media.part}` : "";
+      return { link: `https://www.bilibili.com/video/${media.id}/${part}`, title: pageTitle(panel, msg.title, "Video"), kind: "link" };
+    }
+    return { link: page, title: pageTitle(panel, msg.title, song ? "Song" : "Video"), kind: song ? "song" : "link" };
+  }
+  function askRadioCheck(panel, link2) {
+    if (panel.radioCheckTimer) clearTimeout(panel.radioCheckTimer);
+    send(panel, Commands.RADIO_CHECK, { link: link2 });
+    panel.radioCheckTimer = setTimeout(() => {
+      const o = panel.browseOffer;
+      if (panel.destroyed || !o || o.link !== link2 || o.check !== "checking") return;
+      askRadioCheck(panel, link2);
+    }, RADIO_CHECK_RETRY_MS);
+  }
+  function setBrowseOffer(panel, offer) {
+    if (offer && !offer.token) offer.token = Math.random().toString(36).slice(2, 12);
+    panel.browseOffer = offer;
+    panel.browseOfferHost = isHost(panel);
+    if (panel.siteBrowser) {
+      const bad = !!offer && offer.check === "bad";
+      const ready2 = !!offer && !bad && offer.check !== "checking";
+      const many = !!offer && (offer.kind === "series" || offer.kind === "album");
+      let question = panel.karaoke ? 'Sing "{title}"?' : 'Add "{title}" to the playlist?';
+      if (offer && offer.kind === "series") question = 'Add episodes of "{title}" to the playlist?';
+      if (offer && offer.kind === "album") question = 'Pick songs from "{title}"?';
+      const note = !offer || offer.kind !== "station" ? "" : bad ? offer.error || panel.tr("That station can't play here.") : offer.check === "ok" ? panel.tr("The website can't play this station itself, but the Fire Player can: add it with the bar above.") : panel.tr("The website can't play this station itself. Checking whether the Fire Player can...");
+      panel.siteBrowser.offer(
+        offer ? {
+          text: bad ? panel.tr(`"{title}" can't play here.`, { title: offer.title }) : panel.tr(question, { title: offer.title }),
+          now: ready2 && !many && isHost(panel) && !panel.karaoke ? panel.tr("Play Now") : "",
+          add: !ready2 || many ? "" : panel.tr(panel.karaoke ? "Pick This Song" : "Add to Playlist"),
+          extra: offer.kind === "series" ? panel.tr("Pick Episodes") : many ? panel.tr("Pick Songs") : "",
+          note,
+          what: offer.kind,
+          link: offer.link,
+          token: offer.token || ""
+        } : null
+      );
+    }
+    panel.renderSoon();
+  }
+  async function addBrowseOffer(panel, now) {
+    const o = panel.browseOffer;
+    if (!o) return;
+    if (o.kind === "series") {
+      showEpisodes(panel, o.link);
+      return;
+    }
+    if (panel.karaoke || o.kind === "album") {
+      closeBrowse(panel);
+      setSearchText(panel, o.link);
+      doSearch(panel, o.kind === "album");
+      return;
+    }
+    if (o.check === "bad") {
+      panel.setStatus(o.error || "That station can't play here.");
+      return;
+    }
+    if (o.check === "checking") {
+      panel.setStatus("The website can't play this station itself. Checking whether the Fire Player can...");
+      return;
+    }
+    if (now && !isHost(panel)) {
+      panel.setStatus("Only the host can play something now.");
+      return;
+    }
+    if (!now && !canAdd(panel) && !addWaits(panel)) {
+      panel.setStatus("The player is locked: only the host can add videos.");
+      return;
+    }
+    if (!panel.core.connected()) {
+      panel.setStatus("Not connected to the server. Reconnecting...", 4e3);
+      return;
+    }
+    let what = o.link;
+    const browser = panel.siteBrowser;
+    const n = panel.browseActionN = (panel.browseActionN || 0) + 1;
+    const ours = () => n === panel.browseActionN && !!browser && panel.siteBrowser === browser && (!panel.browseOffer || panel.browseOffer === o);
+    if (o.kind === "video" && window.isBanter && typeof panel.core.tubiResolver === "function") {
+      setBrowseOffer(panel, null);
+      panel.setStatus(panel.tr('Looking up "{title}"...', { title: o.title }), 0);
+      try {
+        const tubi = await panel.core.tubiResolver();
+        const found = tubi ? await tubi.stream(o.link) : null;
+        if (found && found.ok) {
+          what = { title: found.title || o.title, link: o.link, duration: found.duration, thumbnail: found.thumbnail, mature: found.mature };
+        }
+      } catch (e) {
+      }
+      if (panel.destroyed) return;
+      if (n !== panel.browseActionN) return;
+    }
+    if (!send(panel, now ? Commands.ADD_AND_PLAY : Commands.ADD_TO_PLAYLIST, what)) {
+      if (!panel.browseOffer && ours()) setBrowseOffer(panel, o);
+      panel.setStatus("Not connected to the server. Reconnecting...", 4e3);
+      return;
+    }
+    if (ours()) closeBrowse(panel);
+    if (now) panel.setStatus(panel.tr('Playing "{title}"', { title: o.title }));
+    else {
+      panel.setStatus(
+        addWaits(panel) ? panel.tr('Asking the host to add "{title}"...', { title: o.title }) : panel.tr('Adding "{title}"...', { title: o.title })
+      );
+    }
+  }
+  function showEpisodes(panel, link2) {
+    if (!link2) return;
+    if (panel.browseOffer && panel.browseOffer.link === link2) closeBrowse(panel);
+    browseList(panel, link2);
+    panel.setStatus("The episodes are in Lists: add the ones you want, or + All.", 6e3);
+  }
+
+  // src/playlist-panel/browse-window.ts
+  var BROWSE_OPENED = {
+    tubi: "Tubi is open beside the panel. Open a movie or a series there to add it.",
+    internetradio: "internet-radio.com is open beside the panel. Press Play on a station there, or open a station's page, to add it.",
+    shoutcast: "Shoutcast is open beside the panel. Press Play on a station there to add it.",
+    soundcloud: "SoundCloud is open beside the panel. Press a song's name there to open it, then pick it. Most official uploads there are cut short or copy-protected, so pick another.",
+    audiomack: "Audiomack is open beside the panel. Press a song's name there to open it, then pick it."
+  };
+  function openedText(panel, site) {
+    return BROWSE_OPENED[site] || panel.tr("{site} is open beside the panel. Open something there to add it.", { site: SITE_NAMES[site] || SEARCH_SOURCES[site].label });
+  }
+  var SITE_NAMES = { hayasaka: "JioSaavn", monochrome: "Monochrome", amhook: "am-hook", fantastic: "Fantastic" };
+  function canBrowse(panel) {
+    return typeof BS !== "undefined" && (typeof BS.Browser === "function" || typeof BS.BanterBrowser === "function");
+  }
+  async function toggleBrowse(panel) {
+    if (panel.siteBrowser || panel.browseOpening) {
+      closeBrowse(panel);
+      return;
+    }
+    const site = panel.searchSource;
+    if (!BROWSE_SITES.includes(site)) {
+      panel.setStatus("That one has no site to browse. Pick another.");
+      return;
+    }
+    await openBrowse(panel, site);
+  }
+  async function openBrowse(panel, site, query) {
+    if (!canBrowse(panel)) {
+      panel.setStatus("This app can't open a browser window here.");
+      return;
+    }
+    panel.sourceGridOpen = false;
+    if (panel.siteBrowser) {
+      setBrowseOffer(panel, null);
+      panel.siteBrowser.open(site, query).catch(() => {
+      });
+      panel.setStatus(openedText(panel, site), 8e3);
+      return;
+    }
+    if (typeof FireSiteBrowser === "undefined") {
+      panel.setStatus("Opening the browser...", 0);
+      const token = panel.browseOpening = {};
+      panel.render();
+      try {
+        await withTimeout(panel.core.setupScript(null, "site-browser"), 2e4, "Loading the browser");
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : e;
+        console.warn("[PlaylistPanel]", msg);
+      }
+      if (panel.browseOpening !== token) return;
+      panel.browseOpening = false;
+      if (panel.destroyed) return;
+      panel.render();
+      if (typeof FireSiteBrowser === "undefined") {
+        panel.setStatus("Couldn't open the browser.");
+        return;
+      }
+    }
+    const browser = panel.siteBrowser = new FireSiteBrowser(panel.core, {
+      parent: panel.mover,
+      position: browsePosition(panel, browsePlace()),
+      onMessage: (msg) => onBrowseMessage(panel, msg),
+      // The site's own sound plays at the volume this viewer hears the Fire Player at.
+      getVolume: () => typeof panel.core.heardVolume === "function" ? panel.core.heardVolume() : 100
+    });
+    try {
+      await browser.open(site, query);
+    } catch (e) {
+      const ours = panel.siteBrowser === browser;
+      if (ours) panel.siteBrowser = null;
+      try {
+        browser.destroy();
+      } catch (err) {
+      }
+      if (!ours) return;
+      panel.setStatus("Couldn't open the browser.");
+      panel.render();
+      return;
+    }
+    if (panel.siteBrowser !== browser || panel.destroyed) return;
+    panel.setStatus(openedText(panel, site), 8e3);
+    panel.render();
+  }
+  function browsePlace() {
+    return loadSetting("fvpBrowsePlace", BROWSE_PLACES, "right");
+  }
+  function browsePosition(panel, place2) {
+    const beside = (panel.panelWidthM || 0) / 2 + 0.06 + FireSiteBrowser.width() / 2;
+    const drop = panel.handleDrop || 0;
+    if (place2 === "left") return new BS.Vector3(-beside, drop, 0);
+    if (place2 === "front") return new BS.Vector3(0, drop - FireSiteBrowser.height() / 2 - 0.1, -0.45);
+    return new BS.Vector3(beside, drop, 0);
+  }
+  function moveBrowse(panel) {
+    const browser = panel.siteBrowser;
+    if (!browser) return;
+    const place2 = BROWSE_PLACES[(BROWSE_PLACES.indexOf(browsePlace()) + 1) % BROWSE_PLACES.length];
+    saveSetting("fvpBrowsePlace", place2);
+    browser.moveTo(browsePosition(panel, place2));
+    const messages = {
+      right: "The browser is on the right of the panel.",
+      left: "The browser is on the left of the panel.",
+      front: "The browser is in front of the panel."
+    };
+    panel.setStatus(messages[place2], 4e3);
+  }
+  function closeBrowse(panel) {
+    panel.browseOpening = false;
+    const browser = panel.siteBrowser;
+    panel.siteBrowser = null;
+    panel.browseOffer = null;
+    panel.browsePlaying = null;
+    panel.browsePlayingLink = "";
+    panel.browsePage = null;
+    panel.browsePageOffers = false;
+    if (browser) {
+      try {
+        browser.destroy();
+      } catch (e) {
+        console.warn("[PlaylistPanel] Could not close the browser window:", e);
+      }
+      console.log("[PlaylistPanel] Closed the browser window.");
+    }
+    panel.renderSoon();
+  }
+
+  // src/playlist-panel/language.ts
+  function translate(panel, text, vars) {
+    if (panel.i18n) return panel.i18n.tr(text, vars);
+    return vars ? String(text).replace(/\{(\w+)\}/g, (m, k) => vars[k] != null ? String(vars[k]) : m) : text;
+  }
+  function trText(panel, text) {
+    if (!panel.i18n || panel.i18n.lang === "en" || !text) return text;
+    const whole = panel.i18n.lookup(text);
+    if (whole) return whole;
+    const m = /^([^\p{L}\p{N}]+?\s)([\s\S]+)$/u.exec(text);
+    const rest = m && panel.i18n.lookup(m[2]);
+    if (rest) return m[1] + rest;
+    const parts = text.split(new RegExp("(?<=[.!?])\\s+"));
+    const done = [];
+    for (let i = 0; parts.length > 1 && i < parts.length; ) {
+      let j = parts.length;
+      while (j > i && !panel.i18n.lookup(parts.slice(i, j).join(" "))) j--;
+      if (j === i) return text;
+      const hit = panel.i18n.lookup(parts.slice(i, j).join(" "));
+      if (hit) done.push(hit);
+      i = j;
+    }
+    return done.length ? done.join(" ") : text;
+  }
+  async function setLanguage(panel, code) {
+    if (!panel.i18n) return;
+    let applied;
+    const request = panel.i18n.request + 1;
+    try {
+      applied = await withTimeout(panel.i18n.use(code), 8e3, "Loading the panel language");
+    } catch (e) {
+      if (panel.i18n.request !== request) return;
+      panel.i18n.cancel();
+      console.warn(`[PlaylistPanel] Could not load the language ${code}:`, e);
+      if (panel.languageDropdown) {
+        const c = panel.cache.get(panel.languageDropdown);
+        if (c) delete c.value;
+        setDropdownValue(panel, panel.languageDropdown, panel.i18n.lang);
+      }
+      return;
+    }
+    if (!applied) return;
+    for (const el of panel.textEls) {
       if (el.fvpRawText != null) {
         const raw = el.fvpRawText;
         el.fvpRawText = null;
-        this.setText(el, raw, el.fvpLiteral);
+        panel.setText(el, raw, el.fvpLiteral);
       }
     }
-    if (this.kitTabs) this.kitTabsChoices = null;
-    for (const f of this.kitFields || []) {
-      try { f.placeholder = this.tr(f.fvpPlaceholder); } catch (e) {}
+    if (panel.kitTabs) panel.kitTabsChoices = null;
+    for (const f of panel.kitFields || []) {
+      try {
+        f.placeholder = panel.tr(f.fvpPlaceholder || "");
+      } catch (e) {
+      }
     }
-    this.fillLookChoices();
-    this.render();
+    fillLookChoices(panel);
+    panel.render();
   }
 
-  // ---------------------------------------------------------------- theme
-
-  // A theme colour by name: the theme's, or the accent's.
-  themeColour(token) {
-    const a = ACCENTS[this.accent] || ACCENTS.teal;
-    if (token === 'accent') return a.colour;
-    if (token === 'accentText') return this.theme === 'light' ? a.colour : a.bright;
-    if (token === 'rowCurrent') return a.colour.replace(/^rgb\((.*)\)$/, 'rgba($1, 0.38)');
-    return (THEMES[this.theme] || THEMES.dark)[token];
+  // src/playlist-panel/theme.ts
+  function themeColour(panel, token) {
+    const a = ACCENTS[panel.accent] || ACCENTS.teal;
+    if (token === "accent") return a.colour;
+    if (token === "accentText") return panel.theme === "light" ? a.colour : a.bright;
+    if (token === "rowCurrent") return a.colour.replace(/^rgb\((.*)\)$/, "rgba($1, 0.38)");
+    return (THEMES[panel.theme] || THEMES.dark)[token];
   }
-  // A style value for a plain element: one of THEME_COLOURS becomes the theme's. It is kept, so a
-  // new theme can be applied.
-  themed(el, key, value) {
+  function themed(panel, el, key, value) {
     const map = THEME_COLOURS[key];
-    if (!map || typeof value !== 'string') return value;
+    if (!map || typeof value !== "string") return value;
     if (!el.fvpRaw) el.fvpRaw = {};
     el.fvpRaw[key] = value;
-    this.themedEls.add(el);
+    panel.themedEls.add(el);
     const token = map[value.toLowerCase()];
-    // On a kit surface (always dark): the accent still follows the choice, the rest stays as it is.
-    if (el.fvpNoTheme) return token === 'accentText' ? (ACCENTS[this.accent] || ACCENTS.teal).bright : token === 'accent' ? this.themeColour('accent') : value;
-    return token ? this.themeColour(token) : value;
+    if (el.fvpNoTheme) {
+      return token === "accentText" ? (ACCENTS[panel.accent] || ACCENTS.teal).bright : token === "accent" ? themeColour(panel, "accent") : value;
+    }
+    return token ? themeColour(panel, token) : value;
   }
-  // Styles for a new plain element. One inside a plain button or on a kit surface keeps its colours.
-  applyStyles(el, styles, parent) {
+  function applyStyles(panel, el, styles, parent) {
     if (parent && (parent.fvpButton || parent.fvpNoTheme)) el.fvpNoTheme = true;
     const out = {};
-    for (const [k, v] of Object.entries(styles || {})) out[k] = this.themed(el, k, v);
+    for (const [k, v] of Object.entries(styles || {})) out[k] = themed(panel, el, k, v);
     el.SetStyles(out);
   }
-  // Puts the current theme and accent on everything already made.
-  applyTheme() {
-    for (const el of this.themedEls) {
-      for (const [k, v] of Object.entries(el.fvpRaw || {})) this.setStyle(el, k, v);
+  function applyTheme(panel) {
+    for (const el of panel.themedEls) {
+      for (const [k, v] of Object.entries(el.fvpRaw || {})) panel.setStyle(el, k, v);
     }
-    for (const el of this.kitButtons) this.kitVariant(el, el.fvpVariant || 'outline');
-    this.applyTabsLook();
-    if (this.themeRoot) {
-      for (const a of Object.values(ACCENTS)) if (a.kit) this.themeRoot.RemoveClass(a.kit);
-      const kitClass = (ACCENTS[this.accent] || ACCENTS.teal).kit;
-      if (kitClass) this.themeRoot.AddClass(kitClass);
+    for (const el of panel.kitButtons) kitVariant(panel, el, el.fvpVariant || "outline");
+    applyTabsLook(panel);
+    if (panel.themeRoot) {
+      for (const a of Object.values(ACCENTS)) {
+        if (a.kit && panel.themeRoot.RemoveClass) panel.themeRoot.RemoveClass(a.kit);
+      }
+      const kitClass = (ACCENTS[panel.accent] || ACCENTS.teal).kit;
+      if (kitClass && panel.themeRoot.AddClass) panel.themeRoot.AddClass(kitClass);
     }
-    this.render();
+    panel.render();
   }
-  // The kit's tabs draw light text: on the light theme they sit on a dark strip.
-  applyTabsLook() {
-    if (!this.kitTabs) return;
-    const light = this.theme === 'light';
-    this.kitTabs.SetStyles({ backgroundColor: light ? 'rgb(42, 42, 48)' : 'rgba(0, 0, 0, 0)', borderRadius: light ? '12px' : '0px', paddingLeft: light ? '6px' : '0px', paddingRight: light ? '6px' : '0px' });
+  function applyTabsLook(panel) {
+    if (!panel.kitTabs) return;
+    const light = panel.theme === "light";
+    panel.kitTabs.SetStyles({
+      backgroundColor: light ? "rgb(42, 42, 48)" : "rgba(0, 0, 0, 0)",
+      borderRadius: light ? "12px" : "0px",
+      paddingLeft: light ? "6px" : "0px",
+      paddingRight: light ? "6px" : "0px"
+    });
   }
-  setTheme(theme) {
-    if (!THEMES[theme] || theme === this.theme) return;
-    this.theme = theme;
-    this.saveSetting('fvpPanelTheme', theme);
-    this.applyTheme();
+  function setTheme(panel, theme) {
+    if (!(theme in THEMES) || theme === panel.theme) return;
+    panel.theme = theme;
+    saveSetting("fvpPanelTheme", theme);
+    applyTheme(panel);
   }
-  setAccent(accent) {
-    if (!ACCENTS[accent] || accent === this.accent) return;
-    this.accent = accent;
-    this.saveSetting('fvpPanelAccent', accent);
-    this.applyTheme();
-    // The hand controls' volume bar is lit in the accent too.
-    if (typeof this.core.updateHandVolume === 'function') this.core.updateHandVolume();
+  function setAccent(panel, accent) {
+    if (!(accent in ACCENTS) || accent === panel.accent) return;
+    panel.accent = accent;
+    saveSetting("fvpPanelAccent", accent);
+    applyTheme(panel);
+    if (typeof panel.core.updateHandVolume === "function") panel.core.updateHandVolume();
   }
 
-  // ---------------------------------------------------------------- UI Kit controls
-
-  // Our own kit icons, from the assets host like the other pictures (a copy of
-  // public/assets/kit-icons is there). The address changes each visit, as applyIconText's does.
-  kitIconUrl(name) {
-    return `${this.core.assetUrl(`kit-icons/${name}.png`)}?fvp=${THUMB_VISIT}`;
+  // src/playlist-panel/tips.ts
+  var TIP_WAIT_MS = 400;
+  var TIP_WIDTH = 420;
+  var EDGE = 3;
+  var ROOM_ABOVE = 110;
+  var BELOW = 62;
+  var TIPS = {
+    // The header
+    host: "See who controls the player, or take over",
+    back: "Back to the main page",
+    info: "How to use the player",
+    more: "Settings and host controls",
+    close: "Close this panel",
+    // What plays now
+    previous: "Previous video, for everyone",
+    next: "Next video, for everyone",
+    restart: "Start the song again, for everyone",
+    stop: "Stop the song, for everyone",
+    play: "Play, for everyone",
+    pause: "Pause, for everyone",
+    backAll: "Skip back, for everyone",
+    forwardAll: "Skip forward, for everyone",
+    backMe: "Skip back, on your screen only",
+    forwardMe: "Skip forward, on your screen only",
+    reload: "Reload the video, for you only, if it froze",
+    repeat: "Repeat this video until you turn it off",
+    repeatOff: "Turn repeat off",
+    goLive: "Take everyone to the live point",
+    volumeDown: "Turn your volume down",
+    volumeUp: "Turn your volume up",
+    mute: "Mute, for you only",
+    unmute: "Unmute, for you only",
+    // The bars that show when needed
+    replace: "Play the other video instead, for everyone",
+    replaceNo: "Keep the video as it is",
+    updateNow: "Load the new version now",
+    updateLater: "Not now. You get the new version the next time you join.",
+    sing: "Join the singer queue with this song",
+    previewStop: "Stop the preview",
+    sooner: "Show the words sooner",
+    later: "Show the words later",
+    otherLyrics: "Try other lyrics found for this song",
+    pickLyrics: "See all the lyrics found, and pick one",
+    resetLyrics: "Undo your changes to the lyrics",
+    useLyrics: "Use these lyrics",
+    listReplace: "Play this list instead of the playlist, for everyone",
+    listAppend: "Add all of it to the end of the playlist",
+    listShare: "Save it in Lists, for everyone in this room",
+    listSave: "Save it in Lists, just for you",
+    listVideo: "Add only the video from the link",
+    listCancel: "Do nothing with this playlist",
+    episodes: "See its episodes, to pick from",
+    songs: "See its songs, to pick from",
+    hide: "Hide this",
+    // Search
+    source: "Pick which site to search",
+    sourceTile: "Pick this site",
+    browse: "Open the picked site beside the panel",
+    browseClose: "Close the browser window",
+    browseMove: "Move the browser window around the panel",
+    search: "Search the picked site",
+    phone: "Send a link from your phone, without typing here",
+    phoneDone: "Hide the code",
+    phoneLink: "Open this page in your browser",
+    speak: "Say what to search for",
+    word: "Add this to your search",
+    again: "Search for this",
+    clearRecent: "Forget your recent searches",
+    clearResults: "Clear the search results",
+    openSearch: "Open Search",
+    // The list
+    now: "Go to the playing video in the list",
+    firstPage: "First page",
+    prevPage: "Previous page",
+    nextPage: "Next page",
+    lastPage: "Last page",
+    find: "Find a video in the playlist",
+    findClose: "Close Find and show the whole playlist",
+    loadDefault: "Load this world's default playlist",
+    rowPlay: "Play this now, for everyone",
+    rowNext: "Play this next",
+    rowAdd: "Add to the end of the playlist",
+    rowAsk: "Ask the host to add this",
+    voteUp: "Vote this up",
+    voteDown: "Vote this down",
+    up: "Move up the list",
+    down: "Move down the list",
+    remove: "Remove from the playlist",
+    approve: "Approve this",
+    reject: "Turn this down",
+    takeBack: "Take back your video",
+    startSong: "Start this song",
+    leave: "Leave the singer queue",
+    removeSinger: "Remove from the singer queue",
+    preview: "Play it on your screen only, to check it first",
+    listOpen: "See what is in this list",
+    listClose: "Hide what is in this list",
+    listRetry: "Try loading this list again",
+    listRemoveAll: "Remove this list, for everyone",
+    listRemove: "Remove this list from your Lists",
+    // Info
+    guide: "Open the setup guide in your browser",
+    donate: "Support the person who makes this player",
+    logRefresh: "Show the newest lines",
+    logShare: "Get an address for this log, to send to whoever is helping you",
+    logOpen: "Open the shared log in your browser",
+    // Settings
+    takeOver: "Become the host, who runs the player",
+    adminTakeOver: "Become the host, for space admins",
+    control: "Choose who controls the player",
+    seek: "Take everyone to this time",
+    seekBack: "Take everyone back 30 seconds",
+    seekForward: "Take everyone forward 30 seconds",
+    clear: "Remove every video from the playlist",
+    shuffle: "Mix up the order of the playlist",
+    savePlaylist: "Keep a copy in Lists for a while, for this room",
+    refreshList: "Get the playlist from the server again",
+    hand: "Move your hand controls, or turn them off",
+    addLink: "Add this link to the playlist",
+    modeSwitch: "Switch everyone to the other mode",
+    modeDefault: "Go back to the mode this world starts in"
+  };
+  function tip(panel, el, text) {
+    if (typeof el.OnMouseEnter !== "function" || typeof el.OnMouseLeave !== "function") return el;
+    const say = typeof text === "function" ? text : () => text;
+    el.OnMouseEnter((e) => {
+      hideTip(panel);
+      if (!e || !Number.isFinite(e.screenX) || !Number.isFinite(e.screenY)) return;
+      panel.tipFor = { el, say };
+      panel.tipTimer = setTimeout(() => {
+        panel.tipTimer = null;
+        showTip(panel, e).catch((err) => console.warn("[PlaylistPanel] Could not show a tip:", err));
+      }, TIP_WAIT_MS);
+    });
+    el.OnMouseLeave(() => {
+      if (panel.tipFor && panel.tipFor.el === el) hideTip(panel);
+    });
+    return el;
   }
-  // A kit button's look (see KIT_VARIANTS). With an accent of our own, a primary button is given
-  // its colour; one that had it gets the kit's colour for its look back.
-  kitVariant(el, variant) {
+  function tipText(panel) {
+    if (!panel.tipFor) return "";
+    const c = panel.cache.get(panel.tipFor.el);
+    return c && c.display === "none" ? "" : panel.tipFor.say();
+  }
+  async function showTip(panel, e) {
+    const text = tipText(panel);
+    if (!text || panel.destroyed || !panel.visible || !panel.themeRoot) return;
+    if (!panel.tipEl) {
+      panel.tipEl = await label(panel, panel.themeRoot, "", {
+        display: "none",
+        position: "absolute",
+        maxWidth: `${TIP_WIDTH}px`,
+        fontSize: "20px",
+        whiteSpace: "normal",
+        color: "rgb(245, 245, 250)",
+        backgroundColor: "rgb(16, 17, 22)",
+        borderWidth: "2px",
+        borderColor: "rgb(120, 124, 138)",
+        borderRadius: "10px",
+        paddingLeft: "12px",
+        paddingRight: "12px",
+        paddingTop: "6px",
+        paddingBottom: "6px"
+      });
+    }
+    if (!panel.tipFor) return;
+    panel.setText(panel.tipEl, text);
+    const x = e.screenX || 0;
+    const top = (e.screenY || 0) - (e.clientY || 0);
+    const right = x > panel.W / 2;
+    const under = top < ROOM_ABOVE;
+    panel.tipEl.SetStyles({
+      left: right ? "auto" : `${Math.round(Math.max(6, x - (e.clientX || 0) - EDGE))}px`,
+      right: right ? `${Math.round(Math.max(6, panel.W - EDGE - x - 30))}px` : "auto",
+      top: under ? `${Math.round(top + BELOW - EDGE)}px` : "auto",
+      bottom: under ? "auto" : `${Math.round(panel.H - EDGE - top + 6)}px`
+    });
+    panel.display(panel.tipEl, true);
+  }
+  function hideTip(panel) {
+    if (panel.tipTimer) clearTimeout(panel.tipTimer);
+    panel.tipTimer = null;
+    panel.tipFor = null;
+    if (panel.tipEl) panel.display(panel.tipEl, false);
+  }
+  function renderTip(panel) {
+    if (!panel.tipFor || panel.tipTimer || !panel.tipEl) return;
+    const text = tipText(panel);
+    if (text) panel.setText(panel.tipEl, text);
+    else hideTip(panel);
+  }
+
+  // src/playlist-panel/kit.ts
+  function kitIconUrl(panel, name) {
+    return `${panel.core.assetUrl(`kit-icons/${name}.png`)}?fvp=${THUMB_VISIT}`;
+  }
+  function kitVariant(panel, el, variant) {
     el.fvpVariant = variant;
-    // The kit's ghost and outline buttons are white on nothing, which can't be seen on the light
-    // theme's pale panel (and a script can't reach their icon's colour), so there they are the
-    // dark secondary pills the other buttons are.
-    // Not on a kit row or card, which stay dark.
-    if (this.theme === 'light' && !el.fvpOnDark && (variant === 'ghost' || variant === 'outline')) variant = 'secondary';
-    if (this._changed(el, 'variant', variant)) el.variant = variant;
-    const a = ACCENTS[this.accent] || ACCENTS.teal;
+    if (panel.theme === "light" && !el.fvpOnDark && (variant === "ghost" || variant === "outline")) variant = "secondary";
+    if (changed(panel, el, "variant", variant)) el.variant = variant;
+    const a = ACCENTS[panel.accent] || ACCENTS.teal;
     let bg = null;
-    if (variant === 'primary' && a.own) bg = a.colour;
-    else if (el.fvpOwnBg) bg = variant === 'primary' ? a.colour : (KIT_BUTTON_COLOURS[variant] || KIT_BUTTON_COLOURS.secondary);
+    if (variant === "primary" && a.own) bg = a.colour;
+    else if (el.fvpOwnBg) bg = variant === "primary" ? a.colour : KIT_BUTTON_COLOURS[variant] || KIT_BUTTON_COLOURS.secondary;
     if (bg && bg !== el.fvpOwnBg) {
       el.fvpOwnBg = bg;
       el.SetStyles({ backgroundColor: bg });
     }
   }
-  // A kit button's text: a symbol at its start (KIT_SYMBOLS), or '@name', becomes its icon; one
-  // at its end ("30s ▶▶") becomes an icon after the label.
-  kitText(el, text) {
-    text = text == null ? '' : String(text);
+  function kitText(panel, el, rawText) {
+    const text = rawText == null ? "" : String(rawText);
     el.fvpRawText = text;
-    this.textEls.add(el);
-    let icon = '';
+    panel.textEls.add(el);
+    let icon = "";
     let rest = text;
     let trailing = false;
     const named = /^@([a-z:-]+)(?:\s([\s\S]*))?$/.exec(text);
     if (named) {
       icon = named[1];
-      rest = named[2] || '';
+      rest = named[2] || "";
     } else {
       for (const [sym, name] of KIT_SYMBOLS) {
-        if (text.startsWith(sym) && (text.length === sym.length || text[sym.length] === ' ')) {
+        if (text.startsWith(sym) && (text.length === sym.length || text[sym.length] === " ")) {
           icon = name;
           rest = text.slice(sym.length).trim();
           break;
@@ -492,4778 +1968,5720 @@ var FirePlaylistPanel = class {
         }
       }
     }
-    if (!el.fvpLiteral) rest = this.trText(rest);
-    if (!el.fvpRound && this._changed(el, 'text', rest)) el.text = rest;
-    const own = icon.startsWith('fvp:');
-    // Our own icon element: for our pictures, or any icon on a button with a bigger icon size.
+    if (!el.fvpLiteral) rest = trText(panel, rest);
+    if (!el.fvpRound && changed(panel, el, "text", rest)) el.text = rest;
+    const own = icon.startsWith("fvp:");
     const mine = own || !!(icon && el.fvpIconSize);
-    const kitIcon = mine ? '' : icon;
-    if (this._changed(el, 'icon', kitIcon)) el.icon = kitIcon;
-    if (!el.fvpRound && kitIcon && this._changed(el, 'iconPosition', trailing ? 'trailing' : 'leading')) el.iconPosition = trailing ? 'trailing' : 'leading';
-    if (mine && !el.fvpImg) {
-      // Our own icons are a kit icon with a picture in the button's slot, which comes after the
-      // label: the button's row is turned round to put one in front (see below). The pictures are
-      // Material icons like the kit's, which are drawn at 20 px in a pill and half the size round;
-      // ours have more space around them, so they are a step bigger.
-      el.fvpImg = this.ui.CreateKitIcon(el);
-      el.fvpImg.size = el.fvpIconSize || 'md';
+    const kitIcon = mine ? "" : icon;
+    if (changed(panel, el, "icon", kitIcon)) el.icon = kitIcon;
+    if (!el.fvpRound && kitIcon && changed(panel, el, "iconPosition", trailing ? "trailing" : "leading")) {
+      el.iconPosition = trailing ? "trailing" : "leading";
+    }
+    if (mine && !el.fvpImg && panel.ui) {
+      el.fvpImg = panel.ui.CreateKitIcon(el);
+      el.fvpImg.size = el.fvpIconSize || "md";
       el.fvpImg.SetStyles({ flexShrink: 0 });
     }
     if (el.fvpImg) {
-      const url = own ? this.kitIconUrl(icon.slice(4)) : '';
-      if (this._changed(el.fvpImg, 'image', url) && (url || el.fvpImgHad)) {
+      const url = own ? kitIconUrl(panel, icon.slice(4)) : "";
+      if (changed(panel, el.fvpImg, "image", url) && (url || el.fvpImgHad)) {
         el.fvpImg.image = url;
         el.fvpImgHad = !!url;
       }
-      const glyph = mine && !own ? icon : '';
-      if (this._changed(el.fvpImg, 'icon', glyph)) el.fvpImg.icon = glyph;
-      this.display(el.fvpImg, mine);
-      const before = mine && rest && !trailing;
-      // Straight to the button: kitStyle keeps only where a button sits.
-      const dir = before ? 'row-reverse' : 'row';
-      if (!el.fvpRound && this._changed(el, 'flexDirection', dir)) el.SetStyles({ flexDirection: dir });
-      this.setStyle(el.fvpImg, 'marginLeft', mine && rest && trailing ? '6px' : '0px');
-      this.setStyle(el.fvpImg, 'marginRight', before ? '6px' : '0px');
+      const glyph = mine && !own ? icon : "";
+      if (changed(panel, el.fvpImg, "icon", glyph)) el.fvpImg.icon = glyph;
+      panel.display(el.fvpImg, mine);
+      const before = !!(mine && rest && !trailing);
+      const dir = before ? "row-reverse" : "row";
+      if (!el.fvpRound && changed(panel, el, "flexDirection", dir)) el.SetStyles({ flexDirection: dir });
+      panel.setStyle(el.fvpImg, "marginLeft", mine && rest && trailing ? "6px" : "0px");
+      panel.setStyle(el.fvpImg, "marginRight", before ? "6px" : "0px");
     }
   }
-  // A kit button: a pill (KitButton), or round with one icon (KitIconButton, `round`).
-  kitButton(parent, text, onClick, styles, round) {
+  function kitButton(panel, parent, text, onClick, styles, round) {
     const s = styles || {};
-    const el = round ? this.ui.CreateKitIconButton(parent) : this.ui.CreateKitButton(parent);
+    const ui = panel.ui;
+    const el = round ? ui.CreateKitIconButton(parent) : ui.CreateKitButton(parent);
     el.fvpKit = true;
     el.fvpRound = !!round;
-    // On a kit row or card (always dark), whatever the theme.
     el.fvpOnDark = !!(parent && (parent.fvpNoTheme || parent.fvpKitRow));
-    // Large unless asked otherwise: in VR a button has to be easy to read and to hit.
-    el.size = s.kitSize || 'lg';
-    // A bigger icon than the kit's own for the button's size (its glyph is then drawn by our icon).
+    el.size = s.kitSize || "lg";
     el.fvpIconSize = s.kitIconSize || null;
-    // The kit's buttons have no margin; the old ones had 4 px all round, which kept a row of them
-    // apart (and the lines of a wrapping row).
-    const layout = { flexShrink: 0, marginLeft: '4px', marginRight: '4px', marginTop: '3px', marginBottom: '3px' };
-    for (const k of KIT_LAYOUT_KEYS) if (k in s) layout[k] = s[k];
+    const layout = { flexShrink: 0, marginLeft: "4px", marginRight: "4px", marginTop: "3px", marginBottom: "3px" };
+    for (const k of KIT_LAYOUT_KEYS) {
+      if (k in s) {
+        const val = s[k];
+        if (typeof val !== "boolean") layout[k] = val;
+      }
+    }
     el.SetStyles(layout);
-    this.kitButtons.add(el);
-    // A button with no colour of its own is outlined: the kit's quiet look that still shows its
-    // edge, so it reads as a button on any surface.
-    this.kitVariant(el, s.kitVariant || KIT_VARIANTS[String(s.backgroundColor || '').toLowerCase()] || 'outline');
-    this.kitText(el, text);
-    this.bindClick(el, onClick);
+    panel.kitButtons.add(el);
+    kitVariant(panel, el, s.kitVariant || KIT_VARIANTS[String(s.backgroundColor || "").toLowerCase()] || "outline");
+    kitText(panel, el, text);
+    bindClick(panel, el, onClick);
     return el;
   }
-  // A style on a kit button: a colour picks its look; where it sits and its size are kept; the
-  // rest is the kit's.
-  kitStyle(el, key, value) {
-    if (key === 'backgroundColor') return this.kitVariant(el, KIT_VARIANTS[String(value).toLowerCase()] || 'outline');
+  function kitStyle(panel, el, key, value) {
+    if (key === "backgroundColor") {
+      kitVariant(panel, el, KIT_VARIANTS[String(value).toLowerCase()] || "outline");
+      return;
+    }
     if (!KIT_LAYOUT_KEYS.includes(key)) return;
-    if (this._changed(el, key, value)) el.SetStyles({ [key]: value });
+    if (changed(panel, el, key, value)) el.SetStyles({ [key]: value });
   }
-  // The icons the buttons show for some symbols (KIT_SYMBOLS, or '@name'), side by side, for the
-  // Info view's legend. A symbol with no icon (CC, Go Live) stays as text.
-  async kitIcons(parent, text) {
-    for (const part of String(text).split(' ')) {
-      let name = part.startsWith('@') ? part.slice(1) : null;
+  async function kitIcons(panel, parent, text) {
+    const ui = panel.ui;
+    for (const part of String(text).split(" ")) {
+      let name = part.startsWith("@") ? part.slice(1) : null;
       if (!name) {
         const hit = KIT_SYMBOLS.find(([sym]) => sym === part);
         name = hit ? hit[1] : null;
       }
       if (!name) {
-        await this.label(parent, part, { fontSize: '22px', marginLeft: '3px', marginRight: '3px' });
+        await label(panel, parent, part, { fontSize: "22px", marginLeft: "3px", marginRight: "3px" });
         continue;
       }
-      const ic = this.ui.CreateKitIcon(parent);
-      ic.size = 'md';
-      if (name.startsWith('fvp:')) ic.image = this.kitIconUrl(name.slice(4));
+      const ic = ui.CreateKitIcon(parent);
+      ic.size = "md";
+      if (name.startsWith("fvp:")) ic.image = kitIconUrl(panel, name.slice(4));
       else ic.icon = name;
-      ic.SetStyles({ marginLeft: '3px', marginRight: '3px', flexShrink: 0 });
+      ic.SetStyles({ marginLeft: "3px", marginRight: "3px", flexShrink: 0 });
     }
   }
-
-  // A kit scroll view filling `parent`, with a column inside for the content.
-  async kitScrollColumn(parent, styles) {
-    const scroller = this.ui.CreateKitScrollView(parent);
-    scroller.SetStyles(Object.assign({ flexGrow: 1, flexShrink: 1, flexBasis: '0px', minHeight: '0px' }, styles || {}));
-    const col = await this.div(scroller, { display: 'flex', flexDirection: 'column', flexShrink: 0, paddingRight: '8px' });
+  async function kitScrollColumn(panel, parent, styles) {
+    const scroller = panel.ui.CreateKitScrollView(parent);
+    scroller.SetStyles(Object.assign({ flexGrow: 1, flexShrink: 1, flexBasis: "0px", minHeight: "0px" }, styles || {}));
+    const col = await div(panel, scroller, { display: "flex", flexDirection: "column", flexShrink: 0, paddingRight: "8px" });
     return { scroller, col };
   }
-  // A kit dropdown. `choices` are [key, English text]; onPick gets the key.
-  kitDropdown(parent, choices, onPick, styles) {
-    const dd = this.ui.CreateKitDropdown(parent);
-    dd.size = 'lg';
+  function kitDropdown(panel, parent, choices, onPick, styles) {
+    const dd = panel.ui.CreateKitDropdown(parent);
+    dd.size = "lg";
     dd.SetStyles(Object.assign({ flexShrink: 0 }, styles || {}));
     dd.fvpChoices = choices;
-    this.setDropdownChoices(dd, choices);
-    dd.OnChange(e => {
-      if (!e || e.value == null || this.core.blocked) return;
-      const pick = (dd.fvpShown || []).find(c => c[1] === String(e.value));
+    setDropdownChoices(panel, dd, choices);
+    dd.OnChange((e) => {
+      if (!e || e.value == null || panel.core.blocked) return;
+      const pick = (dd.fvpShown || []).find((c) => c[1] === String(e.value));
       if (pick) onPick(pick[0]);
     });
     return dd;
   }
-  // A dropdown's entries in the current language (each entry is its text, so `;` is escaped).
-  setDropdownChoices(dd, choices) {
+  function setDropdownChoices(panel, dd, choices) {
     dd.fvpChoices = choices;
-    // Each label once (a dropdown picks by its text): one met again gets its key, or a number.
-    const seen = new Set();
+    const seen = /* @__PURE__ */ new Set();
     dd.fvpShown = choices.map(([key, text, keep]) => {
-      const t = keep ? text : this.tr(text);
-      let label = t, i = 2;
-      if (seen.has(label)) label = `${t} (${key || i++})`;
-      while (seen.has(label)) label = `${t} (${i++})`;
-      seen.add(label);
-      return [key, label];
+      const t = keep ? text : panel.tr(text);
+      let labelText = t;
+      let i = 2;
+      if (seen.has(labelText)) labelText = `${t} (${key || i++})`;
+      while (seen.has(labelText)) labelText = `${t} (${i++})`;
+      seen.add(labelText);
+      return [key, labelText];
     });
-    const list = dd.fvpShown.map(c => c[1].replace(/;/g, '\\;')).join(';');
-    if (this._changed(dd, 'choices', list)) dd.choices = list;
+    const list = dd.fvpShown.map((c) => c[1].replace(/;/g, "\\;")).join(";");
+    if (changed(panel, dd, "choices", list)) dd.choices = list;
   }
-  setDropdownValue(dd, key) {
+  function setDropdownValue(panel, dd, key) {
     if (!dd) return;
-    const c = (dd.fvpShown || []).find(x => x[0] === key);
-    const v = c ? c[1] : '';
-    if (this._changed(dd, 'value', v)) dd.value = v;
+    const c = (dd.fvpShown || []).find((x) => x[0] === key);
+    const v = c ? c[1] : "";
+    if (changed(panel, dd, "value", v)) dd.value = v;
   }
-  // The Look & language dropdowns, in the current language.
-  fillLookChoices() {
-    if (this.themeDropdown) this.setDropdownChoices(this.themeDropdown, [['dark', 'Dark'], ['light', 'Light']]);
-    if (this.accentDropdown) this.setDropdownChoices(this.accentDropdown, Object.entries(ACCENTS).map(([k, a]) => [k, a.name]));
-    if (this.sourceDropdown) this.setDropdownChoices(this.sourceDropdown, this.searchSources().map(k => [k, SEARCH_SOURCES[k].label, true]));
+  function fillLookChoices(panel) {
+    if (panel.themeDropdown) setDropdownChoices(panel, panel.themeDropdown, [["dark", "Dark"], ["light", "Light"]]);
+    if (panel.accentDropdown) {
+      setDropdownChoices(panel, panel.accentDropdown, Object.entries(ACCENTS).map(([k, a]) => [k, a.name]));
+    }
   }
-  // Presses: one press can arrive twice, and a blacklisted user can't use anything.
-  bindClick(el, onClick) {
+  function bindClick(panel, el, onClick) {
     let last = 0;
-    el.OnClick(() => {
-      const now = Date.now();
-      if (now - last < 350) return;
-      last = now;
-      if (this.core.blocked) return; // blacklisted: nothing works (see Core.setBlocked)
-      try { onClick(); } catch (e) { console.error('[PlaylistPanel] click handler failed:', e); }
-    });
+    if (el.OnClick) {
+      el.OnClick(() => {
+        const now = Date.now();
+        if (now - last < 350) return;
+        last = now;
+        hideTip(panel);
+        if (panel.core.blocked) return;
+        try {
+          onClick();
+        } catch (e) {
+          console.error("[PlaylistPanel] click handler failed:", e);
+        }
+      });
+    }
   }
-
-  // A kit surface (a card) for a section of Info or More. Kit controls draw light on dark whatever
-  // the theme, so a surface and everything in it keep the dark look (fvpNoTheme).
-  kitSurface(parent, styles) {
-    const box = this.ui.CreateKitSurface(parent);
-    box.variant = 'card';
-    box.padding = 's4';
+  function kitSurface(panel, parent, styles) {
+    const box = panel.ui.CreateKitSurface(parent);
+    box.variant = "card";
+    box.padding = "s4";
     box.fvpNoTheme = true;
-    box.SetStyles(Object.assign({ flexShrink: 0, marginBottom: '10px' }, styles || {}));
+    box.SetStyles(Object.assign({ flexShrink: 0, marginBottom: "10px" }, styles || {}));
     return box;
   }
-  // The kit's section heading: an optional small eyebrow above a title.
-  kitHeading(parent, text, eyebrow) {
-    const h = this.ui.CreateKitSectionHeader(parent);
-    h.fvpTextProp = 'title';
-    h.SetStyles({ flexShrink: 0, marginBottom: '4px' });
-    if (eyebrow) h.eyebrow = this.tr(eyebrow).toLocaleUpperCase();
-    this.setText(h, text);
+  function kitHeading(panel, parent, text, eyebrow) {
+    const h = panel.ui.CreateKitSectionHeader(parent);
+    h.fvpTextProp = "title";
+    h.SetStyles({ flexShrink: 0, marginBottom: "4px" });
+    if (eyebrow) h.eyebrow = panel.tr(eyebrow).toLocaleUpperCase();
+    panel.setText(h, text);
     return h;
   }
-  // One settings row (the kit's option row): a label and a quieter line on the left, the control
-  // on the right. Returns the row; its control goes in it.
-  kitOption(parent, label, description) {
-    const r = this.ui.CreateKitOptionRow(parent);
-    r.fvpTextProp = 'label';
-    r.fvpNoTheme = true; // on a kit card
+  function kitOption(panel, parent, labelText, description) {
+    const r = panel.ui.CreateKitOptionRow(parent);
+    r.fvpTextProp = "label";
+    r.fvpNoTheme = true;
     r.SetStyles({ flexShrink: 0 });
-    this.setText(r, label);
+    panel.setText(r, labelText);
     if (description) {
-      // A second text property: kept like a text element of its own, for a new language.
-      const d = { fvpTextProp: 'description', fvpProxy: r };
+      const d = { fvpTextProp: "description", fvpProxy: r };
       r.fvpDesc = d;
-      this.setText(d, description);
+      panel.setText(d, description);
     }
     return r;
   }
-  // A kit switch in an option row. onChange gets true or false.
-  kitToggle(parent, onChange) {
-    const t = this.ui.CreateKitToggle(parent);
+  function kitToggle(panel, parent, onChange) {
+    const t = panel.ui.CreateKitToggle(parent);
     t.fvpToggle = true;
-    t.OnChange(e => {
-      if (!e || e.value == null || this.core.blocked) return;
-      const v = e.value === true || String(e.value).toLowerCase() === 'true';
-      this.cache.get(t) && (this.cache.get(t).checked = v);
+    t.OnChange((e) => {
+      if (!e || e.value == null || panel.core.blocked) return;
+      const v = e.value === true || String(e.value).toLowerCase() === "true";
+      const c = panel.cache.get(t);
+      if (c) c.checked = v;
       onChange(v);
     });
     return t;
   }
-
-  // The kit's slider for 0 to 100 in whole steps, its value shown beside it, or null on a client
-  // without it. onChange gets the value the viewer drags it to (setting it from here sends none).
-  kitSlider(parent, onChange) {
-    if (typeof this.ui.CreateKitSlider !== 'function') return null;
+  function kitSlider(panel, parent, onChange) {
+    if (!panel.ui || typeof panel.ui.CreateKitSlider !== "function") return null;
     let slider;
     try {
-      slider = this.ui.CreateKitSlider(parent);
+      slider = panel.ui.CreateKitSlider(parent);
       slider.minValue = 0;
       slider.maxValue = 100;
       slider.step = 1;
       slider.showValue = true;
-      slider.tone = 'accent';
-      slider.value = this.core.params.volume;
-      slider.SetStyles({ width: '190px', flexShrink: 0, marginLeft: '6px', marginRight: '6px' });
+      slider.tone = "accent";
+      slider.value = panel.core.params.volume;
+      slider.SetStyles({ width: "190px", flexShrink: 0, marginLeft: "6px", marginRight: "6px" });
     } catch (e) {
-      console.warn('[Panel] Could not make the volume slider:', e);
+      console.warn("[Panel] Could not make the volume slider:", e);
       return null;
     }
-    this.cache.set(slider, { value: this.core.params.volume });
-    slider.OnChange(e => {
-      if (!e || e.value == null || this.core.blocked) return;
+    panel.cache.set(slider, { value: panel.core.params.volume });
+    slider.OnChange((e) => {
+      if (!e || e.value == null || panel.core.blocked) return;
       const v = Math.round(Number(e.value));
       if (!Number.isFinite(v)) return;
-      this._changed(slider, 'value', v);
+      changed(panel, slider, "value", v);
       onChange(v);
     });
     return slider;
   }
-
-  // A kit chip (recent searches, words to add to a search). variant: filter, add or danger.
-  kitChip(parent, text, onClick, variant, icon) {
-    const chip = this.ui.CreateKitChip(parent);
-    chip.variant = variant || 'filter';
+  function kitChip(panel, parent, text, onClick, variant, icon) {
+    const chip = panel.ui.CreateKitChip(parent);
+    chip.variant = variant || "filter";
     if (icon) chip.icon = icon;
-    chip.fvpTextProp = 'text';
-    chip.SetStyles({ flexShrink: 0, marginRight: '6px' });
-    this.setText(chip, text);
-    this.bindClick(chip, onClick);
+    chip.fvpTextProp = "text";
+    chip.SetStyles({ flexShrink: 0, marginRight: "6px" });
+    panel.setText(chip, text);
+    bindClick(panel, chip, onClick);
     return chip;
   }
-
-  // ---------------------------------------------------------------- helpers
-
-  vec3(str, def) {
-    const p = String(str || '').trim().split(/[\s,]+/).filter(Boolean).map(Number);
-    if (p.length === 1 && !isNaN(p[0])) return [p[0], p[0], p[0]];
-    return (p.length >= 3 && !p.slice(0, 3).some(isNaN)) ? p.slice(0, 3) : def;
+  async function lockIcon(panel, parent, open2, size) {
+    const ic = panel.ui.CreateKitIcon(parent);
+    ic.size = size || "md";
+    ic.icon = open2 ? "lock-open" : "lock";
+    ic.SetStyles({ flexShrink: 0 });
+    return ic;
   }
-  // Script-tag values use A-Frame's axes, where Z is mirrored from Unity's (see Core.toUnityPos).
-  toUnityPos([x, y, z]) { return new BS.Vector3(x, y, -z); }
-  toUnityEuler([x, y, z]) { return new BS.Vector3(-x, -y, z); }
-
-  isHost() {
-    const p = this.core.player;
-    return !!(p && p.host && window.user && p.host.id === window.user.id);
-  }
-
-  // The list on the first tab: the playlist, then the videos waiting for the host to approve them
-  // (added while locked; after the playlist, so its indexes stay the same), or in karaoke mode the
-  // singer queue.
-  listItems() {
-    const p = this.core.player || {};
-    if (this.karaoke) return p.players || [];
-    const waiting = Array.isArray(p.waiting) ? p.waiting.map(w => Object.assign({ waiting: true }, w)) : [];
-    return (p.playlist || []).concat(waiting);
+  function kitRowLook(panel, el, value) {
+    el.fvpRaw = el.fvpRaw || {};
+    el.fvpRaw.backgroundColor = String(value);
+    panel.themedEls.add(el);
+    const token = THEME_COLOURS.backgroundColor[String(value).toLowerCase()] || "row";
+    const light = panel.theme === "light";
+    let bg;
+    if (token === "rowCurrent") bg = light ? themeColour(panel, "accent") : themeColour(panel, "rowCurrent");
+    else if (token === "row" || token === "rowAlt") bg = light ? "rgb(50, 50, 56)" : "rgba(0, 0, 0, 0)";
+    else bg = light ? LIGHT_ROW_TINTS[token] || "rgb(50, 50, 56)" : themeColour(panel, token);
+    if (changed(panel, el, "backgroundColor", bg)) el.SetStyles({ backgroundColor: bg });
   }
 
-  // Whether this user's + Add asks the host instead (playlist mode, locked, not the host).
-  addWaits() {
-    const p = this.core.player;
-    return !this.karaoke && !!p && !!p.locked && !this.isHost();
-  }
-
-  isInQueue() {
-    return !!(window.user && this.listItems().some(s => s.id === window.user.id));
-  }
-
-  // The person singing now (karaoke mode).
-  currentSinger() {
-    const p = this.core.player;
-    const track = p && p.playlist && p.playlist[p.currentTrack];
-    return track && track.user ? track.user : null;
-  }
-
-  timeCode(seconds) {
-    seconds = Math.max(0, Math.floor(seconds || 0));
-    const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
-    const pad = n => String(n).padStart(2, '0');
-    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
-  }
-
-  // Elements don't need to wait for Unity: the SDK sends anything set before the panel is ready
-  // once it is. (Waiting per element could stall the whole build if Unity never answered.)
-  async ready(el) {
+  // src/playlist-panel/elements.ts
+  async function ready(el) {
     return el;
   }
-
-  // Waits for a Unity call, but gives up after `ms` so a missing reply can't hang the build.
-  withTimeout(promise, ms, what) {
-    let timer;
-    return Promise.race([
-      promise,
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms / 1000}s`)), ms); })
-    ]).finally(() => clearTimeout(timer));
-  }
-
-  // Only send a change to Unity when the value actually changed.
-  _changed(el, key, value) {
-    let c = this.cache.get(el);
-    if (!c) { c = {}; this.cache.set(el, c); }
+  function changed(panel, el, key, value) {
+    let c = panel.cache.get(el);
+    if (!c) {
+      c = {};
+      panel.cache.set(el, c);
+    }
     if (c[key] === value) return false;
     c[key] = value;
     return true;
   }
-  // The UI font on a Quest has fewer symbols than on PC, and draws an empty box for one it
-  // lacks. These are the ones seen missing there, with a symbol or letter it has. PC shows the
-  // same, so the panel looks alike everywhere and what's tested on one holds on the other.
-  plainSymbols(text) {
-    return text.replace(/[\u275A\u2715\u265B\u2630\u25D4\u261A]/g, ch => PLAIN_SYMBOLS[ch]);
+  function isProgressBarTarget(el) {
+    return "fvpProgress" in el && !!el.fvpProgress;
   }
-  // literal: text that isn't ours (a title, a name), shown as it is in every language; the
-  // caller translates any of our words in it first.
-  setText(el, text, literal) {
+  function setText(panel, el, rawText, literal) {
     if (!el) return;
     el.fvpLiteral = !!literal;
-    if (el.fvpKit) return this.kitText(el, text);
-    if (el.fvpTextProp) {
-      // A kit control whose text is one property (a chip's text, an empty state's message).
-      text = text == null ? '' : String(text);
-      el.fvpRawText = text;
-      this.textEls.add(el);
-      const t = el.fvpLiteral ? text : this.trText(text);
-      const target = el.fvpProxy || el;
-      if (this._changed(target, el.fvpTextProp, t)) target[el.fvpTextProp] = t;
+    if ("fvpKit" in el && el.fvpKit) {
+      kitText(panel, el, rawText);
       return;
     }
-    text = text == null ? '' : String(text);
-    // Kept as given, so a new language can be put on it (setLanguage).
-    el.fvpRawText = text;
-    this.textEls.add(el);
-    if (!el.fvpLiteral) text = this.trText(text);
-    // Text that starts with one of the picture icons (see ICON_FILES), or an element that has
-    // shown one before, is drawn as a picture and a label inside the element.
+    if (el.fvpTextProp) {
+      const text2 = rawText == null ? "" : String(rawText);
+      el.fvpRawText = text2;
+      panel.textEls.add(el);
+      const t = el.fvpLiteral ? text2 : trText(panel, text2);
+      const target = el.fvpProxy || el;
+      if (changed(panel, target, el.fvpTextProp, t)) target[el.fvpTextProp] = t;
+      return;
+    }
+    const panelEl = el;
+    let text = rawText == null ? "" : String(rawText);
+    panelEl.fvpRawText = text;
+    panel.textEls.add(panelEl);
+    if (!panelEl.fvpLiteral) text = trText(panel, text);
     const m = ICON_START.exec(text);
-    if (m || this.iconParts.has(el)) return this.setIconText(el, m ? ICON_FILES[m[1]] : null, m ? m[2] : text);
-    text = this.plainSymbols(text);
-    if (this._changed(el, 'text', text)) el.text = text;
+    if (m || panel.iconParts.has(panelEl)) {
+      setIconText(panel, panelEl, m ? ICON_FILES[m[1]] : null, m ? m[2] : text);
+      return;
+    }
+    text = plainSymbols(text);
+    if (changed(panel, panelEl, "text", text)) panelEl.text = text;
   }
-  // The picture icons: the UI font on a Quest lacks these symbols, and pictures look the same
-  // on every device. The element's own text is emptied, and it gets a picture and a label as
-  // children, made once and then only changed. `file` null shows text only.
-  setIconText(el, file, rest) {
-    let part = this.iconParts.get(el);
+  function setIconText(panel, el, file, rest) {
+    let part = panel.iconParts.get(el);
     if (!part) {
       part = { el };
-      this.iconParts.set(el, part);
-      if (this._changed(el, 'text', '')) el.text = '';
-      el.SetStyles(Object.assign({ display: 'flex', flexDirection: 'row', alignItems: 'center' }, el.fvpButton ? { justifyContent: 'center' } : {}));
-      const size = `${Math.round((parseFloat(el.fvpFontSize) || 20) * 1.3)}px`;
+      panel.iconParts.set(el, part);
+      if (changed(panel, el, "text", "")) el.text = "";
+      el.SetStyles(Object.assign({ display: "flex", flexDirection: "row", alignItems: "center" }, el.fvpButton ? { justifyContent: "center" } : {}));
+      const size = `${Math.round((parseFloat(el.fvpFontSize || "") || 20) * 1.3)}px`;
+      const activePart = part;
       part.building = (async () => {
-        part.img = await this.div(el, { width: size, height: size, flexShrink: 0 });
-        part.txt = await this.label(el, '', { fontSize: el.fvpFontSize || '20px', color: el.fvpColor || '#ffffff', whiteSpace: 'nowrap', flexShrink: 1, overflow: 'hidden', textOverflow: 'ellipsis' });
-        // Its text comes from el's (applyIconText), already in the panel's language: setLanguage
-        // setting it again on its own would empty it.
-        this.textEls.delete(part.txt);
-        part.building = null;
-        this.applyIconText(part);
-      })().catch(e => console.warn('[PlaylistPanel] Could not make an icon:', e));
+        activePart.img = await div(panel, el, { width: size, height: size, flexShrink: 0 });
+        activePart.txt = await label(panel, el, "", {
+          fontSize: el.fvpFontSize || "20px",
+          color: el.fvpColor || "#ffffff",
+          whiteSpace: "nowrap",
+          flexShrink: 1,
+          overflow: "hidden",
+          textOverflow: "ellipsis"
+        });
+        panel.textEls.delete(activePart.txt);
+        activePart.building = null;
+        applyIconText(panel, activePart);
+      })().catch((e) => console.warn("[PlaylistPanel] Could not make an icon:", e));
     }
     part.file = file;
-    part.rest = this.plainSymbols(rest || '');
-    if (!part.building) this.applyIconText(part);
+    part.rest = plainSymbols(rest || "");
+    if (!part.building) applyIconText(panel, part);
   }
-  applyIconText(part) {
-    // The pictures are white; the two other text colours that carry one have their own copies.
-    // The address changes each visit, as the thumbnails' do: the app keeps pictures by address,
-    // and one kept from an earlier visit to the space shows as an empty box.
-    const tint = ICON_TINTS[String(part.el.fvpColor || '').toLowerCase()] || '';
-    const url = part.file ? `url("${this.core.assetUrl(`icons/${part.file}${tint}.png`)}?fvp=${THUMB_VISIT}")` : 'none';
-    if (this._changed(part.img, 'backgroundImage', url)) part.img.SetStyles({ backgroundImage: url });
-    this.display(part.img, !!part.file);
-    this.display(part.txt, !!part.rest);
-    this.setStyle(part.txt, 'marginLeft', part.file && part.rest ? '8px' : '0px');
-    if (this._changed(part.txt, 'text', part.rest)) part.txt.text = part.rest;
+  function applyIconText(panel, part) {
+    if (!part.img || !part.txt) return;
+    const tint = ICON_TINTS[String(part.el.fvpColor || "").toLowerCase()] || "";
+    const url = part.file ? `url("${panel.core.assetUrl(`icons/${part.file}${tint}.png`)}?fvp=${THUMB_VISIT}")` : "none";
+    if (changed(panel, part.img, "backgroundImage", url)) part.img.SetStyles({ backgroundImage: url });
+    panel.display(part.img, !!part.file);
+    panel.display(part.txt, !!part.rest);
+    panel.setStyle(part.txt, "marginLeft", part.file && part.rest ? "8px" : "0px");
+    if (changed(panel, part.txt, "text", part.rest)) part.txt.text = part.rest || "";
   }
-  display(el, on) {
+  function display(panel, el, on) {
+    if (!el || isProgressBarTarget(el)) return;
+    const v = on ? "flex" : "none";
+    if (changed(panel, el, "display", v)) el.SetStyles({ display: v });
+  }
+  function setStyle(panel, el, key, value) {
     if (!el) return;
-    const v = on ? 'flex' : 'none';
-    if (this._changed(el, 'display', v)) el.SetStyles({ display: v });
-  }
-  setStyle(el, key, value) {
-    if (!el) return;
-    if (el.fvpKit) return this.kitStyle(el, key, value);
-    if (el.fvpProgress) {
-      if (key !== 'width') return;
-      const v = Math.max(0, Math.min(1, (parseFloat(value) || 0) / 100));
-      if (this._changed(el, 'value', v)) el.fvpProgress.value = v;
+    if (isProgressBarTarget(el)) {
+      if (key !== "width") return;
+      const v = Math.max(0, Math.min(1, (parseFloat(String(value)) || 0) / 100));
+      if (changed(panel, el, "value", v)) el.fvpProgress.value = v;
       return;
     }
-    if (el.fvpKitRow && key === 'backgroundColor') return this.kitRowLook(el, value);
-    value = this.themed(el, key, value);
-    if (this._changed(el, key, value)) el.SetStyles({ [key]: value });
-  }
-
-  send(path, data) {
-    const msg = { path };
-    if (data !== undefined) msg.data = data;
-    return this.core.sendMessage(msg);
-  }
-
-  // A control for this viewer's player only. The server passes these on to their browser page,
-  // which isn't there while a file plays on the world's video player, so then they go to it here.
-  sendMine(serverPath, playerPath, data) {
-    if (!this.core.nativeScreen) return this.send(serverPath, data);
-    const msg = { path: playerPath };
-    if (data !== undefined) msg.data = data;
-    this.core.sendBrowserMessage(msg);
-  }
-
-  setStatus(text, ms = 4000) {
-    if (!this.statusLabel) return;
-    this.setText(this.statusLabel, text);
-    clearTimeout(this.statusTimer);
-    if (ms) this.statusTimer = setTimeout(() => this.setText(this.statusLabel, ''), ms);
-  }
-
-  // Rows in the scroll view at once.
-  pageSize() {
-    return LIST_WINDOW;
-  }
-
-  // Where the current tab's rows start (an item index), and setting it.
-  tabStart() {
-    return this.tab === 'search' ? this.searchPage : this.tab === 'lists' ? this.listsPage : this.page;
-  }
-  setTabStart(start) {
-    if (this.tab === 'search') this.searchPage = start;
-    else if (this.tab === 'lists') this.listsPage = start;
-    else this.page = start;
-  }
-
-  // What the current tab lists.
-  tabItems() {
-    if (this.tab === 'search') return this.searchResults;
-    if (this.tab === 'lists') return this.listEntries();
-    return this.listItems();
-  }
-
-  // Whether this user may add to the playlist: the host, or anyone while it's unlocked (as the
-  // server checks in addToPlaylist).
-  canAdd() {
-    const p = this.core.player;
-    return this.isHost() || !(p && p.locked);
-  }
-
-  loadRecent() {
-    try {
-      const list = JSON.parse(localStorage.getItem(this.recentKey) || '[]');
-      return Array.isArray(list) ? list.filter(q => typeof q === 'string' && q.trim()).slice(0, 5) : [];
-    } catch (e) {
-      return [];
-    }
-  }
-
-  saveRecent(query) {
-    this.recentSearches = [query, ...this.recentSearches.filter(q => q.toLowerCase() !== query.toLowerCase())].slice(0, 5);
-    try { localStorage.setItem(this.recentKey, JSON.stringify(this.recentSearches)); } catch (e) {}
-  }
-
-  // Search's results go, and a search still waiting is dropped: Search shows what it does before a
-  // search. They stay kept on this device (searching the same again is quick), but opening the
-  // panel again doesn't bring them back.
-  clearResults() {
-    clearInterval(this.searchTimer);
-    this.searchTimer = null;
-    this.searchId++; // a search still waiting doesn't bring results back when it's answered
-    this.pendingSearchKey = null;
-    this.searchResults = [];
-    this.searchHidden = 0;
-    this.searchPage = 0;
-    try { localStorage.setItem(`${this.searchCacheKey}:cleared`, String(Date.now())); } catch (e) {}
-    this.resetScroll();
-    this.setStatus('');
-    this.render();
-  }
-
-  clearRecent() {
-    this.recentSearches = [];
-    try { localStorage.removeItem(this.recentKey); } catch (e) {}
-    try { localStorage.removeItem(this.searchCacheKey); } catch (e) {}
-    this.render();
-  }
-
-  // ---- search results kept on this device
-
-  // Kept apart by whether the world allows titles for adults: the server's results have lost
-  // their marks, so results kept where they were allowed can't be filtered afterwards.
-  searchKey(query, source) {
-    return `${source || 'youtube'}:${this.matureTag()}:${String(query || '').trim().toLowerCase()}`;
-  }
-  matureTag() {
-    return this.core.allowMature === true ? 'all' : 'safe';
-  }
-  // Kept results as this world allows them (device results still have their marks), with the
-  // ones left out added to the hidden count.
-  keptResults(hit) {
-    const results = this.withoutMature(hit.results);
-    return { results, hidden: (Number(hit.hidden) || 0) + hit.results.length - results.length };
-  }
-  readSearchCache() {
-    try {
-      const all = JSON.parse(localStorage.getItem(this.searchCacheKey) || '{}');
-      return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
-    } catch (e) {
-      return {};
-    }
-  }
-  // The saved results for a search, if it was made in the last SEARCH_CACHE_MS.
-  cachedSearch(key) {
-    const hit = this.readSearchCache()[key];
-    if (!hit || !Array.isArray(hit.results) || !hit.results.length) return null;
-    if (Date.now() - (hit.at || 0) > SEARCH_CACHE_MS) return null;
-    return hit;
-  }
-  // Keeps a successful search's results, the newest SEARCH_CACHE_SIZE searches only.
-  saveSearch(key, query, results, hidden) {
-    const all = this.readSearchCache();
-    all[key] = { query, at: Date.now(), results, hidden: Number(hidden) || 0 };
-    const keys = Object.keys(all).sort((a, b) => (all[b].at || 0) - (all[a].at || 0));
-    keys.slice(SEARCH_CACHE_SIZE).forEach(k => delete all[k]);
-    try {
-      localStorage.setItem(this.searchCacheKey, JSON.stringify(all));
-    } catch (e) {
-      // Storage full: keep just this one.
-      try { localStorage.setItem(this.searchCacheKey, JSON.stringify({ [key]: all[key] })); } catch (e2) {}
-    }
-  }
-  // A kept search shown again (searched for once more): when, apart from when its results came
-  // (`at`, which says how fresh they are), so the panel opened later shows it again.
-  markShown(key) {
-    const all = this.readSearchCache();
-    if (!all[key]) return;
-    all[key].shown = Date.now();
-    try { localStorage.setItem(this.searchCacheKey, JSON.stringify(all)); } catch (e) {}
-  }
-  // Opening the panel again shows the last search's results, if they were kept.
-  restoreLastSearch() {
-    const all = this.readSearchCache();
-    const tag = this.matureTag();
-    const last = k => Math.max(all[k].at || 0, all[k].shown || 0);
-    const newest = Object.keys(all).filter(k => k.split(':')[1] === tag).sort((a, b) => last(b) - last(a))[0];
-    const hit = newest && this.cachedSearch(newest);
-    if (!hit) return;
-    // Not results cleared since (see clearResults), unless searched for again after that.
-    let cleared = 0;
-    try { cleared = Number(localStorage.getItem(`${this.searchCacheKey}:cleared`)) || 0; } catch (e) {}
-    if (last(newest) <= cleared) return;
-    const kept = this.keptResults(hit);
-    this.searchResults = kept.results;
-    this.searchHidden = kept.hidden;
-    this.searchQuery = hit.query || '';
-    const source = newest.split(':')[0];
-    if (SEARCH_SOURCES[source] && this.searchSources().includes(source)) this.searchSource = source;
-  }
-
-  // ---- lists saved from a link (Lists tab), kept on this device for this world
-
-  loadUserLists() {
-    try {
-      let saved = localStorage.getItem(this.userListsKey);
-      if (saved == null && this.legacyListsKey) saved = localStorage.getItem(this.legacyListsKey);
-      const list = JSON.parse(saved || '[]');
-      return Array.isArray(list) ? list.filter(l => l && typeof l.id === 'string').map(l => ({ id: l.id, label: String(l.label || 'Playlist'), user: true })) : [];
-    } catch (e) {
-      return [];
-    }
-  }
-  saveUserLists() {
-    try { localStorage.setItem(this.userListsKey, JSON.stringify(this.userLists.map(l => ({ id: l.id, label: l.label })))); } catch (e) {}
-  }
-
-  // Puts text in the search box (and searchQuery, which normally follows the box's OnChange).
-  setSearchText(text) {
-    this.searchQuery = text;
-    if (this.searchField) {
-      try { this.searchField.value = text; } catch (e) {}
-    }
-  }
-
-  // One of karaoke's quick search options: "silence" searches for a silent track (to sing over
-  // nothing, or for a pause between songs); any other adds its words to the search.
-  searchOption(option) {
-    if (String(option).trim().toLowerCase() === 'silence') {
-      this.setSearchText('silence');
-      this.doSearch();
+    const panelEl = el;
+    if (panelEl.fvpKit) {
+      kitStyle(panel, panelEl, key, value);
       return;
     }
-    this.addSearchWord(option);
-  }
-
-  // Karaoke's helper words: adds one to the end of the search, once.
-  addSearchWord(word) {
-    const q = (this.searchQuery || '').trim();
-    // The words may be the space owner's (karaoke-search-options), so taken as plain text.
-    const escaped = String(word).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (new RegExp(`(^|\\s)${escaped}(\\s|$)`, 'i').test(q)) return;
-    this.setSearchText(q ? `${q} ${word}` : word);
-    if (this.searchField && typeof this.searchField.Focus === 'function') {
-      try { this.searchField.Focus(); } catch (e) {}
+    if (panelEl.fvpKitRow && key === "backgroundColor") {
+      kitRowLook(panel, panelEl, value);
+      return;
     }
+    const resolved = themed(panel, panelEl, key, value);
+    if (changed(panel, panelEl, key, resolved)) panelEl.SetStyles({ [key]: resolved });
   }
-
-  // ---------------------------------------------------------------- element factories
-
-  async div(parent, styles) {
-    const el = await this.ready(this.ui.CreateVisualElement(parent));
-    this.applyStyles(el, Object.assign({ backgroundColor: 'rgba(0,0,0,0)' }, styles || {}), parent);
+  function setStatus(panel, text, ms = 4e3) {
+    if (!panel.statusLabel) return;
+    panel.setText(panel.statusLabel, text);
+    if (panel.statusTimer !== null) clearTimeout(panel.statusTimer);
+    if (ms) panel.statusTimer = setTimeout(() => panel.setText(panel.statusLabel, ""), ms);
+  }
+  function sendToggle(panel, toggle2, path, key) {
+    if (panel.core.sendMessage({ path })) return;
+    setOnOff(panel, toggle2, !!(panel.core.player && panel.core.player[key]));
+    panel.setStatus("Not connected to the server. Reconnecting...", 4e3);
+  }
+  function setOnOff(panel, toggle2, on) {
+    if (toggle2 && changed(panel, toggle2, "checked", !!on)) toggle2.checked = !!on;
+  }
+  async function div(panel, parent, styles) {
+    const el = await ready(panel.ui.CreateVisualElement(parent));
+    applyStyles(panel, el, Object.assign({ backgroundColor: "rgba(0,0,0,0)" }, styles || {}), parent);
     return el;
   }
-
-  async label(parent, text, styles) {
-    const el = await this.ready(this.ui.CreateLabel(undefined, parent));
-    this.applyStyles(el, Object.assign({ color: '#ffffff', fontSize: '20px', backgroundColor: 'rgba(0,0,0,0)' }, styles || {}), parent);
-    el.fvpFontSize = (styles && styles.fontSize) || '20px'; // for a picture icon (see setIconText)
-    el.fvpColor = (styles && styles.color) || '#ffffff';
-    this.setText(el, text);
+  async function label(panel, parent, text, styles) {
+    const el = await ready(panel.ui.CreateLabel(void 0, parent));
+    applyStyles(panel, el, Object.assign({ color: "#ffffff", fontSize: "20px", backgroundColor: "rgba(0,0,0,0)" }, styles || {}), parent);
+    el.fvpFontSize = String(styles && styles.fontSize || "20px");
+    el.fvpColor = String(styles && styles.color || "#ffffff");
+    panel.setText(el, text);
     return el;
   }
-
-  // A button: the kit's (kitButton), or with styles.plain a button laid out as a card, with parts
-  // inside (the Who controls cards, a link).
-  async button(parent, text, onClick, styles) {
-    if (!(styles && styles.plain)) return this.kitButton(parent, text, onClick, styles, styles && styles.round);
-    styles = Object.assign({}, styles);
-    for (const k of ['plain', 'round', 'kitSize', 'kitIconSize', 'kitVariant']) delete styles[k];
-    const el = await this.ready(this.ui.CreateButton(parent));
-    el.SetStyles(Object.assign({
-      backgroundColor: '#00838f', color: '#ffffff', fontSize: '20px', flexShrink: 0,
-      paddingLeft: '16px', paddingRight: '16px', paddingTop: '8px', paddingBottom: '8px',
-      marginLeft: '4px', marginRight: '4px', marginTop: '4px', marginBottom: '4px',
-      borderRadius: '10px', borderWidth: '0px', backgroundImage: 'none'
-    }, styles || {}));
-    el.fvpButton = true; // for a picture icon (see setIconText)
-    el.fvpFontSize = (styles && styles.fontSize) || '20px';
-    el.fvpColor = (styles && styles.color) || '#ffffff';
-    this.setText(el, text);
-    this.bindClick(el, onClick);
+  async function button(panel, parent, text, onClick, styles) {
+    if (!(styles && styles.plain)) {
+      return kitButton(panel, parent, text, onClick, styles, styles && styles.round);
+    }
+    const plainStyles = {};
+    for (const [k, v] of Object.entries(styles)) {
+      if (k !== "plain" && k !== "round" && k !== "kitSize" && k !== "kitIconSize" && k !== "kitVariant" && typeof v !== "boolean") {
+        plainStyles[k] = v;
+      }
+    }
+    const el = await ready(panel.ui.CreateButton(parent));
+    el.SetStyles(
+      Object.assign(
+        {
+          backgroundColor: "#00838f",
+          color: "#ffffff",
+          fontSize: "20px",
+          flexShrink: 0,
+          paddingLeft: "16px",
+          paddingRight: "16px",
+          paddingTop: "8px",
+          paddingBottom: "8px",
+          marginLeft: "4px",
+          marginRight: "4px",
+          marginTop: "4px",
+          marginBottom: "4px",
+          borderRadius: "10px",
+          borderWidth: "0px",
+          backgroundImage: "none"
+        },
+        plainStyles
+      )
+    );
+    el.fvpButton = true;
+    el.fvpFontSize = String(plainStyles.fontSize || "20px");
+    el.fvpColor = String(plainStyles.color || "#ffffff");
+    panel.setText(el, text);
+    bindClick(panel, el, onClick);
     return el;
   }
-
-  // A web address shown as text that opens in the viewer's browser when pressed (the client asks
-  // them first). `url` is the address, or a function giving it, for one that changes.
-  async link(parent, text, url, styles) {
-    const el = await this.button(parent, text, () => this.openLink(typeof url === 'function' ? url() : url), Object.assign({
-      backgroundColor: 'rgba(0,0,0,0)', paddingLeft: '6px', paddingRight: '6px', paddingTop: '2px', paddingBottom: '2px',
-      marginLeft: '0px', marginRight: '0px', marginTop: '0px', marginBottom: '0px', plain: true
-    }, styles || {}));
-    // Its text colour follows the theme (the accent's, for a link).
-    if (styles && styles.color) this.setStyle(el, 'color', styles.color);
+  async function link(panel, parent, text, url, styles) {
+    const el = await button(
+      panel,
+      parent,
+      text,
+      () => openLink(panel, typeof url === "function" ? url() : url),
+      Object.assign(
+        {
+          backgroundColor: "rgba(0,0,0,0)",
+          paddingLeft: "6px",
+          paddingRight: "6px",
+          paddingTop: "2px",
+          paddingBottom: "2px",
+          marginLeft: "0px",
+          marginRight: "0px",
+          marginTop: "0px",
+          marginBottom: "0px",
+          plain: true
+        },
+        styles || {}
+      )
+    );
+    if (styles && typeof styles.color === "string") panel.setStyle(el, "color", styles.color);
     return el;
   }
-
-  openLink(url) {
+  function openLink(panel, url) {
     if (!url) return;
-    if (!this.core.openPage(url)) this.core.showToast(`Couldn't open it here. Go to ${url.replace(/^https?:\/\//, '')} in your browser.`, 6000);
-  }
-
-  // A scrolling column (the kit's scroll view) filling `parent`.
-  async scrollColumn(parent) {
-    return (await this.kitScrollColumn(parent)).col;
-  }
-
-  // Who may control the player, from the server's two settings (lock and Take Over): 'host'
-  // (locked, no Take Over), 'everyone' (unlocked, no Take Over: the host stays the host) or
-  // 'takeover' (anyone can press Take Over and become the host). Take Over on while locked is
-  // 'takeover' too, as anyone can still become the host and change everything.
-  controlLevel(player) {
-    if (!player || player.canTakeOver) return 'takeover';
-    return player.locked ? 'host' : 'everyone';
-  }
-
-  // The three choices, closed to open: [level, padlock open, colour, name]. The colours are the
-  // host chip's (see render): the accent, amber, and red for Take Over, so anyone can see at a
-  // glance that the player can be taken.
-  controlLevels() {
-    return [
-      ['host', false, this.themeColour('accent'), 'Only the host'],
-      ['everyone', true, 'rgb(200, 150, 40)', 'Everyone'],
-      ['takeover', true, 'rgb(190, 64, 64)', 'Everyone + Take Over']
-    ];
-  }
-  // A padlock, shut or open: the kit's own icons.
-  async lockIcon(parent, open, size) {
-    const ic = this.ui.CreateKitIcon(parent);
-    ic.size = size || 'md';
-    ic.icon = open ? 'lock-open' : 'lock';
-    ic.SetStyles({ flexShrink: 0 });
-    return ic;
-  }
-
-  controlText(level) {
-    const k = this.karaoke;
-    if (level === 'host') {
-      return (k ? 'Only the host starts songs, and new songs wait for the host to approve them.' : 'Only the host changes videos, and new ones wait for the host to approve them.')
-        + ' Nobody can take over while the host is here.';
+    if (!panel.core.openPage(url)) {
+      panel.core.showToast(`Couldn't open it here. Go to ${url.replace(/^https?:\/\//, "")} in your browser.`, 6e3);
     }
-    if (level === 'everyone') {
-      return (k ? 'Anyone can join the queue, and the next singer can start their own song.' : 'Anyone can add videos. Only the host can play, skip, move or remove them.')
-        + ' Nobody can take over while the host is here.';
-    }
-    return 'Anyone can press Take Over and become the host, and then change anything.';
   }
-
-  // The host picks who may control the player (see controlLevel): sets lock and Take Over together,
-  // so a locked player can't be left open to Take Over by mistake.
-  setControl(level) {
-    const p = this.core.player;
-    if (!p) return;
-    if (!this.isHost()) {
-      this.setStatus(p.canTakeOver ? 'Only the host can change this. Press Take Over to become the host.' : 'Only the host can change this. A space admin can press Admin Take Over to become the host.');
-      return;
-    }
-    const locked = level === 'host';
-    const takeOver = level === 'takeover';
-    // One message for both, so the server changes them together or (refused) not at all; it
-    // answers everyone with what they are now.
-    if (!!p.locked !== locked || !!p.canTakeOver !== takeOver) this.send(Commands.SET_CONTROL, { locked, canTakeOver: takeOver });
-    this.setStatus(this.controlText(level), 6000);
+  async function scrollColumn(panel, parent) {
+    return (await kitScrollColumn(panel, parent)).col;
   }
-
-  // A text input: the kit's text field, or with `search` its search bar (a glyph, and a clear
-  // button while there is text).
-  async textField(parent, placeholder, onValue, onEnter, search) {
-    const field = search ? this.ui.CreateKitSearchBar(parent) : this.ui.CreateKitTextField(parent);
-    field.size = 'md';
-    field.placeholder = this.tr(placeholder);
+  async function textField(panel, parent, placeholder, onValue, onEnter, search) {
+    const field = search ? panel.ui.CreateKitSearchBar(parent) : panel.ui.CreateKitTextField(parent);
+    field.size = "md";
+    field.placeholder = panel.tr(placeholder);
     field.fvpPlaceholder = placeholder;
-    field.SetStyles({ flexGrow: 1, flexShrink: 1, flexBasis: '0px', minWidth: '0px', marginRight: '6px' });
-    field.OnChange(e => {
+    field.SetStyles({ flexGrow: 1, flexShrink: 1, flexBasis: "0px", minWidth: "0px", marginRight: "6px" });
+    field.OnChange((e) => {
       if (!e || e.value == null) return;
       const v = String(e.value);
-      // The search bar's own submit and clear; a plain field passes every value on.
-      if (search && v === 'search:submit') return onEnter();
-      if (search && v === 'search:clear') {
-        try { if ('_value' in field) field._value = ''; } catch (_) {}
-        return onValue('');
+      if (search && v === "search:submit") {
+        onEnter();
+        return;
       }
-      // The SDK only sends a new value when it differs from the last one set from here, and
-      // typing doesn't update that copy. Without this, putting back text that was set before
-      // (+ lyrics, delete it, + lyrics again) sent nothing, and the box stayed empty.
-      try { if ('_value' in field) field._value = v; } catch (_) {}
+      if (search && v === "search:clear") {
+        try {
+          if ("_value" in field) field._value = "";
+        } catch (_) {
+        }
+        onValue("");
+        return;
+      }
+      try {
+        if ("_value" in field) field._value = v;
+      } catch (_) {
+      }
       onValue(v);
     });
-    if (typeof field.OnKeyDown === 'function') {
-      field.OnKeyDown(e => {
-        if (e && (e.key === 'Enter' || e.key === '\n' || e.key === '\r' || e.keyCode === 13)) onEnter();
+    if (typeof field.OnKeyDown === "function") {
+      field.OnKeyDown((e) => {
+        if (e && (e.key === "Enter" || e.key === "\n" || e.key === "\r" || e.keyCode === 13)) onEnter();
       });
     }
-    this.kitFields = this.kitFields || [];
-    this.kitFields.push(field);
+    panel.kitFields = panel.kitFields || [];
+    panel.kitFields.push(field);
     return field;
   }
 
-  // ---------------------------------------------------------------- build
-
-  /**
-   * Triggers asynchronous construction of the in-world UI Toolkit panel if not already built.
-   * @returns {Promise<void>}
-   */
-  build() {
-    if (!this.buildPromise) {
-      this.buildPromise = this._build().catch(e => {
-        if (this.destroyed) return;
-        console.error('[PlaylistPanel] Failed to build the in-world playlist panel, the Playlist button will try the menu page instead:', e);
-        this.failed = true;
-      });
-    }
-    return this.buildPromise;
-  }
-
-  /**
-   * Internal implementation that instantiates GameObjects, mover handles, and UI hierarchies.
-   * @private
-   * @returns {Promise<void>}
-   */
-  async _build() {
-    const p = this.core.params;
-    const screenPos = this.vec3(p.position, [0, 0, 0]);
-    const screenRot = this.vec3(p.rotation, [0, 0, 0]);
-    const screenScale = this.vec3(p.scale, [1, 1, 1]);
-    const panelScale = parseFloat(p['playlist-panel-scale']) || 1;
-    // 1.4 m for every 1000 pixels, so a wider panel keeps the same size of text and buttons.
-    const panelWidthM = this.panelWidthM = 1.4 * (this.W / 1000) * panelScale;
-    // Either a world position (and world rotation, default the screen's), or an offset from the
-    // screen. The screen is 1 unit wide at scale 1, so the default offset is just past its right edge.
-    const worldPos = this.vec3(p['playlist-panel-position'], null);
-    const offset = worldPos || this.vec3(p['playlist-panel-offset'], [screenScale[0] * 0.5 + 0.1 + panelWidthM * 0.5, 0, 0.15]);
-    const rot = this.vec3(p['playlist-panel-rotation'], worldPos ? screenRot : [0, -20, 0]);
-
-    console.log('[PlaylistPanel] Building...');
-    this.root = await this.withTimeout(new BS.GameObject({
-      name: 'FireVPlayer_PlaylistRoot',
-      localPosition: worldPos ? new BS.Vector3(0, 0, 0) : this.toUnityPos(screenPos),
-      localEulerAngles: worldPos ? new BS.Vector3(0, 0, 0) : this.toUnityEuler(screenRot)
-    }).Async(), 15000, 'Creating the panel root object');
-    this.checkAlive();
-    this.rootLocal = this.poseOf(worldPos ? [0, 0, 0] : this.toUnityPos(screenPos), worldPos ? [0, 0, 0] : this.toUnityEuler(screenRot));
-
-    const UIClass = BS.UI || BS.BanterUI;
-    // root (the screen, or the world) > mover (the grab handle: a ball just under the
-    // panel's bottom edge, which players pick up to carry it) > panel (the UI, above the ball).
-    // Closing sends the mover and the panel out of sight; opening puts them back.
-    const panelHeightM = panelWidthM * this.H / this.W;
-    // The drag bar's middle, just under the panel's bottom edge, by its own half height at this
-    // scale (the bar scales with the panel), and the handle (the ball, 0.045 m) clear under the bar.
-    // At the default scale: 0.04 and 0.13 m under the panel's bottom edge.
-    const barHalf = DRAG_BAR_H / 2 * panelWidthM / this.W;
-    const barBelow = 0.0092 + barHalf;
-    this.handleDrop = panelHeightM / 2 + Math.max(0.13, barBelow + barHalf + 0.014 + 0.045); // from the panel's middle down to the handle
-    this.barY = this.handleDrop - panelHeightM / 2 - barBelow;
-    // Where it sits by the screen, to go back to after being opened in front of a player.
-    const moverRot = this.toUnityEuler(rot);
-    const centre = this.toUnityPos(offset);
-    const down = this.qRotate(this.qEuler(moverRot), [0, -this.handleDrop, 0]);
-    this.home = {
-      rootLocalPos: worldPos ? new BS.Vector3(0, 0, 0) : this.toUnityPos(screenPos),
-      rootLocalRot: worldPos ? new BS.Vector3(0, 0, 0) : this.toUnityEuler(screenRot),
-      moverPos: new BS.Vector3(centre.x + down[0], centre.y + down[1], centre.z + down[2]),
-      moverRot
-    };
-    // Places of their own for the other buttons that open the panel: an extra row's Playlist
-    // button (playlist-panel-N-position, turned like its row unless set) and karaoke's Singers
-    // button (singer-panel-position, turned like the screen unless set). Keyed by what
-    // Core.openPlaylist is given.
-    this.places = {};
-    // The row's turn exactly as Core.setupBrowserUi works it out: the screen's only for an empty
-    // or exactly "0 0 0" setting; any other zero (or unreadable) value is a world zero there too.
-    const rowRot = n => {
-      const raw = p[`button-${n}-rotation`];
-      return this.vec3(!raw || raw === "0 0 0" ? p.rotation : raw, [0, 0, 0]);
-    };
-    for (const n of this.core.extraButtonRowNumbers || []) {
-      const place = this.fixedPlace(`playlist-panel-${n}-position`, `playlist-panel-${n}-rotation`, rowRot(n));
-      if (place) this.places[`row${n}`] = place;
-    }
-    const singerPlace = this.fixedPlace('singer-panel-position', 'singer-panel-rotation', screenRot);
-    if (singerPlace) this.places.singer = singerPlace;
-    this.moverHidden = true;
-    // 'home' (by the screen) | 'front' (in front of the player) | 'singer' (above karaoke's Singers
-    // button, or its own place) | 'rowN' (an extra row's own place) | 'moved' (carried)
-    this.placement = 'home';
-    this.shownPos = new BS.Vector3(0, this.handleDrop, 0);
-    this.hiddenPos = new BS.Vector3(0, -1000, 0);
-    this.mover = await this.withTimeout(new BS.GameObject({
-      name: 'FireVPlayer_PlaylistMover',
-      parent: this.root,
-      localPosition: new BS.Vector3(0, -1000, 0), // out of sight until opened (moverHidden)
-      localEulerAngles: this.home.moverRot
-    }).Async(), 15000, 'Creating the panel mover object');
-    this.checkAlive();
-    const s = panelWidthM / (this.W / 100); // a panel is 100 pixels per metre
-    this.panelObj = await this.withTimeout(new BS.GameObject({
-      name: 'FireVPlayer_PlaylistPanel',
-      parent: this.mover,
-      localPosition: this.hiddenPos,
-      localScale: new BS.Vector3(s, s, s)
-    }).Async(), 15000, 'Creating the panel object');
-    this.checkAlive();
-
-    const ui = new UIClass(new BS.Vector2(this.W, this.H), false);
-    this.ui = (await this.withTimeout(this.panelObj.AddComponent(ui), 15000, 'Adding the UI panel component')) || ui;
-    this.checkAlive();
-    console.log('[PlaylistPanel] UI panel added, creating elements...');
-    if (typeof this.ui.SetBackgroundColor === 'function') {
-      this.ui.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
-    }
-    // Core.shouldUsePlaylistPanel only makes the panel in an app with the UI Kit.
-    if (typeof this.ui.CreateKitButton !== 'function') throw new Error('This app has no UI Kit');
-    // The language saved on this device. A missing file leaves it in English.
-    if (this.i18n) {
-      try {
-        console.log(`[PlaylistPanel] Device language: ${navigator.language} (${(navigator.languages || []).join(', ')}), saved: ${localStorage.getItem('fvpLanguage') || 'none'}, using ${FvpI18n.savedLanguage()}.`);
-      } catch (e) {}
-      try {
-        await this.withTimeout(this.i18n.use(FvpI18n.savedLanguage()), 8000, 'Loading the panel language');
-      } catch (e) {
-        // A reply after this would change the language of a panel half built in English.
-        this.i18n.cancel();
-        console.warn('[PlaylistPanel] Staying in English:', e);
-      }
-    }
-
-    const rootEl = await this.div(undefined, {
-      display: 'flex', flexDirection: 'column', width: '100%', height: '100%',
-      backgroundColor: 'rgba(18, 18, 24, 0.96)', borderRadius: '24px',
-      borderWidth: '3px', borderColor: '#555555',
-      paddingLeft: '18px', paddingRight: '18px', paddingTop: '14px', paddingBottom: '14px'
-    });
-    // The kit's classes, and its accent class, for everything inside (see applyTheme).
-    rootEl.AddClass('alt');
-    this.themeRoot = rootEl;
-    const kitClass = (ACCENTS[this.accent] || ACCENTS.teal).kit;
-    if (kitClass) rootEl.AddClass(kitClass);
-    const row = (parent, styles) => this.div(parent, Object.assign({ display: 'flex', flexDirection: 'row', alignItems: 'center', flexShrink: 0 }, styles || {}));
-    const GREY = '#455a64';
-
-    // Header
-    const header = await row(rootEl);
-    // Just Fire-V-Player on Settings and Info, where the page's name comes after it (see render).
-    this.titleLabel = await this.label(header, this.karaoke ? 'Fire-V-Player Karaoke' : 'Fire-V-Player', { fontSize: '26px', fontWeight: 'bold', flexShrink: 0 });
-    // The server's build (see server/version.js), so people can tell an old version from a new one.
-    // On Settings and Info it names the page instead, big and in the accent colour, so it's plain
-    // which page is up (Info still shows the version).
-    // It gives way first (cut short) when a long host name needs the room.
-    this.versionLabel = await this.label(header, '', { fontSize: '18px', color: '#888888', marginLeft: '12px', flexGrow: 1, flexShrink: 1, minWidth: '0px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' });
-    // Who runs the player: a padlock and the host's name, in the look for who may control it (see
-    // controlLevel and render). Pressing it opens More, where that's set, and Take Over and Admin
-    // Take Over.
-    this.hostChip = await this.button(header, '', () => this.setView(this.view === 'more' ? 'main' : 'more'), {
-      backgroundColor: '#2e7d32', maxWidth: '340px', flexShrink: 1, minWidth: '0px', kitSize: 'lg'
-    });
-    // The kit's round buttons: info, settings (More) and close.
-    const headIcon = { backgroundColor: GREY, round: true, kitSize: 'lg', marginLeft: '6px' };
-    // On Settings and Info: a Back pill in the accent colour, easier to find than a round arrow.
-    // It takes the place of the open page's own round button (see render).
-    this.backBtn = await this.button(header, '↩ Back', () => this.setView('main'), { kitSize: 'lg', kitVariant: 'primary', marginLeft: '6px' });
-    this.display(this.backBtn, false);
-    this.infoBtn = await this.button(header, 'ⓘ', () => this.setView(this.view === 'info' ? 'main' : 'info'), Object.assign({}, headIcon, { kitVariant: 'secondary' }));
-    this.moreBtn = await this.button(header, '@settings', () => this.setView(this.view === 'more' ? 'main' : 'more'), Object.assign({}, headIcon, { backgroundColor: '#2e7d32', kitVariant: 'secondary' }));
-    await this.button(header, '✕', () => this.close(), Object.assign({}, headIcon, { marginLeft: '14px', kitVariant: 'ghost' }));
-
-    // Now playing
-    const nowCard = this.nowCard = await this.div(rootEl, {
-      display: 'flex', flexDirection: 'column', flexShrink: 0, backgroundColor: '#23232d',
-      borderRadius: '14px', paddingLeft: '14px', paddingRight: '14px', paddingTop: '10px', paddingBottom: '12px', marginTop: '8px'
-    });
-    this.nowTitle = await this.label(nowCard, 'Connecting...', {
-      fontSize: '26px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'
-    });
-    // The song a radio station says it's playing, for the stations that say (see the server's tickNowPlaying).
-    this.nowSong = await this.label(nowCard, '', {
-      fontSize: '22px', color: '#b3e5fc', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: '2px', display: 'none'
-    });
-    const progRow = await this.div(nowCard, { display: 'flex', flexDirection: 'row', alignItems: 'center', marginTop: '4px' });
-    this.timeLabel = await this.label(progRow, '', { fontSize: '20px', color: '#cccccc', width: `${TIME_WIDTH}px`, flexShrink: 0, whiteSpace: 'nowrap' });
-    // The bar has a fixed width, as a mouse event only says where it is inside the element
-    // (the panel is always W pixels wide). The taller clear box around it is easier to hit.
-    const progHit = this.progHit = await this.div(progRow, {
-      width: `${this.W - PROGRESS_SPARE}px`, height: '36px', flexShrink: 0, marginLeft: '10px',
-      display: 'flex', flexDirection: 'column', justifyContent: 'center'
-    });
-    // The kit's progress bar. Its fill is set through setStyle's 'width' (see setStyle).
-    const bar = this.ui.CreateKitProgressBar(progHit);
-    bar.size = 'md';
-    bar.tone = 'accent';
-    bar.SetStyles({ flexShrink: 0 });
-    this.progInner = { fvpProgress: bar };
-    this.addProgressSeek(progHit);
-
-    // Playback + volume controls
-    // Symbols instead of words, so they read in any language (the Info view has a legend).
-    const controls = this.controlsRow = await row(rootEl, { marginTop: '6px' });
-    const sym = { minWidth: '64px', kitSize: 'lg', kitIconSize: 'lg', marginRight: '6px' };
-    const symBtn = (text, fn, styles) => this.button(controls, text, fn, Object.assign({}, sym, styles || {}));
-    this.prevTrackBtn = await symBtn('|◀', () => this.changeTrack(-1));
-    if (this.karaoke) {
-      // The host or the person singing can start the song again or stop it.
-      this.restartBtn = await symBtn('|◀', () => { this.stopPreview(true); this.send(Commands.RESTART_SONG); });
-    }
-    this.rewBtn = await symBtn('◀◀', () => this.core.back());
-    this.pauseBtn = await symBtn('❚❚', () => this.send(Commands.TOGGLE_PAUSE));
-    this.ffBtn = await symBtn('▶▶', () => this.core.forward());
-    this.nextTrackBtn = await symBtn('▶|', () => this.changeTrack(1));
-    if (this.karaoke) this.stopBtn = await symBtn('■', () => { this.stopPreview(true); this.send(Commands.STOP); }, { backgroundColor: '#c62828' });
-    // Rebuilds only this viewer's screen, for a video that froze or didn't load for them.
-    await symBtn('↻', () => this.core.reloadScreen(), { backgroundColor: '#5d4037' });
-    // A live video only: everyone to its live point (see goLive).
-    this.goLiveBtn = await symBtn('Go Live', () => this.goLive(), { backgroundColor: '#c62828', display: 'none' });
-    await this.div(controls, { flexGrow: 1 });
-    // This viewer's volume.
-    const vol = { backgroundColor: GREY, kitSize: 'lg', kitIconSize: 'lg' };
-    await this.button(controls, '@fvp:volume-down', () => { this.core.volume(false); this.renderSoon(); }, vol);
-    this.volLabel = await this.label(controls, '', { fontSize: '24px', width: '56px', textAlign: 'center' });
-    // A slider between the buttons, with the volume beside it, in place of the number alone (on a
-    // client with the kit's slider).
-    this.volSlider = this.kitSlider(controls, v => this.core.setOwnVolume(v));
-    if (this.volSlider) this.display(this.volLabel, false);
-    await this.button(controls, '@volume-up', () => { this.core.volume(true); this.renderSoon(); }, vol);
-    this.muteBtn = await this.button(controls, '@volume-off', () => { this.core.mute(); this.renderSoon(); }, vol);
-
-    // Replacement suggestion (when a user can't play a video)
-    this.noticeRow = await row(rootEl, { marginTop: '6px', backgroundColor: '#4e342e', borderRadius: '10px', paddingLeft: '10px', paddingRight: '6px' });
-    this.noticeLabel = await this.label(this.noticeRow, '', { fontSize: '18px', flexGrow: 1, flexShrink: 1, whiteSpace: 'normal' });
-    this.replaceConfirmBtn = await this.button(this.noticeRow, '⇄ Replace', () => this.confirmReplace(), { backgroundColor: '#2e7d32' });
-    await this.button(this.noticeRow, '✕', () => this.dismissReplace(), { backgroundColor: '#c62828' });
-
-    // Karaoke preview: plays a searched song on this viewer's screen only, so they can check it has
-    // lyrics before adding it. Shown across Search and the other tabs while a preview is running.
-    if (this.karaoke) {
-      this.previewRow = await row(rootEl, {
-        display: 'none', marginTop: '6px', backgroundColor: '#1e3a5f', borderRadius: '10px',
-        paddingLeft: '10px', paddingRight: '6px', paddingTop: '4px', paddingBottom: '4px'
-      });
-      this.previewLabel = await this.label(this.previewRow, '', {
-        fontSize: '18px', flexGrow: 1, flexShrink: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'
-      });
-      await this.button(this.previewRow, '◀◀', () => this.core.back());
-      await this.button(this.previewRow, '▶▶', () => this.core.forward());
-      this.previewSingBtn = await this.button(this.previewRow, '♪ Sing It', () => {
-        if (this.core.previewVideo) this.singIt(this.core.previewVideo);
-      }, { backgroundColor: '#2e7d32' });
-      await this.button(this.previewRow, '■ Stop', () => this.stopPreview(), { backgroundColor: '#c62828' });
-    }
-
-    // A pasted playlist: what to do with it.
-    this.listPromptRow = await this.div(rootEl, {
-      display: 'none', flexDirection: 'column', flexShrink: 0, marginTop: '6px', backgroundColor: '#1a237e',
-      borderRadius: '10px', paddingLeft: '12px', paddingRight: '8px', paddingTop: '6px', paddingBottom: '6px'
-    });
-    this.listPromptLabel = await this.label(this.listPromptRow, '', { fontSize: '20px', whiteSpace: 'normal' });
-    const promptBtns = await row(this.listPromptRow, { marginTop: '4px', flexWrap: 'wrap' });
-    this.promptReplaceBtn = await this.button(promptBtns, '⇄ Replace Playlist', () => this.answerListPrompt('replace'), { backgroundColor: '#2e7d32' });
-    this.promptAppendBtn = await this.button(promptBtns, '+ Add All to End', () => this.answerListPrompt('append'));
-    this.promptShareBtn = await this.button(promptBtns, '★ Save for Everyone', () => this.answerListPrompt('share'), { backgroundColor: '#6a1b9a' });
-    this.promptSaveBtn = await this.button(promptBtns, '☆ Save for Me', () => this.answerListPrompt('save'), { backgroundColor: '#4a148c' });
-    this.promptVideoBtn = await this.button(promptBtns, '+ Just This Video', () => this.answerListPrompt('video'));
-    await this.button(promptBtns, '✕ Cancel', () => this.answerListPrompt(null), { backgroundColor: GREY });
-
-    // Browse: what the browser window has open that can be added (see onBrowseMessage).
-    this.browseOfferRow = await this.div(rootEl, {
-      display: 'none', flexDirection: 'row', alignItems: 'center', flexShrink: 0, marginTop: '6px', backgroundColor: '#004d40',
-      borderRadius: '10px', paddingLeft: '12px', paddingRight: '8px', paddingTop: '6px', paddingBottom: '6px'
-    });
-    this.browseOfferLabel = await this.label(this.browseOfferRow, '', { fontSize: '20px', flexGrow: 1, flexShrink: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' });
-    this.browseNowBtn = await this.button(this.browseOfferRow, '▶ Now', () => this.addBrowseOffer(true), { backgroundColor: '#2e7d32' });
-    this.browseAddBtn = await this.button(this.browseOfferRow, '+ Add', () => this.addBrowseOffer(false));
-    this.browseEpisodesBtn = await this.button(this.browseOfferRow, '▼ Episodes', () => this.showEpisodes(this.browseOffer && this.browseOffer.link), { backgroundColor: '#6a1b9a' });
-    await this.button(this.browseOfferRow, '✕', () => this.setBrowseOffer(null), { backgroundColor: GREY });
-
-    // ---- Main view: playlist / search
-    this.mainView = await this.div(rootEl, { display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, overflow: 'hidden' });
-
-    const tabs = await row(this.mainView, { marginTop: '6px' });
-    // The kit's tabs, as the menu's sub-navigation (underline): the playlist (or singers), saved
-    // lists, and search. Their labels, with counts, are set in render. (The kit's pill tabs are
-    // for picking one of a few settings, not for pages.)
-    this.kitTabs = this.ui.CreateKitTabs(tabs);
-    this.kitTabs.variant = 'underline';
-    this.kitTabs.SetStyles({ flexShrink: 0, marginRight: '8px' });
-    this.kitTabs.OnChange(e => {
-      if (!e || this.core.blocked) return;
-      const v = String(e.value);
-      if (v === 'search') this.openSearch();
-      else if (v === 'playlist' || v === 'lists') this.setTab(v);
-    });
-    this.applyTabsLook();
-    await this.div(tabs, { flexGrow: 1 });
-    await this.buildPageNav(tabs);
-    // Some viewers don't see the Search tab among the others until someone points it out. Until
-    // Search has been opened once on this device, a hot pink button under the tabs, pulsing,
-    // opens it (see render and pulseSearchNudge). It doesn't point at the tab: the tabs' widths
-    // change with their counts and language. On a line of its own, so the tabs' row keeps its
-    // room for the page buttons.
-    this.searchFound = this.loadSetting('fvpSearchFound', ['1'], '') === '1';
-    this.searchNudgeRow = await row(this.mainView, { display: 'none', marginTop: '2px' });
-    // Its words come at render, translated, for the search tab there is (see render).
-    this.searchNudgeBtn = await this.button(this.searchNudgeRow, '', () => this.openSearch(), {
-      plain: true, backgroundColor: SEARCH_NUDGE_PINKS[0], color: '#ffffff', fontSize: '22px', fontWeight: 'bold',
-      borderRadius: '22px', borderWidth: '3px', borderColor: SEARCH_NUDGE_GLOWS[0], marginLeft: '2px'
-    });
-
-    this.searchRow = await row(this.mainView, { marginTop: '4px' });
-    const searchHint = this.karaoke ? 'Search for a song to sing, or paste a video link' : 'Search YouTube, or paste a YouTube / Twitch / Vimeo / video link';
-    this.searchField = await this.textField(this.searchRow, searchHint, v => { this.searchQuery = v; }, () => this.doSearch(), true);
-    // What to search: YouTube, Internet Archive films and TV, Tubi, NASA+, ESO, Shoutcast radio or a
-    // screen share (not for karaoke).
-    if (!this.karaoke) {
-      this.sourceDropdown = this.kitDropdown(this.searchRow, [], k => {
-        this.searchSource = k;
-        this.setStatus(this.tr('Search will look on {source}.', { source: SEARCH_SOURCES[k].label }), 4000);
-        // Browse shows for Shoutcast, internet-radio.com and Tubi (and while a window is open, so it can be closed).
-        this.render();
-      }, { width: '200px', marginRight: '6px' });
-      this.fillLookChoices();
-    }
-    // Shoutcast's, internet-radio.com's or Tubi's own site in a browser window beside the panel (see toggleBrowse).
-    if (!this.karaoke) this.browseBtn = await this.button(this.searchRow, '@fvp:web Browse', () => this.toggleBrowse(), { backgroundColor: '#00838f' });
-    // Turns while a search is waiting for its results (see render).
-    this.searchSpinner = this.ui.CreateKitSpinner(this.searchRow);
-    this.searchSpinner.size = 'lg';
-    this.searchSpinner.tone = 'accent';
-    this.searchSpinner.SetStyles({ display: 'none', flexShrink: 0, marginLeft: '4px', marginRight: '10px' });
-    this.searchGoBtn = await this.button(this.searchRow, '@search Search', () => this.doSearch(), { backgroundColor: '#1565c0' });
-    // While Browse's window is open it takes Search's place: it moves the window round the panel.
-    if (!this.karaoke) {
-      this.moveBrowseBtn = await this.button(this.searchRow, '⇄ Move Browser', () => this.moveBrowse(), { backgroundColor: '#00838f' });
-      this.display(this.moveBrowseBtn, false);
-    }
-    // Typing a link on a headset is hard: get a code, and send the link from a phone instead.
-    await this.button(this.searchRow, '☎ Phone', () => this.askPasteCode(), { backgroundColor: '#6a1b9a' });
-    // Speak (speech to text, toggleSpeech) stays hidden until Altspace answers StartTTS/StopTTS:
-    // there it never does, which only confuses people. Set SPEAK_ENABLED to bring it back.
-    const scene = this.core.banterScene();
-    if (SPEAK_ENABLED && scene && typeof scene.StartTTS === 'function' && typeof scene.StopTTS === 'function') {
-      this.speakBtn = await this.button(this.searchRow, 'Speak', () => this.toggleSpeech(), { backgroundColor: '#ad1457' });
-    }
-    // The last search, when its results were kept on this device.
-    if (this.searchQuery) this.setSearchText(this.searchQuery);
-
-    // Paste from your phone: a QR code that opens the page with the code filled in, and the
-    // address and code, big, while a code is in use (see showPasteCode).
-    this.phoneCard = await this.div(this.mainView, {
-      display: 'none', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginTop: '10px',
-      backgroundColor: '#311b4f', borderRadius: '16px', borderWidth: '3px', borderColor: '#ab47bc',
-      paddingTop: '14px', paddingBottom: '14px', paddingLeft: '18px', paddingRight: '18px'
-    });
-    this.phoneQrEl = await this.div(this.phoneCard, { flexShrink: 0, backgroundColor: '#ffffff', marginRight: '28px' });
-    this.phoneQrBoxes = [];
-    const phoneText = await this.div(this.phoneCard, { display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 1 });
-    this.phoneScanLabel = await this.label(phoneText, 'Scan this with your phone, or go to', { fontSize: '28px', color: '#e1bee7' });
-    // Opens the page with the code already in, for someone at a computer rather than a phone.
-    this.phoneUrlLabel = await this.link(phoneText, '', () => this.pasteCode && `${this.core.getProtocol()}://${this.core.hostUrl}/p/${this.pasteCode}`,
-      { fontSize: '46px', fontWeight: 'bold', color: '#80deea', marginTop: '4px' });
-    await this.label(phoneText, 'and enter this code:', { fontSize: '28px', color: '#e1bee7', marginTop: '8px' });
-    // White on black in either theme.
-    this.phoneCodeLabel = await this.label(phoneText, '', {
-      fontSize: '96px', fontWeight: 'bold', color: 'rgb(255, 255, 255)', marginTop: '4px',
-      backgroundColor: 'rgb(0, 0, 0)', borderRadius: '14px', paddingLeft: '28px', paddingRight: '28px'
-    });
-    const phoneFoot = await row(phoneText, { marginTop: '10px' });
-    this.phoneExpiryLabel = await this.label(phoneFoot, '', { fontSize: '22px', color: '#bbbbbb', marginRight: '16px' });
-    await this.button(phoneFoot, '✓ Done', () => this.hidePasteCode(), { backgroundColor: '#455a64' });
-
-    // Search helpers: karaoke's words to add to the search, then recent searches, as the kit's
-    // chips (as its filter rows have). They wrap onto a second line rather than squeeze together.
-    this.searchToolsRow = await row(this.mainView, { flexWrap: 'wrap', overflow: 'hidden' });
-    // The space's owner picks them with karaoke-search-options (see core.js parseParams).
-    if (this.karaoke) {
-      const options = Array.isArray(this.core.karaokeSearchOptions) ? this.core.karaokeSearchOptions : ['karaoke', 'lyrics', 'zoom karaoke', 'silence'];
-      for (const option of options) this.kitChip(this.searchToolsRow, option, () => this.searchOption(option), 'add', 'add');
-    }
-    this.recentLabel = await this.label(this.searchToolsRow, 'Recent:', { fontSize: '18px', color: '#bbbbbb', marginLeft: '8px', marginRight: '2px', flexShrink: 0 });
-    this.recentBtns = [];
-    for (let k = 0; k < 5; k++) {
-      const idx = k;
-      const chip = this.kitChip(this.searchToolsRow, '', () => {
-        const q = this.recentSearches[idx];
-        if (!q) return;
-        this.setSearchText(q);
-        this.doSearch();
-      }, 'filter', 'schedule');
-      chip.SetStyles({ maxWidth: '200px', overflow: 'hidden' });
-      this.recentBtns.push(chip);
-    }
-    this.clearRecentBtn = this.kitChip(this.searchToolsRow, 'Clear', () => this.clearRecent(), 'danger', 'close');
-    // Takes the results away, back to the page as it was before a search (for this viewer only).
-    this.clearResultsBtn = this.kitChip(this.searchToolsRow, 'Clear Results', () => this.clearResults(), 'danger', 'close');
-    // A little room between the two lines when they wrap.
-    for (const chip of [...this.recentBtns, this.clearRecentBtn, this.clearResultsBtn]) chip.SetStyles({ marginTop: '2px', marginBottom: '2px' });
-
-    // List rows: a fixed pool in the kit's scroll view (with its thin scrollbar), re-filled as the
-    // list or its window changes.
-    const made = await this.kitScrollColumn(this.mainView, { marginTop: '6px' });
-    const list = this.listCol = made.col;
-    this.scroller = made.scroller;
-    // Under the search results: how many were left out as titles for adults (see render).
-    this.hiddenNote = await this.label(this.mainView, '', { display: 'none', color: '#aaaaaa', fontSize: '18px', textAlign: 'center', whiteSpace: 'normal', flexShrink: 0, marginTop: '4px' });
-    // First, so rows added later go after it (it only shows when there are no rows): the kit's
-    // empty state, a quiet glyph and a line or two (its icon is set in render).
-    this.emptyLabel = this.ui.CreateKitEmptyState(list);
-    this.emptyLabel.fvpTextProp = 'message';
-    this.emptyLabel.SetStyles({ flexShrink: 0, marginTop: '12px' });
-    // Under it while Search has no results.
-    this.madeWithRow = await this.div(list, { display: 'none', flexDirection: 'row', justifyContent: 'center', alignItems: 'center', flexShrink: 0, marginTop: '28px' });
-    const madeWith = { color: '#888888', fontSize: '20px' };
-    await this.label(this.madeWithRow, 'Made with', madeWith);
-    await this.label(this.madeWithRow, '\u2665', { color: '#e53935', fontSize: '24px', marginLeft: '6px', marginRight: '6px' });
-    await this.label(this.madeWithRow, 'by FireRat', madeWith);
-    this.rows = [];
-    for (let k = 0; k < FIRST_ROWS; k++) this.rows.push(await this.makeRow(list));
-
-    // ---- Info view: how to use it, what the symbols mean, who controls the player, and where to
-    // get it for a world. It scrolls.
-    this.infoView = await this.div(rootEl, { display: 'none', flexDirection: 'column', flexGrow: 1, flexShrink: 1, overflow: 'hidden', marginTop: '6px' });
-    const infoCol = await this.scrollColumn(this.infoView);
-    const infoBox = async () => this.kitSurface(infoCol);
-    const colText = (parent, text, styles) => this.label(parent, text, Object.assign({ fontSize: '21px', whiteSpace: 'normal', marginTop: '6px' }, styles || {}));
-    const heading = (parent, text) => this.kitHeading(parent, text);
-    // Tips on the left, each a button and what it's for; the setup guide's QR code on the right.
-    this.infoIntroBox = await infoBox();
-    const infoCols = await row(this.infoIntroBox, { alignItems: 'flex-start' });
-    const howCol = await this.div(infoCols, { display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, marginRight: '24px' });
-    await heading(howCol, 'How to use it');
-    const hand = 'Your hand controls: move them in More (the gear at the top). The ✕ button folds them away to one button.';
-    const tips = this.karaoke ? [
-      ['+ Search Songs', 'Find a song, or paste a video link. + karaoke and + lyrics help find versions with words on screen.'],
-      ['▶ Preview', 'Plays the song on the screen just for you, so you can check it has lyrics before adding it.'],
-      ['♪ Sing It', 'Puts you in the singer queue with that song. You can be in the queue once.'],
-      ['▶ Sing', 'When it is your turn and no song is playing, press it on your name to start.'],
-      ['☎ Phone', 'Shows a code. Send a link from your phone into your search, no typing in VR.'],
-      ['♛ Host', 'Runs the karaoke. Press the host name at the top to see who can start songs, or to take over.'],
-      ['☚ Hand', hand]
-    ] : [
-      // Whole sentences, each its own key, so each is translated as one.
-      ['+ Search & Add', this.core.allowUntrusted === true
-        ? 'Search YouTube, Internet Archive, Tubi, NASA+, ESO or a screen share by its room code: pick the source from the drop-down beside the box. Or paste a link.'
-        : 'Search YouTube, Internet Archive, Tubi, NASA+ or ESO: pick the source from the drop-down beside the box. Or paste a link.'],
-      ['Browse', "With Shoutcast, internet-radio.com or Tubi picked, opens its site beside the panel. Play a station, or open a movie or series, and it offers to add it."],
-      ['☎ Phone', 'Shows a code. Send a link from your phone into your search, no typing in VR.'],
-      ['☰ Lists', 'Saved playlists for this room. + All puts a whole list on the end.'],
-      ['♛ Host', 'Runs the player for everyone. Press the host name at the top to see who else can control it, or to take over.'],
-      ['☚ Hand', hand]
-    ];
-    // Each name has the icon its button shows, as the button shows it. Search and Lists are tabs,
-    // which have no icon, so they are just their tab's name.
-    const TABS = { '+ Search Songs': 'Search Songs', '+ Search & Add': 'Search', '☰ Lists': 'Lists' };
-    // The host is the padlock at the top (the crown is Take Over, in More).
-    const TIP_ICONS = { '♪ Sing It': '@mic', '♛ Host': '@lock', Browse: '@fvp:web' };
-    for (const [name, text] of tips) {
-      const tip = await row(howCol, { alignItems: 'flex-start', marginTop: '8px' });
-      const nameBox = await row(tip, { width: '190px', flexShrink: 0, alignItems: 'center' });
-      const tab = TABS[name];
-      if (!tab) await this.kitIcons(nameBox, TIP_ICONS[name] || name.split(' ')[0]);
-      const word = tab || name.replace(/^[^\p{L}\p{N}]+\s/u, '');
-      await this.label(nameBox, word, { fontSize: '21px', fontWeight: 'bold', color: '#80deea', marginLeft: tab ? '0px' : '6px', flexShrink: 1, whiteSpace: 'normal' });
-      await this.label(tip, text, { fontSize: '21px', whiteSpace: 'normal', flexGrow: 1, flexShrink: 1 });
-    }
-    const guideCol = await this.div(infoCols, { display: 'flex', flexDirection: 'column', alignItems: 'center', width: '320px', flexShrink: 0 });
-    await colText(guideCol, 'Want this player in your own world?', { fontSize: '24px', fontWeight: 'bold', textAlign: 'center', marginTop: '0px' });
-    // A white square; its dark boxes are added the first time Info opens (see showQr).
-    const qrSize = (SETUP_GUIDE_QR.length + 2 * QR_MARGIN) * QR_MODULE_PX;
-    this.qrEl = await this.div(guideCol, { width: `${qrSize}px`, height: `${qrSize}px`, flexShrink: 0, backgroundColor: '#ffffff', marginTop: '10px' });
-    await colText(guideCol, 'Scan with your phone for the setup guide, or go to', { fontSize: '19px', textAlign: 'center', color: '#bbbbbb', marginTop: '8px' });
-    await this.link(guideCol, SETUP_GUIDE_URL.replace(/^https:\/\//, ''), SETUP_GUIDE_URL, { fontSize: '30px', fontWeight: 'bold', color: '#80deea', marginTop: '2px' });
-    await colText(guideCol, 'Move this panel by clicking the bar under it, then clicking again to put it down, or by grabbing the ball under the bar. Scroll down for more.', { fontSize: '19px', color: '#999999', marginTop: '16px', textAlign: 'center' });
-    await colText(guideCol, 'Made by FireRat', { fontSize: '19px', color: '#999999', marginTop: '8px', textAlign: 'center' });
-    this.donateBtn = await this.button(guideCol, '♥ Donate', () => this.toggleDonate(), { kitVariant: 'primary', backgroundColor: '#ff7a1a', marginTop: '8px', alignSelf: 'center' });
-    this.infoVersionLabel = await colText(guideCol, '', { fontSize: '17px', color: '#888888', marginTop: '4px', textAlign: 'center' });
-
-    // What each symbol means, two to a line.
-    const legendBox = this.infoLegendBox = await infoBox();
-    await heading(legendBox, 'What the buttons mean');
-    const legend = [
-      ['|◀', this.karaoke ? 'Start the song again (host or singer)' : 'Previous video (host)'],
-      this.karaoke ? ['■', 'Stop the song (host or singer)'] : ['▶|', 'Next video (host)'],
-      ['❚❚ ▶', 'Pause and play, for everyone (host)'],
-      ['◀◀ ▶▶', this.karaoke ? 'Nudge your screen a little, to match the singer' : 'Skip back or forward, for you (the host: everyone)'],
-      ['↻', 'Reload the video, for you only, if it froze'],
-      ['Go Live', 'A live video: everyone to where it is live now (host)'],
-      this.karaoke ? ['♪', 'Sing: join the queue, or start your song'] : ['▲ ▼', 'Vote a video up or down, when voting is on. Then the most votes play first, and a video leaves the playlist once it has played.'],
-      ['@fvp:volume-down @volume-up', 'Your volume (only what you hear)'],
-      ['@volume-off', 'Mute or unmute, for you'],
-      ['⬆ ⬇', 'Move up or down the list'],
-      ['✕', 'Remove, close, or turn off'],
-      ['+', 'Add'],
-      ['✓', 'On, or approve'],
-      ['@lock', 'The host, who runs the player'],
-      ['@settings', 'More: settings and host controls']
-    ];
-    let legendRow = null;
-    for (let k = 0; k < legend.length; k++) {
-      if (k % 2 === 0) legendRow = await row(legendBox, { marginTop: '6px', alignItems: 'center' });
-      const [icon, text] = legend[k];
-      const chip = await this.div(legendRow, {
-        display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-        width: '96px', height: '44px', backgroundColor: 'rgba(0, 0, 0, 0)', borderRadius: '22px',
-        // Outlined, as the buttons are.
-        borderWidth: '2px', borderColor: 'rgb(120, 124, 138)'
-      });
-      chip.fvpNoTheme = true; // on the dark card in either theme
-      await this.kitIcons(chip, icon);
-      await this.label(legendRow, text, { fontSize: '20px', whiteSpace: 'normal', width: '390px', flexShrink: 1, marginLeft: '12px', marginRight: '12px' });
-    }
-
-    // Who controls the player: the three choices in ☰ (see controlLevel).
-    const controlBox = await infoBox();
-    await heading(controlBox, 'Who controls the player');
-    await colText(controlBox, 'The host picks one of these in More (the gear at the top). The padlock at the top shows which is on.', { color: '#bbbbbb' });
-    this.infoLevelChips = {};
-    for (const [level, open, color, name] of this.controlLevels()) {
-      const line = await row(controlBox, { marginTop: '8px', alignItems: 'center' });
-      const chip = await this.div(line, {
-        display: 'flex', flexDirection: 'row', alignItems: 'center', flexShrink: 0, width: '300px', height: '48px',
-        backgroundColor: color, borderRadius: '24px', paddingLeft: '14px'
-      });
-      chip.fvpNoTheme = true; // white on its colour in either theme
-      this.infoLevelChips[level] = chip;
-      await this.lockIcon(chip, open);
-      await this.label(chip, name, { fontSize: '21px', marginLeft: '10px' });
-      await this.label(line, this.controlText(level), { fontSize: '20px', whiteSpace: 'normal', flexGrow: 1, flexShrink: 1, marginLeft: '12px' });
-    }
-    await colText(controlBox, 'When the host leaves the space, Take Over turns on after 42 seconds, so the player is never stuck. A space admin can become the host at any time: press the host button at the top, then Admin Take Over.', { color: '#bbbbbb', fontSize: '19px' });
-
-    // The player's log (core.js FireLog), for viewers without the developer tools: its last lines,
-    // and Share Log, which keeps it on the server at a short address to send to whoever helps.
-    const logBox = await infoBox();
-    await heading(logBox, 'What the player is doing');
-    await colText(logBox, 'The last things the player did, newest at the top. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.', { color: '#bbbbbb', fontSize: '19px' });
-    const logButtons = await row(logBox, { marginTop: '8px', alignItems: 'center' });
-    await this.button(logButtons, '↻ Refresh', () => this.showLog());
-    this.shareLogBtn = await this.button(logButtons, 'Share Log', () => this.shareLog(), { kitVariant: 'primary', marginLeft: '8px' });
-    this.logOpenBtn = await this.button(logButtons, 'Open', () => this.logUrl && this.openLink(this.logUrl), { marginLeft: '8px', display: 'none' });
-    this.logLinkLabel = await this.label(logButtons, '', { fontSize: '22px', color: '#80deea', marginLeft: '12px', flexGrow: 1, flexShrink: 1, whiteSpace: 'normal' });
-    // In a box of its own that scrolls, so the page ends just under it: scrolling the page can't
-    // carry Share Log out of sight above a long log.
-    const logScroll = await this.kitScrollColumn(logBox, { flexGrow: 0, flexBasis: 'auto', height: '300px', marginTop: '10px' });
-    this.logLabel = await colText(logScroll.col, '', { fontSize: '16px', color: '#cccccc', marginTop: '0px' });
-    // Not on a panel destroyed while this was being built: destroy has already run, so nothing
-    // would stop the listener.
-    this.checkAlive();
-    if (typeof FireLog !== 'undefined') this.stopLogListen = FireLog.listen(() => this.showLogSoon());
-
-    await this.buildKitMore(rootEl, row);
-
-    // Footer
-    const footer = await row(rootEl, { marginTop: '4px' });
-    this.statusLabel = await this.label(footer, '', { fontSize: '20px', color: '#ffcc66', flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' });
-
-    this.checkAlive();
-    try {
-      await this.buildDragBar();
-    } catch (e) {
-      if (this.destroyed) throw e;
-      console.warn('[PlaylistPanel] Could not make the drag bar:', e);
-    }
-    this.checkAlive();
-    try {
-      await this.addGrabHandle();
-    } catch (e) {
-      if (this.destroyed) throw e;
-      console.warn('[PlaylistPanel] Could not make the panel grabbable, so it stays where it opens:', e);
-      this.body = null;
-    }
-    this.checkAlive();
-    this.built = true;
-    this.render();
-    console.log('[PlaylistPanel] Ready.');
-    this.growRows();
-    this.warnMixedFiles();
-  }
-
-  /** The playing YouTube video's tracks (core.youtubeTracks), or null; null too beside a core.js from before it had them (see mixedFiles). */
-  youtubeTracks() {
-    return typeof this.core.youtubeTracks === 'function' ? this.core.youtubeTracks() : null;
-  }
-
-  /**
-   * The player's files on this page from another build than the page's (base-player.js's), such
-   * as a core.js a browser kept from an older build, by name. Worked out here too, not only in
-   * core.js, so it's found beside a core.js from before files said their build.
-   * @returns {string[]}
-   */
-  mixedFiles() {
-    const f = window.FireVPlayer || {};
-    const builds = f.builds || {};
-    const real = b => typeof b === 'string' && b !== '' && b.indexOf('__FVP') === -1;
-    const mine = builds['playlist-panel'];
-    const want = real(f.build) ? f.build : real(mine) ? mine : '';
-    if (!want) return [];
-    const names = new Set((f.staleFiles || []).map(x => x.name));
-    Object.keys(builds).forEach(n => { if (real(builds[n]) && builds[n] !== want) names.add(n); });
-    if (builds.core !== want) names.add('core');
-    if (mine !== want) names.add('playlist-panel');
-    return [...names];
-  }
-
-  /** Puts the warning about files from another build on the panel's status line, where it stays. */
-  warnMixedFiles() {
-    const names = this.mixedFiles();
-    if (!names.length) return;
-    const text = `Parts of the player on this device are out of date (${names.map(n => `${n}.js`).join(', ')}), so some things may not work. Rejoining, or restarting Banter, should fix it.`;
-    console.error(`[PlaylistPanel] ${text}`);
-    this.setStatus(text, 0);
-  }
-
-  // Page buttons beside the tabs: first, back, forward, last. They move the window of rows (see
-  // LIST_WINDOW), and Now goes back to the playing video.
-  async buildPageNav(parent) {
-    const pageBtn = { marginLeft: '2px', marginRight: '2px', round: true, kitSize: 'md', kitVariant: 'outline' };
-    this.nowBtn = this.karaoke ? null : await this.button(parent, '◉ Now', () => this.showCurrent(), Object.assign({}, pageBtn, { round: false, kitVariant: 'secondary', kitIconSize: 'md', marginRight: '6px' }));
-    this.firstPageBtn = await this.button(parent, '⇤', () => this.changePage(-Infinity), pageBtn);
-    this.prevPageBtn = await this.button(parent, '‹', () => this.changePage(-1), pageBtn);
-    this.pageLabel = await this.label(parent, '1 / 1', { fontSize: '19px', width: '104px', textAlign: 'center', flexShrink: 0 });
-    this.nextPageBtn = await this.button(parent, '›', () => this.changePage(1), pageBtn);
-    this.lastPageBtn = await this.button(parent, '⇥', () => this.changePage(Infinity), pageBtn);
-  }
-
-  // The More view, as the kit's Settings page: cards with a section heading, and option
-  // rows with a switch or a dropdown, or buttons where there's something to do rather than set.
-  async buildKitMore(rootEl, row) {
-    this.moreView = await this.div(rootEl, { display: 'none', flexDirection: 'column', flexGrow: 1, flexShrink: 1, overflow: 'hidden', marginTop: '6px' });
-    const col = await this.scrollColumn(this.moreView);
-    const buttons = parent => row(parent, { flexWrap: 'wrap', marginTop: '6px' });
-    const note = (parent, text) => this.label(parent, text, { fontSize: '16px', color: '#999999', marginTop: '6px', whiteSpace: 'normal' });
-    const optionRow = (option, styles) => row(option, Object.assign({ justifyContent: 'flex-end', flexGrow: 1 }, styles || {}));
-
-    // Who controls the player: one choice of three (see controlLevel).
-    const control = this.controlSection = this.kitSurface(col);
-    this.kitHeading(control, 'Who controls the player');
-    const hostLine = await row(control, { marginTop: '2px' });
-    this.controlHostLabel = await this.label(hostLine, '', { fontSize: '20px', color: '#ffd54f', marginRight: '12px', flexShrink: 1 });
-    this.takeOverBtn = await this.button(hostLine, '♛ Take Over', () => {
-      if (this.core.player && !this.isHost()) this.send(Commands.TAKE_OVER);
-    }, { backgroundColor: '#2e7d32' });
-    this.adminTakeOverBtn = await this.button(hostLine, '♛ Admin Take Over', () => this.adminTakeOver());
-    const choices = await row(control, { marginTop: '8px', alignItems: 'stretch' });
-    this.controlCards = {};
-    for (const [level, open, color, name] of this.controlLevels()) {
-      const card = await this.button(choices, '', () => this.setControl(level), {
-        display: 'flex', flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'flex-start',
-        flexGrow: 1, flexShrink: 1, flexBasis: '0px', minWidth: '0px', paddingTop: '10px', paddingBottom: '10px', paddingLeft: '12px', paddingRight: '12px',
-        marginLeft: '3px', marginRight: '3px', borderWidth: '3px', borderColor: 'rgba(0,0,0,0)', borderRadius: '16px', plain: true
-      });
-      const top = await row(card, { alignSelf: 'stretch' });
-      await this.lockIcon(top, open, 'md');
-      // One line: a longer name in another language is cut rather than wrapped.
-      await this.label(top, name, { fontSize: '18px', fontWeight: 'bold', marginLeft: '8px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flexShrink: 1, minWidth: '0px' });
-      await this.label(card, this.controlText(level), { fontSize: '17px', whiteSpace: 'normal', marginTop: '6px', color: '#eeeeee', textAlign: 'left' });
-      this.controlCards[level] = { card, color };
-    }
-    this.controlNote = await note(control, '');
-
-    // Host controls (the host only).
-    this.hostSection = this.kitSurface(col);
-    this.kitHeading(this.hostSection, 'Host controls');
-    if (this.karaoke) {
-      const o = this.kitOption(this.hostSection, 'Auto Advance', 'When a song ends, the next singer starts by themselves.');
-      this.autoAdvanceBtn = this.kitToggle(o, () => this.sendToggle(this.autoAdvanceBtn, Commands.TOGGLE_AUTO_ADVANCE, 'autoAdvance'));
-    } else {
-      const o = this.kitOption(this.hostSection, 'Voting', 'Everyone votes videos up or down, the most votes play first, and a video leaves the playlist once it has played');
-      this.votingBtn = this.kitToggle(o, () => this.sendToggle(this.votingBtn, Commands.TOGGLE_VOTE, 'canVote'));
-    }
-    // Seek: moves everyone. A live video's time is how far back from the live point (see doSeek).
-    this.seekLabel = this.kitOption(this.hostSection, 'Go to (everyone):');
-    const seekRow = await optionRow(this.seekLabel);
-    this.seekField = await this.textField(seekRow, 'e.g. 95 or 1:35', v => { this.seekQuery = v; }, () => this.doSeek());
-    this.seekField.SetStyles({ flexGrow: 1, flexBasis: '120px', width: '120px' });
-    await this.button(seekRow, '▶ Go', () => this.doSeek(), { backgroundColor: '#1565c0' });
-    await this.button(seekRow, '◀◀ 30s', () => this.seekBy(-30));
-    await this.button(seekRow, '30s ▶▶', () => this.seekBy(30));
-    if (!this.karaoke) {
-      const hostRow = await buttons(this.hostSection);
-      this.clearBtn = await this.button(hostRow, '✕ Clear Playlist', () => this.send(Commands.CLEAR_PLAYLIST), { backgroundColor: '#c62828' });
-      this.shuffleBtn = await this.button(hostRow, '⇄ Shuffle Playlist', () => {
-        if (!this.send(Commands.SHUFFLE_PLAYLIST)) this.setStatus('Not connected to the server. Reconnecting...', 4000);
-      }, { backgroundColor: '#1565c0' });
-      this.loadDefaultBtn = await this.button(hostRow, '↻ Load Default Playlist', () => {
-        this.send(Commands.FROM_PLAYLIST, { id: this.core.params.playlist, shouldClear: true, fromPlaylist: true });
-        this.setStatus('Loading playlist...');
-      }, { backgroundColor: '#2e7d32' });
-    }
-
-    // Just for you
-    const mine = this.kitSurface(col);
-    this.kitHeading(mine, 'Just for you (nobody else\'s player changes)');
-    const mineRow = await buttons(mine);
-    await this.button(mineRow, '↻ Reload Video', () => this.core.reloadScreen());
-    await this.button(mineRow, '◀◀', () => this.sendMine(Commands.LOCAL_SKIP_BACK, Commands.SKIP_BACK));
-    await this.button(mineRow, '▶▶', () => this.sendMine(Commands.LOCAL_SKIP_FORWARD, Commands.SKIP_FORWARD));
-    await this.button(mineRow, '↻ Refresh List', () => this.refresh(true));
-    this.autoSyncBtn = this.kitToggle(this.kitOption(mine, 'Auto Sync', 'Keeps your screen at the room\'s time.'), v => {
-      this.autoSync = v;
-      this.core.autoSync = v; // kept for a video file, which plays without the screen page
-      this.sendMine(Commands.AUTO_SYNC, Commands.AUTO_SYNC, v);
-      this.render();
-    });
-    this.captionsBtn = this.kitToggle(this.kitOption(mine, 'CC', 'Captions on your screen'), v => {
-      this.core.setCaptions(v);
-      this.render();
-    });
-    // A YouTube video on the world's video player: which of its sounds (a dubbed video has one for
-    // each language) and which captions this viewer gets. Shown only when there's a choice.
-    this.ytAudioOption = this.kitOption(mine, 'Audio track', 'The language you hear this video in');
-    // A pick for the video the dropdown was filled for, not one that has come since.
-    const sameVideo = () => this.ytChoicesFor === this.ytVideoNow();
-    this.ytAudioDropdown = this.kitDropdown(this.ytAudioOption, [], k => {
-      if (sameVideo()) this.core.setYouTubeAudio(k);
-      this.render();
-    }, { width: '300px' });
-    this.ytCaptionOption = this.kitOption(mine, 'Subtitles', 'The language of the captions on your screen');
-    this.ytCaptionDropdown = this.kitDropdown(this.ytCaptionOption, [], k => {
-      if (sameVideo()) {
-        if (k === 'retry') { const yt = this.youtubeTracks(); if (yt) this.core.setYouTubeCaptions(yt.caption, true); }
-        else this.core.setYouTubeCaptions(k);
-      }
-      this.render();
-    }, { width: '300px' });
-    const res = this.kitOption(mine, 'Resolution', 'Your screen\'s sharpness (resolution)');
-    this.resolutionDropdown = this.kitDropdown(res, [], k => {
-      this.core.setScreenResolution(k === 'default' ? null : Number(k));
-      this.render();
-    }, { width: '300px' });
-    const sound = this.kitOption(mine, 'Sound', 'Your sound: all round you (2D) or from the screen (3D)');
-    this.audioDropdown = this.kitDropdown(sound, [['3d', '3D'], ['2d', '2D']], k => {
-      this.core.setAudioMode(k);
-      this.render();
-    }, { width: '300px' });
-    this.fadeToggle = this.kitToggle(this.kitOption(mine, 'Fade', 'Your sound gets quieter as you walk away, or not'), v => {
-      this.core.setFade(v ? 'on' : 'off');
-      this.render();
-    });
-    if (this.core.params['hand-controls'] === 'true') {
-      const hand = this.kitOption(mine, 'Hand', 'Your hand controls');
-      this.handBtn = await this.button(await optionRow(hand), '☚', () => {
-        Promise.resolve(this.core.nextHandPlace()).then(() => this.render()).catch(() => {});
-      });
-    }
-
-    // Look & language: this viewer's panel only.
-    const look = this.kitSurface(col);
-    this.kitHeading(look, 'Look & language');
-    if (this.i18n) {
-      this.languageDropdown = this.kitDropdown(this.kitOption(look, 'Language'), FVP_LANGUAGES.map(([k, name]) => [k, name, true]), k => this.setLanguage(k), { width: '300px' });
-    }
-    this.themeDropdown = this.kitDropdown(this.kitOption(look, 'Theme'), [], k => this.setTheme(k), { width: '300px' });
-    this.accentDropdown = this.kitDropdown(this.kitOption(look, 'Accent'), [], k => this.setAccent(k), { width: '300px' });
-    this.fillLookChoices();
-
-    // Add by link (in karaoke mode, pasting a link into Search does this)
-    if (!this.karaoke) {
-      const link = this.kitSurface(col);
-      this.kitHeading(link, 'Add by link');
-      const linkRow = await row(link, { marginTop: '4px' });
-      this.linkField = await this.textField(linkRow, 'Video link, YouTube playlist, or list of links (.txt, .m3u, Google Doc, Drive folder)', v => { this.linkQuery = v; }, () => this.addLink());
-      await this.button(linkRow, '+ Add', () => this.addLink(), { backgroundColor: '#2e7d32' });
-    }
-
-    // Mode: switches everyone (see Core.switchMode). Shown to everyone; the server refuses anyone
-    // who isn't a space admin.
-    this.adminSection = this.kitSurface(col);
-    this.kitHeading(this.adminSection, 'Space admins only');
-    const adminRow = await row(this.adminSection, { flexWrap: 'wrap' });
-    this.modeLabel = await this.label(adminRow, '', { fontSize: '18px', marginRight: '12px' });
-    this.modeSwitchBtn = await this.button(adminRow, '', () => this.switchMode());
-    this.modeDefaultBtn = await this.button(adminRow, 'Use Snippet Default', () => this.useDefaultMode());
-    await note(this.adminSection, 'These only work for space admins (the world owner and community moderators). The mode switches everyone in the space. Admin Take Over is under Who controls the player, beside the host.');
-  }
-
-  // One list row: the video's picture (16:9), its title with a line under it (who added it, and
-  // its length at that line's right end), the votes as a count pill and up to four buttons. Our
-  // own labels rather than the kit's list row, whose title and line under it have no room for the
-  // length: beside the title it cut the title short. The rows are dark in either theme, as the
-  // kit's buttons on them are.
-  async makeRow(parent) {
-    const w = await this.div(parent, {
-      display: 'flex', flexDirection: 'row', alignItems: 'center', flexShrink: 0,
-      paddingLeft: '8px', paddingRight: '6px', paddingTop: '5px', paddingBottom: '5px', marginBottom: '4px', borderRadius: '12px'
-    });
-    w.fvpKitRow = true;
-    w.fvpNoTheme = true;
-    const thumb = await this.div(w, {
-      width: '112px', height: '63px', flexShrink: 0, borderRadius: '8px',
-      display: 'flex', alignItems: 'center', justifyContent: 'center'
-    });
-    thumb.SetStyles({ backgroundColor: 'rgb(0, 0, 0)' });
-    // A glyph in place of a picture, for a row without one.
-    const thumbIcon = this.ui.CreateKitIcon(thumb);
-    thumbIcon.size = 'lg';
-    thumbIcon.tone = 'muted';
-    thumbIcon.SetStyles({ display: 'none' });
-    const info = await this.div(w, {
-      display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: '0px', marginLeft: '14px', marginRight: '6px', overflow: 'hidden'
-    });
-    const cut = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
-    const title = await this.label(info, '', Object.assign({ fontSize: '20px' }, cut));
-    const line = await this.div(info, { display: 'flex', flexDirection: 'row', alignItems: 'center', marginTop: '3px' });
-    const sub = await this.label(line, '', Object.assign({ fontSize: '17px', color: '#aaaaaa', flexGrow: 1, flexShrink: 1, minWidth: '0px' }, cut));
-    const meta = await this.label(line, '', { fontSize: '19px', color: '#cccccc', flexShrink: 0, marginLeft: '12px', whiteSpace: 'nowrap' });
-    const slot = { row: w, thumb, thumbIcon, title, sub, meta, buttons: [], actions: [] };
-    // Read-out only: the vote buttons beside it do the voting.
-    slot.votes = this.ui.CreateKitCountPill(w);
-    slot.votes.icon = 'thumb-up';
-    slot.votes.size = 'md';
-    slot.votes.interactive = false;
-    slot.votes.SetStyles({ flexShrink: 0, marginLeft: '6px', marginRight: '6px', display: 'none' });
-    for (let b = 0; b < 4; b++) {
-      const idx = b;
-      const btn = await this.button(w, '', () => { const fn = slot.actions[idx]; if (fn) fn(); }, { kitSize: 'md', marginLeft: '3px', marginRight: '3px' });
-      slot.buttons.push(btn);
-    }
-    // Hidden until it has something to show, so a row built ahead of time stays out of the way.
-    this.display(w, false);
-    return slot;
-  }
-  // A list row's look, from the colour the fill functions give it (see THEME_COLOURS): the playing
-  // one in the accent; one waiting, yours or added keeps its tint. The rows are dark in either
-  // theme, so on the light theme they are a dark grey.
-  kitRowLook(el, value) {
-    el.fvpRaw = el.fvpRaw || {};
-    el.fvpRaw.backgroundColor = value;
-    this.themedEls.add(el);
-    const token = THEME_COLOURS.backgroundColor[String(value).toLowerCase()] || 'row';
-    const light = this.theme === 'light';
-    let bg;
-    if (token === 'rowCurrent') bg = light ? this.themeColour('accent') : this.themeColour('rowCurrent');
-    else if (token === 'row' || token === 'rowAlt') bg = light ? 'rgb(50, 50, 56)' : 'rgba(0, 0, 0, 0)';
-    else bg = light ? (LIGHT_ROW_TINTS[token] || 'rgb(50, 50, 56)') : this.themeColour(token);
-    if (this._changed(el, 'backgroundColor', bg)) el.SetStyles({ backgroundColor: bg });
-  }
-  // A row's line under the title, and its length at that line's right end.
-  setRowLines(slot, parts, dur) {
-    this.setText(slot.sub, parts.filter(Boolean).join('  -  '), true);
-    this.setText(slot.meta, dur || '', true);
-  }
-
-  // Builds the rest of the scroll view's rows (up to LIST_WINDOW) a few at a time after the panel
-  // is ready, so opening it isn't held up and Unity isn't sent hundreds of elements at once.
-  async growRows() {
-    if (this.growing) return;
-    this.growing = true;
-    try {
-      while (!this.destroyed && this.rows.length < LIST_WINDOW) {
-        await new Promise(resolve => setTimeout(resolve, 60));
-        if (this.destroyed) return;
-        for (let k = 0; k < ROW_CHUNK && this.rows.length < LIST_WINDOW; k++) this.rows.push(await this.makeRow(this.listCol));
-        this.renderSoon();
-      }
-    } catch (e) {
-      if (!this.destroyed) console.warn(`[PlaylistPanel] Stopped adding list rows at ${this.rows.length}:`, e);
-    } finally {
-      this.growing = false;
-    }
-  }
-
-  // Puts the scroll view back at the top after the rows move to another part of the list. The SDK
-  // has no call to scroll a ScrollView, so the rows are hidden for a moment: with nothing in it,
-  // UI Toolkit clamps the scroll position to the top.
-  resetScroll() {
-    if (!this.listCol) return;
-    this.display(this.listCol, false);
-    clearTimeout(this.scrollTimer);
-    this.scrollTimer = setTimeout(() => {
-      this.scrollTimer = null;
-      if (!this.destroyed && this.listCol) this.display(this.listCol, true);
-    }, 150);
-  }
-
-  // Makes the mover the handle players pick up to carry the panel, as in the SDK docs: a shape,
-  // a collider, a Rigidbody, then Grababble (which adds the grab handle, a WorldObject and
-  // HeldEvents, and puts it on the Grabbable layer). The panel is the handle's child, so Unity
-  // carries it along. Without the Rigidbody and WorldObject the grab held on to the world like a
-  // climbing hold and pulled the player instead.
-  // The handle is a small ball. Its Rigidbody is kinematic except while it's held (as the World
-  // Space Locator's is), so a player walking into the panel or the ball can't push it about.
-  async addGrabHandle() {
-    if (!BS.Rigidbody || !(BS.Grababble || BS.GrabHandle) || !BS.BoxCollider) {
-      console.log('[PlaylistPanel] This client has no Rigidbody / Grababble, so the panel is not grabbable.');
+  // src/playlist-panel/browse-donate.ts
+  async function toggleDonate(panel) {
+    if (panel.donateWindow || panel.donateOpening) {
+      closeDonate(panel);
       return;
     }
-    const T = 15000;
-    const handle = this.mover;
+    if (typeof BS === "undefined" || typeof BS.Browser !== "function" && typeof BS.BanterBrowser !== "function") {
+      openLink(panel, DONATE_URL.replace("?embed=1", ""));
+      return;
+    }
+    const token = panel.donateOpening = {};
+    const core = panel.core;
+    let go = null;
+    try {
+      const k = 1.6 * 1300 / DONATE_PAGE_W;
+      go = await core.makeObject("FireVPlayer_DonateWindow", {
+        parent: panel.mover,
+        position: new BS.Vector3(0, panel.handleDrop || 0, -DONATE_FRONT_M),
+        rotation: new BS.Vector3(0, 0, 0),
+        scale: new BS.Vector3(k, k, 1),
+        layer: 5
+      });
+      if (panel.donateOpening !== token || panel.destroyed) {
+        core.destroyObject(go);
+        return;
+      }
+      go.On("browser-message", (e) => onDonateMessage(panel, e));
+      const component = await core.addComponent(
+        go,
+        core.bsComponent(
+          "Browser",
+          { url: DONATE_URL, pageWidth: DONATE_PAGE_W, pageHeight: DONATE_PAGE_H, pixelsPerUnit: 1300 },
+          "BanterBrowser",
+          [DONATE_URL, false, 1300, DONATE_PAGE_W, DONATE_PAGE_H, null]
+        )
+      );
+      if (panel.donateOpening !== token || panel.destroyed) {
+        core.destroyObject(go);
+        return;
+      }
+      try {
+        if (typeof component.ToggleInteraction === "function") component.ToggleInteraction(true);
+      } catch (e) {
+      }
+      panel.donateWindow = go;
+      panel.donateOpening = false;
+      panel.setText(panel.donateBtn, "✕ Close Donate");
+    } catch (e) {
+      console.warn("[PlaylistPanel] Could not open the donate window:", e);
+      if (go && go !== panel.donateWindow) {
+        try {
+          core.destroyObject(go);
+        } catch (err) {
+        }
+      }
+      if (panel.donateOpening !== token || panel.destroyed) return;
+      panel.donateOpening = false;
+      openLink(panel, DONATE_URL.replace("?embed=1", ""));
+    }
+  }
+  function onDonateMessage(panel, e) {
+    let msg = null;
+    try {
+      msg = JSON.parse(String(e.detail));
+    } catch (err) {
+      return;
+    }
+    if (!msg || msg.from !== "donate-panel") return;
+    if (msg.action === "close") closeDonate(panel);
+    else if (msg.action === "open") {
+      try {
+        const url = new URL(String(msg.url));
+        if (url.protocol === "https:" && DONATE_SAFE_HOSTS.test(url.hostname)) openLink(panel, url.href);
+      } catch (err) {
+      }
+    }
+  }
+  function closeDonate(panel) {
+    panel.donateOpening = false;
+    const go = panel.donateWindow;
+    panel.donateWindow = null;
+    if (go) {
+      try {
+        panel.core.destroyObject(go);
+      } catch (e) {
+      }
+    }
+    if (panel.donateBtn) panel.setText(panel.donateBtn, "♥ Donate");
+  }
+
+  // src/playlist-panel/placement-handle.ts
+  async function addGrabHandle(panel) {
+    if (!BS.Rigidbody || !(BS.Grababble || BS.GrabHandle) || !BS.BoxCollider) {
+      console.log("[PlaylistPanel] This client has no Rigidbody / Grababble, so the panel is not grabbable.");
+      return;
+    }
+    const T = 15e3;
+    const handle = panel.mover;
     const radius = 0.045;
-    if (BS.Sphere) await this.withTimeout(handle.AddComponent(new BS.Sphere({ radius, widthSegments: 24, heightSegments: 16 })), T, 'Adding the handle shape');
-    else if (BS.Box) await this.withTimeout(handle.AddComponent(new BS.Box({ width: radius * 2, height: radius * 2, depth: radius * 2 })), T, 'Adding the handle shape');
-    if (BS.Material) await this.withTimeout(handle.AddComponent(new BS.Material({ shaderName: 'Unlit/Diffuse', color: new BS.Vector4(0.85, 0.87, 0.9, 1) })), T, 'Adding the handle material');
-    // A little bigger than the ball, so it's easy to take hold of.
-    if (BS.SphereCollider) await this.withTimeout(handle.AddComponent(new BS.SphereCollider({ isTrigger: false, radius: radius + 0.015 })), T, 'Adding the handle collider');
-    else await this.withTimeout(handle.AddComponent(new BS.BoxCollider({ isTrigger: false, size: new BS.Vector3((radius + 0.015) * 2, (radius + 0.015) * 2, (radius + 0.015) * 2) })), T, 'Adding the handle collider');
-    this.checkAlive();
-    // No gravity, and it only turns around the vertical, so the panel stays upright while held.
-    this.body = await this.withTimeout(handle.AddComponent(new BS.Rigidbody({
-      mass: 1, drag: 2, angularDrag: 10, useGravity: false, isKinematic: true,
-      freezeRotationX: true, freezeRotationZ: true
-    })), T, 'Adding the handle Rigidbody');
-    this.checkAlive();
-    // Each player's panel is their own, so its network id is too: no one else's handle matches it.
-    const uid = (this.core.banterScene && this.core.banterScene() && this.core.banterScene().localUser && this.core.banterScene().localUser.uid) || (window.user && window.user.id) || Math.random().toString(36).slice(2);
-    if (typeof handle.SetNetworkId === 'function') {
-      try { await this.withTimeout(handle.SetNetworkId(`FireVPlayer_PlaylistHandle_${uid}`), T, 'Naming the handle'); } catch (e) {}
+    if (BS.Sphere) {
+      await withTimeout(handle.AddComponent(new BS.Sphere({ radius, widthSegments: 24, heightSegments: 16 })), T, "Adding the handle shape");
+    } else if (BS.Box) {
+      await withTimeout(handle.AddComponent(new BS.Box({ width: radius * 2, height: radius * 2, depth: radius * 2 })), T, "Adding the handle shape");
     }
-    const soft = BS.BSGrabType && BS.BSGrabType.Soft !== undefined ? BS.BSGrabType.Soft : 3;
-    if (BS.Grababble) {
-      await this.withTimeout(handle.AddComponent(new BS.Grababble({ grabType: soft, grabRadius: 0.01 })), T, 'Making the handle grabbable');
+    if (BS.Material) {
+      await withTimeout(
+        handle.AddComponent(new BS.Material({ shaderName: "Unlit/Diffuse", color: new BS.Vector4(0.85, 0.87, 0.9, 1) })),
+        T,
+        "Adding the handle material"
+      );
+    }
+    if (BS.SphereCollider) {
+      await withTimeout(handle.AddComponent(new BS.SphereCollider({ isTrigger: false, radius: radius + 0.015 })), T, "Adding the handle collider");
     } else {
-      if (typeof handle.SetLayer === 'function') await this.withTimeout(handle.SetLayer((BS.L && BS.L.Grabbable) || 20), T, 'Moving the handle to the Grabbable layer');
-      await this.withTimeout(handle.AddComponent(new BS.GrabHandle({ grabType: soft, grabRadius: 0.01 })), T, 'Adding the grab handle');
+      await withTimeout(
+        handle.AddComponent(
+          new BS.BoxCollider({
+            isTrigger: false,
+            size: new BS.Vector3((radius + 0.015) * 2, (radius + 0.015) * 2, (radius + 0.015) * 2)
+          })
+        ),
+        T,
+        "Adding the handle collider"
+      );
     }
-    this.checkAlive();
-    // Where Unity has the handle, so a drag on the bar starts from where a carry left it. Not
-    // waited for past T: the panel works without it (a drag then starts from where it was put).
-    await this.withTimeout(this.watchMover(), T, 'Watching the handle')
-      .catch(e => console.warn('[PlaylistPanel] Could not watch the handle, so a drag after carrying it may start from where it was:', e));
-    // Once carried, the screen's Playlist button brings it back beside the screen.
-    handle.On('grab', () => {
-      this.held = true;
-      this.grabs = (this.grabs || 0) + 1; // a drag starting meanwhile leaves the panel where it's dropped
-      this.placement = 'moved';
-      this.moverCarried = true;
-      this.endPanelDrag();
-      this.setKinematic(false);
+    checkAlive(panel);
+    panel.body = await withTimeout(
+      handle.AddComponent(
+        new BS.Rigidbody({
+          mass: 1,
+          drag: 2,
+          angularDrag: 10,
+          useGravity: false,
+          isKinematic: true,
+          freezeRotationX: true,
+          freezeRotationZ: true
+        })
+      ),
+      T,
+      "Adding the handle Rigidbody"
+    ) || null;
+    checkAlive(panel);
+    const scene = panel.core.banterScene && panel.core.banterScene();
+    const uid = scene && scene.localUser && scene.localUser.uid || window.user && window.user.id || Math.random().toString(36).slice(2);
+    if (typeof handle.SetNetworkId === "function") {
+      try {
+        await withTimeout(handle.SetNetworkId(`FireVPlayer_PlaylistHandle_${uid}`), T, "Naming the handle");
+      } catch (e) {
+      }
+    }
+    const soft = BS.BSGrabType && BS.BSGrabType.Soft !== void 0 ? BS.BSGrabType.Soft : 3;
+    if (BS.Grababble) {
+      await withTimeout(handle.AddComponent(new BS.Grababble({ grabType: soft, grabRadius: 0.01 })), T, "Making the handle grabbable");
+    } else if (BS.GrabHandle) {
+      if (typeof handle.SetLayer === "function") {
+        await withTimeout(handle.SetLayer(BS.L && BS.L.Grabbable || 20), T, "Moving the handle to the Grabbable layer");
+      }
+      await withTimeout(handle.AddComponent(new BS.GrabHandle({ grabType: soft, grabRadius: 0.01 })), T, "Adding the grab handle");
+    }
+    checkAlive(panel);
+    await withTimeout(watchMover(panel), T, "Watching the handle").catch(
+      (e) => console.warn("[PlaylistPanel] Could not watch the handle, so a drag after carrying it may start from where it was:", e)
+    );
+    handle.On("grab", () => {
+      panel.held = true;
+      panel.grabs = (panel.grabs || 0) + 1;
+      panel.placement = "moved";
+      panel.moverCarried = true;
+      endPanelDrag(panel);
+      setKinematic(panel, false);
     });
-    handle.On('drop', () => {
-      this.held = false;
-      this.stopDrift();
-      this.setKinematic(true);
+    handle.On("drop", () => {
+      panel.held = false;
+      stopDrift(panel);
+      setKinematic(panel, true);
     });
-    console.log('[PlaylistPanel] The ball under the panel can be grabbed to carry it.');
+    console.log("[PlaylistPanel] The ball under the panel can be grabbed to carry it.");
   }
-
-  setKinematic(on) {
-    const b = this.body;
+  function setKinematic(panel, on) {
+    const b = panel.body;
     if (!b) return;
-    try { b.isKinematic = on; } catch (e) {}
+    try {
+      b.isKinematic = on;
+    } catch (e) {
+    }
   }
-
-  // Keeps the mover's world pose as Unity reports it (it changes when the ball is carried).
-  // One registration at a time: a call while one is on its way shares it; once it's taken, none
-  // again; one that failed leaves the next call to try again.
-  watchMover() {
-    const go = this.mover, PN = BS.PN || BS.PropertyName;
-    if (!go || typeof go.WatchTransform !== 'function' || !PN || this.watchedMover === go) return Promise.resolve();
-    if (this.watchingMover && this.watchingMover.go === go) return this.watchingMover.p;
-    const p = Promise.resolve().then(() => go.WatchTransform([PN.position, PN.rotation], t => {
-      if (this.mover === go && t && t.position && t.rotation) this.moverWorld = { position: t.position, rotation: t.rotation };
-    })).then(() => {
-      this.watchedMover = go;
-    }, e => {
-      console.warn('[PlaylistPanel] Could not watch the handle, so a drag after carrying it may start from where it was:', e);
-    }).then(() => {
-      if (this.watchingMover && this.watchingMover.p === p) this.watchingMover = null;
+  function watchMover(panel) {
+    const go = panel.mover;
+    const PN = BS.PN || BS.PropertyName;
+    if (!go || typeof go.WatchTransform !== "function" || !PN || panel.watchedMover === go) return Promise.resolve();
+    if (panel.watchingMover && panel.watchingMover.go === go) return panel.watchingMover.p;
+    const watch = go.WatchTransform.bind(go);
+    const p = Promise.resolve().then(
+      () => watch([PN.position, PN.rotation], (t) => {
+        if (panel.mover === go && t && t.position && t.rotation) {
+          panel.moverWorld = { position: t.position, rotation: t.rotation };
+        }
+      })
+    ).then(
+      () => {
+        panel.watchedMover = go;
+      },
+      (e) => {
+        console.warn("[PlaylistPanel] Could not watch the handle, so a drag after carrying it may start from where it was:", e);
+      }
+    ).then(() => {
+      if (panel.watchingMover && panel.watchingMover.p === p) panel.watchingMover = null;
     });
-    this.watchingMover = { go, p };
+    panel.watchingMover = { go, p };
     return p;
   }
-
-  // A position and rotation as arrays: [x, y, z] and a quaternion [x, y, z, w].
-  poseOf(pos, euler) {
-    const v = p => Array.isArray(p) ? p.slice() : [p.x, p.y, p.z];
-    return { pos: v(pos), q: this.qEuler(euler) };
-  }
-
-  // The mover's pose in the root's space: as this script last put it, or, after a carry, from
-  // the world pose Unity reports, turned into the root's space.
-  moverLocalPose() {
-    const m = this.moverLocal, w = this.moverWorld, r = this.rootLocal;
-    if (this.moverCarried && w && r) {
+  function moverLocalPose(panel) {
+    const m = panel.moverLocal;
+    const w = panel.moverWorld;
+    const r = panel.rootLocal;
+    if (panel.moverCarried && w && r) {
       const inv = [-r.q[0], -r.q[1], -r.q[2], r.q[3]];
-      const pos = this.qRotate(inv, [w.position.x - r.pos[0], w.position.y - r.pos[1], w.position.z - r.pos[2]]);
-      const q = this.qMul(inv, [w.rotation.x, w.rotation.y, w.rotation.z, w.rotation.w]);
+      const pos = qRotate(inv, [w.position.x - r.pos[0], w.position.y - r.pos[1], w.position.z - r.pos[2]]);
+      const q = qMul(inv, [w.rotation.x, w.rotation.y, w.rotation.z, w.rotation.w]);
       return { pos, q };
     }
     return m ? { pos: m.pos.slice(), q: m.q.slice() } : null;
   }
-
-  // ---------------------------------------------------------------- dragging by the bar
-  // A bar of its own under the panel, above the ball. A click on it picks the panel up and takes
-  // it along, in 3D, until the next click puts it down:
-  // - In VR, the panel is held by the hand that pressed, as if on the end of its pointer: it
-  //   swings with the hand, comes closer or goes further as the hand pulls or pushes, and walks
-  //   along with the player. The pointer stays on the bar, as the bar moves with the pointer.
-  // - On desktop, an invisible screen goes up just in front of the eyes, so the cursor is always
-  //   on something that says where it is (as the World Space Locator's drag plane does). The
-  //   panel stays on the cursor's line at the distance it was taken at, and that line turns and
-  //   walks with the player. The scroll wheel brings it closer or sends it further.
-  // While dragged, the panel stays upright and turns to face the player.
-  async buildDragBar() {
-    const UIClass = BS.UI || BS.BanterUI;
-    if (!UIClass || !this.mover) return;
-    const s = this.panelWidthM / (this.W / 100); // the panel's scale: a UI is 100 pixels per metre
-    // On the mover beside the panel, not inside it: a UI on a child of the panel's UI object
-    // didn't show. The mover goes out of sight when the panel closes, so the bar goes with it.
-    this.barObj = await this.withTimeout(new BS.GameObject({
-      name: 'FireVPlayer_PlaylistDragBar',
-      parent: this.mover,
-      localPosition: new BS.Vector3(0, this.barY, 0),
-      localScale: new BS.Vector3(s, s, s)
-    }).Async(), 15000, 'Creating the drag bar object');
-    this.checkAlive();
-    const ui = new UIClass(new BS.Vector2(DRAG_BAR_W, DRAG_BAR_H), false);
-    const barUi = (await this.withTimeout(this.barObj.AddComponent(ui), 15000, 'Adding the drag bar UI')) || ui;
-    this.checkAlive();
-    if (typeof barUi.SetBackgroundColor === 'function') barUi.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
-    const bar = await barUi.CreateVisualElement();
-    bar.SetStyles({
-      display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-      width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0)'
-    });
-    // Just a grey pill, like the one under the menu's browser placed in the world. The bar around
-    // it is clear, but still there to point at, so it's easy to hit.
-    this.dragGrip = await barUi.CreateVisualElement(bar);
-    this.dragGrip.SetStyles({ width: '340px', height: '18px', borderRadius: '9px', backgroundColor: DRAG_GRIP_IDLE });
-    if (typeof bar.OnMouseDown !== 'function') return; // an SDK without mouse events
-    // A click picks the panel up and the next click puts it down: no holding the button.
-    bar.OnMouseDown(e => {
-      if (e && e.button) return; // the main button / trigger only
-      if (Date.now() - (this.dragEndedAt || 0) < 400) return; // the click that just put it down
-      if (this.panelDrag) { this.endPanelDrag(); return; }
-      this.startPanelDrag(e);
-    });
-    if (typeof bar.OnMouseEnter === 'function') {
-      bar.OnMouseEnter(() => { this.barHover = true; this.showGrip(); });
-      bar.OnMouseLeave(() => { this.barHover = false; this.showGrip(); });
-    }
-    // What kind of viewer this is, and in VR, where each hand is (the hand that presses holds it).
-    // Not waited for: the client can take a few seconds to say.
-    this.watchButtons();
-    this.core.isVR().then(vr => {
-      this.vr = vr;
-      if (this.destroyed) return;
-      if (vr) return this.setupHandMarkers();
-      // Made now, so the first drag on desktop follows the cursor straight away.
-      return this.ensureCatchPlane();
-    }).catch(e => console.warn('[PlaylistPanel] Could not follow the hands, so a drag in VR follows the head:', e));
-    this.watchMover();
-    console.log('[PlaylistPanel] The bar under the panel drags it.');
-  }
-
-  localUid() {
-    const scene = this.core.banterScene && this.core.banterScene();
-    return (scene && scene.localUser && scene.localUser.uid) || (window.user && window.user.id) || null;
-  }
-
-  // An empty object on each hand, whose world pose Unity reports as the hand moves. As for the hand
-  // controls, the SDK is given a moment before attaching, and the hand's Z runs toward the fingers.
-  // The SDK drops attachments when the player leaves, so the markers (and the hands' last poses)
-  // go then, ending a drag, and are made again when they come back, as the head marker is.
-  async setupHandMarkers() {
-    const scene = this.core.banterScene && this.core.banterScene();
-    const uid = this.localUid();
-    const PN = BS.PN || BS.PropertyName;
-    if (!scene || !uid || typeof scene.LegacyAttachObject !== 'function' || !PN) return;
-    if (!this.onHandUserLeft && typeof scene.On === 'function') {
-      this.onHandUserLeft = e => { if (e && e.detail && e.detail.isLocal) this.removeHandMarkers(); };
-      this.onHandUserJoined = e => {
-        if (!(e && e.detail && e.detail.isLocal) || this.destroyed) return;
-        clearTimeout(this.handRejoinTimer);
-        this.handRejoinTimer = setTimeout(() => this.setupHandMarkers().catch(err => console.warn('[PlaylistPanel] Could not follow the hands:', err)), 5000);
-      };
-      scene.On('user-left', this.onHandUserLeft);
-      scene.On('user-joined', this.onHandUserJoined);
-    }
-    this.removeHandMarkers();
-    const gen = this.handGen; // markers made for an earlier arrival stop reporting
-    const LAP = BS.LegacyAttachmentPosition || {};
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    for (const [side, attach] of [['left', LAP.LEFT_HAND !== undefined ? LAP.LEFT_HAND : 2], ['right', LAP.RIGHT_HAND !== undefined ? LAP.RIGHT_HAND : 3]]) {
-      if (this.destroyed || this.handGen !== gen) return;
-      // Each hand on its own: one that can't be attached or watched loses its marker, and the other still gets one.
-      let go = null;
-      try {
-        go = await new BS.GameObject({ name: `FireVPlayer_PlaylistHand_${side}` }).Async();
-        if (this.destroyed || this.handGen !== gen) { try { go.Destroy(); } catch (e) {} return; }
-        this.handMarkers.push(go);
-        await scene.LegacyAttachObject(go, uid, attach);
-        if (this.destroyed || this.handGen !== gen) return;
-        await go.WatchTransform([PN.position, PN.rotation], t => {
-          if (this.handGen === gen && t && t.position && t.rotation) this.handPoses[side] = { pos: this.v3(t.position), q: this.q4(t.rotation) };
-        });
-      } catch (e) {
-        console.warn(`[PlaylistPanel] Could not follow the ${side} hand:`, e);
-        if (go) {
-          this.handMarkers = (this.handMarkers || []).filter(m => m !== go);
-          try { if (typeof go.Destroy === 'function') go.Destroy(); } catch (x) {}
-        }
-      }
-    }
-    console.log('[PlaylistPanel] Following the hands, for dragging the panel.');
-  }
-
-  // The hand markers gone (the player left, or they're made again): a drag ends, and no pose of
-  // theirs is used after.
-  removeHandMarkers() {
-    this.handGen = (this.handGen || 0) + 1;
-    if (this.panelDrag && this.panelDrag.mode === 'hand') this.endPanelDrag();
-    for (const go of this.handMarkers || []) {
-      try { if (go && typeof go.Destroy === 'function') go.Destroy(); } catch (e) {}
-    }
-    this.handMarkers = [];
-    this.handPoses = {};
-  }
-
-  // Which hand pressed: the client's trigger events say so where it sends them. They also let go
-  // of a drag when that hand's trigger is let go, wherever its pointer is then.
-  watchButtons() {
-    const scene = this.core.banterScene && this.core.banterScene();
-    if (!scene || this.onButtonPressed) return;
-    const sideOf = d => {
-      const HS = BS.HandSide;
-      if (HS && d.side === HS.LEFT) return 'left';
-      if (HS && d.side === HS.RIGHT) return 'right';
-      if (d.side === 'left' || d.side === 'right') return d.side;
-      return null;
-    };
-    const isTrigger = d => BS.ButtonType && BS.ButtonType.TRIGGER !== undefined && d.button === BS.ButtonType.TRIGGER;
-    this.onButtonPressed = e => {
-      const d = e && e.detail;
-      if (!d) return;
-      if (!this.loggedButton) { this.loggedButton = true; console.log('[PlaylistPanel] First controller button event:', JSON.stringify(d)); }
-      const side = sideOf(d);
-      if (!side || !isTrigger(d)) return;
-      this.lastTrigger = { side, at: Date.now() };
-      // The holding hand's next trigger press puts the panel down, wherever it points.
-      const drag = this.panelDrag;
-      if (drag && drag.mode === 'hand' && drag.hand === side && Date.now() - drag.at > 400) this.endPanelDrag();
-    };
-    this.onButtonReleased = () => {};
-    try {
-      scene.On('button-pressed', this.onButtonPressed);
-      scene.On('button-released', this.onButtonReleased);
-    } catch (e) {}
-  }
-
-  v3(p) { return Array.isArray(p) ? p.slice() : [p.x, p.y, p.z]; }
-  q4(q) { return Array.isArray(q) ? q.slice() : [q.x, q.y, q.z, q.w]; }
-  qInv(q) { return [-q[0], -q[1], -q[2], q[3]]; }
-  // A quaternion as Unity's Euler angles (Z, then X, then Y), in degrees.
-  qToEuler(q) {
-    const [x, y, z, w] = q, R = 180 / Math.PI;
-    const sx = Math.max(-1, Math.min(1, 2 * (w * x - y * z)));
-    // Tipped straight up or down, the turns about Y and Z are about the same axis: all of it goes
-    // to Y (the formula below would lose it), so the same rotation comes back.
-    if (Math.abs(sx) > 1 - 1e-9) return new BS.Vector3(Math.sign(sx) * 90, 2 * Math.atan2(y, w) * R, 0);
-    return new BS.Vector3(Math.asin(sx) * R, Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)) * R, Math.atan2(2 * (w * z + x * y), 1 - 2 * (x * x + z * z)) * R);
-  }
-
-  // The YouTube video on this viewer's screen ('' for none), whose sounds and captions the
-  // dropdowns offer (see render).
-  ytVideoNow() {
-    const link = typeof this.core.screenLink === 'function' ? this.core.screenLink() : '';
-    return link && window.MediaSources ? MediaSources.youtubeId(link) || '' : '';
-  }
-  // The hand that pressed the bar: the one whose trigger just went down, else the one pointing
-  // most nearly at it. Null without both hands' poses (then the drag follows the head).
-  // `t`, `at`: the trigger and time of the press, for a drag that starts later (see startPanelDrag).
-  pickHand(grab, t = this.lastTrigger, at = Date.now()) {
-    const poses = this.handPoses || {};
-    // The hand whose trigger it was, even with no pose for it yet (then the head), never the other.
-    if (t && at - t.at < 800 && (t.side === 'left' || t.side === 'right')) return poses[t.side] ? t.side : null;
-    let best = null, bestDot = -2;
-    for (const side of ['left', 'right']) {
-      const h = poses[side];
-      if (!h) continue;
-      const f = this.qRotate(h.q, [0, 0, 1]);
-      const v = [grab[0] - h.pos[0], grab[1] - h.pos[1], grab[2] - h.pos[2]];
-      const len = Math.hypot(v[0], v[1], v[2]) || 1;
-      const dot = (f[0] * v[0] + f[1] * v[1] + f[2] * v[2]) / len;
-      if (dot > bestDot) { bestDot = dot; best = side; }
-    }
-    return best;
-  }
-
-  // The drag is the panel's at once (a second click ends it), but starts after an earlier drag's
-  // writes still on their way (see dragWrites), from the pose they left.
-  startPanelDrag(e) {
-    if (this.core.blocked || !this.visible || this.held || this.placing || !this.mover || this.moverHidden || !this.root) return;
-    // The trigger that pressed the bar, kept for after earlier writes land (a later press may be the other hand's).
-    const d = { busy: true, moved: false, yaw: null, at: Date.now(), grabs: this.grabs || 0, trigger: this.lastTrigger };
-    this.panelDrag = d;
-    this.showGrip();
-    d.pending = this.dragWrites = Promise.resolve(this.dragWrites).then(() => this.beginPanelDrag(d, e))
-      .catch(() => {}).then(() => { d.busy = false; });
-  }
-
-  async beginPanelDrag(d, e) {
-    // Ended meanwhile (let go, or the ball grabbed): the mover, and whether it's carried, stay as they are.
-    if (this.panelDrag !== d) return;
-    const local = this.moverLocalPose(), r = this.rootLocal;
-    if (!local || !r || !this.mover || !this.root) { this.endPanelDrag(); return; }
-    // The mover's world pose, and the point on the bar that was pressed.
-    const moverPos = this.qRotate(r.q, local.pos).map((v, i) => v + r.pos[i]);
-    const moverQ = this.qMul(r.q, local.q);
-    d.start = { pos: moverPos.slice(), q: moverQ.slice() }; // where it is: a first tick that doesn't change it isn't a move
-    const metresPerPx = this.panelWidthM / this.W;
-    const x = e && Number(e.clientX);
-    // On the bar: its pixels first (a pointer reported past its ends), then metres.
-    const bx = Number.isFinite(x) ? Math.max(0, Math.min(DRAG_BAR_W, x)) : DRAG_BAR_W / 2;
-    const grabOff = [Math.max(-0.5, Math.min(0.5, (bx - DRAG_BAR_W / 2) * metresPerPx)), this.barY, 0];
-    const grab = this.qRotate(moverQ, grabOff).map((v, i) => v + moverPos[i]);
-    d.grabOff = grabOff;
-    const hand = this.vr ? this.pickHand(grab, d.trigger, d.at) : null;
-    if (hand) {
-      const h = this.handPoses[hand];
-      d.mode = 'hand';
-      d.hand = hand;
-      d.local = this.qRotate(this.qInv(h.q), [grab[0] - h.pos[0], grab[1] - h.pos[1], grab[2] - h.pos[2]]);
-    } else {
-      const head = this.core.headPose();
-      if (!head || !head.position || !head.rotation) { this.endPanelDrag(); return; }
-      const hp = this.v3(head.position), hq = this.q4(head.rotation);
-      const v = [grab[0] - hp[0], grab[1] - hp[1], grab[2] - hp[2]];
-      d.mode = 'head';
-      // The direction by its own length; the distance as taken, so picking it up doesn't move it
-      // (the wheel keeps it within its limits from then on). On the eyes: straight ahead.
-      const len = Math.hypot(v[0], v[1], v[2]);
-      d.dist = len > 1e-6 ? len : 0.3;
-      d.dir = len > 1e-6 ? this.qRotate(this.qInv(hq), v.map(c => c / len)) : [0, 0, 1];
-      this.ensureCatchPlane().catch(err => console.warn('[PlaylistPanel] Could not make the drag screen:', err));
-    }
-    console.log(`[PlaylistPanel] Dragging by the bar, following the ${d.mode === 'hand' ? `${hand} hand` : 'head and cursor'}.`);
-    // The root goes to the world's origin, so the mover's values are world ones; the mover is put
-    // where it is in the world, so nothing moves yet. Its ticks start only once both are in place.
-    // If either fails (even in part), and the drag is still the panel's, it ends and both are put
-    // back as they were, position and rotation, so the panel stays where it was.
-    const rootWas = { pos: r.pos.slice(), q: r.q.slice() }, moverWas = { pos: local.pos.slice(), q: local.q.slice() };
-    const euler = q => this.qToEuler(q), v3 = p => new BS.Vector3(p[0], p[1], p[2]);
-    const [root, mover] = await Promise.allSettled([
-      this.setLocal(this.root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)),
-      this.setLocal(this.mover, v3(moverPos), euler(moverQ))
-    ]);
-    if (root.status === 'fulfilled' && mover.status === 'fulfilled') {
-      // Both in place, which leaves the panel where it was, so a drag ended meanwhile needs nothing.
-      if (this.panelDrag === d) d.timer = setInterval(() => this.dragTick(), 33);
-      return;
-    }
-    // Failed in part. Put back (before dragWrites lets anything else go on) unless the ball has been
-    // grabbed since this drag began (held or dropped by now). A drag just ended (a second click) is
-    // put back too, and so is one ended for placing: placing waits for this, then puts the panel
-    // where it goes, or, if it finds nowhere (in front, with no head pose), leaves it where it was.
-    // A newer drag waits for this too, so it starts from where the panel is put back.
-    if (this.held || (this.grabs || 0) !== d.grabs) return;
-    console.warn('[PlaylistPanel] Could not start the drag, so the panel stays where it was.');
-    if (this.panelDrag === d) this.endPanelDrag();
-    // Positions, then rotations, unless the ball is grabbed in between (it's theirs then).
-    // Not all put back, and still this drag's to put back: where it is isn't where it was placed,
-    // so the next placing puts it there again (see toggle).
-    const ok = rs => rs.every(x => x.status === 'fulfilled' && x.value !== false);
-    // A newer drag waits for this (dragWrites), so it doesn't take the panel from it: only a grab does.
-    const owned = () => !this.held && (this.grabs || 0) === d.grabs;
-    const pos = await Promise.allSettled([
-      this.setLocal(this.root, v3(rootWas.pos), null),
-      this.setLocal(this.mover, v3(moverWas.pos), null)
-    ]);
-    if (!owned()) return;
-    // Both rotations are put back even if a position wasn't; the placement stands only if all were.
-    const rot = await Promise.allSettled([
-      this.setLocal(this.root, null, euler(rootWas.q)),
-      this.setLocal(this.mover, null, euler(moverWas.q))
-    ]);
-    if ((!ok(pos) || !ok(rot)) && owned()) this.placement = null;
-  }
-
-  // Puts the panel where the hand or the cursor's line has it now. One write at a time.
-  dragTick() {
-    const d = this.panelDrag;
-    if (!d || d.busy || this.destroyed) return;
-    const head = this.core.headPose();
-    const hp = head && head.position ? this.v3(head.position) : null;
-    let target, plane = null;
-    if (d.mode === 'hand') {
-      const h = this.handPoses && this.handPoses[d.hand];
-      if (!h) return;
-      target = this.qRotate(h.q, d.local).map((v, i) => v + h.pos[i]);
-    } else {
-      if (!hp || !head.rotation) return;
-      const hq = this.q4(head.rotation);
-      target = this.qRotate(hq, d.dir).map((v, i) => hp[i] + v * d.dist);
-      // The invisible screen stays just in front of the eyes, square to them.
-      if (this.catchPlane) plane = { pos: this.qRotate(hq, [0, 0, CATCH_DEPTH_M]).map((v, i) => v + hp[i]), q: hq, head: { pos: hp, q: hq } };
-    }
-    // Upright, turned to face the player (seen from -Z, so facing the way they look at it).
-    if (hp) {
-      const dx = target[0] - hp[0], dz = target[2] - hp[2];
-      if (Math.hypot(dx, dz) > 0.05) d.yaw = Math.atan2(dx, dz) * 180 / Math.PI;
-    }
-    if (d.yaw == null) d.yaw = 0;
-    const q = this.qEuler([0, d.yaw, 0]);
-    const pos = this.qRotate(q, d.grabOff).map((v, i) => target[i] - v);
-    const last = d.last;
-    const still = last && Math.hypot(pos[0] - last.pos[0], pos[1] - last.pos[1], pos[2] - last.pos[2]) < 0.002 && Math.abs(d.yaw - last.yaw) < 0.5;
-    if (still && !plane) return;
-    d.busy = true;
-    const writes = [];
-    if (!still) {
-      d.moved = true;
-      // Kept as the last place only once Unity has taken it, so a failed one is tried again.
-      const at = { pos, yaw: d.yaw };
-      // A failed one forgets the last place, so the next tick writes again (Unity may have taken part of it).
-      // Moved only by a write that changes where it is or how it's turned, against the last place
-      // taken (or where the drag found it): a first tick that leaves it as it was keeps Home.
-      // Not once the ball has been grabbed since (the panel is the hand's then).
-      const base = last ? { pos: last.pos, q: this.qEuler([0, last.yaw, 0]) } : d.start;
-      const posChanged = !base || Math.hypot(pos[0] - base.pos[0], pos[1] - base.pos[1], pos[2] - base.pos[2]) >= 0.002;
-      const dot = base ? Math.min(1, Math.abs(q[0] * base.q[0] + q[1] * base.q[1] + q[2] * base.q[2] + q[3] * base.q[3])) : 0;
-      const rotChanged = !base || 2 * Math.acos(dot) * 180 / Math.PI >= 0.5;
-      const mark = changed => { if (changed && (this.grabs || 0) === d.grabs) this.placement = 'moved'; };
-      // Its position taken, its rotation still on its way (or failing after): moved already.
-      writes.push(this.setLocal(this.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, d.yaw, 0), () => mark(posChanged))
-        .then(() => { d.last = at; mark(posChanged || rotChanged); }, err => {
-          d.last = null;
-          // A position that didn't take leaves it where it was.
-          if (err && err.fvpStep === 'euler') mark(posChanged);
-          throw err;
-        }));
-    }
-    // The screen's place is used for the cursor only once Unity has taken all of it; until a write
-    // of it does, the cursor isn't followed (its place may be anywhere).
-    if (plane) {
-      writes.push(this.setLocal(this.catchPlane, new BS.Vector3(plane.pos[0], plane.pos[1], plane.pos[2]), this.qToEuler(plane.q))
-        .then(() => { d.plane = plane; }, err => { d.plane = null; throw err; }));
-    }
-    // Kept past the drag's end too (dragWrites), so placing or a new drag waits for it: every
-    // write settled, so one that fails doesn't let it go while the others are on their way.
-    d.pending = this.dragWrites = Promise.allSettled(writes).then(() => {
-      d.busy = false;
-    });
-  }
-
-  // The invisible screen for a drag on desktop: made the first time, then kept out of sight
-  // between drags. Where the cursor is on it gives the line from the eyes the panel stays on.
-  async ensureCatchPlane() {
-    if (this.catchPlane || this.catchMaking) return;
-    const UIClass = BS.UI || BS.BanterUI;
-    if (!UIClass) return;
-    this.catchMaking = true;
-    let go = null;
-    try {
-      const k = CATCH_W_M / (CATCH_PX / 100); // a UI is 100 pixels per metre at scale 1
-      go = await new BS.GameObject({
-        name: 'FireVPlayer_PlaylistDragScreen',
-        localPosition: new BS.Vector3(0, -1000, 0),
-        localScale: new BS.Vector3(k, k, k)
-      }).Async();
-      if (this.destroyed) { try { go.Destroy(); } catch (e) {} return; }
-      this.catchPlane = go; // kept from here, so destroy() removes it while it's being made
-      const ui = new UIClass(new BS.Vector2(CATCH_PX, CATCH_PX), false);
-      const catchUi = (await go.AddComponent(ui)) || ui;
-      if (this.destroyed) { try { go.Destroy(); } catch (e) {} return; }
-      if (typeof catchUi.SetBackgroundColor === 'function') catchUi.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
-      const el = await catchUi.CreateVisualElement();
-      // All but invisible: still something for the pointer to land on.
-      el.SetStyles({ width: '100%', height: '100%', backgroundColor: 'rgba(0, 0, 0, 0.01)' });
-      const m = CATCH_W_M / CATCH_PX;
-      el.OnMouseMove(e => {
-        const d = this.panelDrag, pl = d && d.plane;
-        if (!d || d.mode !== 'head' || !pl) return;
-        const x = e && Number(e.clientX), y = e && Number(e.clientY);
-        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-        // The cursor's place on the screen, in the world, then as a line from the eyes.
-        const w = this.qRotate(pl.q, [(x - CATCH_PX / 2) * m, -(y - CATCH_PX / 2) * m, 0]).map((v, i) => v + pl.pos[i]);
-        const v = [w[0] - pl.head.pos[0], w[1] - pl.head.pos[1], w[2] - pl.head.pos[2]];
-        const len = Math.hypot(v[0], v[1], v[2]);
-        if (len < 1e-6) return;
-        d.dir = this.qRotate(this.qInv(pl.head.q), v.map(c => c / len));
-      });
-      // The next click, wherever the cursor is, puts the panel down.
-      el.OnMouseDown(e => {
-        if (e && e.button) return;
-        const d = this.panelDrag;
-        if (d && d.mode === 'head' && Date.now() - d.at > 300) this.endPanelDrag();
-      });
-      if (typeof el.OnWheel === 'function') {
-        el.OnWheel(e => {
-          const d = this.panelDrag;
-          const dy = e && Number(e.deltaY);
-          if (!d || d.mode !== 'head' || !Number.isFinite(dy) || !dy) return;
-          d.dist = Math.max(0.4, Math.min(15, d.dist * Math.pow(1.1, -Math.sign(dy))));
-        });
-      }
-    } catch (err) {
-      // Not left half made: the next drag makes it again.
-      if (go) { try { go.Destroy(); } catch (e) {} }
-      if (this.catchPlane === go) this.catchPlane = null;
-      throw err;
-    } finally {
-      this.catchMaking = false;
-    }
-  }
-
-  // The grip: the accent while the panel is held, lighter under the pointer, else grey.
-  showGrip() {
-    const c = this.panelDrag ? this.themeColour('accent') : this.barHover ? DRAG_GRIP_HOVER : DRAG_GRIP_IDLE;
-    try { if (this.dragGrip) this.dragGrip.SetStyles({ backgroundColor: c }); } catch (e) {}
-  }
-
-  endPanelDrag() {
-    const d = this.panelDrag;
-    if (!d) return;
-    this.panelDrag = null;
-    this.dragEndedAt = Date.now();
-    clearInterval(d.timer);
-    this.showGrip();
-    // The drag screen goes out of sight after the drag's writes still on their way, so none puts it
-    // back in front of the eyes (unless another drag on desktop has it by then).
-    Promise.resolve(this.dragWrites).then(() => {
-      const next = this.panelDrag;
-      if (this.destroyed || !this.catchPlane || (next && next.mode === 'head')) return;
-      const plane = this.catchPlane;
-      return this.setLocal(plane, new BS.Vector3(0, -1000, 0), null).catch(err => {
-        // Couldn't be put out of sight: it's let go (unless a newer drag on desktop has it by now),
-        // so it can't catch the pointer, and the next drag makes it again.
-        const now = this.panelDrag;
-        if (this.catchPlane !== plane || (now && now.mode === 'head')) return;
-        console.warn('[PlaylistPanel] Could not hide the drag screen, so it is made again next time:', err);
-        this.catchPlane = null;
-        try { plane.Destroy(); } catch (e) {}
-      });
-    }).catch(() => {});
-    if (d.moved && d.last) {
-      const f = n => n.toFixed(2);
-      console.log(`[PlaylistPanel] Dragged to ${f(d.last.pos[0])} ${f(d.last.pos[1])} ${f(d.last.pos[2])}, facing ${Math.round(d.last.yaw)} degrees.`);
-    }
-  }
-
-
-  // Rotations in Unity's convention: Euler degrees applied Z, then X, then Y.
-  qMul(a, b) {
-    return [
-      a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
-      a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
-      a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
-      a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
-    ];
-  }
-  qEuler(e) {
-    const D = Math.PI / 360;
-    const ax = (i, deg) => { const q = [0, 0, 0, Math.cos(deg * D)]; q[i] = Math.sin(deg * D); return q; };
-    const v = Array.isArray(e) ? e : [e.x, e.y, e.z];
-    return this.qMul(this.qMul(ax(1, v[1]), ax(0, v[0])), ax(2, v[2]));
-  }
-  qRotate(q, v) {
-    const p = this.qMul(this.qMul(q, [v[0], v[1], v[2], 0]), [-q[0], -q[1], -q[2], q[3]]);
-    return [p[0], p[1], p[2]];
-  }
-
-  // Stops the panel sliding on after it's let go or moved by script.
-  stopDrift() {
-    const b = this.body;
+  function stopDrift(panel) {
+    const b = panel.body;
     if (!b) return;
     try {
       b.velocity = new BS.Vector3(0, 0, 0);
       b.angularVelocity = new BS.Vector3(0, 0, 0);
-    } catch (e) {}
-  }
-
-  // Stops a build that is still running when the panel is destroyed.
-  checkAlive() {
-    if (this.destroyed) throw new Error('Panel destroyed during build');
-  }
-
-  // Removes the panel from the world and stops its timers and message listener.
-  // Safe to call while the panel is still building: the Unity objects are removed once it stops.
-  destroy() {
-    if (this.destroyed) return;
-    this.destroyed = true;
-    if (this.i18n) this.i18n.cancel(); // a language still loading doesn't change it after this
-    this.built = false;
-    this.visible = false;
-    if (this.core && this.core.previewVideo && typeof this.core.stopPreview === 'function') this.core.stopPreview();
-    [this.tickTimer, this.renderTimer, this.statusTimer, this.searchTimer, this.scrollTimer, this.listExpiryTimer, this.radioCheckTimer, this.nudgeTimer].forEach(t => { clearTimeout(t); clearInterval(t); });
-    this.tickTimer = this.renderTimer = this.statusTimer = this.searchTimer = this.scrollTimer = this.listExpiryTimer = this.radioCheckTimer = this.nudgeTimer = null;
-    (this.thumbTimers || []).forEach(clearTimeout);
-    this.thumbTimers = [];
-    if (typeof this.core.removeMessageListener === 'function') this.core.removeMessageListener(this.onMessageFn);
-    clearTimeout(this.speechTimer);
-    clearTimeout(this.pasteCodeTimer);
-    if (this.siteBrowser) { this.siteBrowser.destroy(); this.siteBrowser = null; }
-    this.closeDonate();
-    if (this.stopLogListen) { this.stopLogListen(); this.stopLogListen = null; }
-    // The drag's own objects aren't under the root: the screen for desktop and the hand markers.
-    this.endPanelDrag();
-    for (const go of [this.catchPlane, ...(this.handMarkers || [])]) {
-      try { if (go && typeof go.Destroy === 'function') go.Destroy(); } catch (e) {}
+    } catch (e) {
     }
-    this.catchPlane = null;
-    this.handMarkers = [];
-    this.handPoses = {};
-    this.handGen = (this.handGen || 0) + 1;
-    clearTimeout(this.handRejoinTimer);
-    {
-      const scene = this.core.banterScene && this.core.banterScene();
-      try {
-        if (scene && typeof scene.Off === 'function' && this.onHandUserLeft) {
-          scene.Off('user-left', this.onHandUserLeft);
-          scene.Off('user-joined', this.onHandUserJoined);
-        }
-      } catch (e) {}
-      this.onHandUserLeft = this.onHandUserJoined = null;
-      try {
-        if (scene && typeof scene.Off === 'function' && this.onButtonPressed) {
-          scene.Off('button-pressed', this.onButtonPressed);
-          scene.Off('button-released', this.onButtonReleased);
-        }
-      } catch (e) {}
-      this.onButtonPressed = this.onButtonReleased = null;
-    }
-    clearTimeout(this.logTimer);
-    if (this.onTranscription) {
-      const scene = this.core.banterScene();
-      try { if (scene && typeof scene.Off === 'function') scene.Off('transcription', this.onTranscription); } catch (e) {}
-    }
-    const removeObjects = () => {
-      try {
-        if (this.root && typeof this.root.Destroy === 'function') this.root.Destroy();
-      } catch (e) {
-        console.warn('[PlaylistPanel] Could not remove the panel objects:', e);
-      }
-      this.root = this.mover = this.panelObj = this.ui = this.body = null;
-    };
-    if (this.buildPromise) this.buildPromise.then(removeObjects, removeObjects);
-    else removeObjects();
-    console.log('[PlaylistPanel] Destroyed.');
   }
 
-  // ---------------------------------------------------------------- show / hide
-
-  /**
-   * Toggles the visibility of the in-world playlist panel or positions it.
-   * @param {'front'|'singer'|string|undefined} [where] - Where to place the panel ('front' in front of player, 'singer' above karaoke button or at singer-panel-position, 'rowN' at playlist-panel-N-position, or undefined for beside screen).
-   * @returns {Promise<void>}
-   */
-  async toggle(where) {
-    if (!this.built && !this.failed) console.log('[PlaylistPanel] Still building, will open when ready.');
-    await this.build();
-    if (this.destroyed) return;
-    if (this.failed) {
-      this.core.openPlaylistPage();
-      return;
-    }
-    let want = 'home';
-    if (where && this.places && this.places[where]) want = where;
-    else if (where === 'front' && this.frontPose(true)) want = 'front';
-    else if (where === 'singer' && this.singerPose()) want = 'singer';
-    // A drag's writes on their way first: whether the panel moved decides it (see dragTick).
-    if (this.dragWrites) await Promise.resolve(this.dragWrites).catch(() => {});
-    if (this.destroyed) return;
-    if (this.visible && this.placement === want && want !== 'front') return this.close();
-    // In front, a press while it's open in front closes it only when the player hasn't turned
-    // away from it; otherwise it comes round to where they're looking.
-    if (this.visible && want === 'front' && this.placement === 'front' && !this.lookedAway()) return this.close();
-    await this.place(want, true);
-    if (!this.visible) await this.open();
-  }
-
-  /**
-   * Moves the panel root GameObject to show (shownPos) or hide (hiddenPos) it.
-   * @param {Object} pos - Local position vector.
-   * @returns {Promise<void>}
-   */
-  async moveTo(pos) {
-    const o = this.panelObj;
-    if (!o) return;
-    await this.setLocal(o, pos, null);
-  }
-
-  // ---------------------------------------------------------------- placement
-
-  /**
-   * A place of its own for the panel, in the world, from a position setting and a rotation
-   * setting (A-Frame values, like playlist-panel-position). The position sets the panel's middle.
-   * @param {string} posAttr - Position setting; empty or "0 0 0" (as Unity shows an unset one) is unset.
-   * @param {string} rotAttr - Rotation setting; empty or "0 0 0" uses defRot.
-   * @param {number[]} defRot - Rotation when rotAttr is unset.
-   * @returns {{moverPos: Object, moverRot: Object}|null} Null when the position isn't set.
-   */
-  fixedPlace(posAttr, rotAttr, defRot) {
-    const p = this.core.params;
-    const pos = this.vec3(p[posAttr], null);
-    if (!pos || (pos.every(x => x === 0) && !this.core.positionIsSet(posAttr))) return null;
-    const r = this.vec3(p[rotAttr], null);
-    const moverRot = this.toUnityEuler(r && r.some(x => x !== 0) ? r : defRot);
-    const centre = this.toUnityPos(pos);
-    const down = this.qRotate(this.qEuler(moverRot), [0, -this.handleDrop, 0]);
+  // src/playlist-panel/placement-spots.ts
+  function fixedPlace(panel, posAttr, rotAttr, defRot) {
+    const p = panel.core.params;
+    const pos = vec3(p[posAttr], null);
+    if (!pos || pos.every((x) => x === 0) && !panel.core.positionIsSet(posAttr)) return null;
+    const r = vec3(p[rotAttr], null);
+    const moverRot = toUnityEuler(r && r.some((x) => x !== 0) ? r : defRot);
+    const centre = toUnityPos(pos);
+    const down = qRotate(qEuler(moverRot), [0, -(panel.handleDrop || 0), 0]);
     return { moverPos: new BS.Vector3(centre.x + down[0], centre.y + down[1], centre.z + down[2]), moverRot };
   }
-
-  /**
-   * Calculates the target world position and yaw angle to place the panel directly in front of the local player.
-   * @param {boolean} fromHand - Whether triggered by the wrist controls button.
-   * @returns {{yaw: number, source: string, position: Object}|null}
-   */
-  frontPose(fromHand) {
-    const head = this.core.headPose();
+  function frontPose(panel, fromHand) {
+    const head = panel.core.headPose();
     if (!head || !head.position) return null;
     const p = head.position;
     let yaw = null;
-    // Toward the hand only when the head comes from pose-update, whose facing can't be trusted.
-    // The head marker's own facing is what the player sees, and it's in the same space as its
-    // position; the hand's pose comes another way, and aiming at it put the panel to one side
-    // (desktop players' hands don't follow their view) or off where the play space had moved.
-    const hand = this.core.handPose;
-    if (fromHand && head.source !== 'marker' && hand && hand.position) {
-      const dx = hand.position.x - p.x, dz = hand.position.z - p.z;
+    const hand = panel.core.handPose;
+    if (fromHand && head.source !== "marker" && hand && hand.position) {
+      const dx = hand.position.x - p.x;
+      const dz = hand.position.z - p.z;
       if (Math.hypot(dx, dz) > 0.05) yaw = Math.atan2(dx, dz);
     }
     const q = head.rotation;
     if (yaw === null && q) {
-      // The head's forward (+Z) flattened onto the floor.
-      const fx = 2 * (q.x * q.z + q.w * q.y), fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+      const fx = 2 * (q.x * q.z + q.w * q.y);
+      const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
       if (Math.abs(fx) + Math.abs(fz) > 1e-6) yaw = Math.atan2(fx, fz);
     }
     if (yaw === null) return null;
     const d = 0.9;
-    // pose-update's height on Quest is about the floor under the player, not their eyes, so the
-    // panel goes at standing chest height above it (playlist-panel-front-height).
-    const frontHeight = parseFloat(this.core.params['playlist-panel-front-height']);
-    const lift = head.source === 'pose-update' ? (Number.isFinite(frontHeight) ? frontHeight : 1.4) : -0.1;
+    const frontHeight = parseFloat(String(panel.core.params["playlist-panel-front-height"] || ""));
+    const lift = head.source === "pose-update" ? Number.isFinite(frontHeight) ? frontHeight : 1.4 : -0.1;
     return {
       yaw: yaw * 180 / Math.PI,
       source: head.source,
       position: new BS.Vector3(p.x + Math.sin(yaw) * d, p.y + lift, p.z + Math.cos(yaw) * d)
     };
   }
-
-  /**
-   * Checks whether the player's head has rotated more than 45 degrees away from the panel.
-   * @returns {boolean} True if player looked away.
-   */
-  lookedAway() {
-    const now = this.frontPose(true);
-    if (!now || this.frontYaw === undefined) return false;
-    const diff = Math.abs(((now.yaw - this.frontYaw) % 360 + 540) % 360 - 180);
+  function lookedAway(panel) {
+    const now = frontPose(panel, true);
+    if (!now || panel.frontYaw === void 0) return false;
+    const diff = Math.abs(((now.yaw - panel.frontYaw) % 360 + 540) % 360 - 180);
     return diff > 45;
   }
-
-  /**
-   * Calculates the position and yaw angle to place the panel just above karaoke's Singers button.
-   * @returns {{yaw: number, position: Object}|null} Position descriptor or null.
-   */
-  singerPose() {
-    const s = this.core.singerPose || this.singerPoseFromLayout();
+  function singerPose(panel) {
+    const s = panel.core.singerPose || singerPoseFromLayout(panel);
     if (!s || !s.position) return null;
     const q = s.rotation;
     let yaw = 0;
     if (q) {
-      // The button's forward (+Z) flattened onto the floor.
-      const fx = 2 * (q.x * q.z + q.w * q.y), fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+      const fx = 2 * (q.x * q.z + q.w * q.y);
+      const fz = 1 - 2 * (q.x * q.x + q.y * q.y);
       if (Math.abs(fx) + Math.abs(fz) > 1e-6) yaw = Math.atan2(fx, fz) * 180 / Math.PI;
-      // The panel is seen from its -Z, like the button's front. The button reads from both
-      // sides, so a player on its back (+Z) side gets the panel turned round to face them.
-      const head = this.core.headPose();
+      const head = panel.core.headPose();
       if (head && head.position && (head.position.x - s.position.x) * fx + (head.position.z - s.position.z) * fz > 0) yaw += 180;
     }
     return { yaw, position: new BS.Vector3(s.position.x, s.position.y, s.position.z) };
   }
-
-  // The Singers button's world pose from its settings, for when Unity hasn't reported it (it
-  // only does when the button moves): its own values, or offsets from the buttons under the screen.
-  singerPoseFromLayout() {
-    const l = this.core.singerLayout;
+  function singerPoseFromLayout(panel) {
+    const l = panel.core.singerLayout;
     if (!l || !l.position) return null;
-    const v = o => [o.x, o.y, o.z];
-    let pos = v(l.position), q = this.qEuler(l.rotation);
+    const v = (o) => [o.x, o.y, o.z];
+    let pos = v(l.position);
+    let q = qEuler(l.rotation);
     if (!l.world && l.parent) {
-      const P = l.parent, sc = v(P.scale), pq = this.qEuler(P.rotation);
-      const r = this.qRotate(pq, [pos[0] * sc[0], pos[1] * sc[1], pos[2] * sc[2]]);
+      const P = l.parent;
+      const sc = v(P.scale);
+      const pq = qEuler(P.rotation);
+      const r = qRotate(pq, [pos[0] * sc[0], pos[1] * sc[1], pos[2] * sc[2]]);
       pos = [P.position.x + r[0], P.position.y + r[1], P.position.z + r[2]];
-      q = this.qMul(pq, q);
+      q = qMul(pq, q);
     }
     return { position: { x: pos[0], y: pos[1], z: pos[2] }, rotation: { x: q[0], y: q[1], z: q[2], w: q[3] } };
   }
 
-  /**
-   * Positions and orients the playlist panel root and mover GameObjects.
-   * @param {'front'|'singer'|'home'|string} where - Destination anchor location ('rowN': an extra row's own place).
-   * @param {boolean} [fromHand] - Whether triggered from wrist controls.
-   * @returns {Promise<void>}
-   */
-  // No drag starts while the panel is being placed (it may wait for a fresh head pose first).
-  async place(where, fromHand) {
-    this.placing = (this.placing || 0) + 1;
+  // src/playlist-panel/placement-move.ts
+  async function moveTo(panel, pos) {
+    const o = panel.panelObj;
+    if (!o || !pos) return;
+    await setLocal(panel, o, pos, null);
+  }
+  async function place(panel, where, fromHand, fresh) {
+    panel.placing = (panel.placing || 0) + 1;
     try {
-      await this.placeNow(where, fromHand);
+      await placeNow(panel, where, fromHand, fresh);
     } finally {
-      this.placing--;
+      panel.placing--;
     }
   }
-
-  async placeNow(where, fromHand) {
-    const root = this.root, mover = this.mover;
+  async function placeNow(panel, where, fromHand, fresh) {
+    const root = panel.root;
+    const mover = panel.mover;
     if (!root || !mover) return;
-    // The ball grabbed since placing began: the panel is the hand's, so placing stops (writes
-    // already sent stand, nothing is undone) and isn't recorded.
-    // Or the panel destroyed meanwhile.
-    // Or placed again since (a later press): the newer placing wins, so this one stops too.
-    const grabs = this.grabs || 0;
-    const gen = this.placeGen = (this.placeGen || 0) + 1;
-    const grabbed = () => this.destroyed || (this.grabs || 0) !== grabs || this.placeGen !== gen;
-    // A drag's ticks write the mover in world values, with the root at the origin: placing moves
-    // the root, so the drag ends first, and its writes on their way land before placing's.
-    this.endPanelDrag();
-    if (this.dragWrites) await this.dragWrites.catch(() => {});
+    const grabs = panel.grabs || 0;
+    const gen = panel.placeGen = (panel.placeGen || 0) + 1;
+    const grabbed = () => !!panel.destroyed || (panel.grabs || 0) !== grabs || panel.placeGen !== gen;
+    endPanelDrag(panel);
+    if (panel.dragWrites) await panel.dragWrites.catch(() => {
+    });
     if (grabbed()) return;
-    const fixed = this.places && this.places[where];
+    const fixed = panel.places && panel.places[where];
     if (fixed) {
-      // The root at the world's origin, so the mover's values are world ones.
-      if (grabbed() || !(await this.setLocal(root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)))) return; // grabbed meanwhile: not placed
-      if (grabbed() || !(await this.setLocal(mover, fixed.moverPos, fixed.moverRot))) return;
-    } else if (where === 'front') {
-      await this.core.freshHeadPose(); // where the player looks now, not at the last report
+      if (grabbed() || !await setLocal(panel, root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0))) return;
+      if (grabbed() || !await setLocal(panel, mover, fixed.moverPos, fixed.moverRot)) return;
+    } else if (where === "front") {
+      if (!fresh) await panel.core.freshHeadPose();
       if (grabbed()) return;
-      const pose = this.frontPose(fromHand);
+      const pose = frontPose(panel, fromHand);
       if (!pose) return;
-      this.frontYaw = pose.yaw;
-      const f = n => Number(n).toFixed(2);
-      const head = this.core.headPose();
-      console.log(`[PlaylistPanel] In front: head (${head.source}) ${f(head.position.x)} ${f(head.position.y)} ${f(head.position.z)}, facing ${Math.round(pose.yaw)} degrees${fromHand && head.source !== 'marker' ? ' (toward the hand)' : ''}.`);
-      if (this.core.params['screen-debug'] === 'true') {
-        this.setStatus(`Head (${head.source}) ${f(head.position.x)} ${f(head.position.y)} ${f(head.position.z)}, facing ${Math.round(pose.yaw)}°`, 15000);
+      panel.frontYaw = pose.yaw;
+      const f = (n) => Number(n).toFixed(2);
+      const head = panel.core.headPose();
+      const hp = head.position;
+      console.log(
+        `[PlaylistPanel] In front: head (${head.source}) ${f(hp.x)} ${f(hp.y)} ${f(hp.z)}, facing ${Math.round(pose.yaw)} degrees${fromHand && head.source !== "marker" ? " (toward the hand)" : ""}.`
+      );
+      if (panel.core.params["screen-debug"] === "true") {
+        panel.setStatus(`Head (${head.source}) ${f(hp.x)} ${f(hp.y)} ${f(hp.z)}, facing ${Math.round(pose.yaw)}°`, 15e3);
       }
-      // The panel is seen from -Z, so facing the same way as the player turns its front to them.
-      if (grabbed() || !(await this.setLocal(root, pose.position, new BS.Vector3(0, pose.yaw, 0)))) return; // grabbed meanwhile: not placed
-      if (grabbed() || !(await this.setLocal(mover, new BS.Vector3(0, -this.handleDrop, 0), new BS.Vector3(0, 0, 0)))) return;
-    } else if (where === 'singer') {
-      const pose = this.singerPose();
+      if (grabbed() || !await setLocal(panel, root, pose.position, new BS.Vector3(0, pose.yaw, 0))) return;
+      if (grabbed() || !await setLocal(panel, mover, new BS.Vector3(0, -(panel.handleDrop || 0), 0), new BS.Vector3(0, 0, 0))) return;
+    } else if (where === "singer") {
+      const pose = singerPose(panel);
       if (!pose) return;
-      // The grab handle sits just above the button, and the panel above the handle.
-      if (grabbed() || !(await this.setLocal(root, pose.position, new BS.Vector3(0, pose.yaw, 0)))) return; // grabbed meanwhile: not placed
-      if (grabbed() || !(await this.setLocal(mover, new BS.Vector3(0, 0.3, 0), new BS.Vector3(0, 0, 0)))) return;
+      if (grabbed() || !await setLocal(panel, root, pose.position, new BS.Vector3(0, pose.yaw, 0))) return;
+      if (grabbed() || !await setLocal(panel, mover, new BS.Vector3(0, 0.3, 0), new BS.Vector3(0, 0, 0))) return;
     } else {
-      const h = this.home;
-      if (grabbed() || !(await this.setLocal(root, h.rootLocalPos, h.rootLocalRot))) return; // grabbed meanwhile: not placed
-      if (grabbed() || !(await this.setLocal(mover, h.moverPos, h.moverRot))) return;
+      const h = panel.home;
+      if (grabbed() || !await setLocal(panel, root, h.rootLocalPos, h.rootLocalRot)) return;
+      if (grabbed() || !await setLocal(panel, mover, h.moverPos, h.moverRot)) return;
     }
     if (grabbed()) return;
-    this.stopDrift();
-    this.moverHidden = false;
-    this.placement = where;
-    await this.moveTo(this.visible ? this.shownPos : this.hiddenPos);
+    stopDrift(panel);
+    panel.moverHidden = false;
+    panel.placement = where;
+    await moveTo(panel, panel.visible ? panel.shownPos : panel.hiddenPos);
   }
-
-  /**
-   * Applies local position and Euler angles to a Banter GameObject.
-   * @param {Object} o - Target GameObject.
-   * @param {Object} [pos] - Local position.
-   * @param {Object} [euler] - Local Euler angles.
-   * @param {Function} [onPos] - Called once the position is taken, before the rotation is sent.
-   * @returns {Promise<boolean>} false when grabbed or turned again on the way, so its rotation wasn't written.
-   */
-  async setLocal(o, pos, euler, onPos) {
-    // The mover's and the root's poses are kept, for dragging by the bar (see moverLocalPose).
-    // Kept as written straight away (a drag reads them before Unity answers); a write that fails
-    // puts back what it changed, so the pose kept is the last one Unity took.
-    let key = null, before = null, carried = false, kept = null, was = null, grabs = 0, turn = 0;
-    if (o && (o === this.mover || o === this.root)) {
-      key = o === this.mover ? 'moverLocal' : 'rootLocal';
-      before = this[key];
-      carried = !!this.moverCarried;
-      grabs = this.grabs || 0; // a grab while it's on its way carries the panel: kept then
-      // After a carry, the mover's pose is the one Unity reports (its rotation, for a position-only write).
-      was = (key === 'moverLocal' && this.moverCarried && this.moverLocalPose()) || this[key] || this.poseOf([0, 0, 0], [0, 0, 0]);
-      kept = this[key] = { pos: pos ? [pos.x, pos.y, pos.z] : was.pos, q: euler ? this.qEuler(euler) : was.q };
-      if (o === this.mover && pos) this.moverCarried = false;
-      if (euler) turn = this[key + 'Turn'] = (this[key + 'Turn'] || 0) + 1;
+  async function setLocal(panel, o, pos, euler, onPos) {
+    let key = null;
+    let before;
+    let carried = false;
+    let kept = null;
+    let was = null;
+    let grabs = 0;
+    let turn = 0;
+    let turnKey = null;
+    if (o && (o === panel.mover || o === panel.root)) {
+      key = o === panel.mover ? "moverLocal" : "rootLocal";
+      turnKey = key + "Turn";
+      before = panel[key];
+      carried = !!panel.moverCarried;
+      grabs = panel.grabs || 0;
+      was = key === "moverLocal" && panel.moverCarried && moverLocalPose(panel) || panel[key] || poseOf([0, 0, 0], [0, 0, 0]);
+      kept = panel[key] = { pos: pos ? [pos.x, pos.y, pos.z] : was.pos, q: euler ? qEuler(euler) : was.q };
+      if (o === panel.mover && pos) panel.moverCarried = false;
+      if (euler) turn = panel[turnKey] = (panel[turnKey] || 0) + 1;
     }
-    // This rotation never reached Unity: it goes from this pose (in place, as a newer write that
-    // fails puts it back) and from the one kept now, if a newer write took it over from this one.
     const unturn = () => {
-      if (this[key] && this[key].q === kept.q) this[key].q = was.q;
-      kept.q = was.q;
+      if (key && kept && was) {
+        const current = panel[key];
+        if (current && current.q === kept.q) current.q = was.q;
+        kept.q = was.q;
+      }
     };
-    let step = 'pos';
+    let step = "pos";
     try {
       if (pos) {
-        if (typeof o.SetLocalPosition === 'function') await o.SetLocalPosition(pos);
+        if (typeof o.SetLocalPosition === "function") await o.SetLocalPosition(pos);
         else if (o.transform) o.transform.localPosition = pos;
-        if (onPos) onPos(); // taken (see dragTick)
+        if (onPos) onPos();
       }
-      step = 'euler';
-      // The ball grabbed since this began: the panel is the hand's now, so no rotation is sent after
-      // it (the position, already on its way, stands); the rotation kept is the one it had. The
-      // same when a newer write turns it (placed again meanwhile): this older rotation, sent now,
-      // could land after the newer one.
-      if (euler && key && ((this.grabs || 0) !== grabs || this[key + 'Turn'] !== turn)) {
+      step = "euler";
+      if (euler && key && turnKey && ((panel.grabs || 0) !== grabs || panel[turnKey] !== turn)) {
         unturn();
-        return false; // cut short: placing stops (see placeNow)
+        return false;
       }
       if (euler) {
-        if (typeof o.SetLocalEulerAngles === 'function') await o.SetLocalEulerAngles(euler);
+        if (typeof o.SetLocalEulerAngles === "function") await o.SetLocalEulerAngles(euler);
         else if (o.transform) o.transform.localEulerAngles = euler;
       }
       return true;
     } catch (e) {
-      // Not if a later write has been kept since (it stands for itself).
-      if (key && this[key] === kept) {
-        if (step === 'pos' && pos) {
-          this[key] = before;
-          if (key === 'moverLocal' && (this.grabs || 0) === grabs) this.moverCarried = carried;
+      if (key && kept && was && panel[key] === kept) {
+        if (step === "pos" && pos) {
+          panel[key] = before;
+          if (key === "moverLocal" && (panel.grabs || 0) === grabs) panel.moverCarried = carried;
         } else if (euler) {
-          // Its position was taken, its rotation not: the rotation it had (was, after a carry the
-          // one Unity reported).
-          this[key] = { pos: kept.pos, q: was.q };
-        } else this[key] = before;
-      } else if (key) {
-        // That later write puts this pose back if it fails too, so it says what Unity has.
-        if (step === 'pos' && pos) kept.pos = was.pos;
+          panel[key] = { pos: kept.pos, q: was.q };
+        } else {
+          panel[key] = before;
+        }
+      } else if (key && kept && was) {
+        if (step === "pos" && pos) kept.pos = was.pos;
         if (euler) unturn();
       }
-      try { if (e && typeof e === 'object') e.fvpStep = step; } catch (x) {} // which write failed, for the caller
+      try {
+        if (e && typeof e === "object") e.fvpStep = step;
+      } catch (x) {
+      }
       throw e;
     }
   }
-
-  /**
-   * Re-requests full playback state from server and updates UI status message.
-   * @param {boolean} showStatus - Whether to show loading status in toast/footer.
-   */
-  refresh(showStatus) {
-    if (this.core.requestState()) {
-      this.refreshing = showStatus;
-      if (showStatus) this.setStatus('Refreshing...', 0);
-    } else if (showStatus) {
-      this.setStatus('Not connected to the server. Reconnecting...');
-    }
+  function followPlayer(panel) {
+    watchHands(panel);
+    if (typeof panel.core.syncHeadWatch === "function") panel.core.syncHeadWatch();
   }
 
-  /**
-   * Reveals the panel, triggers render, and starts the playback ticker timer.
-   * @returns {Promise<void>}
-   */
-  async open(keepView) {
-    if (this.destroyed) return;
-    this.visible = true;
-    this.refresh(false);
-    // Opens on the main page's playlist, where the Search tab is plain to see, not on Settings,
-    // Info or a tab left open last time. Not a panel built again on the same view (a mode change),
-    // nor Search that something opened while the panel was closed (a link from the phone).
-    if (!keepView) {
-      this.view = 'main';
-      if (this.tab !== 'playlist' && !this.searchWhileClosed) { this.tab = 'playlist'; this.resetScroll(); }
-    }
-    this.searchWhileClosed = false;
-    // Start at the current track.
-    const player = this.core.player;
-    if (this.tab === 'playlist' && !this.karaoke && player && typeof player.currentTrack === 'number') {
-      this.page = this.currentStart();
-      this.resetScroll(); // also back to the top if it was scrolled before closing
-    }
-    this.render();
-    // Opened on Info: its log has moved on while the panel was hidden (showLogSoon waits then).
-    if (this.view === 'info') this.showLog();
-    // Closed, or just built (as after a mode change): it needs a place first.
-    if (this.moverHidden && this.places && this.places[this.placement]) await this.place(this.placement, false);
-    if (this.moverHidden && this.placement === 'front') await this.place('front', false);
-    if (this.moverHidden && this.placement === 'singer') await this.place('singer', false);
-    if (this.moverHidden) await this.place('home', false); // also when the head isn't known
-    await this.moveTo(this.shownPos);
-    clearInterval(this.tickTimer);
-    this.tickTimer = setInterval(() => this.updateTime(), 1000);
+  // src/playlist-panel/update.ts
+  function updateOffered(panel) {
+    const build2 = panel.core.updateAvailable ? panel.core.updateAvailable() : "";
+    return !!build2 && build2 !== panel.updatePutOff;
+  }
+  function updateLater(panel) {
+    panel.updatePutOff = panel.core.updateAvailable();
+    panel.setStatus("You get the new version the next time you join.", 4e3);
+    panel.render();
+  }
+  async function updateNow(panel) {
+    panel.setStatus("Updating the player...", 3e4);
+    const ok = await panel.core.updatePlayer();
+    if (!ok && !panel.destroyed) panel.setStatus("Couldn't load the new version. Try again in a minute.", 6e3);
   }
 
-  /**
-   * Hides the panel, releases active grab holds, and stops the ticker timer.
-   * @returns {Promise<void>}
-   */
-  async close() {
-    this.stopPreview(true);
-    // The Browse window closes with the panel: on Quest its sound isn't placed, so it would carry on.
-    if (this.siteBrowser || this.browseOpening) this.closeBrowse();
-    // So does the donate window, and one still opening is let go (toggleDonate then neither shows
-    // it nor opens the page outside).
-    if (this.donateWindow || this.donateOpening) this.closeDonate();
-    this.endPanelDrag();
-    if (this.held && this.mover && typeof this.mover.ReleaseGrab === 'function') {
-      try { await this.mover.ReleaseGrab(); } catch (e) {}
-    }
-    this.held = false;
-    this.setKinematic(true);
-    this.visible = false;
-    clearInterval(this.tickTimer);
-    this.tickTimer = null;
-    await this.moveTo(this.hiddenPos);
-    // The handle goes too; opening always places it again first. After a drag's writes still on
-    // their way, so none lands after it and brings it back.
-    if (this.dragWrites) await this.dragWrites.catch(() => {});
-    if (this.mover) {
-      await this.setLocal(this.mover, new BS.Vector3(0, -1000, 0), null);
-      this.moverHidden = true;
-      this.stopDrift();
-    }
+  // src/playlist-panel/logs-qr.ts
+  function youtubeTracks(panel) {
+    return typeof panel.core.youtubeTracks === "function" ? panel.core.youtubeTracks() : null;
   }
-
-  // ---------------------------------------------------------------- actions
-
-  changeTrack(delta) {
-    const player = this.core.player;
-    if (!player || !player.playlist || !player.playlist.length) return;
-    const len = player.playlist.length;
-    const index = (player.currentTrack + delta + len) % len;
-    // next: with voting on, the server ends the current song instead (see setVideoTrack), and
-    // only if it is still the one named in current (not after a double press or a song's end).
-    const playing = player.playlist[player.currentTrack];
-    this.send(Commands.SET_TRACK, delta > 0 ? { index, next: true, current: playing && playing.link } : index);
+  function mixedFiles() {
+    const f = window.FireVPlayer || {};
+    const builds = f.builds || {};
+    const real = (b) => typeof b === "string" && b !== "" && b.indexOf("__FVP") === -1;
+    const mine = builds["playlist-panel"];
+    const want = real(f.build) ? f.build : real(mine) ? mine : "";
+    if (!want) return [];
+    const names = new Set((f.staleFiles || []).map((x) => x.name));
+    Object.keys(builds).forEach((n) => {
+      if (real(builds[n]) && builds[n] !== want) names.add(n);
+    });
+    if (builds.core !== want) names.add("core");
+    if (mine !== want) names.add("playlist-panel");
+    return [...names];
   }
-
-  setTab(tab) {
-    if (tab !== this.tab) this.resetScroll();
-    this.tab = tab;
-    if (tab === 'lists') this.loadSavedLists();
-    this.render();
+  function warnMixedFiles(panel) {
+    const names = mixedFiles();
+    if (!names.length || updateOffered(panel)) return;
+    const text = `Parts of the player on this device are out of date (${names.map((n) => `${n}.js`).join(", ")}), so some things may not work. Rejoining, or restarting the app, should fix it.`;
+    console.error(`[PlaylistPanel] ${text}`);
+    panel.setStatus(text, 0);
   }
-
-  setView(view) {
-    this.view = view;
-    this.render();
-    if (view === 'info') { this.showQr(); this.showLog(); }
-  }
-
-  // ---- The player's log, in Info (see core.js FireLog).
-
-  /** Shows the log's last LOG_SHOWN lines, if Info is up. */
-  showLog() {
-    clearTimeout(this.logTimer);
-    this.logTimer = null;
-    if (!this.logLabel || this.view !== 'info' || typeof FireLog === 'undefined') return;
-    // Newest first: the box opens at its top, and the SDK can't scroll it to the bottom.
+  function showLog(panel) {
+    if (panel.logTimer) clearTimeout(panel.logTimer);
+    panel.logTimer = null;
+    if (!panel.logLabel || panel.view !== "info" || typeof FireLog === "undefined") return;
     const lines = FireLog.lines(LOG_SHOWN).slice().reverse();
-    this.setText(this.logLabel, lines.length ? lines.join('\n') : this.tr('Nothing yet.'), true);
+    panel.setText(panel.logLabel, lines.length ? lines.join("\n") : panel.tr("Nothing yet."), true);
   }
-
-  /** A new line came: shown within a second, while Info is up (lines can come many at once). */
-  showLogSoon() {
-    if (this.logTimer || !this.logLabel || this.view !== 'info' || !this.visible) return;
-    this.logTimer = setTimeout(() => this.showLog(), 1000);
+  function showLogSoon(panel) {
+    if (panel.logTimer || !panel.logLabel || panel.view !== "info" || !panel.visible) return;
+    panel.logTimer = setTimeout(() => showLog(panel), 1e3);
   }
-
-  /**
-   * More for a shared log (see shareLog), so whoever reads it can tell who sent it and what the
-   * player was doing: the viewer and the host, the clock (the log's times are this device's), the
-   * room, what's playing and where, the lookup pages, and the settings the world set. Logs go
-   * only to whoever the viewer sends the address to. Each line is its own try: one that breaks
-   * leaves the rest.
-   */
-  logDetails() {
-    const core = this.core || {};
+  function logDetails(panel) {
+    const core = panel.core || {};
     let p = {};
-    try { p = core.player || {}; } catch (e) {}
-    const who = u => u ? `${u.name || '?'} (id ${u.id || '?'})` : '?';
+    try {
+      p = core.player || {};
+    } catch (e) {
+    }
+    const who = (u) => u ? `${u.name || "?"} (id ${u.id || "?"})` : "?";
     const out = [];
-    const add = f => { try { const line = f(); if (line) out.push(line); } catch (e) {} };
+    const add = (f) => {
+      try {
+        const line = f();
+        if (line) out.push(line);
+      } catch (e) {
+      }
+    };
     const me = window.user;
     const host = !!(p.host && me && p.host.id === me.id);
-    add(() => `Viewer: ${who(me)}${host ? ', the host' : ''}`);
-    add(() => (p.host && !host ? `Host: ${who(p.host)}` : ''));
+    add(() => `Viewer: ${who(me)}${host ? ", the host" : ""}`);
+    add(() => p.host && !host ? `Host: ${who(p.host)}` : "");
     add(() => {
-      const d = new Date(), off = -d.getTimezoneOffset();
-      const zone = `UTC${off < 0 ? '-' : '+'}${String(Math.floor(Math.abs(off) / 60)).padStart(2, '0')}:${String(Math.abs(off) % 60).padStart(2, '0')}`;
-      let name = '';
-      try { name = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
-      return `Shared: ${d.toISOString()} (the log's times are ${zone}${name ? `, ${name}` : ''})`;
+      const d = /* @__PURE__ */ new Date();
+      const off = -d.getTimezoneOffset();
+      const zone = `UTC${off < 0 ? "-" : "+"}${String(Math.floor(Math.abs(off) / 60)).padStart(2, "0")}:${String(Math.abs(off) % 60).padStart(2, "0")}`;
+      let name = "";
+      try {
+        name = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+      } catch (e) {
+      }
+      return `Shared: ${d.toISOString()} (the log's times are ${zone}${name ? `, ${name}` : ""})`;
     });
-    add(() => `Language: ${navigator.language || '?'}`);
-    add(() => `Room: ${core.params.instance || '?'}${core.params['legacy-instance'] ? ` (legacy ${core.params['legacy-instance']})` : ''}${p.locked ? ', locked' : ''}`);
+    add(() => `Language: ${navigator.language || "?"}`);
+    add(() => {
+      const params = core.params;
+      return `Room: ${params.instance || "?"}${params["legacy-instance"] ? ` (legacy ${params["legacy-instance"]})` : ""}${p.locked ? ", locked" : ""}`;
+    });
     add(() => {
       const list = p.playlist || [];
-      const track = list[p.currentTrack];
+      const track = typeof p.currentTrack === "number" ? list[p.currentTrack] : void 0;
       if (!track) return `Playing: nothing (${list.length} in the playlist)`;
-      return `Playing: ${typeof p.currentTrack === 'number' ? p.currentTrack + 1 : '?'} of ${list.length}, ${track.link || '?'}${track.title ? ` "${track.title}"` : ''}, ${p.paused ? 'paused' : 'playing'} at ${this.timeCode(this.currentPlaybackTime())}${track.user ? `, added by ${who(track.user)}` : ''}`;
+      return `Playing: ${typeof p.currentTrack === "number" ? p.currentTrack + 1 : "?"} of ${list.length}, ${track.link || "?"}${track.title ? ` "${track.title}"` : ""}, ${p.paused ? "paused" : "playing"} at ${timeCode(currentPlaybackTime(panel))}${track.user ? `, added by ${who(track.user)}` : ""}`;
     });
-    add(() => `Screen: ${core.nativeScreen ? "the world's video player" : 'the browser'}${core.youtubeNativeOff ? "; YouTube on the world's player is off for this visit" : ''}`);
+    add(() => `Screen: ${core.nativeScreen ? "the world's video player" : "the browser"}${core.youtubeNativeOff ? "; YouTube on the world's player is off for this visit" : ""}`);
     add(() => {
+      const params = core.params;
       const r = core.ytResolver;
-      const state = !r ? 'not made yet' : r.isReady ? 'ready' : r.failed ? `failed (${r.failed})` : 'starting';
-      return `YouTube lookup page: ${state}; youtube-native ${core.params['youtube-native'] || '?'}, youtube-po-token ${core.params['youtube-po-token'] == null ? 'unset (on)' : core.params['youtube-po-token']}`;
+      const state = !r ? "not made yet" : r.isReady ? "ready" : r.failed ? `failed (${r.failed})` : "starting";
+      return `YouTube lookup page: ${state}; youtube-native ${params["youtube-native"] || "?"}, youtube-po-token ${params["youtube-po-token"] == null ? "unset (on)" : params["youtube-po-token"]}`;
     });
     add(() => {
       const r = core.tubiLookup;
-      return r ? `Tubi lookup page: ${r.isReady ? 'ready' : r.failed ? `failed (${r.failed})` : 'starting'}` : '';
+      return r ? `Tubi lookup page: ${r.isReady ? "ready" : r.failed ? `failed (${r.failed})` : "starting"}` : "";
     });
     add(() => {
-      // The settings the world put on the player's script (its own address left out), not the defaults.
       const el = core.currentScript;
-      if (!el || !el.attributes) return '';
-      const set = Array.from(el.attributes)
-        .filter(a => a.name !== 'src' && !/token|secret|password|key$/i.test(a.name))
-        .map(a => `${a.name}="${String(a.value).slice(0, 120)}"`);
-      return set.length ? `Settings: ${set.join(' ')}` : '';
+      if (!el || !el.attributes) return "";
+      const set = Array.from(el.attributes).filter((a) => a.name !== "src" && !/token|secret|password|key$/i.test(a.name)).map((a) => `${a.name}="${String(a.value).slice(0, 120)}"`);
+      return set.length ? `Settings: ${set.join(" ")}` : "";
     });
     return out;
   }
-
-  /** Shares the log (FireLog.share), and shows its address, to read out or open. */
-  async shareLog() {
-    if (this.sharingLog || typeof FireLog === 'undefined') return;
-    this.sharingLog = true;
-    // An earlier share's address goes, so a failed one doesn't leave Open on the old log.
-    this.logUrl = '';
-    this.display(this.logOpenBtn, false);
-    this.setText(this.logLinkLabel, this.tr('Sharing...'));
-    const core = this.core;
-    let vr = '?';
-    try { vr = typeof core.isVR === 'function' ? ((await core.isVR()) ? 'yes' : 'no') : '?'; } catch (e) {}
+  async function shareLog(panel) {
+    if (panel.sharingLog || typeof FireLog === "undefined") return;
+    panel.sharingLog = true;
+    panel.logUrl = "";
+    panel.display(panel.logOpenBtn, false);
+    panel.setText(panel.logLinkLabel, panel.tr("Sharing..."));
+    const core = panel.core;
+    let vr = "?";
+    try {
+      vr = typeof core.isVR === "function" ? await core.isVR() ? "yes" : "no" : "?";
+    } catch (e) {
+    }
     const about = [
-      'Fire-V-Player log',
-      `Version: ${core.serverVersion || '?'}`,
+      "Fire-V-Player log",
+      `Version: ${core.serverVersion || "?"}`,
       // Files from another build (see mixedFiles), with the build each says it's from.
-      ...this.mixedFiles().map(n => `Out-of-date file: ${n}.js (${((window.FireVPlayer || {}).builds || {})[n] || 'from before files said their build'}; this page is ${(window.FireVPlayer || {}).build || '?'})`),
-      `Mode: ${core.isKaraoke ? 'karaoke' : 'playlist'}, in VR: ${vr}, screen ${typeof core.screenResolution === 'function' ? core.screenResolution() : '?'} wide`,
-      `Space: ${String(location.origin || '')}`,
+      ...mixedFiles().map(
+        (n) => `Out-of-date file: ${n}.js (${((window.FireVPlayer || {}).builds || {})[n] || "from before files said their build"}; this page is ${(window.FireVPlayer || {}).build || "?"})`
+      ),
+      `Mode: ${core.isKaraoke ? "karaoke" : "playlist"}, in VR: ${vr}, screen ${typeof core.screenResolution === "function" ? core.screenResolution() : "?"} wide`,
+      `Space: ${String(location.origin || "")}`,
       `Browser: ${navigator.userAgent}`,
-      ...(() => { try { return this.logDetails(); } catch (e) { return [`(The details couldn't be read: ${e && e.message || e})`]; } })()
+      ...(() => {
+        try {
+          return logDetails(panel);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          return [`(The details couldn't be read: ${msg})`];
+        }
+      })()
     ];
     try {
       const r = await FireLog.share(`${core.getProtocol()}://${core.hostUrl}`, about);
-      if (this.destroyed) return;
-      if (r.ok) {
-        this.logUrl = r.url;
-        this.setText(this.logLinkLabel, r.url.replace(/^https?:\/\//, ''), true);
-        this.display(this.logOpenBtn, true);
+      if (panel.destroyed) return;
+      if (r.ok && r.url) {
+        panel.logUrl = r.url;
+        panel.setText(panel.logLinkLabel, r.url.replace(/^https?:\/\//, ""), true);
+        panel.display(panel.logOpenBtn, true);
         console.log(`[PlaylistPanel] The log was shared as ${r.code}.`);
       } else {
-        this.setText(this.logLinkLabel, this.tr("Couldn't share the log: {reason}", { reason: r.reason }));
+        panel.setText(panel.logLinkLabel, panel.tr("Couldn't share the log: {reason}", { reason: r.reason }));
       }
     } finally {
-      this.sharingLog = false;
+      panel.sharingLog = false;
     }
   }
-
-  // Draws the setup guide's QR code the first time Info opens.
-  async showQr() {
-    if (!this.qrEl || this.qrBuilt) return;
-    this.qrBuilt = true;
-    await this.drawQr(this.qrEl, SETUP_GUIDE_QR, []);
+  async function showQr(panel) {
+    if (!panel.qrEl || panel.qrBuilt) return;
+    panel.qrBuilt = true;
+    await drawQr(panel, panel.qrEl, SETUP_GUIDE_QR, []);
   }
-
-  // Draws a QR code (rows of '0'/'1') into a white square: one dark box per run of dark squares
-  // in a row. Boxes from an earlier code are moved and reused, and the spare ones hidden. Draws
-  // into the same boxes take turns, and one a newer draw has replaced stops, so two codes never mix.
-  drawQr(el, rows, boxes) {
+  function drawQr(panel, el, rows, boxes) {
     const run = boxes.run = (boxes.run || 0) + 1;
-    const draw = () => this.drawQrNow(el, rows, boxes, run);
+    const draw = () => drawQrNow(panel, el, rows, boxes, run);
     boxes.queue = (boxes.queue || Promise.resolve()).then(draw, draw);
     return boxes.queue;
   }
-
-  async drawQrNow(el, rows, boxes, run) {
-    if (this.destroyed || boxes.run !== run) return;
-    const px = QR_MODULE_PX, edge = QR_MARGIN * px;
+  async function drawQrNow(panel, el, rows, boxes, run) {
+    if (panel.destroyed || boxes.run !== run) return;
+    const px = QR_MODULE_PX;
+    const edge = QR_MARGIN * px;
     const side = `${(rows.length + 2 * QR_MARGIN) * px}px`;
     el.SetStyles({ width: side, height: side });
     let used = 0;
     for (let y = 0; y < rows.length; y++) {
       const line = rows[y];
       for (let x = 0; x < line.length; x++) {
-        if (line[x] !== '1') continue;
+        if (line[x] !== "1") continue;
         let end = x;
-        while (end + 1 < line.length && line[end + 1] === '1') end++;
-        if (this.destroyed) return;
+        while (end + 1 < line.length && line[end + 1] === "1") end++;
+        if (panel.destroyed) return;
         const styles = {
-          display: 'flex', position: 'absolute', left: `${edge + x * px}px`, top: `${edge + y * px}px`,
-          width: `${(end - x + 1) * px}px`, height: `${px}px`, backgroundColor: '#000000'
+          display: "flex",
+          position: "absolute",
+          left: `${edge + x * px}px`,
+          top: `${edge + y * px}px`,
+          width: `${(end - x + 1) * px}px`,
+          height: `${px}px`,
+          backgroundColor: "#000000"
         };
         if (used < boxes.length) boxes[used].SetStyles(styles);
-        else boxes.push(await this.div(el, styles));
+        else boxes.push(await div(panel, el, styles));
         used++;
         if (boxes.run !== run) return;
         x = end;
       }
     }
-    for (let k = used; k < boxes.length; k++) boxes[k].SetStyles({ display: 'none' });
+    for (let k = used; k < boxes.length; k++) boxes[k].SetStyles({ display: "none" });
   }
 
-  // "95", "1:35" or "1:02:03" -> seconds, or null.
-  parseTime(str) {
-    const t = String(str || '').trim();
-    if (!t) return null;
-    if (/^\d+(\.\d+)?$/.test(t)) return Number(t);
-    if (!/^\d+(:\d{1,2}){1,2}$/.test(t)) return null;
-    return t.split(':').map(Number).reduce((acc, n) => acc * 60 + n, 0);
+  // src/playlist-panel/lyrics-list.ts
+  var LIST_WAIT_MS = 3e4;
+  async function openLyricsList(panel) {
+    if (!lyricsSong(panel)) return;
+    setView(panel, "lyrics");
+    if (!panel.lyricsListMade) {
+      panel.lyricsListMade = true;
+      const col = await scrollColumn(panel, panel.lyricsView);
+      panel.lyricsListNote = await label(panel, col, "", { fontSize: "20px", whiteSpace: "normal", marginBottom: "8px" });
+      panel.lyricsListCol = col;
+      if (panel.destroyed) return;
+    }
+    panel.lyricsListFor = null;
+    panel.render();
+  }
+  function ask(panel, link2) {
+    panel.lyricsListFor = link2;
+    panel.lyricsOptions = null;
+    panel.lyricsListError = "";
+    setLyrics(panel, { list: true });
+    clearTimeout(panel.lyricsListTimer);
+    panel.lyricsListTimer = setTimeout(() => {
+      if (panel.lyricsOptions || panel.lyricsListFor !== link2) return;
+      panel.lyricsOptions = [];
+      panel.lyricsListError = "Couldn't get the lyrics. Go back and try again.";
+      panel.renderSoon();
+    }, LIST_WAIT_MS);
+  }
+  async function onLyricsList(panel, data) {
+    if (!data || !data.link || data.link !== panel.lyricsListFor || !panel.lyricsListCol) return;
+    clearTimeout(panel.lyricsListTimer);
+    const list = Array.isArray(data.list) ? data.list : [];
+    const rows = panel.lyricsRows = panel.lyricsRows || [];
+    while (rows.length < list.length) {
+      const n = rows.length;
+      const slot = {};
+      rows.push(slot);
+      slot.row = tip(panel, await button(panel, panel.lyricsListCol, "", () => {
+        const pick = (panel.lyricsOptions || [])[n];
+        if (pick) setLyrics(panel, { id: pick.id });
+      }, {
+        plain: true,
+        display: "none",
+        flexDirection: "column",
+        alignItems: "stretch",
+        flexShrink: 0,
+        marginBottom: "6px",
+        marginLeft: "0px",
+        marginRight: "0px",
+        paddingLeft: "14px",
+        paddingRight: "14px",
+        paddingTop: "8px",
+        paddingBottom: "8px",
+        backgroundColor: "rgb(50, 50, 56)",
+        borderRadius: "14px",
+        borderWidth: "3px",
+        borderColor: "rgba(0,0,0,0)"
+      }), TIPS.useLyrics);
+      const line = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textAlign: "left" };
+      slot.name = await label(panel, slot.row, "", __spreadProps(__spreadValues({}, line), { fontSize: "21px" }));
+      slot.about = await label(panel, slot.row, "", __spreadProps(__spreadValues({}, line), { fontSize: "17px", color: "#b0b4c0", marginTop: "2px" }));
+      if (panel.destroyed) return;
+    }
+    if (data.link !== panel.lyricsListFor) return;
+    panel.lyricsOptions = list;
+    panel.lyricsListError = data.error || "";
+    panel.renderSoon();
+  }
+  function showLyricsList(panel, current) {
+    if (panel.view !== "lyrics" || !panel.lyricsListCol || !current) return;
+    if (panel.lyricsListFor !== current.link) ask(panel, current.link);
+    const list = panel.lyricsOptions;
+    panel.setText(
+      panel.lyricsListNote,
+      !list ? "Looking for lyrics..." : !list.length ? panel.lyricsListError || "No timed lyrics were found for this song." : current.duration ? panel.tr("Pick the lyrics everyone sees. This video is {length} long.", { length: timeCode(current.duration / 1e3) }) : "Pick the lyrics everyone sees."
+    );
+    const picked = current.lyrics && current.lyrics.id;
+    const shown = list && (list.some((o) => o.id === picked) || !list.length ? picked : list[0].id);
+    (panel.lyricsRows || []).forEach((slot, n) => {
+      const o = list && list[n];
+      panel.display(slot.row, !!o);
+      if (!o) return;
+      panel.setText(slot.name, o.artist ? `${o.artist} - ${o.track}` : o.track, true);
+      panel.setText(slot.about, [o.duration ? timeCode(o.duration) : "", o.from, `"${o.first}"`].filter(Boolean).join("  ·  "), true);
+      panel.setStyle(slot.row, "borderColor", o.id === shown ? "#ab47bc" : "rgba(0,0,0,0)");
+    });
   }
 
-  // How long the current track is, or for a live video how far its live point is (see core.liveEnd).
-  trackLength() {
-    const p = this.core.player;
-    return this.core.liveEnd(Date.now() / 1000 - this.clockSkew) || (p && p.duration) || 0;
+  // src/playlist-panel/actions-playback.ts
+  function changeTrack(panel, delta) {
+    const player = panel.core.player;
+    if (!player || !player.playlist || !player.playlist.length) return;
+    const len = player.playlist.length;
+    const currentTrack = player.currentTrack || 0;
+    const index = (currentTrack + delta + len) % len;
+    const playing = player.playlist[currentTrack];
+    send(panel, Commands.SET_TRACK, delta > 0 ? { index, next: true, current: playing && playing.link } : index);
   }
-
-  currentPlaybackTime() {
-    const p = this.core.player;
+  function toggleRepeat(panel) {
+    const on = !(panel.core.player && panel.core.player.repeat);
+    if (send(panel, Commands.SET_REPEAT, on)) {
+      panel.setStatus(on ? "The playing video repeats until you press this again." : "Repeat is off. The next video plays after this one.");
+    } else panel.setStatus("Not connected to the server. Reconnecting...", 4e3);
+  }
+  function trackLength(panel) {
+    const p = panel.core.player;
+    return panel.core.liveEnd(Date.now() / 1e3 - panel.clockSkew) || p && p.duration || 0;
+  }
+  function currentPlaybackTime(panel) {
+    const p = panel.core.player;
     if (!p) return 0;
-    return p.paused ? (p.currentTime || 0) : ((Date.now() / 1000 - this.clockSkew) - (p.lastStartTime || 0));
+    return p.paused ? p.currentTime || 0 : Date.now() / 1e3 - panel.clockSkew - (p.lastStartTime || 0);
   }
-
-  doSeek() {
-    if (!this.isHost()) { this.setStatus('Only the host can seek.'); return; }
-    // A live video: the time is how far back from the live point ("-" or not).
-    const range = this.liveRange();
-    const t = this.parseTime(range ? String(this.seekQuery || '').trim().replace(/^-/, '') : this.seekQuery);
-    if (t === null) { this.setStatus('Enter a time in seconds (95) or mm:ss (1:35).'); return; }
-    if (range) {
-      this.send(Commands.SET_TIME, range.end - t);
-      this.setStatus(t < 15 ? 'Going live' : `Going to ${this.timeCode(t)} before live`);
+  function liveRange(panel) {
+    return panel.core.liveRange(Date.now() / 1e3 - panel.clockSkew);
+  }
+  function doSeek(panel) {
+    if (!isHost(panel)) {
+      panel.setStatus("Only the host can seek.");
       return;
     }
-    this.send(Commands.SET_TIME, t);
-    this.setStatus(`Seeking to ${this.timeCode(t)}`);
+    const range = liveRange(panel);
+    const t = parseTime(range ? String(panel.seekQuery || "").trim().replace(/^-/, "") : panel.seekQuery);
+    if (t === null) {
+      panel.setStatus("Enter a time in seconds (95) or mm:ss (1:35).");
+      return;
+    }
+    if (range) {
+      send(panel, Commands.SET_TIME, range.end - t);
+      panel.setStatus(t < 15 ? "Going live" : `Going to ${timeCode(t)} before live`);
+      return;
+    }
+    send(panel, Commands.SET_TIME, t);
+    panel.setStatus(`Seeking to ${timeCode(t)}`);
   }
-
-  // The current live video's seekable part (see core.liveRange), or null.
-  liveRange() { return this.core.liveRange(Date.now() / 1000 - this.clockSkew); }
-
-  // Everyone to the live point: a time past it, which the server brings back to the live point
-  // as it is when it gets there.
-  goLive() {
-    if (!this.isHost()) { this.setStatus('Only the host can go to the live point.'); return; }
-    if (!this.liveRange()) return;
-    this.send(Commands.SET_TIME, 1e9);
-    this.setStatus('Going live');
+  function goLive(panel) {
+    if (!isHost(panel)) {
+      panel.setStatus("Only the host can go to the live point.");
+      return;
+    }
+    if (!liveRange(panel)) return;
+    send(panel, Commands.SET_TIME, 1e9);
+    panel.setStatus("Going live");
   }
-
-  seekBy(delta) {
-    if (!this.isHost()) { this.setStatus('Only the host can seek.'); return; }
-    const p = this.core.player;
+  function seekBy(panel, delta) {
+    if (!isHost(panel)) {
+      panel.setStatus("Only the host can seek.");
+      return;
+    }
+    const p = panel.core.player;
     if (!p || !p.playlist || !p.playlist.length) return;
-    // A file may have no known length; then only the start limits it.
-    const end = this.trackLength();
-    const t = Math.max(0, end > 0 ? Math.min(end, this.currentPlaybackTime() + delta) : this.currentPlaybackTime() + delta);
-    this.send(Commands.SET_TIME, t);
+    const end = trackLength(panel);
+    const t = Math.max(0, end > 0 ? Math.min(end, currentPlaybackTime(panel) + delta) : currentPlaybackTime(panel) + delta);
+    send(panel, Commands.SET_TIME, t);
   }
-
-  // The host can click the progress bar, or press on it and drag, to move everyone to that point.
-  // While dragging, the bar and time show where it will go; letting go (or leaving the bar) seeks.
-  addProgressSeek(el) {
-    if (typeof el.OnMouseDown !== 'function') return; // an SDK without mouse events
-    const canSeek = () => {
-      const p = this.core.player;
-      return !this.core.blocked && this.isHost() && !!p && !!p.playlist && p.playlist.length > 0 && this.trackLength() > 0;
-    };
-    // The song the drag began on: if another starts meanwhile, the drag is dropped, as its time
-    // was for the old song. The play count catches the same song starting again (a restart, a
-    // one-song playlist looping, the next singer picking the same song).
-    const song = () => {
-      const p = this.core.player;
-      const v = p && p.playlist && p.playlist[p.currentTrack];
-      return v ? `${this.trackPlays || 0}|${p.currentTrack}|${v.link}` : null;
-    };
-    const stillOn = () => canSeek() && song() === this.dragSong;
-    const cancel = () => { this.dragSeek = null; this.updateTime(); };
-    // A live video's bar is its last 12 hours (or less), up to the live point (see core.liveRange).
-    const at = (e) => {
-      const x = e && Number.isFinite(e.clientX) ? e.clientX : 0;
-      const f = Math.min(1, Math.max(0, x / this.progressWidth()));
-      const range = this.liveRange();
-      if (range) return range.start + f * (range.end - range.start);
-      const d = this.trackLength();
-      return Math.min(f * d, Math.max(0, d - 1)); // the very end would end the song
-    };
-    const show = (t) => {
-      const range = this.liveRange();
-      if (range) {
-        this.setTimeText(this.core.liveTimeText(t, range, s => this.timeCode(s)));
-        this.setStyle(this.progInner, 'width', `${this.livePercent(t, range)}%`);
-        return;
-      }
-      const d = this.trackLength();
-      this.setTimeText(`${this.timeCode(t)} / ${this.timeCode(d)}`);
-      this.setStyle(this.progInner, 'width', `${Math.round((t / d) * 200) / 2}%`);
-    };
-    const finish = () => {
-      if (this.dragSeek == null) return;
-      const t = this.dragSeek;
-      if (!stillOn()) { cancel(); return; }
-      this.dragSeek = null;
-      const range = this.liveRange();
-      if (range && this.core.atLivePoint(t, range)) { this.goLive(); return; } // its end: the live point as it is then
-      this.send(Commands.SET_TIME, t);
-      this.setStatus(range ? `Going to ${this.timeCode(range.end - t)} before live` : `Seeking to ${this.timeCode(t)}`);
-    };
-    el.OnMouseDown(e => {
-      if (e && e.button) return; // the main button / trigger only
-      if (!canSeek()) {
-        if (!this.core.blocked && !this.isHost()) this.setStatus('Only the host can seek.');
-        return;
-      }
-      this.dragSong = song();
-      this.dragSeek = at(e);
-      show(this.dragSeek);
-    });
-    el.OnMouseMove(e => {
-      if (this.dragSeek == null) return;
-      if (!stillOn()) { cancel(); return; }
-      this.dragSeek = at(e);
-      show(this.dragSeek);
-    });
-    el.OnMouseUp(e => {
-      if (this.dragSeek != null && stillOn()) this.dragSeek = at(e);
-      finish();
-    });
-    el.OnMouseLeave(() => finish());
+  function dropGoneReplacement(panel, playlist) {
+    const r = panel.pendingReplacement;
+    if (r && !playlist.some((v) => v.link === r.original.link)) panel.pendingReplacement = null;
   }
-
-  // + Add on a search result or a list's video. While locked, someone else's video waits for the
-  // host (the server says so).
-  addVideo(v) {
-    this.send(Commands.ADD_TO_PLAYLIST, v);
-    this.setStatus(this.addWaits() ? `Asking the host to add "${v.title}"...` : `Added "${v.title}"`);
-  }
-
-  // mode: false (one video), 'replace' (load as the playlist), 'append' (add a whole list to the
-  // end) or 'browse' (open it in the Lists tab).
-  // Add by link: a video is added, a playlist or list of links asks what to do with it.
-  addLink() {
-    const q = (this.linkQuery || '').trim();
-    if (!q) { this.setStatus('Paste a link first.'); return; }
-    if (this.askAboutList(q)) return;
-    // YouTube, Twitch, Vimeo or a direct video link: the server checks it can be played.
-    if (!this.core.getId(q) && !/^(https?|rtspt?):\/\//i.test(q)) { this.setStatus('That is not a video link.'); return; }
-    this.send(Commands.ADD_TO_PLAYLIST, q);
-    this.setStatus('Adding video...');
-  }
-
-  // The playlist or list of links in a pasted link, or null. A link to a video in a YouTube
-  // playlist (watch?v=...&list=PL...) counts, and the prompt offers just the video too.
-  listIn(text) {
-    const q = String(text || '').trim();
-    if (!q || this.karaoke) return null;
-    const id = this.core.getPlaylistId(q) || (typeof this.core.getListLink === 'function' ? this.core.getListLink(q) : null);
-    if (!id) return null;
-    return { id, link: q, video: !!this.core.getId(q) };
-  }
-
-  // Shows the Replace / Add All / Save to Lists question for a pasted playlist. True if it was one.
-  askAboutList(text) {
-    const found = this.listIn(text);
-    if (!found) return false;
-    // A link already read as one radio station is that station (see onListPreview).
-    const known = this.listData.get(found.id);
-    if (known && known.state === 'ready' && known.station && known.items.length === 1 && Date.now() - known.at < LIST_FRESH_MS) {
-      this.showStation(known.items[0]);
-      return true;
-    }
-    // The search it answers: a station found later is only shown while no newer search has started.
-    found.searchId = this.searchId;
-    this.pendingList = found;
-    this.requestList(found.id, false); // its name and size, for the question
-    this.view = 'main';
-    this.render();
-    return true;
-  }
-
-  // A pasted link that is one radio station, as the search's one result (it isn't kept as a search).
-  showStation(item) {
-    this.pendingList = null;
-    this.pendingSearchKey = null;
-    this.onMessage({ path: Commands.SEARCH_RESULTS, data: [item], searchId: ++this.searchId });
-  }
-
-  answerListPrompt(choice) {
-    const found = this.pendingList;
-    this.pendingList = null;
-    if (!found || !choice) { this.render(); return; }
-    if (choice === 'replace') { this.replaceWithList(found.id); this.closeSearch(); }
-    else if (choice === 'append') { this.appendList(found.id); this.closeSearch(); }
-    else if (choice === 'share') this.shareList(found.id);
-    else if (choice === 'save') this.saveList(found.id);
-    else if (choice === 'video') {
-      if (!this.canAdd() && !this.addWaits()) this.setStatus('The player is locked: only the host can add videos.');
-      else { this.send(Commands.ADD_TO_PLAYLIST, found.link); this.setStatus(this.addWaits() ? 'Asking the host...' : 'Adding video...'); }
-    }
-    this.render();
-  }
-
-  // The room's shared lists, from the server (see playlistHandler.saveList), as Lists tab entries.
-  sharedLists() {
-    const p = this.core.player;
-    const raw = p && Array.isArray(p.lists) ? p.lists : [];
-    return raw.filter(l => l && typeof l.link === 'string' && typeof l.id === 'string').map(l => ({
-      id: l.link,
-      label: String(l.title || 'Playlist'),
-      shared: l.id,
-      by: l.by && l.by.name ? String(l.by.name) : ''
-    }));
-  }
-
-  // Saves a list to the room's shared Lists, for everyone here (the host, or anyone while unlocked).
-  // The server checks the list works first, and replies with LISTS_UPDATED and a message.
-  shareList(id) {
-    if (!this.canAdd()) { this.setStatus('The player is locked: only the host can save lists for everyone. Use Save for Me.'); return; }
-    this.send(Commands.SAVE_LIST, { link: id });
-    this.setStatus('Saving the list for everyone...', 0);
-    this.view = 'main';
-    this.tab = 'lists';
-  }
-
-  // Takes a list out of the room's shared Lists (same rule as saving).
-  unshareList(list) {
-    if (!this.canAdd()) { this.setStatus('The player is locked: only the host can remove shared lists.'); return; }
-    this.send(Commands.REMOVE_LIST, { id: list.shared });
-    if (this.openListId === list.id) this.openListId = null;
-    this.setStatus('Removed from the shared Lists.');
-  }
-
-  // Keeps a list in the Lists tab on this device ("My lists"), and shows it there.
-  saveList(id) {
-    const snippetLists = this.savedLists || [];
-    if (!this.userLists.some(l => l.id === id) && !snippetLists.some(l => l.id === id)) {
-      const data = this.listData.get(id);
-      const label = (data && data.state === 'ready' && data.title) || (typeof this.core.listLabel === 'function' ? this.core.listLabel(id) : 'Playlist');
-      this.userLists.push({ id, label, user: true });
-      this.saveUserLists();
-    }
-    this.extraLists = this.extraLists.filter(l => l.id !== id);
-    this.setStatus('Saved to your own Lists, on this device.');
-    this.view = 'main';
-    this.openListId = null;
-    this.toggleList(id);
-  }
-
-  // Takes a list this viewer saved out of the Lists tab.
-  removeList(id) {
-    this.userLists = this.userLists.filter(l => l.id !== id);
-    this.saveUserLists();
-    if (this.openListId === id) this.openListId = null;
-    this.setStatus('Removed from your own Lists.');
-    this.render();
-  }
-
-  // Takes a list opened for this visit out of the Lists tab.
-  removeExtraList(id) {
-    this.extraLists = this.extraLists.filter(l => l.id !== id);
-    if (this.openListId === id) this.openListId = null;
-    this.render();
-  }
-
-  // Search covers the whole panel; Back returns to where it was opened from.
-  openSearch() {
-    if (this.tab !== 'search') this.tabBeforeSearch = this.tab;
-    if (!this.searchFound) {
-      this.searchFound = true; // found now: the pink button beside the tab goes (see render)
-      this.saveSetting('fvpSearchFound', '1');
-    }
-    if (!this.visible) this.searchWhileClosed = true; // opening the panel shows it (see open)
-    this.view = 'main';
-    this.setTab('search');
-    if (this.searchField && typeof this.searchField.Focus === 'function' && !this.searchResults.length) {
-      try { this.searchField.Focus(); } catch (e) {}
-    }
-  }
-  // The Search tab's pink button (see build) pulses between a brighter and a deeper pink, with a
-  // glowing edge, while it shows.
-  pulseSearchNudge(on) {
-    if (!on) {
-      clearInterval(this.nudgeTimer);
-      this.nudgeTimer = null;
-      return;
-    }
-    if (this.nudgeTimer) return;
-    let k = 0;
-    this.nudgeTimer = setInterval(() => {
-      const btn = this.searchNudgeBtn;
-      if (!btn || !this.visible || this.searchFound) return this.pulseSearchNudge(false);
-      k = (k + 1) % SEARCH_NUDGE_PINKS.length;
-      this.setStyle(btn, 'backgroundColor', SEARCH_NUDGE_PINKS[k]);
-      this.setStyle(btn, 'borderColor', SEARCH_NUDGE_GLOWS[k]);
-    }, 500);
-  }
-  closeSearch() {
-    if (this.tab !== 'search') return;
-    this.setTab(this.tabBeforeSearch && this.tabBeforeSearch !== 'search' ? this.tabBeforeSearch : 'playlist');
-  }
-
-  confirmReplace() {
-    const r = this.pendingReplacement;
+  function confirmReplace(panel) {
+    const r = panel.pendingReplacement;
     if (!r) return;
-    this.send(Commands.REPLACE_VIDEO, { originalLink: r.original.link, alternativeVideo: r.alternative });
-    this.dismissReplace();
+    send(panel, Commands.REPLACE_VIDEO, { originalLink: r.original.link, alternativeVideo: r.alternative });
+    dismissReplace(panel);
+  }
+  function dismissReplace(panel) {
+    panel.pendingReplacement = null;
+    panel.render();
+  }
+  function ytVideoNow(panel) {
+    const link2 = typeof panel.core.screenLink === "function" ? panel.core.screenLink() : "";
+    return link2 && window.MediaSources ? MediaSources.youtubeId(link2) || "" : "";
   }
 
-  dismissReplace() {
-    this.pendingReplacement = null;
-    this.render();
+  // src/playlist-panel/sources.ts
+  function sourceIcon(panel, key) {
+    const file = SEARCH_SOURCES[key].icon || key;
+    return `url("${panel.core.assetUrl(`source-icons/${file}.png`)}?fvp=${THUMB_VISIT}")`;
   }
-
-  // The furthest a tab's rows can start: the last full window.
-  maxStart(total) {
-    return Math.max(0, total - this.pageSize());
-  }
-
-  // Moves the rows by `delta` windows, or to either end with -Infinity / Infinity.
-  changePage(delta) {
-    const size = this.pageSize();
-    const from = this.tabStart();
-    this.showFrom(Math.min(this.maxStart(this.tabItems().length), Math.max(0, from + delta * size)));
-  }
-
-  // Shows the current tab's rows from item `start`, at the top of the scroll view.
-  showFrom(start) {
-    const changed = start !== this.tabStart();
-    this.setTabStart(start);
-    if (changed) this.resetScroll();
-    this.render();
-  }
-
-  // ---------------------------------------------------------------- Browse (site-browser.js)
-
-  // Whether this client can open a site in a browser window (a BS Browser).
-  canBrowse() {
-    return !this.karaoke && typeof BS !== 'undefined' && (typeof BS.Browser === 'function' || typeof BS.BanterBrowser === 'function');
-  }
-
-  // Opens the picked source's site (Shoutcast, internet-radio.com or Tubi) in a window beside the panel, or closes the
-  // one that's open.
-  async toggleBrowse() {
-    if (this.siteBrowser || this.browseOpening) {
-      this.closeBrowse();
-      return;
-    }
-    const site = this.searchSource;
-    if (!BROWSE_SITES.includes(site)) {
-      this.setStatus('Pick Shoutcast, internet-radio.com or Tubi in the drop-down to browse its site.');
-      return;
-    }
-    if (!this.canBrowse()) { this.setStatus("This app can't open a browser window here."); return; }
-    if (typeof FireSiteBrowser === 'undefined') {
-      this.setStatus('Opening the browser...', 0);
-      // This opening's own token: a Close (or a newer opening) meanwhile takes it away.
-      const token = this.browseOpening = {};
-      this.render();
-      try {
-        await this.withTimeout(this.core.setupScript(null, 'site-browser'), 20000, 'Loading the browser');
-      } catch (e) {
-        console.warn('[PlaylistPanel]', e && e.message || e);
-      }
-      if (this.browseOpening !== token) return;
-      this.browseOpening = false;
-      if (this.destroyed) return;
-      this.render();
-      if (typeof FireSiteBrowser === 'undefined') { this.setStatus("Couldn't open the browser."); return; }
-    }
-    // Beside the panel (or in front of it: see moveBrowse), in the panel's mover so it moves with it.
-    const browser = this.siteBrowser = new FireSiteBrowser(this.core, {
-      parent: this.mover,
-      position: this.browsePosition(this.browsePlace()),
-      onMessage: msg => this.onBrowseMessage(msg),
-      // The site's own sound plays at the volume this viewer hears the Fire Player at.
-      getVolume: () => (typeof this.core.heardVolume === 'function' ? this.core.heardVolume() : 100)
+  async function buildSourceButton(panel, parent) {
+    const btn = panel.sourceBtn = tip(panel, await button(panel, parent, "", () => {
+      toggleSourceGrid(panel).catch((e) => console.warn("[PlaylistPanel] Could not make the grid of sites:", e));
+    }, {
+      plain: true,
+      display: "flex",
+      flexDirection: "row",
+      alignItems: "center",
+      width: "230px",
+      height: "48px",
+      backgroundColor: "rgb(50, 50, 56)",
+      borderRadius: "24px",
+      paddingLeft: "10px",
+      paddingRight: "12px",
+      paddingTop: "0px",
+      paddingBottom: "0px",
+      marginLeft: "0px",
+      marginRight: "6px"
+    }), TIPS.source);
+    panel.sourceBtnIcon = await div(panel, btn, { width: "32px", height: "32px", flexShrink: 0, marginRight: "8px" });
+    panel.sourceBtnLabel = await label(panel, btn, "", {
+      fontSize: "20px",
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: "0px",
+      minWidth: "0px",
+      whiteSpace: "nowrap",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      textAlign: "left"
     });
-    try {
-      await browser.open(site);
-    } catch (e) {
-      // The failed attempt's window goes, and only while it's still the open one does it say so:
-      // a Close, or a newer Browse, since then has its own say.
-      const ours = this.siteBrowser === browser;
-      if (ours) this.siteBrowser = null;
-      try { browser.destroy(); } catch (err) {}
-      if (!ours) return;
-      this.setStatus("Couldn't open the browser.");
-      this.render();
-      return;
+    panel.sourceBtnArrow = panel.ui.CreateKitIcon(btn);
+    panel.sourceBtnArrow.size = "md";
+    panel.sourceBtnArrow.icon = "chevron-down";
+    panel.sourceBtnArrow.SetStyles({ flexShrink: 0 });
+  }
+  async function toggleSourceGrid(panel) {
+    panel.sourceGridOpen = !panel.sourceGridOpen;
+    if (panel.sourceGridOpen && !panel.sourceGridMade) {
+      panel.sourceGridMade = true;
+      await buildSourceGrid(panel);
+      if (panel.destroyed) return;
     }
-    if (this.siteBrowser !== browser || this.destroyed) return;
-    this.setStatus(site === 'tubi' ? 'Tubi is open beside the panel. Open a movie or a series there to add it.'
-      : site === 'internetradio' ? "internet-radio.com is open beside the panel. Press Play on a station there, or open a station's page, to add it."
-        : 'Shoutcast is open beside the panel. Press Play on a station there to add it.', 8000);
-    this.render();
+    panel.render();
   }
-
-  // Where Browse's window goes, kept on this device for this world (its page's own storage): 'right'
-  // of the panel, 'left' of it (when the panel sits left of the screen, the right is behind the
-  // screen), or 'front', nearer the viewer and low enough that the panel's top (Close Browser,
-  // Move Browser) shows above it.
-  browsePlace() {
-    return this.loadSetting('fvpBrowsePlace', BROWSE_PLACES, 'right');
-  }
-  browsePosition(place) {
-    const beside = this.panelWidthM / 2 + 0.06 + FireSiteBrowser.width() / 2;
-    if (place === 'left') return new BS.Vector3(-beside, this.handleDrop, 0);
-    if (place === 'front') return new BS.Vector3(0, this.handleDrop - FireSiteBrowser.height() / 2 - 0.1, -0.45);
-    return new BS.Vector3(beside, this.handleDrop, 0);
-  }
-  moveBrowse() {
-    const browser = this.siteBrowser;
-    if (!browser) return;
-    const place = BROWSE_PLACES[(BROWSE_PLACES.indexOf(this.browsePlace()) + 1) % BROWSE_PLACES.length];
-    this.saveSetting('fvpBrowsePlace', place);
-    browser.moveTo(this.browsePosition(place));
-    this.setStatus({ right: 'The browser is on the right of the panel.', left: 'The browser is on the left of the panel.', front: 'The browser is in front of the panel.' }[place], 4000);
-  }
-
-  // The donate panel (firer.at/donate) in a window in front of this panel, only for this viewer.
-  // A second press, or the page's own close button, closes it.
-  async toggleDonate() {
-    if (this.donateWindow || this.donateOpening) { this.closeDonate(); return; }
-    if (typeof BS === 'undefined' || (typeof BS.Browser !== 'function' && typeof BS.BanterBrowser !== 'function')) { this.openLink(DONATE_URL.replace('?embed=1', '')); return; }
-    const token = this.donateOpening = {};
-    const core = this.core;
-    let go = null; // once made, so a failure after can take it away again
-    try {
-      // The same size as Browse's window: 1.6 m wide. Level with the panel's middle, just in front
-      // of it (DONATE_FRONT_M), so it covers the panel rather than hanging below it.
-      const k = 1.6 * 1300 / DONATE_PAGE_W;
-      go = await core.makeObject('FireVPlayer_DonateWindow', {
-        parent: this.mover, position: new BS.Vector3(0, this.handleDrop, -DONATE_FRONT_M),
-        rotation: new BS.Vector3(0, 0, 0), scale: new BS.Vector3(k, k, 1), layer: 5
-      });
-      if (this.donateOpening !== token || this.destroyed) { core.destroyObject(go); return; }
-      go.On('browser-message', e => this.onDonateMessage(e));
-      const component = await core.addComponent(go, core.bsComponent('Browser',
-        { url: DONATE_URL, pageWidth: DONATE_PAGE_W, pageHeight: DONATE_PAGE_H, pixelsPerUnit: 1300 },
-        'BanterBrowser', [DONATE_URL, false, 1300, DONATE_PAGE_W, DONATE_PAGE_H, null]));
-      if (this.donateOpening !== token || this.destroyed) { core.destroyObject(go); return; }
-      try { if (typeof component.ToggleInteraction === 'function') component.ToggleInteraction(true); } catch (e) {}
-      this.donateWindow = go;
-      this.donateOpening = false;
-      this.setText(this.donateBtn, '✕ Close Donate');
-    } catch (e) {
-      console.warn('[PlaylistPanel] Could not open the donate window:', e);
-      if (go && go !== this.donateWindow) { try { core.destroyObject(go); } catch (err) {} }
-      // Only for the opening still wanted: closed meanwhile (or the panel gone), nothing opens.
-      if (this.donateOpening !== token || this.destroyed) return;
-      this.donateOpening = false;
-      this.openLink(DONATE_URL.replace('?embed=1', ''));
+  async function buildSourceGrid(panel) {
+    const grid = await div(panel, panel.mainView, { display: "none", flexDirection: "column", flexShrink: 0, marginTop: "8px" });
+    const tiles = {};
+    const groups = SOURCE_GROUPS.map((group) => ({ group, keys: searchSources(panel).filter((k) => SEARCH_SOURCES[k].group === group) })).filter((g) => g.keys.length);
+    const small = groups.reduce((lines, g) => lines + Math.ceil(g.keys.length / SOURCE_COLUMNS), 0) > SOURCE_LINES;
+    for (const { group, keys } of groups) {
+      await label(panel, grid, group, { fontSize: "18px", fontWeight: "bold", color: "#80deea", flexShrink: 0, marginTop: "2px", marginBottom: "2px", marginLeft: "8px" });
+      await buildSourceTiles(panel, grid, keys, tiles, small);
     }
+    panel.sourceTiles = tiles;
+    panel.sourceGrid = grid;
   }
-  onDonateMessage(e) {
-    let msg;
-    try { msg = JSON.parse(e.detail); } catch (err) { return; }
-    if (!msg || msg.from !== 'donate-panel') return;
-    if (msg.action === 'close') this.closeDonate();
-    else if (msg.action === 'open') {
-      try {
-        const url = new URL(String(msg.url));
-        if (url.protocol === 'https:' && DONATE_SAFE_HOSTS.test(url.hostname)) this.openLink(url.href);
-      } catch (err) {}
-    }
-  }
-  closeDonate() {
-    this.donateOpening = false;
-    const go = this.donateWindow;
-    this.donateWindow = null;
-    if (go) { try { this.core.destroyObject(go); } catch (e) {} }
-    if (this.donateBtn) this.setText(this.donateBtn, '♥ Donate');
-  }
-
-  // Closes the browser window. The panel forgets it first, so Close works even if removing the
-  // window fails.
-  closeBrowse() {
-    this.browseOpening = false;
-    const browser = this.siteBrowser;
-    this.siteBrowser = null;
-    this.browseOffer = null;
-    if (browser) {
-      try { browser.destroy(); } catch (e) { console.warn('[PlaylistPanel] Could not close the browser window:', e); }
-      console.log('[PlaylistPanel] Closed the browser window.');
-    }
-    this.renderSoon();
-  }
-
-  // A message from the browser window's page: the page it moved to, or a station played there.
-  onBrowseMessage(msg) {
-    // The bar's buttons act only on the offer they were shown for: one pressed as the offer changed
-    // (another page, or a station played meanwhile), or a message that doesn't name the offer, is
-    // ignored. The panel's own buttons are the ones to trust; the bar is the same offer on the page.
-    if (msg.type === 'add' || msg.type === 'now' || msg.type === 'extra') {
-      const o = this.browseOffer;
-      if (!o || msg.link !== o.link || msg.token !== o.token) {
-        if (o) this.setStatus('That offer changed. Press it again.');
-        return;
-      }
-      if (msg.type === 'extra') this.showEpisodes(o.link);
-      else this.addBrowseOffer(msg.type === 'now');
-      return;
-    }
-    if (msg.type === 'station' && msg.site === 'internetradio') {
-      const name = String(msg.name || '').trim().slice(0, 120) || this.tr('Radio station');
-      const id = String(msg.id || '');
-      const stream = String(msg.stream || '').replace(/#.*$/, '');
-      // A station the site hosts is kept by its page; one it only lists, by its stream (marked).
-      const link = /^[a-z0-9][a-z0-9._-]{0,79}$/.test(id) ? `https://www.internet-radio.com/station/${id}/`
-        : /^https?:\/\/\S+$/i.test(stream) ? `${stream}#internet-radio` : '';
-      if (!link) return;
-      this.setBrowseOffer({ link, title: name, kind: 'station', check: 'checking' });
-      this.askRadioCheck(link);
-      return;
-    }
-    if (msg.type === 'station' && /^\d{1,12}$/.test(String(msg.id || ''))) {
-      const name = String(msg.name || '').trim().slice(0, 120) || this.tr('Radio station');
-      const link = `https://directory.shoutcast.com/sbin/tunein-station.m3u?id=${msg.id}`;
-      // The server says whether it can play here (an https stream, or the relay): RADIO_CHECK_RESULT.
-      this.setBrowseOffer({ link, title: name, kind: 'station', check: 'checking' });
-      this.askRadioCheck(link);
-      return;
-    }
-    if (msg.type !== 'page') return;
-    const media = window.MediaSources ? MediaSources.detect(String(msg.url || '')) : null;
-    // An internet-radio.com station's own page offers that station ("Name - Internet Radio").
-    if (media && media.type === 'radio' && media.site === 'internetradio') {
-      const link = `https://www.internet-radio.com/station/${media.id}/`;
-      if (this.browseOffer && this.browseOffer.link === link) return;
-      const name = String(msg.title || '').replace(/\s+-\s+Internet Radio\s*$/i, '').trim().slice(0, 120) || this.tr('Radio station');
-      this.setBrowseOffer({ link, title: name, kind: 'station', check: 'checking' });
-      this.askRadioCheck(link);
-      return;
-    }
-    if (!media || media.type !== 'tubi') {
-      // Moving to another page leaves a Shoutcast station's offer up, but not a Tubi title's.
-      if (this.browseOffer && this.browseOffer.kind !== 'station') this.setBrowseOffer(null);
-      return;
-    }
-    // The page's title: "Name (2020) - Stream Free | Tubi" (a movie) or "Watch Name Streaming
-    // Online | Tubi Free TV" (a series).
-    const title = String(msg.title || '').replace(/^Watch\s+/i, '').replace(/\s*\|\s*Tubi.*$/i, '')
-      .replace(/\s+[-–]\s+Stream(ing)? Free.*$/i, '').replace(/\s+Streaming Online$/i, '').replace(/\s*\(\d{4}\)\s*$/, '').trim().slice(0, 120)
-      || this.tr(media.kind === 'series' ? 'Tubi series' : 'Tubi video');
-    const path = media.kind === 'series' ? 'series' : media.kind === 'episode' ? 'tv-shows' : 'movies';
-    // A season picked on a series' page (its address ends in /season-2) offers that season alone.
-    // Season 0 (specials) is a season too; a series with none named has no season part.
-    const season = media.kind === 'series' && Number.isInteger(media.season) ? media.season : null;
-    this.setBrowseOffer({
-      link: `https://tubitv.com/${path}/${media.id}${season != null ? `/season-${season}` : ''}`,
-      title: season != null && !/season\s*\d/i.test(title) ? `${title}, ${this.tr('Season {n}', { n: season })}` : title,
-      kind: media.kind === 'series' ? 'series' : 'video'
-    });
-  }
-
-  // Asks the server whether a station can play here, and again every RADIO_CHECK_RETRY_MS while
-  // its offer still waits: a reply lost with the connection would leave it checking for good.
-  // The server keeps its answer a while, so asking again costs it little.
-  askRadioCheck(link) {
-    clearTimeout(this.radioCheckTimer);
-    this.send(Commands.RADIO_CHECK, { link });
-    this.radioCheckTimer = setTimeout(() => {
-      const o = this.browseOffer;
-      if (this.destroyed || !o || o.link !== link || o.check !== 'checking') return;
-      this.askRadioCheck(link);
-    }, RADIO_CHECK_RETRY_MS);
-  }
-
-  // Shows what Browse found, in the panel and as a bar on the page, or hides it (null).
-  setBrowseOffer(offer) {
-    // Each offer shown gets its own token, which the bar's buttons send back (see onBrowseMessage).
-    if (offer && !offer.token) offer.token = Math.random().toString(36).slice(2, 12);
-    this.browseOffer = offer;
-    this.browseOfferHost = this.isHost(); // its buttons depend on it (Play Now is the host's)
-    if (this.siteBrowser) {
-      // A station the server found can't play here (only over http, with the relay off) has no buttons.
-      const bad = !!offer && offer.check === 'bad';
-      // A station still being checked shows no buttons yet either.
-      const ready = !!offer && !bad && offer.check !== 'checking';
-      const note = !offer || offer.kind !== 'station' ? ''
-        : bad ? (offer.error || this.tr("That station can't play here."))
-          : offer.check === 'ok' ? this.tr("The website can't play this station itself, but the Fire Player can: add it with the bar above.")
-            : this.tr("The website can't play this station itself. Checking whether the Fire Player can...");
-      this.siteBrowser.offer(offer ? {
-        text: bad ? this.tr('"{title}" can\'t play here.', { title: offer.title })
-          : this.tr(offer.kind === 'series' ? 'Add episodes of "{title}" to the playlist?' : 'Add "{title}" to the playlist?', { title: offer.title }),
-        now: ready && offer.kind !== 'series' && this.isHost() ? this.tr('Play Now') : '',
-        add: !ready || offer.kind === 'series' ? '' : this.tr('Add to Playlist'),
-        extra: offer.kind === 'series' ? this.tr('Pick Episodes') : '',
-        note,
-        what: offer.kind,
-        link: offer.link,
-        token: offer.token
-      } : null);
-    }
-    this.renderSoon();
-  }
-
-  // Adds what Browse found, or plays it now (the host). The server looks its title and length up,
-  // except a Tubi title's, which this device looks up when it can (the server may be in a country
-  // Tubi doesn't serve).
-  async addBrowseOffer(now) {
-    const o = this.browseOffer;
-    if (!o) return;
-    if (o.kind === 'series') { this.showEpisodes(o.link); return; }
-    if (o.check === 'bad') { this.setStatus(o.error || "That station can't play here."); return; }
-    if (o.check === 'checking') { this.setStatus("The website can't play this station itself. Checking whether the Fire Player can..."); return; }
-    if (now && !this.isHost()) { this.setStatus('Only the host can play something now.'); return; }
-    if (!now && !this.canAdd() && !this.addWaits()) { this.setStatus('The player is locked: only the host can add videos.'); return; }
-    if (!this.core.connected()) { this.setStatus('Not connected to the server. Reconnecting...', 4000); return; }
-    let what = o.link;
-    // The window this offer came from: a lookup below may outlast it (closed, or Browse opened again).
-    const browser = this.siteBrowser;
-    // Only the latest Add or Now may close the window or put its offer back.
-    const n = this.browseActionN = (this.browseActionN || 0) + 1;
-    const ours = () => n === this.browseActionN && !!browser && this.siteBrowser === browser && (!this.browseOffer || this.browseOffer === o);
-    if (o.kind === 'video' && window.isBanter && typeof this.core.tubiResolver === 'function') {
-      this.setBrowseOffer(null);
-      this.setStatus(this.tr('Looking up "{title}"...', { title: o.title }), 0);
-      try {
-        const tubi = await this.core.tubiResolver();
-        const found = tubi ? await tubi.stream(o.link) : null;
-        if (found && found.ok) what = { title: found.title || o.title, link: o.link, duration: found.duration, thumbnail: found.thumbnail, mature: found.mature };
-      } catch (e) {}
-      if (this.destroyed) return;
-      // A newer Add or Now was pressed during the lookup: this one is dropped, so it can't start
-      // playback (or add) after it.
-      if (n !== this.browseActionN) return;
-    }
-    if (!this.send(now ? Commands.ADD_AND_PLAY : Commands.ADD_TO_PLAYLIST, what)) {
-      // Not sent (the connection dropped): the offer stays, to press again once it's back.
-      if (!this.browseOffer && ours()) this.setBrowseOffer(o);
-      this.setStatus('Not connected to the server. Reconnecting...', 4000);
-      return;
-    }
-    // Sent, so done with the site: it closes (Browse opens it again for more), unless it's
-    // another window now, or the same one with a newer offer.
-    if (ours()) this.closeBrowse();
-    if (now) this.setStatus(this.tr('Playing "{title}"', { title: o.title }));
-    else this.setStatus(this.addWaits() ? this.tr('Asking the host to add "{title}"...', { title: o.title }) : this.tr('Adding "{title}"...', { title: o.title }));
-  }
-
-  // A Tubi series' episodes, in the Lists tab: each one to add, play or play next, or all of them.
-  showEpisodes(link) {
-    if (!link) return;
-    // Browse's series: its episodes are picked in the panel, so the site closes (Browse opens it again).
-    // A series opened from Search leaves Browse's offer (another title, or a station) as it is.
-    if (this.browseOffer && this.browseOffer.link === link) this.closeBrowse();
-    this.browseList(link);
-    this.setStatus('The episodes are in Lists: add the ones you want, or + All.', 6000);
-  }
-
-  // The sources this world can use: a screen share needs links from other sites (untrusted-links).
-  searchSources() {
-    return Object.keys(SEARCH_SOURCES).filter(k => k !== 'screen' || this.core.allowUntrusted === true);
-  }
-  showSearchSource() {
-    this.setDropdownValue(this.sourceDropdown, this.searchSource);
-  }
-
-  // Where the playing video is: its row near the top (one before it shows above), or its page.
-  currentStart() {
-    const player = this.core.player;
-    const current = player && typeof player.currentTrack === 'number' ? player.currentTrack : 0;
-    const total = this.listItems().length;
-    return Math.min(this.maxStart(total), Math.max(0, current - 1));
-  }
-
-  // The Now button: the playlist tab, at the playing video.
-  showCurrent() {
-    if (this.tab !== 'playlist') { this.tab = 'playlist'; this.resetScroll(); }
-    this.showFrom(this.currentStart());
-  }
-
-  doSearch() {
-    const q = (this.searchQuery || '').trim();
-    if (q.length < 2) {
-      this.setStatus('Type at least two characters to search.');
-      return;
-    }
-    // A playlist link or ID asks whether to replace the playlist, add it all, or save it to Lists.
-    if (this.askAboutList(q)) return;
-    this.saveRecent(q);
-    this.tab = 'search';
-    // A search made recently on this device shows its kept results straight away. Links are
-    // always looked up again (a stream may have gone live or offline).
-    // A screen share room is looked up each time too, as it's a link made from the code.
-    // A bare 11-character word is a YouTube id only when searching YouTube: on Tubi and the rest
-    // it's a search (a pasted YouTube link still goes to the server, whatever the source).
-    const bareId = !/[\/.]/.test(q);
-    const isLink = /^(https?|rtspt?):\/\//i.test(q) || (!!this.core.getId(q) && (!bareId || this.searchSource === 'youtube')) || this.searchSource === 'screen';
-    const key = this.searchKey(q, this.searchSource);
-    const hit = !isLink && this.cachedSearch(key);
-    const kept = hit && this.keptResults(hit);
-    if (kept) {
-      clearInterval(this.searchTimer);
-      this.searchTimer = null;
-      this.searchId++; // a search still waiting doesn't replace these when it's answered
-      this.pendingSearchKey = null;
-      this.searchResults = kept.results;
-      this.searchHidden = Number(kept.hidden) || 0;
-      this.searchPage = 0;
-      this.markShown(key);
-      this.resetScroll();
-      const n = kept.results.length;
-      this.setStatus(this.tr(n === 1 ? '{count} result (from your recent searches)' : '{count} results (from your recent searches)', { count: n }));
-      this.render();
-      return;
-    }
-    // Each search has an ID that comes back on its reply, so an earlier search answered late is
-    // neither shown nor kept under this one's words.
-    const searchId = ++this.searchId;
-    this.pendingSearchKey = isLink ? null : { key, query: q };
-    const data = { term: q, searchId };
-    if (this.searchSource !== 'youtube') data.source = this.searchSource;
-    // Tubi is searched from this device first, as its own site does (the server may be in a
-    // country Tubi doesn't serve), then by the server.
-    if (this.searchSource === 'tubi' && !isLink && window.isBanter && typeof this.core.tubiResolver === 'function') this.searchTubiHere(q, data);
-    else this.send(Commands.SEARCH, data);
-    console.log(`[PlaylistPanel] Searching for "${q}"...`);
-    this.setStatus('Searching...', 0);
-    // The first search after the server starts can take a while, so count up instead of giving up early.
-    clearInterval(this.searchTimer);
-    const started = Date.now();
-    this.searchTimer = setInterval(() => {
-      const secs = Math.round((Date.now() - started) / 1000);
-      if (secs >= 120) {
-        clearInterval(this.searchTimer);
-        this.searchTimer = null;
-        console.warn('[PlaylistPanel] No search results from the server after 120s.');
-        this.setStatus('No reply from the server for that search. Try again.');
-        this.renderSoon(); // the search spinner stops
-      } else {
-        this.setStatus(`${this.tr('Searching...')} ${secs}s`, 0);
-      }
-    }, 1000);
-    this.tab = 'search';
-    this.render();
-  }
-
-  // A Tubi search from this device (tubi-native.js); the server's search if it finds nothing or can't.
-  async searchTubiHere(q, data) {
-    let results = null;
-    try {
-      const tubi = await this.core.tubiResolver();
-      if (tubi) results = await tubi.search(q);
-    } catch (e) {
-      console.warn('[PlaylistPanel] Tubi search on this device failed:', e);
-    }
-    if (this.destroyed || data.searchId !== this.searchId) return; // a newer search replaced it
-    // Titles for adults are left out where the world doesn't allow them (as the server does),
-    // and the note under the results says how many.
-    if (results && results.length) {
-      const allowed = this.withoutMature(results);
-      this.onMessage({ path: Commands.SEARCH_RESULTS, data: allowed, searchId: data.searchId, hidden: results.length - allowed.length });
-      return;
-    }
-    console.log('[PlaylistPanel] No Tubi results from this device, so the server searches.');
-    this.send(Commands.SEARCH, data);
-  }
-
-  // Karaoke: join the singer queue with this song.
-  modeName(mode) { return mode === 'karaoke' ? 'Karaoke' : 'Playlist'; }
-
-  switchMode() {
-    const next = this.karaoke ? 'playlist' : 'karaoke';
-    const asked = this.core.setModeOverride(next);
-    if (asked) this.setStatus(`Switching everyone to ${this.modeName(next)} mode...`, 0);
-    // null: refused with its own reason, already shown (Core.setModeOverride).
-    else if (asked === false) this.setStatus('The mode can only be changed in a Creator SDK world.');
-  }
-
-  adminTakeOver() {
-    const asked = this.core.adminTakeOver();
-    if (asked) this.setStatus('Taking control as a space admin...', 0);
-    // null: refused with its own reason, already shown (Core.adminTakeOver).
-    else if (asked === false) this.setStatus('Admin Take Over only works in a Creator SDK world.');
-  }
-
-  useDefaultMode() {
-    const asked = this.core.setModeOverride(null);
-    if (asked) this.setStatus(`Going back to the snippet's ${this.modeName(this.core.defaultMode)} mode...`, 0);
-    else if (asked === false) this.setStatus('The mode can only be changed in a Creator SDK world.');
-  }
-
-  // Speech to text through the SDK: StartTTS starts listening, StopTTS(id) stops, and the client
-  // answers with a "transcription" event carrying that id and its best guess at the words.
-  toggleSpeech() {
-    const scene = this.core.banterScene();
-    if (!scene) return;
-    if (!this.speechListening) {
-      this.speechListening = true;
-      this.setText(this.speakBtn, 'Stop');
-      this.setStyle(this.speakBtn, 'backgroundColor', '#c62828');
-      this.setStatus('Listening... press Stop when you have said it.', 0);
-      Promise.resolve(scene.StartTTS(false)).catch(e => console.warn('[PlaylistPanel] StartTTS failed:', e));
-      return;
-    }
-    this.speechListening = false;
-    this.setText(this.speakBtn, 'Speak');
-    this.setStyle(this.speakBtn, 'backgroundColor', '#ad1457');
-    const id = `fvp-${Date.now()}`;
-    this.speechId = id;
-    if (!this.onTranscription) {
-      this.onTranscription = e => {
-        const d = (e && e.detail) || {};
-        if (!this.speechId || (d.id && d.id !== this.speechId)) return; // someone else's request
-        this.speechId = null;
-        clearTimeout(this.speechTimer);
-        const words = String(d.message || '').trim();
-        if (!words) { this.setStatus("Didn't catch that. Try again."); return; }
-        this.openSearch();
-        this.setSearchText(words);
-        this.doSearch();
-      };
-      try { scene.On('transcription', this.onTranscription); } catch (e) {}
-    }
-    this.setStatus('Turning your words into text...', 0);
-    clearTimeout(this.speechTimer);
-    this.speechTimer = setTimeout(() => {
-      if (this.speechId !== id) return;
-      this.speechId = null;
-      this.setStatus("Speech to text didn't answer.", 8000);
-    }, 15000);
-    Promise.resolve(scene.StopTTS(id)).catch(e => console.warn('[PlaylistPanel] StopTTS failed:', e));
-  }
-
-  // Paste from your phone (see server/paste.js): the server gives this panel a code for the phone
-  // page, and what the phone sends goes into this search box only.
-  askPasteCode() {
-    this.openSearch();
-    this.send(Commands.PASTE_CODE_REQUEST);
-    this.setStatus('Getting a code for your phone...', 0);
-  }
-
-  // Shows the code big in the search view until it runs out, Done is pressed, or a link arrives.
-  showPasteCode(data) {
-    const code = data && data.code;
-    if (!code) return;
-    const ms = data.expiresIn || 600000;
-    this.pasteCode = code;
-    this.setText(this.phoneUrlLabel, `${this.core.hostUrl}/paste`);
-    this.showPasteQr(code);
-    this.setText(this.phoneCodeLabel, `${code.slice(0, 3)} ${code.slice(3)}`); // two halves, easier to read
-    this.setText(this.phoneExpiryLabel, `Works for ${Math.round(ms / 60000)} minutes, only for you.`);
-    this.setStatus('');
-    clearTimeout(this.pasteCodeTimer);
-    this.pasteCodeTimer = setTimeout(() => this.hidePasteCode(), ms);
-    this.openSearch();
-    this.render();
-  }
-
-  // The QR opens /p/CODE, which fills the code in. All capitals, so the QR can use its
-  // alphanumeric mode and stay small with big squares (the server's routes don't mind the case).
-  async showPasteQr(code) {
-    if (this.destroyed) return;
-    // The old code's QR is hidden while the new one is drawn, so the two never show mixed.
-    this.display(this.phoneQrEl, false);
-    if (typeof FireQR === 'undefined') await this.core.setupScript(null, 'qr');
-    if (this.destroyed || this.pasteCode !== code) return;
-    const rows = typeof FireQR !== 'undefined' ? FireQR.make(`${this.core.getProtocol()}://${this.core.hostUrl}/p/${code}`.toUpperCase()) : null;
-    this.setText(this.phoneScanLabel, rows ? 'Scan this with your phone, or go to' : 'On your phone, go to');
-    if (!rows) return;
-    await this.drawQr(this.phoneQrEl, rows, this.phoneQrBoxes);
-    if (this.destroyed || this.pasteCode !== code) return;
-    this.display(this.phoneQrEl, true);
-  }
-
-  hidePasteCode() {
-    clearTimeout(this.pasteCodeTimer);
-    this.pasteCode = null;
-    this.render();
-  }
-
-  pasteFromPhone(data) {
-    const text = String((data && data.text) || '').trim();
-    if (!text) return;
-    this.hidePasteCode();
-    this.openSearch();
-    this.setSearchText(text.slice(0, 500));
-    this.doSearch();
-    this.core.showToast('Got the link from your phone');
-  }
-
-  isPreviewing(v) {
-    return !!(v && this.core.previewVideo && this.core.previewVideo.link === v.link);
-  }
-
-  previewSong(v) {
-    if (!v || !v.link) return;
-    if (this.isPreviewing(v)) {
-      this.stopPreview();
-      return;
-    }
-    if (typeof this.core.startPreview === 'function') this.core.startPreview(v);
-    this.setStatus(`Previewing "${v.title || 'song'}" on your screen — only you see and hear this.`);
-    this.render();
-  }
-
-  stopPreview(silent) {
-    if (!this.core || !this.core.previewVideo) return;
-    if (typeof this.core.stopPreview === 'function') this.core.stopPreview();
-    if (!silent) this.setStatus('Stopped preview.');
-    this.renderSoon();
-  }
-
-  singIt(v) {
-    if (this.isInQueue()) { this.setStatus('You are already in the singer queue.'); return; }
-    this.stopPreview(true);
-    this.send(Commands.ADD_TO_PLAYERS, v);
-    this.setStatus(this.canAdd() ? `You're in the queue to sing "${v.title}"` : `"${v.title}" will be added once the host approves it`);
-    this.setTab('playlist');
-  }
-
-  // ---------------------------------------------------------------- saved lists (Lists tab)
-
-  // The saved lists: the snippet's fixed ones (see Core.getSavedLists), the room's shared ones,
-  // this viewer's own (My lists), then any opened for this visit.
-  getLists() {
-    if (!this.savedLists) this.savedLists = typeof this.core.getSavedLists === 'function' ? this.core.getSavedLists() : [];
-    // A link in more than one keeps its first entry, with the shared details added (on a copy) so
-    // it still gets its Remove button.
-    const byId = new Map();
-    const out = [];
-    this.savedLists.concat(this.sharedLists(), this.userLists, this.extraLists).forEach(l => {
-      const had = byId.get(l.id);
-      if (!had) { const copy = Object.assign({}, l); byId.set(l.id, copy); out.push(copy); }
-      else if (l.shared && !had.shared) { had.shared = l.shared; had.by = l.by; }
-    });
-    return out;
-  }
-
-  // The Lists tab's rows: each list, and the videos of the one that's open under it.
-  listEntries() {
-    const out = [];
-    for (const list of this.getLists()) {
-      out.push({ kind: 'list', list });
-      const data = this.listData.get(list.id);
-      if (this.openListId === list.id && data && data.items) {
-        data.items.forEach((item, index) => out.push({ kind: 'item', list, item, index }));
-      }
-    }
-    return out;
-  }
-
-  // Asks the server for each saved list it hasn't sent yet, for their names and sizes.
-  loadSavedLists() {
-    this.getLists().forEach(list => this.requestList(list.id, false));
-  }
-
-  // Asks the server what's in a list (it replies with LIST_PREVIEW_RESULT), unless it's already
-  // being asked for or a recent answer is kept. `force` asks again even then (Retry). A list that
-  // was shown before keeps its videos on screen while it's loaded again.
-  requestList(id, force) {
-    this.checkListRequests();
-    if (this.listsOut.has(id) || this.listQueue.includes(id) || (this.deviceLists && this.deviceLists.has(id))) return;
-    const had = this.listData.get(id);
-    // A list missing some episodes' details (a Tubi series read on this device) is read again.
-    if (had && had.state === 'ready' && !had.partial && !force && Date.now() - had.at < LIST_FRESH_MS) return;
-    if (!(had && had.state === 'ready')) this.listData.set(id, { state: 'loading', at: Date.now() });
-    // A Tubi series is read from this device first (see loadSeriesHere).
-    if (this.isTubiSeries(id) && window.isBanter && typeof this.core.tubiResolver === 'function') {
-      this.loadSeriesHere(id);
-      return;
-    }
-    this.listQueue.push(id);
-    this.pumpLists();
-    this.renderSoon();
-  }
-
-  // The items this world allows: those marked for adults are left out unless it allows them.
-  withoutMature(items) {
-    return this.core.allowMature === true ? items : items.filter(item => !(item && item.mature === true));
-  }
-
-  isTubiSeries(link) {
-    const m = window.MediaSources ? MediaSources.detect(String(link || '')) : null;
-    return !!m && m.type === 'tubi' && m.kind === 'series';
-  }
-
-  // A Tubi series' episodes from this device (tubi-native.js), as the server may be in a country
-  // Tubi doesn't serve; the server's list if this device can't.
-  async loadSeriesHere(id) {
-    (this.deviceLists = this.deviceLists || new Set()).add(id);
-    let list = null;
-    try {
-      const tubi = await this.core.tubiResolver();
-      if (tubi) list = await tubi.series(id);
-    } catch (e) {
-      console.warn('[PlaylistPanel] Tubi series on this device failed:', e);
-    }
-    this.deviceLists.delete(id);
-    if (this.destroyed) return;
-    if (list && list.items.length) {
-      // Episodes for adults (or a whole series) are left out where the world doesn't allow them.
-      const items = this.withoutMature(list.items);
-      if (!items.length && list.mature) {
-        const why = this.tr("This series is for adults, and this world doesn't allow them.");
-        this.listData.set(id, { state: 'error', error: why });
-        if (this.openListId === id) this.setStatus(why, 6000);
-        this.renderSoon();
-        return;
-      }
-      // None left only because their details (and ratings) couldn't be read here: the server tries.
-      if (items.length) {
-        this.listData.set(id, { state: 'ready', at: Date.now(), title: list.title, items, skipped: list.items.length - items.length, truncated: !!list.truncated, device: true, partial: !!list.partial });
-        this.renderSoon();
-        return;
-      }
-    }
-    this.listQueue.push(id);
-    this.pumpLists();
-    this.renderSoon();
-  }
-
-  // Sends waiting list requests, LIST_PREVIEWS_AT_ONCE at most at a time, while connected.
-  pumpLists() {
-    this.checkListRequests();
-    const connected = typeof this.core.connected === 'function' ? this.core.connected() : true;
-    while (connected && this.listsOut.size < LIST_PREVIEWS_AT_ONCE && this.listQueue.length) {
-      const id = this.listQueue.shift();
-      this.listsOut.set(id, Date.now());
-      this.send(Commands.LIST_PREVIEW, { id });
-    }
-    this.scheduleListExpiry();
-  }
-
-  // While requests are out, checks again when the oldest would time out, so a stalled one shows
-  // its error and frees its place for the next waiting list without anyone touching the panel.
-  scheduleListExpiry() {
-    clearTimeout(this.listExpiryTimer);
-    this.listExpiryTimer = null;
-    if (this.destroyed || !this.listsOut.size) return;
-    const oldest = Math.min(...this.listsOut.values());
-    this.listExpiryTimer = setTimeout(() => {
-      this.listExpiryTimer = null;
-      this.pumpLists(); // expires timed-out requests, sends waiting ones and schedules the next check
-      this.renderSoon();
-    }, Math.max(0, oldest + LIST_REPLY_MS - Date.now()) + 50);
-  }
-
-  // Requests whose reply can't come any more: sent on a connection that has since been replaced
-  // (asked again on the new one), or with no reply for LIST_REPLY_MS.
-  checkListRequests() {
-    if (this.core.ws !== this.listsSocket) {
-      this.listsSocket = this.core.ws;
-      const lost = [...this.listsOut.keys()].filter(id => !this.listQueue.includes(id));
-      this.listsOut.clear();
-      this.listQueue.unshift(...lost);
-    }
-    const now = Date.now();
-    for (const [id, at] of this.listsOut) {
-      if (now - at < LIST_REPLY_MS) continue;
-      this.listsOut.delete(id);
-      const d = this.listData.get(id);
-      if (d && d.state === 'loading') this.listData.set(id, { state: 'error', error: 'No reply from the server. Try again.' });
-    }
-  }
-
-  onListPreview(data) {
-    if (!data || typeof data.id !== 'string') return;
-    this.listsOut.delete(data.id);
-    this.pumpLists();
-    if (data.error) {
-      this.listData.set(data.id, { state: 'error', error: String(data.error) });
-      if (this.openListId === data.id) this.setStatus(String(data.error), 6000);
-      return;
-    }
-    const items = Array.isArray(data.items) ? data.items : [];
-    // A pasted link the panel asked about as a list that is one radio station (its stream, or its
-    // .m3u): shown as a search result to add, as a station's own link is, not as a list of one.
-    const pl = this.pendingList;
-    if (data.station && items.length === 1 && pl && pl.id === data.id && pl.searchId === this.searchId) this.showStation(items[0]);
-    // partial: some of it is missing (a Tubi series' episodes not read in time), so it's asked for again rather than kept fresh.
-    this.listData.set(data.id, { state: 'ready', at: Date.now(), title: data.title || '', items, skipped: data.skipped || 0, truncated: !!data.truncated, partial: !!data.partial, station: !!data.station });
-    // A saved list keeps its real name for next time.
-    const mine = data.title && this.userLists.find(l => l.id === data.id);
-    if (mine && mine.label !== data.title) { mine.label = data.title; this.saveUserLists(); }
-  }
-
-  // Opens a list under its row (closing any other), or closes it.
-  toggleList(id) {
-    if (this.openListId === id) {
-      this.openListId = null;
-      this.render();
-      return;
-    }
-    this.openListId = id;
-    const data = this.listData.get(id);
-    // Loads it if it hasn't been, failed, or was loaded a while ago.
-    this.requestList(id, !data || data.state === 'error');
-    // The list's own row at the top, its videos under it.
-    const at = this.listEntries().findIndex(e => e.kind === 'list' && e.list.id === id);
-    this.tab = 'lists';
-    this.showFrom(Math.max(0, Math.min(this.maxStart(this.listEntries().length), at)));
-  }
-
-  // Adds a whole list to the end of the playlist (the host, or anyone while unlocked).
-  // Whether a list is still being read on this device (a Tubi series): what it holds isn't known yet.
-  readingHere(id) { return !!(this.deviceLists && this.deviceLists.has(id)); }
-
-  appendList(id) {
-    if (!this.canAdd()) { this.setStatus('The player is locked: only the host can add videos.'); return; }
-    if (this.readingHere(id)) { this.setStatus('Still reading this series. Try again in a moment.', 4000); return; }
-    // A list read on this device (a Tubi series) may be one the server can't read: its videos are
-    // added one by one, as they are.
-    const data = this.listData.get(id);
-    if (data && data.device && data.state === 'ready') {
-      const inPlaylist = new Set(((this.core.player && this.core.player.playlist) || []).map(v => v.link));
-      const items = data.items.filter(v => !inPlaylist.has(v.link)).slice(0, 300);
-      if (!items.length) { this.setStatus('All of these are already in the playlist.', 4000); return; }
-      // Only what was sent is counted; the list stays here, so + All can be pressed again.
-      const sent = items.filter(v => this.send(Commands.ADD_TO_PLAYLIST, v)).length;
-      if (sent < items.length) { this.setStatus('Not connected to the server. Reconnecting...', 4000); return; }
-      this.setStatus(this.tr(sent === 1 ? 'Adding {count} video...' : 'Adding {count} videos...', { count: sent }), 6000);
-      return;
-    }
-    this.send(Commands.FROM_PLAYLIST, { id, append: true, fromPlaylist: true });
-    this.setStatus('Adding the list to the playlist...', 0);
-  }
-
-  // Replaces the playlist with a list (the host only).
-  replaceWithList(id) {
-    if (!this.isHost()) { this.setStatus('Only the host can load a playlist.'); return; }
-    const data = this.listData.get(id);
-    if (this.readingHere(id)) { this.setStatus('Still reading this series. Try again in a moment.', 4000); return; }
-    if (data && data.device) { this.setStatus('Use + All to add these episodes.'); return; }
-    this.send(Commands.FROM_PLAYLIST, { id, shouldClear: true, fromPlaylist: true });
-    this.setStatus('Loading playlist...', 0);
-  }
-
-  // Opens a pasted list link in the Lists tab, for this visit.
-  browseList(id) {
-    if (!this.getLists().some(l => l.id === id)) {
-      this.extraLists.push({ id, label: typeof this.core.listLabel === 'function' ? this.core.listLabel(id) : 'Playlist', isDefault: false });
-    }
-    this.view = 'main';
-    this.openListId = null;
-    this.toggleList(id);
-  }
-
-  // ---------------------------------------------------------------- messages
-
-  onMessage(json) {
-    const p = this.core.player;
-    switch (json.path) {
-      case Commands.PASTE_CODE:
-        this.showPasteCode(json.data);
-        break;
-      case Commands.PASTE_RECEIVED:
-        this.pasteFromPhone(json.data);
-        break;
-      case Commands.SEARCH_RESULTS:
-        // An earlier search's reply: that search is done, but a newer one replaced it.
-        if (json.searchId !== undefined && json.searchId !== this.searchId) break;
-        clearInterval(this.searchTimer);
-        this.searchTimer = null;
-        this.searchResults = Array.isArray(json.data) ? json.data : [];
-        // How many were left out as titles for adults, where the world doesn't allow them.
-        this.searchHidden = Math.max(0, Math.floor(Number(json.hidden) || 0));
-        console.log(`[PlaylistPanel] Got ${this.searchResults.length} search results${this.searchHidden ? ` (${this.searchHidden} hidden as titles for adults)` : ''}.`);
-        if (this.pendingSearchKey && this.searchResults.length) {
-          this.saveSearch(this.pendingSearchKey.key, this.pendingSearchKey.query, this.searchResults, this.searchHidden);
+  async function buildSourceTiles(panel, grid, keys, tiles, small) {
+    const icon = small ? "40px" : "48px";
+    for (let at = 0; at < keys.length; at += SOURCE_COLUMNS) {
+      const line = await div(panel, grid, { display: "flex", flexDirection: "row", flexShrink: 0 });
+      for (let k = at; k < at + SOURCE_COLUMNS; k++) {
+        const key = keys[k];
+        if (!key) {
+          await div(panel, line, { flexGrow: 1, flexShrink: 1, flexBasis: "0px", paddingLeft: "7px", paddingRight: "7px", marginLeft: "4px", marginRight: "4px" });
+          continue;
         }
-        this.pendingSearchKey = null;
-        this.view = 'main';
-        this.searchPage = 0;
-        this.resetScroll(); // new results start at the top
-        this.tab = 'search';
-        const n = this.searchResults.length;
-        this.setStatus(n ? this.tr(n === 1 ? '{count} result' : '{count} results', { count: n }) : 'No results.');
-        this.renderSoon(); // the search spinner stops
-        break;
-      case Commands.ERROR: {
-        if (json.searchId !== undefined && json.searchId !== this.searchId) break; // an earlier search's
-        const m = json.data && json.data.message ? json.data.message : (typeof json.data === 'string' ? json.data : "I can't let you do that...");
-        // A failed search sends empty results and then an error; stop the "Searching..." counter
-        // anyway so it doesn't overwrite the error. Results that still arrive later are shown as usual.
-        clearInterval(this.searchTimer);
-        this.searchTimer = null;
-        this.setStatus(m, 5000);
-        this.renderSoon(); // the search spinner stops
-        break;
+        const tile = tip(panel, await button(panel, line, "", () => pickSource(panel, key), {
+          plain: true,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          flexGrow: 1,
+          flexShrink: 1,
+          flexBasis: "0px",
+          minWidth: "0px",
+          height: small ? "76px" : "92px",
+          backgroundColor: "rgb(50, 50, 56)",
+          borderRadius: "16px",
+          borderWidth: "3px",
+          borderColor: "rgba(0,0,0,0)",
+          paddingLeft: "4px",
+          paddingRight: "4px"
+        }), TIPS.sourceTile);
+        await div(panel, tile, { width: icon, height: icon, flexShrink: 0, backgroundImage: sourceIcon(panel, key) });
+        const name = await label(panel, tile, "", { fontSize: "17px", marginTop: small ? "2px" : "4px", whiteSpace: "nowrap", textAlign: "center" });
+        panel.setText(name, SEARCH_SOURCES[key].label, true);
+        tiles[key] = tile;
       }
-      case Commands.SHOW_REPLACE_PROMPT:
-        if (json.data && json.data.original && json.data.alternative) {
-          this.pendingReplacement = {
-            original: json.data.original,
-            alternative: JSON.parse(JSON.stringify(json.data.alternative))
-          };
-        }
-        break;
-      case Commands.AUTO_SYNC_STATE_CHANGED:
-        if (json.data && typeof json.data.enabled === 'boolean') this.autoSync = json.data.enabled;
-        break;
-      case Commands.LIST_PREVIEW_RESULT:
-        this.onListPreview(json.data);
-        break;
-      case Commands.RADIO_CHECK_RESULT: {
-        // Whether the station Browse offers can play here (see onBrowseMessage).
-        const o = this.browseOffer;
-        const d = json.data || {};
-        if (o && o.kind === 'station' && d.link === o.link) {
-          o.check = d.ok ? 'ok' : 'bad';
-          o.error = d.ok ? '' : String(d.error || '').slice(0, 200);
-          this.setBrowseOffer(o);
-        }
-        break;
-      }
-      case Commands.LISTS_UPDATED:
-        this.loadSavedLists(); // names and sizes of any new ones
-        break;
-      case Commands.PLAYBACK_UPDATE:
-        // Sent on every (re)connection: list requests that were waiting can go now.
-        if (json.data && json.data.type === 'initial-sync') this.pumpLists();
-        if (json.data && json.data.type === 'initial-sync' && this.refreshing) {
-          this.refreshing = false;
-          this.setStatus(this.karaoke ? 'Singer list is up to date.' : 'Playlist is up to date.');
-        }
-        break;
     }
-    // Every new play, even of the same song (see addProgressSeek).
-    if (json.path === Commands.TRACK_CHANGED) this.trackPlays = (this.trackPlays || 0) + 1;
-    // Estimate the client/server clock difference so the progress bar matches the server.
-    if (p && !p.paused && p.lastStartTime && [Commands.PLAYBACK_UPDATE, Commands.TRACK_CHANGED, Commands.HOST_SEEK, Commands.PAUSE_STATE_CHANGED].includes(json.path)) {
-      this.clockSkew = (Date.now() / 1000) - (p.lastStartTime + (p.currentTime || 0));
+  }
+  function pickSource(panel, key) {
+    panel.searchSource = key;
+    panel.sourceGridOpen = false;
+    panel.setStatus(panel.tr("Search will look on {source}.", { source: SEARCH_SOURCES[key].label }), 4e3);
+    panel.render();
+  }
+  function showSearchSource(panel) {
+    const key = panel.searchSource;
+    panel.setText(panel.sourceBtnLabel, SEARCH_SOURCES[key].label, true);
+    if (panel.sourceBtnIcon) {
+      const url = sourceIcon(panel, key);
+      if (changed(panel, panel.sourceBtnIcon, "backgroundImage", url)) panel.sourceBtnIcon.SetStyles({ backgroundImage: url });
     }
-    this.renderSoon();
+    const unreliable = panel.tab === "search" && !panel.sourceGridOpen && !!SEARCH_SOURCES[key].unreliable;
+    if (unreliable) {
+      const warning = panel.tr("{site} is unreliable and may not be working right now. If a song doesn't play, try another site.", { site: SEARCH_SOURCES[key].label });
+      panel.setText(panel.sourceWarning, `⚠ ${warning}`, true);
+    }
+    panel.display(panel.sourceWarning, unreliable);
+    if (!panel.sourceGrid) return;
+    if (panel.sourceBtnArrow) {
+      const icon = panel.sourceGridOpen ? "chevron-up" : "chevron-down";
+      if (changed(panel, panel.sourceBtnArrow, "icon", icon)) panel.sourceBtnArrow.icon = icon;
+    }
+    const tiles = panel.sourceTiles || {};
+    for (const k of Object.keys(tiles)) {
+      panel.setStyle(tiles[k], "borderColor", k === key ? "#ab47bc" : "rgba(0,0,0,0)");
+    }
+  }
+  function showSourceGrid(panel, onSearch) {
+    if (!panel.sourceGrid) return;
+    const open2 = onSearch && !!panel.sourceGridOpen;
+    panel.display(panel.sourceGrid, open2);
+    panel.display(panel.scroller, !open2);
+    if (open2) {
+      panel.display(panel.searchToolsRow, false);
+      panel.display(panel.hiddenNote, false);
+      panel.display(panel.phoneCard, false);
+    }
   }
 
-  // A room setting's switch: the server answers with the new state (render). When the message
-  // can't be sent, the switch goes back to what the server last said.
-  sendToggle(toggle, path, key) {
-    if (this.send(path)) return;
-    this.setOnOff(toggle, !!(this.core.player && this.core.player[key]));
-    this.setStatus('Not connected to the server. Reconnecting...', 4000);
-  }
-
-  // An on/off setting's switch (see kitToggle).
-  setOnOff(toggle, on) {
-    if (toggle && this._changed(toggle, 'checked', !!on)) toggle.checked = !!on;
-  }
-
-  renderSoon() {
-    if (this.renderTimer) return;
-    this.renderTimer = setTimeout(() => {
-      this.renderTimer = null;
-      // One failed redraw is logged, and doesn't stop the next.
-      try { this.render(); } catch (e) { console.warn('[PlaylistPanel] Redraw failed:', e && e.stack || e); }
-    }, 100);
-  }
-
-  // ---------------------------------------------------------------- render
-
-  // The time beside the progress bar. A long one ("2089:00:17 / 2089:00:17 LIVE") would run under
-  // the bar, so the label is made wide enough for it and the bar that much narrower. Unity has no
-  // way to measure text, so it goes by characters: about 11 px each at 20 px.
-  setTimeText(text) {
-    this.setText(this.timeLabel, text);
+  // src/playlist-panel/render-now-playing.ts
+  function setTimeText(panel, text) {
+    panel.setText(panel.timeLabel, text);
     const width = Math.min(380, Math.max(TIME_WIDTH, Math.ceil(text.length * 11)));
-    if (width === (this.timeWidth || TIME_WIDTH)) return;
-    this.timeWidth = width;
-    this.setStyle(this.timeLabel, 'width', `${width}px`);
-    if (this.progHit) this.setStyle(this.progHit, 'width', `${this.progressWidth()}px`);
+    if (width === (panel.timeWidth || TIME_WIDTH)) return;
+    panel.timeWidth = width;
+    panel.setStyle(panel.timeLabel, "width", `${width}px`);
+    if (panel.progHit) panel.setStyle(panel.progHit, "width", `${progressWidth(panel)}px`);
   }
-  progressWidth() { return this.W - PROGRESS_SPARE - ((this.timeWidth || TIME_WIDTH) - TIME_WIDTH); }
-
-  updateTime() {
-    if (!this.built || this.dragSeek != null) return; // a drag on the bar shows its own time
-    const p = this.core.player;
+  function progressWidth(panel) {
+    return panel.W - PROGRESS_SPARE - ((panel.timeWidth || TIME_WIDTH) - TIME_WIDTH);
+  }
+  function updateTime(panel) {
+    if (!panel.built || panel.dragSeek != null) return;
+    const p = panel.core.player;
     if (!p || !p.playlist || !p.playlist.length) {
-      this.display(this.goLiveBtn, false);
-      this.setTimeText('');
-      this.setStyle(this.progInner, 'width', '0%');
+      panel.display(panel.goLiveBtn, false);
+      setTimeText(panel, "");
+      panel.setStyle(panel.progInner, "width", "0%");
       return;
     }
-    const duration = this.trackLength();
-    const range = this.liveRange();
-    if (this.seekLabel) this.setText(this.seekLabel, range ? 'Go back from live (everyone):' : 'Go to (everyone):');
+    const duration = trackLength(panel);
+    const range = liveRange(panel);
+    if (panel.seekLabel) panel.setText(panel.seekLabel, range ? "Go back from live (everyone):" : "Go to (everyone):");
     if (!(duration > 0)) {
-      // No known length (some files): just how far in it is.
-      const t = Math.max(0, p.paused ? (p.currentTime || 0) : ((Date.now() / 1000 - this.clockSkew) - (p.lastStartTime || 0)));
-      this.display(this.goLiveBtn, false);
-      this.setTimeText(`${this.timeCode(t)} / --:--`);
-      this.setStyle(this.progInner, 'width', '0%');
+      const t2 = Math.max(0, p.paused ? p.currentTime || 0 : Date.now() / 1e3 - panel.clockSkew - (p.lastStartTime || 0));
+      panel.display(panel.goLiveBtn, false);
+      setTimeText(panel, `${timeCode(t2)} / --:--`);
+      panel.setStyle(panel.progInner, "width", "0%");
       return;
     }
-    let t = p.paused ? (p.currentTime || 0) : ((Date.now() / 1000 - this.clockSkew) - (p.lastStartTime || 0));
+    let t = p.paused ? p.currentTime || 0 : Date.now() / 1e3 - panel.clockSkew - (p.lastStartTime || 0);
     t = Math.max(0, Math.min(t, duration));
-    // A live video's bar is the part a seek can reach, up to its live point, which moves on with
-    // it; the time is how far behind that it is.
-    this.display(this.goLiveBtn, !!range);
+    panel.display(panel.goLiveBtn, !!range);
     if (range) {
-      const live = this.core.atLivePoint(t, range);
-      this.setText(this.goLiveBtn, live ? 'LIVE' : 'Go Live');
-      this.setStyle(this.goLiveBtn, 'backgroundColor', live ? '#5d2a2a' : '#c62828');
-      this.setTimeText(this.core.liveTimeText(t, range, s => this.timeCode(s)));
-      this.setStyle(this.progInner, 'width', `${this.livePercent(t, range)}%`);
+      const live = panel.core.atLivePoint(t, range);
+      panel.setText(panel.goLiveBtn, live ? "LIVE" : "Go Live");
+      panel.setStyle(panel.goLiveBtn, "backgroundColor", live ? "#5d2a2a" : "#c62828");
+      setTimeText(panel, panel.core.liveTimeText(t, range, (s) => timeCode(s)));
+      panel.setStyle(panel.progInner, "width", `${livePercent(t, range)}%`);
       return;
     }
-    this.setTimeText(`${this.timeCode(t)} / ${this.timeCode(duration)}`);
-    const pct = Math.round((t / duration) * 200) / 2; // half-percent steps
-    this.setStyle(this.progInner, 'width', `${pct}%`);
+    setTimeText(panel, `${timeCode(t)} / ${timeCode(duration)}`);
+    const pct = Math.round(t / duration * 200) / 2;
+    panel.setStyle(panel.progInner, "width", `${pct}%`);
   }
-  // How far along a live video's bar a time is (see core.liveRange), in half-percent steps.
-  livePercent(t, range) {
+  function livePercent(t, range) {
     const span = range.end - range.start;
     const f = span > 0 ? (Math.min(range.end, Math.max(range.start, t)) - range.start) / span : 1;
     return Math.round(f * 200) / 2;
   }
-
-  render() {
-    if (!this.built || !this.visible) return;
-    const player = this.core.player || {};
-    const playlist = player.playlist || [];
-    const host = this.isHost();
-    // Became (or stopped being) the host while Browse shows an offer: its bar is sent again, with
-    // the same token, so Play Now comes or goes there too.
-    if (this.browseOffer && this.siteBrowser && this.browseOfferHost !== host) this.setBrowseOffer(this.browseOffer);
-    const hasPlaylist = playlist.length > 0;
-
-    // Header: the host and who may control the player (the padlock and the chip's colour).
-    const level = this.controlLevel(player);
-    const hostName = player.host ? (host ? this.tr('You') : player.host.name || this.tr('Someone')) : '';
-    // A padlock and the host's name, in the look for who may control the player.
-    this.setText(this.hostChip, player.host ? `@${level === 'host' ? 'lock' : 'lock-open'} ${hostName}` : `@lock ${this.tr('Connecting...')}`, true);
-    // Red while anyone can take over, so it's plain to see.
-    this.kitVariant(this.hostChip, !player.host ? 'secondary' : level === 'host' ? 'primary' : level === 'everyone' ? 'warning' : 'danger');
-    const version = this.core.serverVersion || '';
-    const pageName = this.view === 'more' ? 'Settings' : this.view === 'info' ? 'How to use it' : '';
-    this.setText(this.titleLabel, pageName || !this.karaoke ? 'Fire-V-Player' : 'Fire-V-Player Karaoke');
-    if (pageName) this.setText(this.versionLabel, this.tr(pageName).toLocaleUpperCase(), true);
-    else this.setText(this.versionLabel, version ? `v${version.split(' ')[0]}` : '');
-    this.setStyle(this.versionLabel, 'fontSize', pageName ? '28px' : '18px');
-    this.setStyle(this.versionLabel, 'fontWeight', pageName ? 'bold' : 'normal');
-    this.setStyle(this.versionLabel, 'color', pageName ? '#80deea' : '#888888');
-    this.setText(this.infoVersionLabel, version ? this.tr('Version {version}', { version }) : '');
-
-    // Now playing
-    const current = playlist[player.currentTrack];
-    const idle = this.tr(player.host ? (this.karaoke ? 'Nobody is singing' : 'Nothing playing') : 'Connecting...');
-    let nowText = current ? current.title : idle;
-    if (current && this.karaoke) nowText = this.tr('Now singing: {song}', { song: `${current.user && current.user.name ? current.user.name + ' - ' : ''}${current.title}` });
-    this.setText(this.nowTitle, nowText, true);
-    const np = this.core.nowPlaying;
-    const song = current && np && np.link === current.link && np.start === player.lastStartTime && !this.karaoke ? np.text : '';
-    this.display(this.nowSong, !!song);
-    if (song) this.setText(this.nowSong, `♪ ${this.tr('On air: {song}', { song })}`, true);
-    this.updateTime();
-
-    // Controls
-    this.display(this.prevTrackBtn, !this.karaoke && host && playlist.length > 1);
-    // With voting on, Next ends the current song (see changeTrack), so it works on the last one too.
-    this.display(this.nextTrackBtn, !this.karaoke && host && playlist.length > (player.canVote ? 0 : 1));
-    if (this.karaoke) {
-      const singer = this.currentSinger();
+  function renderHeader(panel, player, host, level) {
+    const hostName = player.host ? host ? panel.tr("You") : player.host.name || panel.tr("Someone") : "";
+    panel.setText(panel.hostChip, player.host ? `@${level === "host" ? "lock" : "lock-open"} ${hostName}` : `@lock ${panel.tr("Connecting...")}`, true);
+    if (panel.hostChip) {
+      kitVariant(panel, panel.hostChip, !player.host ? "secondary" : level === "host" ? "primary" : level === "everyone" ? "warning" : "danger");
+    }
+    if (panel.view === "lyrics" && !lyricsSong(panel)) panel.view = "main";
+    const version = panel.core.serverVersion || "";
+    const pageName = panel.view === "more" ? "Settings" : panel.view === "info" ? "How to use it" : panel.view === "lyrics" ? "Pick lyrics" : "";
+    panel.setText(panel.titleLabel, pageName || !panel.karaoke ? "Fire-V-Player" : "Fire-V-Player Karaoke");
+    if (pageName) panel.setText(panel.versionLabel, panel.tr(pageName).toLocaleUpperCase(), true);
+    else panel.setText(panel.versionLabel, version ? `v${version.split(" ")[0]}` : "");
+    panel.setStyle(panel.versionLabel, "fontSize", pageName ? "28px" : "18px");
+    panel.setStyle(panel.versionLabel, "fontWeight", pageName ? "bold" : "normal");
+    panel.setStyle(panel.versionLabel, "color", pageName ? "#80deea" : "#888888");
+    panel.setText(panel.infoVersionLabel, version ? panel.tr("Version {version}", { version }) : "");
+  }
+  function renderNowPlaying(panel, player, playlist, current, host, hasPlaylist) {
+    const idle = panel.tr(player.host ? panel.karaoke ? "Nobody is singing" : "Nothing playing" : "Connecting...");
+    let nowText = current ? current.title || "" : idle;
+    if (current && panel.karaoke) {
+      nowText = panel.tr("Now singing: {song}", {
+        song: `${current.user && current.user.name ? current.user.name + " - " : ""}${current.title}`
+      });
+    }
+    panel.setText(panel.nowTitle, nowText, true);
+    const np = panel.core.nowPlaying;
+    const song = current && np && np.link === current.link && np.start === player.lastStartTime && !panel.karaoke ? np.text : "";
+    panel.display(panel.nowSong, !!song);
+    if (song) panel.setText(panel.nowSong, `♪ ${panel.tr("On air: {song}", { song })}`, true);
+    updateTime(panel);
+    panel.display(panel.prevTrackBtn, !panel.karaoke && host && playlist.length > 1);
+    panel.display(panel.nextTrackBtn, !panel.karaoke && host && playlist.length > (player.canVote ? 0 : 1));
+    if (panel.karaoke) {
+      const singer = currentSinger(panel);
       const canControlSong = hasPlaylist && (host || !!(singer && window.user && singer.id === window.user.id));
-      this.display(this.restartBtn, canControlSong);
-      this.display(this.stopBtn, canControlSong);
+      panel.display(panel.restartBtn, canControlSong);
+      panel.display(panel.stopBtn, canControlSong);
     }
-    this.display(this.pauseBtn, host && hasPlaylist);
-    this.setText(this.pauseBtn, player.paused ? '▶' : '❚❚');
-    // Both are the main button's look: red reads as stop.
-    this.setStyle(this.pauseBtn, 'backgroundColor', '#2e7d32');
-    this.display(this.rewBtn, hasPlaylist);
-    this.display(this.ffBtn, hasPlaylist);
-    const muted = this.core.params.mute === 'true';
-    this.setText(this.volLabel, `${this.core.params.volume}`);
-    if (this.volSlider && this._changed(this.volSlider, 'value', this.core.params.volume)) {
-      try { this.volSlider.value = this.core.params.volume; } catch (e) {}
-    }
-    // The mute button keeps its crossed-out speaker (volume up is the button beside it), red while
-    // muted.
-    this.setStyle(this.muteBtn, 'backgroundColor', muted ? '#c62828' : '#455a64');
-
-    // Views
-    const more = this.view === 'more';
-    const info = this.view === 'info';
-    this.display(this.mainView, !more && !info);
-    this.display(this.moreView, more);
-    this.display(this.infoView, info);
-    // While one is open, Back goes back, in place of its own round button; the other stays, to go
-    // straight there.
-    this.display(this.backBtn, more || info);
-    this.display(this.moreBtn, !more);
-    this.display(this.infoBtn, !info);
-
-    // Replacement suggestion
-    const r = this.pendingReplacement;
-    this.display(this.noticeRow, !!r);
-    if (r) this.setText(this.noticeLabel, this.tr('Someone can\'t play "{original}". Replace it with "{alternative}"?', { original: r.original.title, alternative: r.alternative.title }));
-    this.display(this.replaceConfirmBtn, host);
-
-    // Karaoke preview bar
-    if (this.previewRow) {
-      const pv = this.core.previewVideo;
-      this.display(this.previewRow, !!pv);
-      if (pv) {
-        this.setText(this.previewLabel, this.tr('Previewing on your screen: {title}', { title: pv.title || pv.link }), true);
-        this.display(this.previewSingBtn, !this.isInQueue());
+    panel.display(panel.pauseBtn, host && hasPlaylist);
+    panel.setText(panel.pauseBtn, player.paused ? "▶" : "❚❚");
+    panel.setStyle(panel.pauseBtn, "backgroundColor", "#2e7d32");
+    panel.display(panel.repeatBtn, host && hasPlaylist && (!!player.repeat || !(current && current.live)));
+    panel.setStyle(panel.repeatBtn, "backgroundColor", player.repeat ? "#2e7d32" : "#455a64");
+    panel.display(panel.rewBtn, hasPlaylist);
+    panel.display(panel.ffBtn, hasPlaylist);
+    const muted = panel.core.params.mute === "true";
+    panel.setText(panel.volLabel, `${panel.core.params.volume}`);
+    if (panel.volSlider && changed(panel, panel.volSlider, "value", panel.core.params.volume)) {
+      try {
+        panel.volSlider.value = panel.core.params.volume;
+      } catch (e) {
       }
     }
-
-    // More view: its switches and dropdowns.
-    this.setOnOff(this.autoSyncBtn, this.autoSync);
-    this.setOnOff(this.captionsBtn, this.core.captions !== false);
-    // The video's own names for its tracks (YouTube's), not translated; a dropdown picks by its
-    // text, so a name two tracks share gets the track's id too.
-    const named = list => list.map(t => [t.id, list.filter(x => x.name === t.name).length > 1 ? `${t.name} (${t.id})` : t.name, true]);
-    const yt = this.youtubeTracks();
-    this.ytChoicesFor = this.ytVideoNow();
-    const sounds = (yt && yt.audioTracks) || [];
-    const subs = (yt && yt.captionTracks) || [];
-    this.display(this.ytAudioOption, sounds.length > 1);
-    // On YouTube's own player, captions in YouTube's English translation: that (the default) and
-    // the track itself are both choices, even when the video has just the one track.
-    // On the world's player, captions that didn't come: offered again (just the captions, not a choice).
-    const retry = yt && !yt.embed && subs.length >= 1 && yt.caption != null && this.core.youtubeCaptionsMissing();
-    const retryChoice = retry ? [['retry', 'Try loading the captions again']] : [];
-    // With captions off, a video's only track is a choice too (choosing it turns them on); with
-    // them on, it's the one shown, so there's nothing to choose.
-    const ccOff = this.core.captions === false;
-    // The same when it isn't the one shown (none is), captions on or off.
-    const shown = !ccOff && yt && yt.caption != null && subs.length === 1 && yt.caption === subs[0].id;
-    const subChoices = yt && yt.translated && subs.length ? [['', 'English (translated)']].concat(named(subs))
-      : subs.length > 1 || retry ? named(subs).concat(retryChoice)
-      : subs.length === 1 && !shown ? named(subs) : null;
-    this.display(this.ytCaptionOption, !!subChoices);
-    if (sounds.length > 1) {
-      this.setDropdownChoices(this.ytAudioDropdown, named(sounds));
-      this.setDropdownValue(this.ytAudioDropdown, yt.audio);
-    }
-    if (subChoices) {
-      this.setDropdownChoices(this.ytCaptionDropdown, subChoices);
-      // None shown while captions are off, so choosing the one shown before is a change.
-      this.setDropdownValue(this.ytCaptionDropdown, ccOff ? null : yt.caption);
-    }
-    if (this.handBtn) this.setText(this.handBtn, `☚ ${this.core.handPlaceLabel()}`);
-    this.setOnOff(this.fadeToggle, this.core.fadeOn());
-    if (this.audioDropdown) this.setDropdownValue(this.audioDropdown, this.core.audioMode());
-    if (this.resolutionDropdown) {
-      const [dw, dh] = [this.core.defaultResolution(), Math.round(this.core.defaultResolution() * 9 / 16)];
-      const opts = [['default', `${this.tr('Default')} (${dw} × ${dh})`, true]]
-        .concat(this.core.screenResolutionChoices().map(w => [String(w), `${w} × ${Math.round(w * 9 / 16)}`, true]));
-      this.setDropdownChoices(this.resolutionDropdown, opts);
-      // A saved width that is now the world's default is the Default choice (it isn't in the list).
-      const w = this.core.viewerResolution;
-      this.setDropdownValue(this.resolutionDropdown, w && w !== dw ? String(w) : 'default');
-    }
-
-    // Look & language
-    if (this.languageDropdown && this.i18n) this.setDropdownValue(this.languageDropdown, this.i18n.lang);
-    this.setDropdownValue(this.themeDropdown, this.theme);
-    this.setDropdownValue(this.accentDropdown, this.accent);
-
-    // Space admins only, but shown to everyone
-    {
-      const def = this.core.defaultMode || (this.karaoke ? 'karaoke' : 'playlist');
-      const override = this.core.modeOverride;
-      const from = this.tr(override ? 'set by a space admin' : 'the snippet default');
-      this.setText(this.modeLabel, this.tr('Mode: {mode} ({from})', { mode: this.tr(this.modeName(this.karaoke ? 'karaoke' : 'playlist')), from }));
-      this.setText(this.modeSwitchBtn, this.tr('Switch to {mode}', { mode: this.tr(this.karaoke ? 'Playlist' : 'Karaoke') }));
-      this.display(this.modeDefaultBtn, !!override);
-      this.setText(this.modeDefaultBtn, this.tr('Use Snippet Default ({mode})', { mode: this.tr(this.modeName(def)) }));
-    }
-
-    // Who controls the player: the chosen card is in its colour with a white edge, the others grey.
-    this.setText(this.controlHostLabel, player.host ? `♛ ${host ? this.tr('You are the host') : this.tr('Host: {name}', { name: player.host.name || this.tr('Someone') })}` : this.tr('Connecting...'), true);
-    const takeOverShown = !host && !!player.host && !!player.canTakeOver;
-    this.display(this.takeOverBtn, takeOverShown);
-    // With Take Over on, anyone (an admin too) can use that instead.
-    this.display(this.adminTakeOverBtn, !host && !takeOverShown);
-    // The colours again, as the accent may have changed.
-    const levelColours = Object.fromEntries(this.controlLevels().map(l => [l[0], l[2]]));
-    for (const [lvl, c] of Object.entries(this.controlCards || {})) {
-      const on = lvl === level;
-      this.setStyle(c.card, 'backgroundColor', on ? levelColours[lvl] : 'rgb(50, 50, 56)');
-      this.setStyle(c.card, 'borderColor', on ? '#ffffff' : 'rgba(0,0,0,0)');
-    }
-    for (const [lvl, chip] of Object.entries(this.infoLevelChips || {})) this.setStyle(chip, 'backgroundColor', levelColours[lvl]);
-    this.setText(this.controlNote, host
-      ? 'Press one to change it. It shows on the padlock at the top for everyone.'
-      : player.canTakeOver ? 'Only the host can change this. Press Take Over to become the host.' : 'Only the host can change this. A space admin can press Admin Take Over to become the host.');
-
-    // Host controls
-    this.display(this.hostSection, host);
-    if (this.karaoke) {
-      this.setOnOff(this.autoAdvanceBtn, !!player.autoAdvance);
-    } else {
-      this.setOnOff(this.votingBtn, !!player.canVote);
-      this.display(this.clearBtn, host && hasPlaylist);
-      this.display(this.shuffleBtn, host && hasPlaylist);
-      this.display(this.loadDefaultBtn, host && !hasPlaylist && !!this.core.params.playlist);
-    }
-
-    // Tabs
-    if (this.karaoke && this.tab === 'lists') this.tab = 'playlist';
-    const onSearch = this.tab === 'search';
-    const onLists = this.tab === 'lists';
-    // Search covers the panel: no now playing or transport.
-    const searching = onSearch && !more;
-    this.display(this.nowCard, !searching);
-    this.display(this.controlsRow, !searching);
-    this.showSearchSource();
-    this.display(this.searchSpinner, onSearch && !!this.searchTimer);
-
-    // What the browser window has open that can be added, and the Browse button (Shoutcast, internet-radio.com and Tubi).
-    const bo = this.browseOffer;
-    this.display(this.browseOfferRow, !!bo);
-    if (bo) {
-      const bad = bo.check === 'bad';
-      this.setText(this.browseOfferLabel, bad ? this.tr('"{title}" can\'t play here.', { title: bo.title })
-        : this.tr(bo.kind === 'series' ? 'In the browser: "{title}" (series)' : 'In the browser: "{title}"', { title: bo.title }));
-      const ready = !bad && bo.check !== 'checking';
-      this.display(this.browseNowBtn, ready && bo.kind !== 'series' && host);
-      this.display(this.browseAddBtn, ready && bo.kind !== 'series' && (this.canAdd() || this.addWaits()));
-      this.display(this.browseEpisodesBtn, bo.kind === 'series');
-    }
-    if (this.browseBtn) {
-      // While it's opening too, so the opening can be called off.
-      const open = !!this.siteBrowser || !!this.browseOpening;
-      this.display(this.browseBtn, onSearch && this.canBrowse() && (BROWSE_SITES.includes(this.searchSource) || open));
-      this.setText(this.browseBtn, open ? '✕ Close Browser' : '@fvp:web Browse');
-    }
-    if (this.moveBrowseBtn) {
-      this.display(this.searchGoBtn, !this.siteBrowser);
-      this.display(this.moveBrowseBtn, !!this.siteBrowser);
-    }
-
-    // A pasted playlist's question.
-    const pl = this.pendingList;
-    this.display(this.listPromptRow, !!pl);
-    if (pl) {
-      const data = this.listData.get(pl.id);
-      const name = (data && data.state === 'ready' && data.title) || (typeof this.core.listLabel === 'function' ? this.core.listLabel(pl.id) : 'playlist');
-      const size = data && data.state === 'ready' ? ` (${this.tr('{count} videos', { count: data.items.length })})` : data && data.state === 'loading' ? ` (${this.tr('loading...')})` : '';
-      const can = host ? '' : this.canAdd() ? ' Only the host can replace the playlist.' : ' The player is locked: you can save it for yourself.';
-      const failed = data && data.state === 'error';
-      this.setText(this.listPromptLabel, failed
-        ? this.tr('That link isn\'t a playlist or video this player can use: {error}', { error: data.error })
-        : this.tr('That\'s a playlist: {name}{size}. Replace the playlist, add it all to the end, or save it to Lists (for everyone here, or just for you)?', { name, size }) + (can ? ' ' + this.tr(can.trim()) : ''));
-      // A list read on this device (a Tubi series) may be one the server can't load (as in Lists).
-      // (Still being read on this device counts too: it may turn out to be a device list.)
-      const device = !!(data && data.device) || this.readingHere(pl.id);
-      this.display(this.promptReplaceBtn, host && !failed && !device);
-      this.display(this.promptAppendBtn, this.canAdd() && !failed && !this.readingHere(pl.id));
-      this.display(this.promptShareBtn, this.canAdd() && !failed && !device);
-      this.display(this.promptSaveBtn, !failed);
-      this.display(this.promptVideoBtn, pl.video && (this.canAdd() || this.addWaits()));
-    }
-    const list = this.listItems();
-    const waitingCount = this.karaoke ? 0 : list.length - playlist.length;
-    const firstCount = `(${this.karaoke ? list.length : playlist.length}${waitingCount ? `+${waitingCount}` : ''})`;
-    {
-      // The kit's tabs: key:label;key:label (a label can't hold ; or start a key with :).
-      const lists = this.karaoke ? null : this.getLists();
-      const clean = t => String(t).replace(/[;:]/g, ' ');
-      // In capitals, as the menu's tabs are.
-      const up = t => clean(t).toLocaleUpperCase();
-      const choices = [`playlist:${up(`${this.tr(this.karaoke ? 'Singers' : 'Playlist')} ${firstCount}`)}`];
-      if (lists) choices.push(`lists:${up(`${this.tr('Lists')}${lists.length ? ` (${lists.length})` : ''}`)}`);
-      const searchName = up(this.tr(this.karaoke ? 'Search Songs' : 'Search'));
-      choices.push(`search:${searchName}`);
-      // The pointer at the Search tab names it as the tab does, in the viewer's language.
-      this.setText(this.searchNudgeBtn, `${this.tr(this.karaoke ? 'Press {search} above to find a song' : 'Press {search} above to find a video', { search: searchName })}`, true);
-      const joined = choices.join(';');
-      if (this.kitTabsChoices !== joined) {
-        this.kitTabsChoices = joined;
-        this.kitTabs.choices = joined;
-      }
-      const v = onSearch ? 'search' : onLists ? 'lists' : 'playlist';
-      if (this._changed(this.kitTabs, 'value', v)) this.kitTabs.value = v;
-    }
-    if (this.nowBtn) this.display(this.nowBtn, !!(!onSearch && hasPlaylist && (this.tab !== 'playlist' || list.length > this.pageSize())));
-    this.display(this.searchRow, onSearch);
-    const nudge = !this.searchFound && !onSearch;
-    this.display(this.searchNudgeRow, nudge);
-    // Pulsing only on the main view (not under More or Info), back when it's shown again.
-    this.pulseSearchNudge(nudge && this.view === 'main');
-    this.display(this.phoneCard, onSearch && !!this.pasteCode);
-    this.display(this.searchToolsRow, onSearch);
-    const recent = this.recentSearches;
-    (this.recentBtns || []).forEach((btn, k) => {
-      this.display(btn, k < recent.length);
-      if (k < recent.length) this.setText(btn, recent[k], true); // a search as typed, never translated
-    });
-    this.display(this.recentLabel, recent.length > 0);
-    this.display(this.clearRecentBtn, recent.length > 0);
-    this.display(this.clearResultsBtn, onSearch && (this.searchResults.length > 0 || this.searchHidden > 0 || !!this.searchTimer));
-
-    const items = onLists ? this.listEntries() : onSearch ? this.searchResults : list;
-    const size = this.pageSize();
-    const pages = Math.max(1, Math.ceil(items.length / size));
-    const start = Math.min(this.tabStart(), this.maxStart(items.length));
-    this.setTabStart(start);
-    // The window of rows in the scroll view: "21-40 / 300". Nothing to count (Search before a
-    // search) shows nothing, rather than 0 / 0 on its own.
-    this.setText(this.pageLabel, items.length ? `${start + 1}-${Math.min(items.length, start + size)} / ${items.length}` : '0 / 0');
-    this.display(this.pageLabel, items.length > 0);
-    // Back and forward only when there's more than fits, first and last from 3 windows.
-    this.display(this.prevPageBtn, pages > 1);
-    this.display(this.nextPageBtn, pages > 1);
-    this.display(this.firstPageBtn, pages > 2);
-    this.display(this.lastPageBtn, pages > 2);
-
-    // Rows
-    const canAdd = this.canAdd();
-    const inPlaylist = (onLists || onSearch) ? new Set(playlist.map(v => v.link)) : null;
-    this.waitingLinks = new Set(list.filter(v => v.waiting).map(v => v.v && v.v.link));
-    for (let k = 0; k < this.rows.length; k++) {
-      const slot = this.rows[k];
-      const i = start + k;
-      const v = k < size ? items[i] : null;
-      this.display(slot.row, !!v);
-      if (!v) continue;
-      if (slot.votes && (onLists || onSearch || this.karaoke || v.waiting)) this.display(slot.votes, false);
-      slot.isList = onLists && v.kind === 'list';
-      if (onLists) {
-        if (v.kind === 'list') this.fillListRow(slot, v.list, host, canAdd);
-        else this.fillListItemRow(slot, v, host, canAdd, inPlaylist);
-      }
-      else if (onSearch) this.fillSearchRow(slot, v, host, inPlaylist);
-      else if (this.karaoke) this.fillSingerRow(slot, v, i, items, host);
-      else if (v.waiting) this.fillWaitingRow(slot, v, host);
-      else this.fillPlaylistRow(slot, v, i, player, host);
-    }
-
-    let empty = '';
-    let literal = false;
-    if (!items.length && onSearch && !this.karaoke && this.searchSource === 'screen') {
-      // What a screen share's name is, and how to start one (see SCREEN_SHARE_PUBLISH).
-      const name = { name: 'YOURNAME' };
-      empty = [this.tr("To share your PC's screen, open this page on the PC, with {name} changed to a name of your own (it can be anything):", name),
-        SCREEN_SHARE_PUBLISH,
-        this.tr('Then search here for that name, or paste this link with {name} changed to the same name:', name),
-        SCREEN_SHARE_WATCH].join('\n\n');
-      literal = true;
-    } else if (!items.length) {
-      if (onLists) empty = "No saved lists. Paste a YouTube playlist or a list of links into + Search & Add (or More > + Add by link) and choose ★ Save for Everyone or ☆ Save for Me.";
-      else if (onSearch) empty = this.karaoke ? 'Search for a song above, or paste a link.' : 'Search YouTube above, or paste a YouTube, Twitch, Vimeo or video link.';
-      else if (this.karaoke) empty = host ? 'No singers yet. Use Search to pick a song and join the queue.' : 'No singers yet. Use Search to pick a song and join the queue. Whoever runs the karaoke should take over the player first: press the host name at the top, then Take Over.';
-      else empty = 'The playlist is empty. Use Search to add videos.';
-    }
-    this.setText(this.emptyLabel, empty, literal);
-    this.display(this.emptyLabel, !!empty);
-    if (empty) {
-      const icon = onLists ? 'bookmark' : literal ? 'videocam' : onSearch ? 'search' : this.karaoke ? 'mic' : 'videocam';
-      if (this._changed(this.emptyLabel, 'icon', icon)) this.emptyLabel.icon = icon;
-    }
-    this.display(this.madeWithRow, onSearch && !items.length);
-    const hidden = onSearch ? this.searchHidden || 0 : 0;
-    if (hidden) this.setText(this.hiddenNote, this.tr(hidden === 1 ? '{count} result hidden: it is for adults, and this world does not allow those.' : '{count} results hidden: they are for adults, and this world does not allow those.', { count: hidden }));
-    this.display(this.hiddenNote, hidden > 0);
+    panel.setStyle(panel.muteBtn, "backgroundColor", muted ? "#c62828" : "#455a64");
   }
 
-  // YouTube's search thumbnails (e.g. .../hq720.jpg?sqp=...&rs=...) are often WebP despite the
-  // .jpg name, and Unity can't decode WebP, so they fail to load. /vi/<id>/mqdefault.jpg is
-  // always a JPEG (320x180, the same shape as the thumbnail box).
-  // Tubi's pictures are often WebP too (its picture server sends WebP unless asked for a JPEG,
-  // and Unity can't ask), so they come through the server, which asks (/api/tubi-picture).
-  thumbUrl(url, link) {
-    const fromThumb = /^https?:\/\/i\d*\.ytimg\.com\/vi(?:_webp)?\/([a-zA-Z0-9_-]{11})\//.exec(String(url || ''));
-    const id = (fromThumb && fromThumb[1]) || (link && this.core.getId ? this.core.getId(link) : null);
-    let out = id ? `https://i.ytimg.com/vi/${id}/mqdefault.jpg` : String(url || '');
-    if (!id && /^https:\/\/canvas-lb\.tubitv\.com\//.test(out) && this.core.hostUrl) {
-      out = `${this.core.getProtocol()}://${this.core.hostUrl}/api/tubi-picture?u=${encodeURIComponent(out)}`;
+  // src/playlist-panel/render-more.ts
+  function renderMore(panel, player, host, hasPlaylist, level) {
+    setOnOff(panel, panel.autoSyncBtn, panel.autoSync);
+    setOnOff(panel, panel.captionsBtn, panel.core.captions !== false);
+    setDropdownValue(panel, panel.lyricsDropdown, panel.core.lyrics || "auto");
+    const named = (list) => list.map((t) => [t.id, list.filter((x) => x.name === t.name).length > 1 ? `${t.name} (${t.id})` : t.name, true]);
+    const yt = youtubeTracks(panel);
+    panel.ytChoicesFor = ytVideoNow(panel);
+    const sounds = yt && yt.audioTracks || [];
+    const subs = yt && yt.captionTracks || [];
+    panel.display(panel.ytAudioOption, sounds.length > 1);
+    const retry = !!(yt && !yt.embed && subs.length >= 1 && yt.caption != null && panel.core.youtubeCaptionsMissing());
+    const retryChoice = retry ? [["retry", "Try loading the captions again"]] : [];
+    const ccOff = panel.core.captions === false;
+    const shown = !ccOff && !!yt && yt.caption != null && subs.length === 1 && yt.caption === subs[0].id;
+    const subChoices = yt && yt.translated && subs.length ? [["", "English (translated)"]].concat(named(subs)) : subs.length > 1 || retry ? named(subs).concat(retryChoice) : subs.length === 1 && !shown ? named(subs) : null;
+    panel.display(panel.ytCaptionOption, !!subChoices);
+    if (sounds.length > 1 && panel.ytAudioDropdown && yt) {
+      setDropdownChoices(panel, panel.ytAudioDropdown, named(sounds));
+      setDropdownValue(panel, panel.ytAudioDropdown, yt.audio);
+    }
+    if (subChoices && panel.ytCaptionDropdown && yt) {
+      setDropdownChoices(panel, panel.ytCaptionDropdown, subChoices);
+      setDropdownValue(panel, panel.ytCaptionDropdown, ccOff ? null : yt.caption);
+    }
+    if (panel.handBtn) panel.setText(panel.handBtn, `☚ ${panel.core.handPlaceLabel()}`);
+    setOnOff(panel, panel.fadeToggle, panel.core.fadeOn());
+    if (panel.audioDropdown) setDropdownValue(panel, panel.audioDropdown, panel.core.audioMode());
+    if (panel.resolutionDropdown) {
+      const [dw, dh] = [panel.core.defaultResolution(), Math.round(panel.core.defaultResolution() * 9 / 16)];
+      const widths = panel.core.screenResolutionChoices();
+      panel.display(panel.resolutionNote, Math.max(dw, ...widths) >= RESOLUTION_SLOW);
+      const opts = [["default", `${panel.tr("Default")} (${dw} × ${dh})`, true]].concat(
+        widths.map((w2) => [String(w2), `${w2} × ${Math.round(w2 * 9 / 16)}`, true])
+      );
+      setDropdownChoices(panel, panel.resolutionDropdown, opts);
+      const w = panel.core.viewerResolution;
+      setDropdownValue(panel, panel.resolutionDropdown, w && w !== dw ? String(w) : "default");
+    }
+    if (panel.languageDropdown && panel.i18n) setDropdownValue(panel, panel.languageDropdown, panel.i18n.lang);
+    setDropdownValue(panel, panel.themeDropdown, panel.theme);
+    setDropdownValue(panel, panel.accentDropdown, panel.accent);
+    {
+      const def = panel.core.defaultMode || (panel.karaoke ? "karaoke" : "playlist");
+      const override = panel.core.modeOverride;
+      const from = panel.tr(override ? "set by a space admin" : "the snippet default");
+      panel.setText(
+        panel.modeLabel,
+        panel.tr("Mode: {mode} ({from})", { mode: panel.tr(modeName(panel.karaoke ? "karaoke" : "playlist")), from })
+      );
+      panel.setText(panel.modeSwitchBtn, panel.tr("Switch to {mode}", { mode: panel.tr(panel.karaoke ? "Playlist" : "Karaoke") }));
+      panel.display(panel.modeDefaultBtn, !!override);
+      panel.setText(panel.modeDefaultBtn, panel.tr("Use Snippet Default ({mode})", { mode: panel.tr(modeName(def)) }));
+    }
+    panel.setText(
+      panel.controlHostLabel,
+      player.host ? `♛ ${host ? panel.tr("You are the host") : panel.tr("Host: {name}", { name: player.host.name || panel.tr("Someone") })}` : panel.tr("Connecting..."),
+      true
+    );
+    const takeOverShown = !host && !!player.host && !!player.canTakeOver;
+    panel.display(panel.takeOverBtn, takeOverShown);
+    panel.display(panel.adminTakeOverBtn, !host && !takeOverShown);
+    const levelColours = Object.fromEntries(controlLevels(panel).map((l) => [l[0], l[2]]));
+    for (const [lvl, c] of Object.entries(panel.controlCards || {})) {
+      if (!c) continue;
+      const key = lvl;
+      const on = key === level;
+      panel.setStyle(c.card, "backgroundColor", on ? levelColours[key] : "rgb(50, 50, 56)");
+      panel.setStyle(c.card, "borderColor", on ? "#ffffff" : "rgba(0,0,0,0)");
+    }
+    for (const [lvl, chip] of Object.entries(panel.infoLevelChips || {})) {
+      if (chip) panel.setStyle(chip, "backgroundColor", levelColours[lvl]);
+    }
+    panel.setText(
+      panel.controlNote,
+      host ? "Press one to change it. It shows on the padlock at the top for everyone." : player.canTakeOver ? "Only the host can change this. Press Take Over to become the host." : "Only the host can change this. A space admin can press Admin Take Over to become the host."
+    );
+    panel.display(panel.hostSection, host);
+    panel.display(panel.lyricsSection, !!lyricsSong(panel));
+    (panel.searchOptionChips || []).forEach((chip) => panel.display(chip, panel.searchSource === "youtube"));
+    if (panel.karaoke) {
+      setOnOff(panel, panel.autoAdvanceBtn, !!player.autoAdvance);
+    } else {
+      setOnOff(panel, panel.votingBtn, !!player.canVote);
+      panel.display(panel.clearBtn, host && hasPlaylist);
+      panel.display(panel.shuffleBtn, host && hasPlaylist);
+      panel.display(panel.savePlaylistBtn, host && hasPlaylist);
+      panel.display(panel.savePlaylistNote, host && hasPlaylist);
+      panel.display(panel.loadDefaultBtn, host && !hasPlaylist && !!panel.core.params.playlist);
+    }
+  }
+
+  // src/playlist-panel/render-prompts.ts
+  function renderPrompts(panel, host, onSearch) {
+    const bo = panel.browseOffer;
+    panel.display(panel.browseOfferRow, !!bo);
+    if (bo) {
+      const bad = bo.check === "bad";
+      panel.setText(
+        panel.browseOfferLabel,
+        bad ? panel.tr(`"{title}" can't play here.`, { title: bo.title }) : panel.tr(bo.kind === "series" ? 'In the browser: "{title}" (series)' : 'In the browser: "{title}"', { title: bo.title })
+      );
+      const ready2 = !bad && bo.check !== "checking";
+      panel.display(panel.browseNowBtn, ready2 && bo.kind !== "series" && bo.kind !== "album" && host && !panel.karaoke);
+      panel.display(panel.browseAddBtn, ready2 && bo.kind !== "series" && bo.kind !== "album" && (!!panel.karaoke || canAdd(panel) || addWaits(panel)));
+      panel.setText(panel.browseEpisodesBtn, bo.kind === "album" ? "♪ Pick Songs" : "▼ Episodes");
+      panel.display(panel.browseEpisodesBtn, bo.kind === "series" || bo.kind === "album");
+    }
+    if (panel.browseBtn) {
+      const isOpen = !!panel.siteBrowser || !!panel.browseOpening;
+      panel.display(panel.browseBtn, onSearch && canBrowse(panel) && (BROWSE_SITES.includes(panel.searchSource) || isOpen));
+      panel.setText(panel.browseBtn, isOpen ? "✕ Close Browser" : "@fvp:web Browse");
+    }
+    if (panel.moveBrowseBtn) {
+      panel.display(panel.searchGoBtn, !panel.siteBrowser);
+      panel.display(panel.moveBrowseBtn, !!panel.siteBrowser);
+    }
+    const pl = panel.pendingList;
+    panel.display(panel.listPromptRow, !!pl);
+    if (pl) {
+      const data = panel.listData.get(pl.id);
+      const name = data && data.state === "ready" && data.title || (typeof panel.core.listLabel === "function" ? panel.core.listLabel(pl.id) : "playlist");
+      const size = data && data.state === "ready" ? ` (${panel.tr("{count} videos", { count: data.items.length })})` : data && data.state === "loading" ? ` (${panel.tr("loading...")})` : "";
+      const can = host ? "" : canAdd(panel) ? " Only the host can replace the playlist." : " The player is locked: you can save it for yourself.";
+      const failed = !!data && data.state === "error";
+      panel.setText(
+        panel.listPromptLabel,
+        failed ? panel.tr("That link isn't a playlist or video this player can use: {error}", { error: data.error }) : panel.tr(
+          "That's a playlist: {name}{size}. Replace the playlist, add it all to the end, or save it to Lists (for everyone here, or just for you)?",
+          { name, size }
+        ) + (can ? " " + panel.tr(can.trim()) : "")
+      );
+      const device = !!(data && data.state === "ready" && data.device) || readingHere(panel, pl.id);
+      panel.display(panel.promptReplaceBtn, host && !failed && !device);
+      panel.display(panel.promptAppendBtn, canAdd(panel) && !failed && !readingHere(panel, pl.id));
+      panel.display(panel.promptShareBtn, canAdd(panel) && !failed && !device);
+      panel.display(panel.promptSaveBtn, !failed);
+      panel.display(panel.promptVideoBtn, pl.video && (canAdd(panel) || addWaits(panel)));
+    }
+  }
+
+  // src/playlist-panel/render-rows.ts
+  function thumbUrl(panel, url, link2) {
+    const fromThumb = /^https?:\/\/i\d*\.ytimg\.com\/vi(?:_webp)?\/([a-zA-Z0-9_-]{11})\//.exec(String(url || ""));
+    const id = fromThumb && fromThumb[1] || (link2 && panel.core.getId ? panel.core.getId(link2) : null);
+    let out = id ? `https://i.ytimg.com/vi/${id}/mqdefault.jpg` : String(url || "");
+    if (!id && /^https:\/\/canvas-lb\.tubitv\.com\//.test(out) && panel.core.hostUrl) {
+      out = `${panel.core.getProtocol()}://${panel.core.hostUrl}/api/tubi-picture?u=${encodeURIComponent(out)}`;
     }
     if (!/^https?:\/\//.test(out)) return out;
-    return `${out}${out.includes('?') ? '&' : '?'}fvp=${THUMB_VISIT}`;
+    return `${out}${out.includes("?") ? "&" : "?"}fvp=${THUMB_VISIT}`;
   }
-
-  setThumb(slot, url, link) {
-    url = this.thumbUrl(url, link);
+  function setThumb(panel, slot, url, link2) {
+    const resolved = thumbUrl(panel, url, link2);
     if (slot.thumbIcon) {
-      // A row with no picture shows a glyph in its place.
-      const icon = url ? '' : slot.isList ? 'bookmark' : 'videocam';
-      if (icon && this._changed(slot.thumbIcon, 'icon', icon)) slot.thumbIcon.icon = icon;
-      this.display(slot.thumbIcon, !!icon);
+      const icon = resolved ? "" : slot.isList ? "bookmark" : "videocam";
+      if (icon && changed(panel, slot.thumbIcon, "icon", icon)) slot.thumbIcon.icon = icon;
+      panel.display(slot.thumbIcon, !!icon);
     }
-    const safe = url ? String(url).replace(/["\\\n\r]/g, '') : '';
-    const value = safe ? `url("${safe}")` : 'none';
-    if (!this._changed(slot.thumb, 'backgroundImage', value)) return;
-    // Only ever the picture itself: 'none' and then the picture straight after can leave the row
-    // blank.
+    const safe = resolved ? String(resolved).replace(/["\\\n\r]/g, "") : "";
+    const value = safe ? `url("${safe}")` : "none";
+    if (!changed(panel, slot.thumb, "backgroundImage", value)) return;
     slot.thumb.SetStyles({ backgroundImage: value });
-    this.reapplyThumbsSoon(); // also for 'none': a picture still loading from before can land later
+    reapplyThumbsSoon(panel);
   }
-
-  // Unity downloads each picture and shows it when it arrives, even if the row has moved on to
-  // another page by then (UIElementBridge.SetBackgroundImage), so a late one from a page already
-  // left can replace the right one. Setting each row's picture again a little later puts the
-  // right one back (by then it's in Unity's cache, so it shows at once) and retries a failed one,
-  // a row at a time so they don't all load at once.
-  reapplyThumbsSoon() {
-    (this.thumbTimers || []).forEach(clearTimeout);
-    this.thumbTimers = [];
-    for (const delay of [1500, 5000]) {
-      (this.rows || []).forEach((slot, k) => {
-        this.thumbTimers.push(setTimeout(() => {
-          if (this.destroyed) return;
-          const r = this.cache.get(slot.row);
-          if (r && r.display === 'none') return; // a row not in use
-          const c = this.cache.get(slot.thumb);
-          const value = c && c.backgroundImage;
-          if (!value) return;
-          try { slot.thumb.SetStyles({ backgroundImage: value }); } catch (e) {}
-        }, delay + k * 150));
+  function reapplyThumbsSoon(panel) {
+    (panel.thumbTimers || []).forEach((t) => clearTimeout(t));
+    panel.thumbTimers = [];
+    for (const delay of [1500, 5e3]) {
+      (panel.rows || []).forEach((slot, k) => {
+        panel.thumbTimers.push(
+          setTimeout(() => {
+            if (panel.destroyed) return;
+            const r = panel.cache.get(slot.row);
+            if (r && r.display === "none") return;
+            const c = panel.cache.get(slot.thumb);
+            const value = c && c.backgroundImage;
+            if (typeof value !== "string" || !value) return;
+            try {
+              slot.thumb.SetStyles({ backgroundImage: value });
+            } catch (e) {
+            }
+          }, delay + k * 150)
+        );
       });
     }
   }
-
-  setButtons(slot, defs) {
+  function setButtons(panel, slot, defs) {
     for (let b = 0; b < slot.buttons.length; b++) {
       const d = defs[b];
       const btn = slot.buttons[b];
-      this.display(btn, !!d);
+      panel.display(btn, !!d);
       slot.actions[b] = d ? d.fn : null;
+      slot.tips[b] = d ? d.tip : "";
       if (d) {
-        this.setText(btn, d.text);
-        // A button with no colour of its own is outlined (see kitButton).
-        this.setStyle(btn, 'backgroundColor', d.color || '#455a64');
+        panel.setText(btn, d.text);
+        panel.setStyle(btn, "backgroundColor", d.color || "#455a64");
       }
     }
   }
-
-  fillPlaylistRow(slot, v, i, player, host) {
+  function fillPlaylistRow(panel, slot, v, i, player, host) {
     const isCurrent = player.currentTrack === i;
-    const by = v.user && v.user.name ? v.user.name : this.tr('Unknown');
-    const showVotes = player.canVote && !isCurrent;
-    // The votes are a count pill.
-    this.display(slot.votes, showVotes);
+    const by = v.user && v.user.name ? v.user.name : panel.tr("Unknown");
+    const showVotes = !!player.canVote && !isCurrent;
+    panel.display(slot.votes, showVotes);
     const n = String(v.votes || 0);
-    if (showVotes && this._changed(slot.votes, 'count', n)) slot.votes.count = n;
-    this.setStyle(slot.row, 'backgroundColor', isCurrent ? '#3949ab' : (i % 2 === 0 ? '#2a2a33' : '#31313c'));
-    this.setText(slot.title, `${i + 1}. ${v.title || this.tr('Untitled')}`, true);
-    const dur = v.duration ? this.timeCode(v.duration / 1000) : '';
-    this.setRowLines(slot, [isCurrent ? this.tr('Now playing') : '', this.tr('Added by {name}', { name: by })], dur);
-    this.setThumb(slot, v.thumbnail, v.link);
-
+    if (showVotes && changed(panel, slot.votes, "count", n)) slot.votes.count = n;
+    panel.setStyle(slot.row, "backgroundColor", isCurrent ? "#3949ab" : i % 2 === 0 ? "#2a2a33" : "#31313c");
+    panel.setText(slot.title, `${i + 1}. ${v.title || panel.tr("Untitled")}`, true);
+    const dur = v.duration ? timeCode(v.duration / 1e3) : "";
+    setRowLines(panel, slot, [isCurrent ? panel.tr(player.repeat ? "Now playing, on repeat" : "Now playing") : "", panel.tr("Added by {name}", { name: by })], dur);
+    setThumb(panel, slot, v.thumbnail, v.link);
     const defs = [];
     if (!isCurrent) {
-      if (host) defs.push({ text: '▶', color: '#2e7d32', fn: () => this.send(Commands.SET_TRACK, { index: i, link: v.link }) });
+      if (host) defs.push({ text: "▶", tip: TIPS.rowPlay, color: "#2e7d32", fn: () => {
+        send(panel, Commands.SET_TRACK, { index: i, link: v.link });
+      } });
       if (player.canVote) {
-        defs.push({ text: '▲', fn: () => this.send(Commands.UP_VOTE, v.link) });
-        defs.push({ text: '▼', fn: () => this.send(Commands.DOWN_VOTE, v.link) });
+        defs.push({ text: "▲", tip: TIPS.voteUp, fn: () => {
+          send(panel, Commands.UP_VOTE, v.link);
+        } });
+        defs.push({ text: "▼", tip: TIPS.voteDown, fn: () => {
+          send(panel, Commands.DOWN_VOTE, v.link);
+        } });
       } else if (host) {
         const len = (player.playlist || []).length;
-        if (i > 0) defs.push({ text: '⬆', fn: () => this.send(Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i - 1 }) });
-        if (i < len - 1) defs.push({ text: '⬇', fn: () => this.send(Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i + 1 }) });
-        defs.push({ text: '✕', color: '#c62828', fn: () => this.send(Commands.REMOVE_PLAYLIST_ITEM, i) });
+        const now = typeof player.currentTrack === "number" ? player.currentTrack : 0;
+        if (i !== (now + 1) % len) {
+          defs.push({
+            text: "▶|",
+            tip: TIPS.rowNext,
+            fn: () => {
+              if (send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, next: true })) panel.setStatus(`"${v.title}" plays next`);
+            }
+          });
+        }
+        if (i > 0) defs.push({ text: "⬆", tip: TIPS.up, fn: () => {
+          send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i - 1 });
+        } });
+        if (i < len - 1) defs.push({ text: "⬇", tip: TIPS.down, fn: () => {
+          send(panel, Commands.MOVE_PLAYLIST_ITEM, { url: v.link, index: i + 1 });
+        } });
       }
+      if (host) defs.push({ text: "✕", tip: TIPS.remove, color: "#c62828", fn: () => {
+        send(panel, Commands.REMOVE_PLAYLIST_ITEM, { index: i, link: v.link });
+      } });
     }
-    this.setButtons(slot, defs.slice(0, 4));
+    setButtons(panel, slot, defs);
   }
-
-  // Playlist mode: a video added while the player was locked, waiting after the playlist until the
-  // host approves (✓, it goes to the end) or rejects it (✕). Whoever added it can take it back.
-  // `w` is { v: video, id, name, p }.
-  fillWaitingRow(slot, w, host) {
+  function fillWaitingRow(panel, slot, w, host) {
     const v = w.v || {};
     const me = !!(window.user && w.id === window.user.id);
-    this.setStyle(slot.row, 'backgroundColor', '#4a3f1e');
-    this.setText(slot.title, v.title || this.tr('Untitled'), true);
-    const dur = v.duration ? this.timeCode(v.duration / 1000) : '';
-    this.setRowLines(slot, [this.tr('Waiting for the host to approve'), me ? this.tr('added by you') : this.tr('added by {name}', { name: w.name || this.tr('someone') })], dur);
-    this.setThumb(slot, v.thumbnail, v.link);
+    panel.setStyle(slot.row, "backgroundColor", "#4a3f1e");
+    panel.setText(slot.title, v.title || panel.tr("Untitled"), true);
+    const dur = v.duration ? timeCode(v.duration / 1e3) : "";
+    setRowLines(
+      panel,
+      slot,
+      [panel.tr("Waiting for the host to approve"), me ? panel.tr("added by you") : panel.tr("added by {name}", { name: w.name || panel.tr("someone") })],
+      dur
+    );
+    setThumb(panel, slot, v.thumbnail, v.link);
     const defs = [];
-    if (host) defs.push({ text: '✓', color: '#2e7d32', fn: () => this.send(Commands.APPROVE_VIDEO, v.link) });
-    if (host || me) defs.push({ text: '✕', color: '#c62828', fn: () => this.send(Commands.REJECT_VIDEO, v.link) });
-    this.setButtons(slot, defs);
+    if (host) defs.push({ text: "✓", tip: TIPS.approve, color: "#2e7d32", fn: () => {
+      send(panel, Commands.APPROVE_VIDEO, v.link);
+    } });
+    if (host || me) defs.push({ text: "✕", tip: host ? TIPS.reject : TIPS.takeBack, color: "#c62828", fn: () => {
+      send(panel, Commands.REJECT_VIDEO, v.link);
+    } });
+    setButtons(panel, slot, defs);
   }
-
-  // Karaoke: one singer in the queue. `s` is { id, name, v: video, a: approved }. A song added
-  // while the player was locked waits (a === false) until the host approves or rejects it.
-  fillSingerRow(slot, s, i, singers, host) {
+  function fillSingerRow(panel, slot, s, i, singers, host) {
     const me = !!(window.user && s.id === window.user.id);
     const v = s.v || {};
     const waiting = s.a === false;
-    this.setStyle(slot.row, 'backgroundColor', waiting ? '#4a3f1e' : me ? '#2e4a3a' : (i % 2 === 0 ? '#2a2a33' : '#31313c'));
-    this.setText(slot.title, `${i + 1}. ${s.name || this.tr('Someone')}${me ? ` (${this.tr('you')})` : ''}`, true);
-    const dur = v.duration ? this.timeCode(v.duration / 1000) : '';
-    this.setRowLines(slot, [`${waiting ? this.tr('Waiting for the host to approve') + ':  ' : this.tr('will sing') + ' '}${v.title || this.tr('a song')}`], dur);
-    this.setThumb(slot, v.thumbnail, v.link);
-
+    panel.setStyle(slot.row, "backgroundColor", waiting ? "#4a3f1e" : me ? "#2e4a3a" : i % 2 === 0 ? "#2a2a33" : "#31313c");
+    panel.setText(slot.title, `${i + 1}. ${s.name || panel.tr("Someone")}${me ? ` (${panel.tr("you")})` : ""}`, true);
+    const dur = v.duration ? timeCode(v.duration / 1e3) : "";
+    setRowLines(
+      panel,
+      slot,
+      [`${waiting ? panel.tr("Waiting for the host to approve") + ":  " : panel.tr("will sing") + " "}${v.title || panel.tr("a song")}`],
+      dur
+    );
+    setThumb(panel, slot, v.thumbnail, v.link);
     const defs = [];
     if (waiting) {
       if (host) {
-        defs.push({ text: '✓', color: '#2e7d32', fn: () => this.send(Commands.APPROVE_SINGER, s.id) });
-        defs.push({ text: '✕', color: '#c62828', fn: () => this.send(Commands.REMOVE_FROM_PLAYERS, s.id) });
+        defs.push({ text: "✓", tip: TIPS.approve, color: "#2e7d32", fn: () => {
+          send(panel, Commands.APPROVE_SINGER, s.id);
+        } });
+        defs.push({ text: "✕", tip: TIPS.reject, color: "#c62828", fn: () => {
+          send(panel, Commands.REMOVE_FROM_PLAYERS, s.id);
+        } });
       } else if (me) {
-        defs.push({ text: '✕ Leave', color: '#c62828', fn: () => this.send(Commands.REMOVE_FROM_PLAYERS, s.id) });
+        defs.push({ text: "✕ Leave", tip: TIPS.leave, color: "#c62828", fn: () => {
+          send(panel, Commands.REMOVE_FROM_PLAYERS, s.id);
+        } });
       }
     } else {
-      // The host can start any singer. Otherwise, while unlocked, only the next singer can start
-      // their own song, and only once nothing is playing, so nobody cuts into someone's song.
-      const p = this.core.player || {};
-      const next = singers.find(x => x.a !== false);
+      const p = panel.core.player || {};
+      const next = singers.find((x) => x.a !== false);
       const playing = !!(p.playlist && p.playlist.length);
-      if (host || (me && next === s && !p.locked && !playing)) {
-        defs.push({ text: '▶ Sing', color: '#2e7d32', fn: () => { this.stopPreview(true); this.send(Commands.PLAY_KARAOKE_TRACK, (host && next !== s) ? { userId: s.id } : null); } });
+      if (host || me && next === s && !p.locked && !playing) {
+        defs.push({
+          text: "▶ Sing",
+          tip: TIPS.startSong,
+          color: "#2e7d32",
+          fn: () => {
+            stopPreview(panel, true);
+            send(panel, Commands.PLAY_KARAOKE_TRACK, host && next !== s ? { userId: s.id } : null);
+          }
+        });
       }
       if (host || me) {
-        defs.push({ text: me ? '✕ Leave' : '✕', color: '#c62828', fn: () => this.send(Commands.REMOVE_FROM_PLAYERS, s.id) });
+        defs.push({ text: me ? "✕ Leave" : "✕", tip: me ? TIPS.leave : TIPS.removeSinger, color: "#c62828", fn: () => {
+          send(panel, Commands.REMOVE_FROM_PLAYERS, s.id);
+        } });
       }
     }
     if (host) {
-      if (i > 0) defs.push({ text: '⬆', fn: () => this.send(Commands.MOVE_SINGER, { userId: s.id, direction: 'up' }) });
-      if (i < singers.length - 1) defs.push({ text: '⬇', fn: () => this.send(Commands.MOVE_SINGER, { userId: s.id, direction: 'down' }) });
-    }
-    this.setButtons(slot, defs.slice(0, 4));
-  }
-
-  fillSearchRow(slot, v, host, inPlaylist) {
-    const added = !this.karaoke && inPlaylist && inPlaylist.has(v.link);
-    const waits = !this.karaoke && !added && !!this.waitingLinks && this.waitingLinks.has(v.link);
-    const previewing = this.karaoke && this.isPreviewing(v);
-    this.setStyle(slot.row, 'backgroundColor', previewing ? '#1e3a5f' : added ? '#1b3a2a' : '#2a2a33');
-    this.setText(slot.title, v.title || this.tr('Untitled'), true);
-    const channel = v.channel && v.channel.name ? v.channel.name : '';
-    const dur = typeof v.duration === 'number' && v.duration > 0 ? this.timeCode(v.duration / 1000) : '';
-    this.setRowLines(slot, [this.tr(previewing ? 'Previewing on your screen' : added ? 'In the playlist' : waits ? 'Waiting for the host' : ''), channel], dur);
-    this.setThumb(slot, v.thumbnail, v.link);
-
-    if (this.karaoke) {
-      const defs = [{
-        text: previewing ? '■ Stop' : '▶ Preview',
-        color: previewing ? '#c62828' : '#00838f',
-        fn: () => this.previewSong(v)
-      }];
-      if (!this.isInQueue()) defs.push({ text: '♪ Sing It', color: '#2e7d32', fn: () => this.singIt(v) });
-      this.setButtons(slot, defs);
-      return;
-    }
-    // A Tubi series is a list of episodes: they open in Lists, to pick from.
-    const media = window.MediaSources ? MediaSources.detect(v.link) : null;
-    if (media && media.type === 'tubi' && media.kind === 'series') {
-      this.setButtons(slot, [{ text: '▼ Episodes', color: '#6a1b9a', fn: () => this.showEpisodes(v.link) }]);
-      return;
-    }
-    // Adding stays on the results, so several can be added from one search.
-    // Play comes first, on the left, as in the playlist.
-    const defs = [];
-    if (host) defs.push({ text: '▶ Now', color: '#2e7d32', fn: () => { this.send(Commands.ADD_AND_PLAY, v); this.setTab('playlist'); } });
-    if (!added && !waits && (this.canAdd() || this.addWaits())) defs.push({ text: '+ Add', fn: () => this.addVideo(v) });
-    if (host) defs.push({ text: '▶| Next', fn: () => { this.send(Commands.ADD_AND_PLAY_NEXT, v); this.setStatus(`"${v.title}" plays next`); } });
-    this.setButtons(slot, defs);
-  }
-
-  // Lists tab: a saved list. Open shows its videos under it; Add All puts them all at the end of
-  // the playlist; Replace (host) makes it the playlist.
-  fillListRow(slot, list, host, canAdd) {
-    const data = this.listData.get(list.id) || { state: 'none' };
-    const open = this.openListId === list.id;
-    this.setStyle(slot.row, 'backgroundColor', open ? '#283593' : '#37474f');
-    const name = (data.state === 'ready' && data.title) || list.label;
-    // Each in its own tr(), so scripts/translate-i18n.js finds them.
-    const tagWord = list.isDefault ? this.tr('default') : list.shared ? this.tr('shared') : list.user ? this.tr('mine') : '';
-    // Open / Close beside it says whether it's open, so the name needs no marker.
-    const tag = tagWord ? ` (${tagWord})` : '';
-    this.setText(slot.title, `${name}${tag}`, true);
-    let sub;
-    if (data.state === 'loading') sub = this.tr('Loading...');
-    else if (data.state === 'error') sub = data.error;
-    else if (data.state === 'ready') {
-      const n = data.items.length;
-      sub = `${this.tr(n === 1 ? '{count} video' : '{count} videos', { count: n })}${data.truncated ? ` (${this.tr('the first ones')})` : ''}${data.skipped ? `, ${this.tr('{count} skipped', { count: data.skipped })}` : ''}`;
-      // Not all of it came. Read on this device, + All adds the episodes listed here; from the
-      // server, + All reads it again, so it may add more (or other) episodes.
-      if (data.partial) sub += ` (${data.device ? this.tr('incomplete: + All adds the ones listed') : this.tr('incomplete: some episodes may be missing')})`;
-    } else sub = this.tr('Press Open to see what is in it');
-    if (list.shared && list.by) sub += `  -  ${this.tr('saved by {name}', { name: list.by })}`;
-    this.setRowLines(slot, [sub], '');
-    const first = data.state === 'ready' && data.items[0];
-    this.setThumb(slot, first ? first.thumbnail : '', first ? first.link : '');
-
-    const defs = [{ text: open ? '▲ Close' : '▼ Open', color: '#455a64', fn: () => this.toggleList(list.id) }];
-    if (data.state === 'error') defs.push({ text: '↻ Retry', fn: () => this.requestList(list.id, true) });
-    else {
-      // While it's being read on this device, + All, Replace and Share wait for it.
-      const reading = this.readingHere(list.id);
-      if (canAdd && !reading) defs.push({ text: '+ All', fn: () => this.appendList(list.id) });
-      // A row has 4 buttons: a viewer's own list uses the last two for Share and Remove.
-      // A list read on this device (a Tubi series) is one the server may not be able to load.
-      if (host && !list.user && !data.device && !reading) defs.push({ text: '⇄ Replace', color: '#2e7d32', fn: () => this.replaceWithList(list.id) });
-    }
-    // Shared lists can be taken out by whoever may add (the host, or anyone while unlocked); a
-    // viewer's own list can be shared, or taken out again.
-    if (list.shared) {
-      if (canAdd) defs.push({ text: '✕', color: '#c62828', fn: () => this.unshareList(list) });
-    } else if (list.user) {
-      if (canAdd && data.state !== 'error' && !data.device && !this.readingHere(list.id)) defs.push({ text: '★ Share', color: '#6a1b9a', fn: () => this.shareList(list.id) });
-      defs.push({ text: '✕', color: '#c62828', fn: () => this.removeList(list.id) });
-    } else if (this.extraLists.some(l => l.id === list.id)) {
-      // One opened for this visit (a pasted link, a Tubi series from Browse) can be closed too.
-      defs.push({ text: '✕', color: '#c62828', fn: () => this.removeExtraList(list.id) });
-    }
-    // An incomplete list can be asked for again, beside Open, where the row has room (4 buttons).
-    if (data.state === 'ready' && data.partial && defs.length < slot.buttons.length) defs.splice(1, 0, { text: '↻ Retry', fn: () => this.requestList(list.id, true) });
-    this.setButtons(slot, defs);
-  }
-
-  // Lists tab: one video of the open list.
-  fillListItemRow(slot, entry, host, canAdd, inPlaylist) {
-    const v = entry.item;
-    const added = inPlaylist && inPlaylist.has(v.link);
-    const waits = !added && !!this.waitingLinks && this.waitingLinks.has(v.link);
-    this.setStyle(slot.row, 'backgroundColor', entry.index % 2 === 0 ? '#2a2a33' : '#31313c');
-    this.setText(slot.title, `    ${entry.index + 1}. ${v.title || this.tr('Untitled')}`, true);
-    const dur = v.duration ? this.timeCode(v.duration / 1000) : '';
-    this.setRowLines(slot, [this.tr(added ? 'In the playlist' : waits ? 'Waiting for the host' : ''), this.tr(this.sourceName(v.link))], dur);
-    this.setThumb(slot, v.thumbnail, v.link);
-
-    const defs = [];
-    if ((canAdd || this.addWaits()) && !added && !waits) defs.push({ text: '+ Add', fn: () => this.addVideo(v) });
-    if (host && added) {
-      // Already queued: play it where it is.
-      defs.push({ text: '▶', color: '#2e7d32', fn: () => {
-        const p = this.core.player;
-        const i = p && p.playlist ? p.playlist.findIndex(x => x.link === v.link) : -1;
-        if (i >= 0) this.send(Commands.SET_TRACK, { index: i, link: v.link });
+      if (i > 0) defs.push({ text: "⬆", tip: TIPS.up, fn: () => {
+        send(panel, Commands.MOVE_SINGER, { userId: s.id, direction: "up" });
       } });
-    } else if (host) {
-      defs.push({ text: '▶ Now', color: '#2e7d32', fn: () => { this.send(Commands.ADD_AND_PLAY, v); this.setStatus(`Playing "${v.title}"`); } });
-      defs.push({ text: '▶| Next', fn: () => { this.send(Commands.ADD_AND_PLAY_NEXT, v); this.setStatus(`"${v.title}" plays next`); } });
+      if (i < singers.length - 1) defs.push({ text: "⬇", tip: TIPS.down, fn: () => {
+        send(panel, Commands.MOVE_SINGER, { userId: s.id, direction: "down" });
+      } });
     }
-    this.setButtons(slot, defs);
+    setButtons(panel, slot, defs.slice(0, 4));
+  }
+  function fillSearchRow(panel, slot, v, host, inPlaylist) {
+    const added = !panel.karaoke && !!inPlaylist && inPlaylist.has(v.link);
+    const waits = !panel.karaoke && !added && !!panel.waitingLinks && panel.waitingLinks.has(v.link);
+    const previewing = panel.karaoke && isPreviewing(panel, v);
+    panel.setStyle(slot.row, "backgroundColor", previewing ? "#1e3a5f" : added ? "#1b3a2a" : "#2a2a33");
+    panel.setText(slot.title, v.title || panel.tr("Untitled"), true);
+    const channel = v.channel && v.channel.name ? v.channel.name : "";
+    const dur = typeof v.duration === "number" && v.duration > 0 ? timeCode(v.duration / 1e3) : "";
+    setRowLines(
+      panel,
+      slot,
+      [panel.tr(previewing ? "Previewing on your screen" : added ? "In the playlist" : waits ? "Waiting for the host" : ""), channel],
+      dur
+    );
+    setThumb(panel, slot, v.thumbnail, v.link);
+    if (panel.karaoke) {
+      const defs2 = [
+        {
+          text: previewing ? "■ Stop" : "▶ Preview",
+          tip: previewing ? TIPS.previewStop : TIPS.preview,
+          color: previewing ? "#c62828" : "#00838f",
+          fn: () => previewSong(panel, v)
+        }
+      ];
+      if (!isInQueue(panel)) defs2.push({ text: "♪ Sing It", tip: TIPS.sing, color: "#2e7d32", fn: () => singIt(panel, v) });
+      setButtons(panel, slot, defs2);
+      return;
+    }
+    const media = window.MediaSources ? MediaSources.detect(v.link) : null;
+    if (media && media.type === "tubi" && media.kind === "series") {
+      setButtons(panel, slot, [{ text: "▼ Episodes", tip: TIPS.episodes, color: "#6a1b9a", fn: () => showEpisodes(panel, v.link) }]);
+      return;
+    }
+    const defs = [];
+    if (host) {
+      defs.push({
+        text: "▶ Now",
+        tip: TIPS.rowPlay,
+        color: "#2e7d32",
+        fn: () => {
+          send(panel, Commands.ADD_AND_PLAY, v);
+          setTab(panel, "playlist");
+        }
+      });
+    }
+    if (!added && !waits && (canAdd(panel) || addWaits(panel))) defs.push({ text: "+ Add", tip: addWaits(panel) ? TIPS.rowAsk : TIPS.rowAdd, fn: () => addVideo(panel, v) });
+    if (host) {
+      defs.push({
+        text: "▶| Next",
+        tip: TIPS.rowNext,
+        fn: () => {
+          send(panel, Commands.ADD_AND_PLAY_NEXT, v);
+          panel.setStatus(`"${v.title}" plays next`);
+        }
+      });
+    }
+    setButtons(panel, slot, defs);
+  }
+  function fillListRow(panel, slot, list, host, allowAdd) {
+    const data = panel.listData.get(list.id) || { state: "none" };
+    const isOpen = panel.openListId === list.id;
+    panel.setStyle(slot.row, "backgroundColor", isOpen ? "#283593" : "#37474f");
+    const name = !list.room && data.state === "ready" && data.title || list.label;
+    const tagWord = list.isDefault ? panel.tr("default") : list.room ? panel.tr("temporary") : list.shared ? panel.tr("shared") : list.user ? panel.tr("mine") : "";
+    const tag = tagWord ? ` (${tagWord})` : "";
+    panel.setText(slot.title, `${name}${tag}`, true);
+    let sub;
+    if (data.state === "loading") sub = panel.tr("Loading...");
+    else if (data.state === "error") sub = data.error;
+    else if (data.state === "ready") {
+      const n = data.items.length;
+      sub = `${panel.tr(n === 1 ? "{count} video" : "{count} videos", { count: n })}${data.truncated ? ` (${panel.tr("the first ones")})` : ""}${data.skipped ? `, ${panel.tr("{count} skipped", { count: data.skipped })}` : ""}`;
+      if (data.partial) {
+        sub += ` (${data.device ? panel.tr("incomplete: + All adds the ones listed") : panel.tr("incomplete: some episodes may be missing")})`;
+      }
+    } else {
+      sub = panel.tr("Press Open to see what is in it");
+    }
+    if (list.room) sub += `  -  ${panel.tr("any host can remove it")}`;
+    if (list.shared && list.by) sub += `  -  ${panel.tr("saved by {name}", { name: list.by })}`;
+    setRowLines(panel, slot, [sub], "");
+    const first = data.state === "ready" && data.items[0];
+    setThumb(panel, slot, first ? first.thumbnail : "", first ? first.link : "");
+    const isDevice = data.state === "ready" && !!data.device;
+    const defs = [{ text: isOpen ? "▲ Close" : "▼ Open", tip: isOpen ? TIPS.listClose : TIPS.listOpen, color: "#455a64", fn: () => toggleList(panel, list.id) }];
+    if (data.state === "error") defs.push({ text: "↻ Retry", tip: TIPS.listRetry, fn: () => requestList(panel, list.id, true) });
+    else {
+      const reading = readingHere(panel, list.id);
+      if (allowAdd && !reading) defs.push({ text: "+ All", tip: TIPS.listAppend, fn: () => appendList(panel, list.id) });
+      if (host && !list.user && !isDevice && !reading) {
+        defs.push({ text: "⇄ Replace", tip: TIPS.listReplace, color: "#2e7d32", fn: () => replaceWithList(panel, list.id) });
+      }
+    }
+    if (list.shared) {
+      if (list.room ? host : allowAdd) defs.push({ text: "✕", tip: TIPS.listRemoveAll, color: "#c62828", fn: () => unshareList(panel, list) });
+    } else if (list.user) {
+      if (allowAdd && data.state !== "error" && !isDevice && !readingHere(panel, list.id)) {
+        defs.push({ text: "★ Share", tip: TIPS.listShare, color: "#6a1b9a", fn: () => shareList(panel, list.id) });
+      }
+      defs.push({ text: "✕", tip: TIPS.listRemove, color: "#c62828", fn: () => removeList(panel, list.id) });
+    } else if (panel.extraLists.some((l) => l.id === list.id)) {
+      defs.push({ text: "✕", tip: TIPS.listRemove, color: "#c62828", fn: () => removeExtraList(panel, list.id) });
+    }
+    if (data.state === "ready" && data.partial && defs.length < slot.buttons.length) {
+      defs.splice(1, 0, { text: "↻ Retry", tip: TIPS.listRetry, fn: () => requestList(panel, list.id, true) });
+    }
+    setButtons(panel, slot, defs);
+  }
+  function fillListItemRow(panel, slot, entry, host, allowAdd, inPlaylist) {
+    const v = entry.item;
+    const added = !!inPlaylist && inPlaylist.has(v.link);
+    const waits = !added && !!panel.waitingLinks && panel.waitingLinks.has(v.link);
+    panel.setStyle(slot.row, "backgroundColor", entry.index % 2 === 0 ? "#2a2a33" : "#31313c");
+    panel.setText(slot.title, `    ${entry.index + 1}. ${v.title || panel.tr("Untitled")}`, true);
+    const dur = v.duration ? timeCode(v.duration / 1e3) : "";
+    setRowLines(panel, slot, [panel.tr(added ? "In the playlist" : waits ? "Waiting for the host" : ""), panel.tr(sourceName(v.link))], dur);
+    setThumb(panel, slot, v.thumbnail, v.link);
+    const defs = [];
+    if ((allowAdd || addWaits(panel)) && !added && !waits) defs.push({ text: "+ Add", tip: addWaits(panel) ? TIPS.rowAsk : TIPS.rowAdd, fn: () => addVideo(panel, v) });
+    if (host && added) {
+      defs.push({
+        text: "▶",
+        tip: TIPS.rowPlay,
+        color: "#2e7d32",
+        fn: () => {
+          const p = panel.core.player;
+          const i = p && p.playlist ? p.playlist.findIndex((x) => x.link === v.link) : -1;
+          if (i >= 0) send(panel, Commands.SET_TRACK, { index: i, link: v.link });
+        }
+      });
+    } else if (host) {
+      defs.push({
+        text: "▶ Now",
+        tip: TIPS.rowPlay,
+        color: "#2e7d32",
+        fn: () => {
+          send(panel, Commands.ADD_AND_PLAY, v);
+          panel.setStatus(`Playing "${v.title}"`);
+        }
+      });
+      defs.push({
+        text: "▶| Next",
+        tip: TIPS.rowNext,
+        fn: () => {
+          send(panel, Commands.ADD_AND_PLAY_NEXT, v);
+          panel.setStatus(`"${v.title}" plays next`);
+        }
+      });
+    }
+    setButtons(panel, slot, defs);
   }
 
-  // Where a video is from, for the line under its title.
-  sourceName(link) {
-    const m = window.MediaSources ? MediaSources.detect(link) : null;
-    if (!m) return '';
-    if (m.drive) return 'Google Drive';
-    if (/dropbox/i.test(String(link))) return 'Dropbox';
-    if (/archive\.org/i.test(String(link))) return 'archive.org';
-    if (m.bilibili) return 'Bilibili';
-    return ({ youtube: 'YouTube', twitch: 'Twitch', twitchclip: 'Twitch clip', vimeo: 'Vimeo', vdoninja: 'VDO.Ninja', sdq: 'Screen share', hls: 'Stream', mpegts: 'Stream', file: 'File', radio: 'Radio', tubi: 'Tubi', bilibili: 'Bilibili', image: 'Image' })[m.type] || '';
+  // src/playlist-panel/render-list.ts
+  function isWaitingItem(item) {
+    return "waiting" in item && item.waiting === true;
   }
-};
-window.FirePlaylistPanel = FirePlaylistPanel;
+  function renderTabs(panel, playlist, list, hasPlaylist, onSearch, onLists) {
+    const waitingCount = panel.karaoke ? 0 : list.length - playlist.length;
+    const firstCount = `(${panel.karaoke ? list.length : playlist.length}${waitingCount ? `+${waitingCount}` : ""})`;
+    {
+      const lists = panel.karaoke ? null : getLists(panel);
+      const clean = (t) => String(t).replace(/[;:]/g, " ");
+      const up = (t) => clean(t).toLocaleUpperCase();
+      const choices = [`playlist:${up(`${panel.tr(panel.karaoke ? "Singers" : "Playlist")} ${firstCount}`)}`];
+      if (lists) choices.push(`lists:${up(`${panel.tr("Lists")}${lists.length ? ` (${lists.length})` : ""}`)}`);
+      const searchName = up(panel.tr(panel.karaoke ? "Search Songs" : "Search"));
+      choices.push(`search:${searchName}`);
+      panel.setText(
+        panel.searchNudgeBtn,
+        `${panel.tr(panel.karaoke ? "Press {search} above to find a song" : "Press {search} above to find a video", { search: searchName })}`,
+        true
+      );
+      const joined = choices.join(";");
+      if (panel.kitTabs && panel.kitTabsChoices !== joined) {
+        panel.kitTabsChoices = joined;
+        panel.kitTabs.choices = joined;
+      }
+      const v = onSearch ? "search" : onLists ? "lists" : "playlist";
+      if (panel.kitTabs && changed(panel, panel.kitTabs, "value", v)) panel.kitTabs.value = v;
+    }
+    const find = finding(panel);
+    panel.display(panel.kitTabs, !find);
+    panel.display(panel.tabsSpacer, !find);
+    panel.display(panel.findRow, find);
+    panel.display(panel.findBtn, !find && !onSearch && !onLists && hasPlaylist);
+    if (panel.nowBtn) {
+      panel.display(panel.nowBtn, !!(!find && !onSearch && hasPlaylist && (panel.tab !== "playlist" || list.length > pageSize())));
+    }
+    panel.display(panel.searchRow, onSearch);
+    const nudge = !panel.searchFound && !onSearch;
+    panel.display(panel.searchNudgeRow, nudge);
+    pulseSearchNudge(panel, nudge && panel.view === "main");
+    panel.display(panel.phoneCard, onSearch && !!panel.pasteCode);
+    panel.display(panel.searchToolsRow, onSearch);
+    const recent = panel.recentSearches;
+    (panel.recentBtns || []).forEach((btn, k) => {
+      panel.display(btn, k < recent.length);
+      if (k < recent.length) panel.setText(btn, recent[k], true);
+    });
+    panel.display(panel.recentLabel, recent.length > 0);
+    panel.display(panel.clearRecentBtn, recent.length > 0);
+    panel.display(panel.clearResultsBtn, onSearch && (panel.searchResults.length > 0 || panel.searchHidden > 0 || !!panel.searchTimer));
+  }
+  function renderRows(panel, player, playlist, list, listItemsForTab, host, onSearch, onLists) {
+    const size = pageSize();
+    const pages = Math.max(1, Math.ceil(listItemsForTab.length / size));
+    const start = Math.min(tabStart(panel), maxStart(listItemsForTab.length));
+    setTabStart(panel, start);
+    panel.setText(
+      panel.pageLabel,
+      listItemsForTab.length ? `${start + 1}-${Math.min(listItemsForTab.length, start + size)} / ${listItemsForTab.length}` : "0 / 0"
+    );
+    panel.display(panel.pageLabel, listItemsForTab.length > 0);
+    panel.display(panel.prevPageBtn, pages > 1);
+    panel.display(panel.nextPageBtn, pages > 1);
+    panel.display(panel.firstPageBtn, pages > 2);
+    panel.display(panel.lastPageBtn, pages > 2);
+    const allowAdd = canAdd(panel);
+    const inPlaylist = onLists || onSearch ? new Set(playlist.map((v) => v.link)) : null;
+    panel.waitingLinks = new Set(list.filter(isWaitingItem).map((v) => v.v && v.v.link));
+    const rows = panel.rows || [];
+    const find = finding(panel);
+    for (let k = 0; k < rows.length; k++) {
+      const slot = rows[k];
+      const i = start + k;
+      const v = k < size ? listItemsForTab[i] : null;
+      panel.display(slot.row, !!v);
+      if (!v) continue;
+      const isWait = !onLists && !onSearch && isWaitingItem(v);
+      if (slot.votes && (onLists || onSearch || panel.karaoke || isWait)) panel.display(slot.votes, false);
+      slot.isList = onLists && v.kind === "list";
+      if (onLists) {
+        const entry = v;
+        if (entry.kind === "list") fillListRow(panel, slot, entry.list, host, allowAdd);
+        else fillListItemRow(panel, slot, entry, host, allowAdd, inPlaylist);
+      } else if (onSearch) {
+        fillSearchRow(panel, slot, v, host, inPlaylist);
+      } else if (panel.karaoke) {
+        fillSingerRow(panel, slot, v, i, listItemsForTab, host);
+      } else if (isWait) {
+        fillWaitingRow(panel, slot, v, host);
+      } else {
+        fillPlaylistRow(panel, slot, v, find ? playlist.indexOf(v) : i, player, host);
+      }
+    }
+  }
+  function renderEmpty(panel, listItemsForTab, host, onSearch, onLists) {
+    let empty = "";
+    let literal = false;
+    const sharing = !listItemsForTab.length && onSearch && !panel.karaoke && panel.searchSource === "screen";
+    if (sharing) {
+      const name = { name: "YOURNAME" };
+      empty = [
+        panel.tr("To share your PC's screen, open this page on the PC, with {name} changed to a name of your own (it can be anything):", name),
+        SCREEN_SHARE_PUBLISH,
+        panel.tr("Then search here for that name, or paste this link with {name} changed to the same name:", name),
+        SCREEN_SHARE_WATCH
+      ].join("\n\n");
+      literal = true;
+    } else if (!listItemsForTab.length) {
+      if (onLists) {
+        empty = "No saved lists. Paste a YouTube playlist or a list of links into Search and choose ★ Save for Everyone or ☆ Save for Me.";
+      } else if (onSearch) {
+        empty = panel.karaoke ? panel.tr("Search for a song above, or paste a link.") : panel.tr("Search {site} above, or paste a YouTube, Twitch, Vimeo or video link.", { site: SEARCH_SOURCES[panel.searchSource].label });
+        literal = true;
+      } else if (panel.karaoke) {
+        empty = host ? "No singers yet. Use Search to pick a song and join the queue." : "No singers yet. Use Search to pick a song and join the queue. Whoever runs the karaoke should take over the player first: press the host name at the top, then Take Over.";
+      } else if (finding(panel) && panel.findQuery) {
+        empty = "Nothing in the playlist has those words.";
+      } else {
+        empty = "The playlist is empty. Use Search to add videos.";
+      }
+    }
+    panel.setText(panel.emptyLabel, empty, literal);
+    panel.display(panel.emptyLabel, !!empty);
+    if (empty && panel.emptyLabel) {
+      const icon = onLists ? "bookmark" : sharing ? "videocam" : onSearch ? "search" : panel.karaoke ? "mic" : finding(panel) ? "search" : "videocam";
+      if (changed(panel, panel.emptyLabel, "icon", icon)) panel.emptyLabel.icon = icon;
+    }
+    const noVideos = !(panel.core.player && panel.core.player.playlist || []).length;
+    panel.display(panel.emptyDefaultBtn, !onSearch && !onLists && !panel.karaoke && host && noVideos && !!panel.core.params.playlist);
+    panel.display(panel.madeWithRow, onSearch && !listItemsForTab.length);
+    const hidden = onSearch ? panel.searchHidden || 0 : 0;
+    if (hidden) {
+      panel.setText(
+        panel.hiddenNote,
+        panel.tr(
+          hidden === 1 ? "{count} result hidden: it is for adults, and this world does not allow those." : "{count} results hidden: they are for adults, and this world does not allow those.",
+          { count: hidden }
+        )
+      );
+    }
+    panel.display(panel.hiddenNote, hidden > 0);
+  }
+
+  // src/playlist-panel/render.ts
+  function renderSoon(panel) {
+    if (panel.renderTimer) return;
+    panel.renderTimer = setTimeout(() => {
+      panel.renderTimer = null;
+      try {
+        panel.render();
+      } catch (e) {
+        const err = e instanceof Error && e.stack ? e.stack : e;
+        console.warn("[PlaylistPanel] Redraw failed:", err);
+      }
+    }, 100);
+  }
+  function render(panel) {
+    if (!panel.built || !panel.visible) return;
+    const player = panel.core.player || {};
+    const playlist = player.playlist || [];
+    const host = isHost(panel);
+    if (panel.browseOffer && panel.siteBrowser && panel.browseOfferHost !== host) setBrowseOffer(panel, panel.browseOffer);
+    const hasPlaylist = playlist.length > 0;
+    const level = controlLevel(player);
+    renderHeader(panel, player, host, level);
+    const current = typeof player.currentTrack === "number" ? playlist[player.currentTrack] : void 0;
+    renderNowPlaying(panel, player, playlist, current, host, hasPlaylist);
+    const more = panel.view === "more";
+    const info = panel.view === "info";
+    const picking = panel.view === "lyrics";
+    panel.display(panel.mainView, !more && !info && !picking);
+    panel.display(panel.moreView, more);
+    panel.display(panel.infoView, info);
+    panel.display(panel.lyricsView, picking);
+    const song = lyricsSong(panel);
+    showLyricsList(panel, song);
+    panel.display(panel.backBtn, more || info || picking);
+    panel.display(panel.moreBtn, !more);
+    panel.display(panel.infoBtn, !info);
+    dropGoneReplacement(panel, playlist);
+    const r = panel.pendingReplacement;
+    panel.display(panel.noticeRow, !!r);
+    if (r) {
+      panel.setText(
+        panel.noticeLabel,
+        panel.tr(`Someone can't play "{original}". Replace it with "{alternative}"?`, {
+          original: r.original.title || "",
+          alternative: r.alternative.title || ""
+        })
+      );
+    }
+    panel.display(panel.replaceConfirmBtn, host);
+    panel.display(panel.updateRow, updateOffered(panel));
+    if (panel.previewRow) {
+      const pv = panel.core.previewVideo;
+      panel.display(panel.previewRow, !!pv);
+      if (pv) {
+        panel.setText(panel.previewLabel, panel.tr("Previewing on your screen: {title}", { title: pv.title || pv.link }), true);
+        panel.display(panel.previewSingBtn, !isInQueue(panel));
+      }
+    }
+    const seen = !!song && wantsLyrics(song, panel.core.lyrics, !!panel.karaoke);
+    const feed = followLyrics(panel, seen ? song : void 0);
+    const source = feed && feed.source;
+    const shown = song || current;
+    const shift = Number(shown && shown.lyrics && shown.lyrics.offset) || 0;
+    const timing = panel.tr("Lyrics timing: {seconds}s", { seconds: `${shift > 0 ? "+" : ""}${shift}` });
+    const shiftText = source ? `${source.from}  ·  ${timing}` : seen && source === null ? panel.tr("No timed lyrics were found for this song.") : timing;
+    panel.setText(panel.lyricsShiftLabel, shiftText, true);
+    panel.setText(panel.lyricsBarLabel, `♪ ${shiftText}`, true);
+    panel.display(panel.lyricsBar, panel.karaoke && seen);
+    panel.display(panel.previewLyricsRow, !!panel.core.previewVideo && seen);
+    renderMore(panel, player, host, hasPlaylist, level);
+    if (panel.karaoke && panel.tab === "lists") panel.tab = "playlist";
+    const onSearch = panel.tab === "search";
+    const onLists = panel.tab === "lists";
+    const searching = onSearch && !more;
+    panel.display(panel.nowCard, !searching);
+    panel.display(panel.controlsRow, !searching);
+    showSearchSource(panel);
+    panel.display(panel.searchSpinner, onSearch && !!panel.searchTimer);
+    renderPrompts(panel, host, onSearch);
+    const list = listItems(panel);
+    renderTabs(panel, playlist, list, hasPlaylist, onSearch, onLists);
+    const listItemsForTab = onLists ? listEntries(panel) : onSearch ? panel.searchResults : shownItems(panel);
+    renderRows(panel, player, playlist, list, listItemsForTab, host, onSearch, onLists);
+    renderEmpty(panel, listItemsForTab, host, onSearch, onLists);
+    showSourceGrid(panel, onSearch);
+    renderTip(panel);
+  }
+
+  // src/playlist-panel/placement-open.ts
+  async function toggle(panel, where) {
+    if (!panel.built && !panel.failed) console.log("[PlaylistPanel] Still building, will open when ready.");
+    await build(panel);
+    if (panel.destroyed) return;
+    if (panel.failed) {
+      if (typeof panel.core.playlistUnavailable === "function") {
+        panel.core.playlistUnavailable("failed");
+      } else {
+        console.warn("[PlaylistPanel] Cannot open the playlist panel: the panel failed to build.");
+      }
+      return;
+    }
+    let fresh = false;
+    if (where === "front" && !(panel.places && panel.places[where])) {
+      await panel.core.freshHeadPose();
+      if (panel.destroyed) return;
+      fresh = true;
+    } else if (where === "singer") {
+      await panel.core.freshHeadPose();
+      if (panel.destroyed) return;
+    }
+    let want = "home";
+    if (where && panel.places && panel.places[where]) want = where;
+    else if (where === "front" && frontPose(panel, true)) want = "front";
+    else if (where === "singer" && singerPose(panel)) want = "singer";
+    if (panel.dragWrites) await Promise.resolve(panel.dragWrites).catch(() => {
+    });
+    if (panel.destroyed) return;
+    if (panel.visible && panel.placement === want && want !== "front") return close(panel);
+    if (panel.visible && want === "front" && panel.placement === "front" && !lookedAway(panel)) return close(panel);
+    await place(panel, want, true, fresh);
+    if (!panel.visible) await open(panel);
+  }
+  async function open(panel, keepView) {
+    if (panel.destroyed) return;
+    panel.visible = true;
+    showContents(panel, true);
+    followPlayer(panel);
+    refresh(panel, false);
+    if (!keepView) {
+      panel.view = "main";
+      if (panel.tab !== "playlist" && !panel.searchWhileClosed) {
+        panel.tab = "playlist";
+        resetScroll(panel);
+      }
+    }
+    panel.searchWhileClosed = false;
+    const player = panel.core.player;
+    if (panel.tab === "playlist" && !panel.karaoke && player && typeof player.currentTrack === "number") {
+      panel.page = currentStart(panel);
+      resetScroll(panel);
+    }
+    panel.render();
+    if (panel.view === "info") showLog(panel);
+    if (panel.moverHidden && panel.places && panel.placement && panel.places[panel.placement]) await place(panel, panel.placement, false);
+    if (panel.moverHidden && panel.placement === "front") await place(panel, "front", false);
+    if (panel.moverHidden && panel.placement === "singer") await place(panel, "singer", false);
+    if (panel.moverHidden) await place(panel, "home", false);
+    await moveTo(panel, panel.shownPos);
+    if (panel.tickTimer !== null) clearInterval(panel.tickTimer);
+    panel.tickTimer = setInterval(() => updateTime(panel), 1e3);
+  }
+  async function close(panel) {
+    stopPreview(panel, true);
+    if (panel.siteBrowser || panel.browseOpening) closeBrowse(panel);
+    if (panel.donateWindow || panel.donateOpening) closeDonate(panel);
+    endPanelDrag(panel);
+    if (panel.held && panel.mover && typeof panel.mover.ReleaseGrab === "function") {
+      try {
+        await panel.mover.ReleaseGrab();
+      } catch (e) {
+      }
+    }
+    panel.held = false;
+    setKinematic(panel, true);
+    panel.visible = false;
+    hideTip(panel);
+    followPlayer(panel);
+    if (panel.tickTimer !== null) clearInterval(panel.tickTimer);
+    panel.tickTimer = null;
+    await moveTo(panel, panel.hiddenPos);
+    if (panel.dragWrites) await panel.dragWrites.catch(() => {
+    });
+    if (panel.mover) {
+      await setLocal(panel, panel.mover, new BS.Vector3(0, -1e3, 0), null);
+      panel.moverHidden = true;
+      stopDrift(panel);
+    }
+    if (!panel.visible) showContents(panel, false);
+  }
+  function showContents(panel, on) {
+    try {
+      panel.display(panel.themeRoot, on);
+      panel.display(panel.dragBar, on);
+    } catch (e) {
+      console.warn(`[PlaylistPanel] Could not ${on ? "show" : "hide"} the panel's contents:`, e);
+    }
+  }
+
+  // src/playlist-panel/drag-move.ts
+  function startPanelDrag(panel, e) {
+    if (panel.core.blocked || !panel.visible || panel.held || panel.placing || !panel.mover || panel.moverHidden || !panel.root) return;
+    const d = { busy: true, moved: false, yaw: null, at: Date.now(), grabs: panel.grabs || 0, trigger: panel.lastTrigger };
+    panel.panelDrag = d;
+    showGrip(panel);
+    d.pending = panel.dragWrites = Promise.resolve(panel.dragWrites).then(() => beginPanelDrag(panel, d, e)).catch(() => {
+    }).then(() => {
+      d.busy = false;
+    });
+  }
+  async function beginPanelDrag(panel, d, e) {
+    if (panel.panelDrag !== d) return;
+    const local = moverLocalPose(panel);
+    const r = panel.rootLocal;
+    if (!local || !r || !panel.mover || !panel.root) {
+      endPanelDrag(panel);
+      return;
+    }
+    const rotLocal = qRotate(r.q, local.pos);
+    const moverPos = [rotLocal[0] + r.pos[0], rotLocal[1] + r.pos[1], rotLocal[2] + r.pos[2]];
+    const moverQ = qMul(r.q, local.q);
+    d.start = { pos: moverPos.slice(), q: moverQ.slice() };
+    const metresPerPx = (panel.panelWidthM || 0) / panel.W;
+    const x = e && Number(e.clientX);
+    const bx = Number.isFinite(x) ? Math.max(0, Math.min(DRAG_BAR_W, x)) : DRAG_BAR_W / 2;
+    const grabOff = [Math.max(-0.5, Math.min(0.5, (bx - DRAG_BAR_W / 2) * metresPerPx)), panel.barY || 0, 0];
+    const rotGrab = qRotate(moverQ, grabOff);
+    const grab = [rotGrab[0] + moverPos[0], rotGrab[1] + moverPos[1], rotGrab[2] + moverPos[2]];
+    d.grabOff = grabOff;
+    const hand = panel.vr ? pickHand(panel, grab, d.trigger, d.at) : null;
+    if (hand && panel.handPoses && panel.handPoses[hand]) {
+      const h = panel.handPoses[hand];
+      d.mode = "hand";
+      d.hand = hand;
+      d.local = qRotate(qInv(h.q), [grab[0] - h.pos[0], grab[1] - h.pos[1], grab[2] - h.pos[2]]);
+    } else {
+      const head = panel.core.headPose();
+      if (!head || !head.position || !head.rotation) {
+        endPanelDrag(panel);
+        return;
+      }
+      const hp = v3(head.position);
+      const hq = q4(head.rotation);
+      const v = [grab[0] - hp[0], grab[1] - hp[1], grab[2] - hp[2]];
+      d.mode = "head";
+      const len = Math.hypot(v[0], v[1], v[2]);
+      d.dist = len > 1e-6 ? len : 0.3;
+      d.dir = len > 1e-6 ? qRotate(qInv(hq), [v[0] / len, v[1] / len, v[2] / len]) : [0, 0, 1];
+      ensureCatchPlane(panel).catch((err) => console.warn("[PlaylistPanel] Could not make the drag screen:", err));
+    }
+    console.log(`[PlaylistPanel] Dragging by the bar, following the ${d.mode === "hand" ? `${hand} hand` : "head and cursor"}.`);
+    const rootWas = { pos: r.pos.slice(), q: r.q.slice() };
+    const moverWas = { pos: local.pos.slice(), q: local.q.slice() };
+    const euler = (q) => qToEuler(q);
+    const vec = (p) => new BS.Vector3(p[0], p[1], p[2]);
+    const [root, mover] = await Promise.allSettled([
+      setLocal(panel, panel.root, new BS.Vector3(0, 0, 0), new BS.Vector3(0, 0, 0)),
+      setLocal(panel, panel.mover, vec(moverPos), euler(moverQ))
+    ]);
+    if (root.status === "fulfilled" && mover.status === "fulfilled") {
+      if (panel.panelDrag === d) d.timer = setInterval(() => dragTick(panel), 33);
+      return;
+    }
+    if (panel.held || (panel.grabs || 0) !== d.grabs) return;
+    console.warn("[PlaylistPanel] Could not start the drag, so the panel stays where it was.");
+    if (panel.panelDrag === d) endPanelDrag(panel);
+    const ok = (rs) => rs.every((x2) => x2.status === "fulfilled" && x2.value !== false);
+    const owned = () => !panel.held && (panel.grabs || 0) === d.grabs;
+    const pos = await Promise.allSettled([
+      setLocal(panel, panel.root, vec(rootWas.pos), null),
+      setLocal(panel, panel.mover, vec(moverWas.pos), null)
+    ]);
+    if (!owned()) return;
+    const rot = await Promise.allSettled([
+      setLocal(panel, panel.root, null, euler(rootWas.q)),
+      setLocal(panel, panel.mover, null, euler(moverWas.q))
+    ]);
+    if ((!ok(pos) || !ok(rot)) && owned()) panel.placement = null;
+  }
+  function dragTick(panel) {
+    const d = panel.panelDrag;
+    if (!d || d.busy || panel.destroyed || !d.grabOff) return;
+    const head = panel.core.headPose();
+    const hp = head && head.position ? v3(head.position) : null;
+    let target;
+    let plane = null;
+    if (d.mode === "hand") {
+      const h = panel.handPoses && d.hand ? panel.handPoses[d.hand] : void 0;
+      if (!h || !d.local) return;
+      const rh = qRotate(h.q, d.local);
+      target = [rh[0] + h.pos[0], rh[1] + h.pos[1], rh[2] + h.pos[2]];
+    } else {
+      if (!hp || !head || !head.rotation || !d.dir || d.dist == null) return;
+      const hq = q4(head.rotation);
+      const rd = qRotate(hq, d.dir);
+      target = [hp[0] + rd[0] * d.dist, hp[1] + rd[1] * d.dist, hp[2] + rd[2] * d.dist];
+      if (panel.catchPlane) {
+        const rp = qRotate(hq, [0, 0, CATCH_DEPTH_M]);
+        plane = { pos: [rp[0] + hp[0], rp[1] + hp[1], rp[2] + hp[2]], q: hq, head: { pos: hp, q: hq } };
+      }
+    }
+    if (hp) {
+      const dx = target[0] - hp[0];
+      const dz = target[2] - hp[2];
+      if (Math.hypot(dx, dz) > 0.05) d.yaw = Math.atan2(dx, dz) * 180 / Math.PI;
+    }
+    if (d.yaw == null) d.yaw = 0;
+    const yaw = d.yaw;
+    const q = qEuler([0, yaw, 0]);
+    const rg = qRotate(q, d.grabOff);
+    const pos = [target[0] - rg[0], target[1] - rg[1], target[2] - rg[2]];
+    const last = d.last;
+    const still = !!last && Math.hypot(pos[0] - last.pos[0], pos[1] - last.pos[1], pos[2] - last.pos[2]) < 2e-3 && Math.abs(yaw - last.yaw) < 0.5;
+    if (still && !plane) return;
+    d.busy = true;
+    const writes = [];
+    if (!still && panel.mover) {
+      d.moved = true;
+      const at = { pos, yaw };
+      const base = last ? { pos: last.pos, q: qEuler([0, last.yaw, 0]) } : d.start;
+      const posChanged = !base || Math.hypot(pos[0] - base.pos[0], pos[1] - base.pos[1], pos[2] - base.pos[2]) >= 2e-3;
+      const dot = base ? Math.min(1, Math.abs(q[0] * base.q[0] + q[1] * base.q[1] + q[2] * base.q[2] + q[3] * base.q[3])) : 0;
+      const rotChanged = !base || 2 * Math.acos(dot) * 180 / Math.PI >= 0.5;
+      const mark = (hasChanged) => {
+        if (hasChanged && (panel.grabs || 0) === d.grabs) panel.placement = "moved";
+      };
+      writes.push(
+        setLocal(panel, panel.mover, new BS.Vector3(pos[0], pos[1], pos[2]), new BS.Vector3(0, yaw, 0), () => mark(posChanged)).then(
+          () => {
+            d.last = at;
+            mark(posChanged || rotChanged);
+          },
+          (err) => {
+            d.last = null;
+            if (err && typeof err === "object" && err.fvpStep === "euler") mark(posChanged);
+            throw err;
+          }
+        )
+      );
+    }
+    if (plane && panel.catchPlane) {
+      const targetPlane = plane;
+      writes.push(
+        setLocal(
+          panel,
+          panel.catchPlane,
+          new BS.Vector3(targetPlane.pos[0], targetPlane.pos[1], targetPlane.pos[2]),
+          qToEuler(targetPlane.q)
+        ).then(
+          () => {
+            d.plane = targetPlane;
+          },
+          (err) => {
+            d.plane = null;
+            throw err;
+          }
+        )
+      );
+    }
+    d.pending = panel.dragWrites = Promise.allSettled(writes).then(() => {
+      d.busy = false;
+    });
+  }
+  async function ensureCatchPlane(panel) {
+    if (panel.catchPlane || panel.catchMaking) return;
+    const UIClass = BS.UI || BS.BanterUI;
+    if (!UIClass) return;
+    panel.catchMaking = true;
+    let go = null;
+    try {
+      const k = CATCH_W_M / (CATCH_PX / 100);
+      go = await new BS.GameObject({
+        name: "FireVPlayer_PlaylistDragScreen",
+        localPosition: new BS.Vector3(0, -1e3, 0),
+        localScale: new BS.Vector3(k, k, k)
+      }).Async();
+      if (panel.destroyed) {
+        try {
+          if (go.Destroy) go.Destroy();
+        } catch (e) {
+        }
+        return;
+      }
+      panel.catchPlane = go;
+      const ui = new UIClass(new BS.Vector2(CATCH_PX, CATCH_PX), false);
+      const catchUi = await go.AddComponent(ui) || ui;
+      if (panel.destroyed) {
+        try {
+          if (go.Destroy) go.Destroy();
+        } catch (e) {
+        }
+        return;
+      }
+      if (typeof catchUi.SetBackgroundColor === "function") catchUi.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
+      const el = await catchUi.CreateVisualElement();
+      el.SetStyles({ width: "100%", height: "100%", backgroundColor: "rgba(0, 0, 0, 0.01)" });
+      const m = CATCH_W_M / CATCH_PX;
+      if (el.OnMouseMove) {
+        el.OnMouseMove((e) => {
+          const d = panel.panelDrag;
+          const pl = d && d.plane;
+          if (!d || d.mode !== "head" || !pl) return;
+          const x = e && Number(e.clientX);
+          const y = e && Number(e.clientY);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+          const rw = qRotate(pl.q, [(x - CATCH_PX / 2) * m, -(y - CATCH_PX / 2) * m, 0]);
+          const w = [rw[0] + pl.pos[0], rw[1] + pl.pos[1], rw[2] + pl.pos[2]];
+          const v = [w[0] - pl.head.pos[0], w[1] - pl.head.pos[1], w[2] - pl.head.pos[2]];
+          const len = Math.hypot(v[0], v[1], v[2]);
+          if (len < 1e-6) return;
+          d.dir = qRotate(qInv(pl.head.q), [v[0] / len, v[1] / len, v[2] / len]);
+        });
+      }
+      if (el.OnMouseDown) {
+        el.OnMouseDown((e) => {
+          if (e && e.button) return;
+          const d = panel.panelDrag;
+          if (d && d.mode === "head" && Date.now() - d.at > 300) endPanelDrag(panel);
+        });
+      }
+      if (typeof el.OnWheel === "function") {
+        el.OnWheel((e) => {
+          const d = panel.panelDrag;
+          const dy = e && Number(e.deltaY);
+          if (!d || d.mode !== "head" || !Number.isFinite(dy) || !dy || d.dist == null) return;
+          d.dist = Math.max(0.4, Math.min(15, d.dist * Math.pow(1.1, -Math.sign(dy))));
+        });
+      }
+    } catch (err) {
+      if (go) {
+        try {
+          if (go.Destroy) go.Destroy();
+        } catch (e) {
+        }
+      }
+      if (panel.catchPlane === go) panel.catchPlane = null;
+      throw err;
+    } finally {
+      panel.catchMaking = false;
+    }
+  }
+  function endPanelDrag(panel) {
+    const d = panel.panelDrag;
+    if (!d) return;
+    panel.panelDrag = null;
+    panel.dragEndedAt = Date.now();
+    if (d.timer) clearInterval(d.timer);
+    showGrip(panel);
+    Promise.resolve(panel.dragWrites).then(() => {
+      const next = panel.panelDrag;
+      if (panel.destroyed || !panel.catchPlane || next && next.mode === "head") return;
+      const plane = panel.catchPlane;
+      return setLocal(panel, plane, new BS.Vector3(0, -1e3, 0), null).catch((err) => {
+        const now = panel.panelDrag;
+        if (panel.catchPlane !== plane || now && now.mode === "head") return;
+        console.warn("[PlaylistPanel] Could not hide the drag screen, so it is made again next time:", err);
+        panel.catchPlane = null;
+        try {
+          if (plane.Destroy) plane.Destroy();
+        } catch (e) {
+        }
+      });
+    }).catch(() => {
+    });
+    if (d.moved && d.last) {
+      const f = (n) => n.toFixed(2);
+      console.log(
+        `[PlaylistPanel] Dragged to ${f(d.last.pos[0])} ${f(d.last.pos[1])} ${f(d.last.pos[2])}, facing ${Math.round(d.last.yaw)} degrees.`
+      );
+    }
+  }
+
+  // src/playlist-panel/drag-hands.ts
+  function localUid(panel) {
+    const scene = panel.core.banterScene && panel.core.banterScene();
+    return scene && scene.localUser && scene.localUser.uid || window.user && window.user.id || null;
+  }
+  async function setupHandMarkers(panel) {
+    const scene = panel.core.banterScene && panel.core.banterScene();
+    const uid = localUid(panel);
+    const PN = BS.PN || BS.PropertyName;
+    if (!scene || !uid || typeof scene.LegacyAttachObject !== "function" || !PN) return;
+    if (!panel.onHandUserLeft && typeof scene.On === "function") {
+      const onLeft = (e) => {
+        if (e && e.detail && e.detail.isLocal) removeHandMarkers(panel);
+      };
+      const onJoined = (e) => {
+        if (!(e && e.detail && e.detail.isLocal) || panel.destroyed) return;
+        if (panel.handRejoinTimer) clearTimeout(panel.handRejoinTimer);
+        panel.handRejoinTimer = setTimeout(
+          () => setupHandMarkers(panel).catch((err) => console.warn("[PlaylistPanel] Could not follow the hands:", err)),
+          5e3
+        );
+      };
+      panel.onHandUserLeft = onLeft;
+      panel.onHandUserJoined = onJoined;
+      scene.On("user-left", panel.onHandUserLeft);
+      scene.On("user-joined", panel.onHandUserJoined);
+    }
+    removeHandMarkers(panel);
+    const gen = panel.handGen;
+    const LAP = BS.LegacyAttachmentPosition || {};
+    await new Promise((resolve) => setTimeout(resolve, 1e3));
+    const sides = [
+      ["left", LAP.LEFT_HAND !== void 0 ? LAP.LEFT_HAND : 2],
+      ["right", LAP.RIGHT_HAND !== void 0 ? LAP.RIGHT_HAND : 3]
+    ];
+    for (const [side, attach] of sides) {
+      if (panel.destroyed || panel.handGen !== gen) return;
+      let go = null;
+      try {
+        go = await new BS.GameObject({ name: `FireVPlayer_PlaylistHand_${side}` }).Async();
+        if (panel.destroyed || panel.handGen !== gen) {
+          try {
+            if (go.Destroy) go.Destroy();
+          } catch (e) {
+          }
+          return;
+        }
+        panel.handMarkers.push(go);
+        await scene.LegacyAttachObject(go, uid, attach);
+        if (panel.destroyed || panel.handGen !== gen) return;
+        (panel.handSides || (panel.handSides = /* @__PURE__ */ new Map())).set(go, side);
+        watchHands(panel);
+      } catch (e) {
+        console.warn(`[PlaylistPanel] Could not follow the ${side} hand:`, e);
+        if (go) {
+          panel.handMarkers = (panel.handMarkers || []).filter((m) => m !== go);
+          try {
+            if (typeof go.Destroy === "function") go.Destroy();
+          } catch (x) {
+          }
+        }
+      }
+    }
+    console.log("[PlaylistPanel] Following the hands, for dragging the panel.");
+  }
+  function watchHands(panel) {
+    const PN = BS.PN || BS.PropertyName;
+    const on = !!panel.visible && !panel.destroyed;
+    const watched = panel.handsWatched || (panel.handsWatched = /* @__PURE__ */ new Set());
+    if (!on) panel.handPoses = {};
+    for (const go of panel.handMarkers || []) {
+      const side = panel.handSides && panel.handSides.get(go);
+      if (!side || !PN || typeof go.WatchTransform !== "function" || watched.has(go) === on) continue;
+      if (on) watched.add(go);
+      else watched.delete(go);
+      const gen = panel.handGen;
+      const watch = go.WatchTransform.bind(go);
+      Promise.resolve().then(
+        () => watch(on ? [PN.position, PN.rotation] : [], (t) => {
+          if (panel.handGen === gen && watched.has(go) && t && t.position && t.rotation) {
+            panel.handPoses[side] = { pos: v3(t.position), q: q4(t.rotation) };
+          }
+        })
+      ).catch((e) => {
+        if (!on) return;
+        watched.delete(go);
+        console.warn(`[PlaylistPanel] Could not follow the ${side} hand:`, e);
+      });
+    }
+  }
+  function removeHandMarkers(panel) {
+    panel.handGen = (panel.handGen || 0) + 1;
+    if (panel.panelDrag && panel.panelDrag.mode === "hand") endPanelDrag(panel);
+    for (const go of panel.handMarkers || []) {
+      try {
+        if (go && typeof go.Destroy === "function") go.Destroy();
+      } catch (e) {
+      }
+    }
+    panel.handMarkers = [];
+    panel.handPoses = {};
+    panel.handSides = /* @__PURE__ */ new Map();
+    panel.handsWatched = /* @__PURE__ */ new Set();
+  }
+  function watchButtons(panel) {
+    const scene = panel.core.banterScene && panel.core.banterScene();
+    if (!scene || panel.onButtonPressed) return;
+    const sideOf = (d) => {
+      const HS = BS.HandSide;
+      if (HS && d.side === HS.LEFT) return "left";
+      if (HS && d.side === HS.RIGHT) return "right";
+      if (d.side === "left" || d.side === "right") return d.side;
+      return null;
+    };
+    const isTrigger = (d) => !!(BS.ButtonType && BS.ButtonType.TRIGGER !== void 0 && d.button === BS.ButtonType.TRIGGER);
+    const onPressed = (e) => {
+      const d = e && e.detail;
+      if (!d) return;
+      if (!panel.loggedButton) {
+        panel.loggedButton = true;
+        console.log("[PlaylistPanel] First controller button event:", JSON.stringify(d));
+      }
+      const side = sideOf(d);
+      if (!side || !isTrigger(d)) return;
+      panel.lastTrigger = { side, at: Date.now() };
+      const drag = panel.panelDrag;
+      if (drag && drag.mode === "hand" && drag.hand === side && Date.now() - drag.at > 400) endPanelDrag(panel);
+    };
+    panel.onButtonPressed = onPressed;
+    panel.onButtonReleased = () => {
+    };
+    try {
+      if (scene.On) {
+        scene.On("button-pressed", panel.onButtonPressed);
+        scene.On("button-released", panel.onButtonReleased);
+      }
+    } catch (e) {
+    }
+  }
+  function pickHand(panel, grab, t = panel.lastTrigger, at = Date.now()) {
+    const poses = panel.handPoses || {};
+    if (t && at - t.at < 800 && (t.side === "left" || t.side === "right")) return poses[t.side] ? t.side : null;
+    let best = null;
+    let bestDot = -2;
+    const sides = ["left", "right"];
+    for (const side of sides) {
+      const h = poses[side];
+      if (!h) continue;
+      const f = qRotate(h.q, [0, 0, 1]);
+      const v = [grab[0] - h.pos[0], grab[1] - h.pos[1], grab[2] - h.pos[2]];
+      const len = Math.hypot(v[0], v[1], v[2]) || 1;
+      const dot = (f[0] * v[0] + f[1] * v[1] + f[2] * v[2]) / len;
+      if (dot > bestDot) {
+        bestDot = dot;
+        best = side;
+      }
+    }
+    return best;
+  }
+
+  // src/playlist-panel/drag-bar.ts
+  async function buildDragBar(panel) {
+    const UIClass = BS.UI || BS.BanterUI;
+    if (!UIClass || !panel.mover) return;
+    const s = (panel.panelWidthM || 0) / (panel.W / 100);
+    panel.barObj = await withTimeout(
+      new BS.GameObject({
+        name: "FireVPlayer_PlaylistDragBar",
+        parent: panel.mover,
+        localPosition: new BS.Vector3(0, panel.barY || 0, 0),
+        localScale: new BS.Vector3(s, s, s)
+      }).Async(),
+      15e3,
+      "Creating the drag bar object"
+    );
+    checkAlive(panel);
+    const ui = new UIClass(new BS.Vector2(DRAG_BAR_W, DRAG_BAR_H), false);
+    const barUi = await withTimeout(panel.barObj.AddComponent(ui), 15e3, "Adding the drag bar UI") || ui;
+    checkAlive(panel);
+    if (typeof barUi.SetBackgroundColor === "function") barUi.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
+    const bar = panel.dragBar = await barUi.CreateVisualElement();
+    bar.SetStyles({
+      display: "flex",
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      width: "100%",
+      height: "100%",
+      backgroundColor: "rgba(0, 0, 0, 0)"
+    });
+    panel.dragGrip = await barUi.CreateVisualElement(bar);
+    panel.dragGrip.SetStyles({ width: "340px", height: "18px", borderRadius: "9px", backgroundColor: DRAG_GRIP_IDLE });
+    if (typeof bar.OnMouseDown !== "function") return;
+    bar.OnMouseDown((e) => {
+      if (e && e.button) return;
+      if (Date.now() - (panel.dragEndedAt || 0) < 400) return;
+      if (panel.panelDrag) {
+        endPanelDrag(panel);
+        return;
+      }
+      startPanelDrag(panel, e);
+    });
+    if (typeof bar.OnMouseEnter === "function" && typeof bar.OnMouseLeave === "function") {
+      bar.OnMouseEnter(() => {
+        panel.barHover = true;
+        showGrip(panel);
+      });
+      bar.OnMouseLeave(() => {
+        panel.barHover = false;
+        showGrip(panel);
+      });
+    }
+    watchButtons(panel);
+    panel.core.isVR().then((vr) => {
+      panel.vr = vr;
+      if (panel.destroyed) return;
+      if (vr) return setupHandMarkers(panel);
+      return ensureCatchPlane(panel);
+    }).catch((e) => console.warn("[PlaylistPanel] Could not follow the hands, so a drag in VR follows the head:", e));
+    watchMover(panel);
+    console.log("[PlaylistPanel] The bar under the panel drags it.");
+  }
+  function showGrip(panel) {
+    const c = panel.panelDrag ? themeColour(panel, "accent") : panel.barHover ? DRAG_GRIP_HOVER : DRAG_GRIP_IDLE;
+    try {
+      if (panel.dragGrip) panel.dragGrip.SetStyles({ backgroundColor: c });
+    } catch (e) {
+    }
+  }
+
+  // src/playlist-panel/build-common.ts
+  var GREY = "#455a64";
+  function checkAlive(panel) {
+    if (panel.destroyed) throw new Error("Panel destroyed during build");
+  }
+
+  // src/playlist-panel/build-objects.ts
+  async function buildObjects(panel) {
+    const p = panel.core.params;
+    const screenPos = vec3(p.position, [0, 0, 0]);
+    const screenRot = vec3(p.rotation, [0, 0, 0]);
+    const screenScale = vec3(p.scale, [1, 1, 1]);
+    const panelScale = parseFloat(String(p["playlist-panel-scale"] || "")) || 1;
+    const panelWidthM = panel.panelWidthM = 1.4 * (panel.W / 1e3) * panelScale;
+    const worldPos = vec3(p["playlist-panel-position"], null);
+    const offset = worldPos || vec3(p["playlist-panel-offset"], [screenScale[0] * 0.5 + 0.1 + panelWidthM * 0.5, 0, 0.15]);
+    const rot = vec3(p["playlist-panel-rotation"], worldPos ? screenRot : [0, -20, 0]);
+    console.log("[PlaylistPanel] Building...");
+    panel.root = await withTimeout(
+      new BS.GameObject({
+        name: "FireVPlayer_PlaylistRoot",
+        localPosition: worldPos ? new BS.Vector3(0, 0, 0) : toUnityPos(screenPos),
+        localEulerAngles: worldPos ? new BS.Vector3(0, 0, 0) : toUnityEuler(screenRot)
+      }).Async(),
+      15e3,
+      "Creating the panel root object"
+    );
+    checkAlive(panel);
+    panel.rootLocal = poseOf(worldPos ? [0, 0, 0] : toUnityPos(screenPos), worldPos ? [0, 0, 0] : toUnityEuler(screenRot));
+    const UIClass = BS.UI || BS.BanterUI;
+    const panelHeightM = panelWidthM * panel.H / panel.W;
+    const barHalf = DRAG_BAR_H / 2 * panelWidthM / panel.W;
+    const barBelow = 92e-4 + barHalf;
+    panel.handleDrop = panelHeightM / 2 + Math.max(0.13, barBelow + barHalf + 0.014 + 0.045);
+    panel.barY = panel.handleDrop - panelHeightM / 2 - barBelow;
+    const moverRot = toUnityEuler(rot);
+    const centre = toUnityPos(offset);
+    const down = qRotate(qEuler(moverRot), [0, -panel.handleDrop, 0]);
+    panel.home = {
+      rootLocalPos: worldPos ? new BS.Vector3(0, 0, 0) : toUnityPos(screenPos),
+      rootLocalRot: worldPos ? new BS.Vector3(0, 0, 0) : toUnityEuler(screenRot),
+      moverPos: new BS.Vector3(centre.x + down[0], centre.y + down[1], centre.z + down[2]),
+      moverRot
+    };
+    panel.places = {};
+    const rowRot = (n) => {
+      const raw = p[`button-${n}-rotation`];
+      return vec3(!raw || raw === "0 0 0" ? p.rotation : raw, [0, 0, 0]);
+    };
+    for (const n of panel.core.extraButtonRowNumbers || []) {
+      const placeItem = fixedPlace(panel, `playlist-panel-${n}-position`, `playlist-panel-${n}-rotation`, rowRot(n));
+      if (placeItem) panel.places[`row${n}`] = placeItem;
+    }
+    const singerPlace = fixedPlace(panel, "singer-panel-position", "singer-panel-rotation", screenRot);
+    if (singerPlace) panel.places.singer = singerPlace;
+    panel.moverHidden = true;
+    panel.placement = "home";
+    panel.shownPos = new BS.Vector3(0, panel.handleDrop, 0);
+    panel.hiddenPos = new BS.Vector3(0, -1e3, 0);
+    panel.mover = await withTimeout(
+      new BS.GameObject({
+        name: "FireVPlayer_PlaylistMover",
+        parent: panel.root,
+        localPosition: new BS.Vector3(0, -1e3, 0),
+        // out of sight until opened (moverHidden)
+        localEulerAngles: panel.home.moverRot
+      }).Async(),
+      15e3,
+      "Creating the panel mover object"
+    );
+    checkAlive(panel);
+    const s = panelWidthM / (panel.W / 100);
+    panel.panelObj = await withTimeout(
+      new BS.GameObject({
+        name: "FireVPlayer_PlaylistPanel",
+        parent: panel.mover,
+        localPosition: panel.hiddenPos,
+        localScale: new BS.Vector3(s, s, s)
+      }).Async(),
+      15e3,
+      "Creating the panel object"
+    );
+    checkAlive(panel);
+    const ui = new UIClass(new BS.Vector2(panel.W, panel.H), false);
+    panel.ui = await withTimeout(panel.panelObj.AddComponent(ui), 15e3, "Adding the UI panel component") || ui;
+    checkAlive(panel);
+    console.log("[PlaylistPanel] UI panel added, creating elements...");
+    if (typeof panel.ui.SetBackgroundColor === "function") {
+      panel.ui.SetBackgroundColor(new BS.Vector4(0, 0, 0, 0));
+    }
+    if (typeof panel.ui.CreateKitButton !== "function") throw new Error("This app has no UI Kit");
+    if (panel.i18n) {
+      try {
+        console.log(
+          `[PlaylistPanel] Device language: ${navigator.language} (${(navigator.languages || []).join(", ")}), saved: ${localStorage.getItem("fvpLanguage") || "none"}, using ${FvpI18n.savedLanguage()}.`
+        );
+      } catch (e) {
+      }
+      try {
+        await withTimeout(panel.i18n.use(FvpI18n.savedLanguage()), 8e3, "Loading the panel language");
+      } catch (e) {
+        panel.i18n.cancel();
+        console.warn("[PlaylistPanel] Staying in English:", e);
+      }
+    }
+  }
+
+  // src/playlist-panel/build-header.ts
+  async function buildHeader(panel, rootEl, row) {
+    const header = await row(rootEl);
+    panel.titleLabel = await label(panel, header, panel.karaoke ? "Fire-V-Player Karaoke" : "Fire-V-Player", {
+      fontSize: "26px",
+      fontWeight: "bold",
+      flexShrink: 0
+    });
+    panel.versionLabel = await label(panel, header, "", {
+      fontSize: "18px",
+      color: "#888888",
+      marginLeft: "12px",
+      flexGrow: 1,
+      flexShrink: 1,
+      minWidth: "0px",
+      whiteSpace: "nowrap",
+      overflow: "hidden",
+      textOverflow: "ellipsis"
+    });
+    panel.hostChip = tip(panel, await button(panel, header, "", () => setView(panel, panel.view === "more" ? "main" : "more"), {
+      backgroundColor: "#2e7d32",
+      maxWidth: "340px",
+      flexShrink: 1,
+      minWidth: "0px",
+      kitSize: "lg"
+    }), TIPS.host);
+    const headIcon = { backgroundColor: GREY, round: true, kitSize: "lg", marginLeft: "6px" };
+    panel.backBtn = tip(panel, await button(panel, header, "↩ Back", () => setView(panel, "main"), {
+      kitSize: "lg",
+      kitVariant: "primary",
+      marginLeft: "6px"
+    }), TIPS.back);
+    panel.display(panel.backBtn, false);
+    panel.infoBtn = tip(panel, await button(
+      panel,
+      header,
+      "ⓘ",
+      () => setView(panel, panel.view === "info" ? "main" : "info"),
+      Object.assign({}, headIcon, { kitVariant: "secondary" })
+    ), TIPS.info);
+    panel.moreBtn = tip(panel, await button(
+      panel,
+      header,
+      "@settings",
+      () => setView(panel, panel.view === "more" ? "main" : "more"),
+      Object.assign({}, headIcon, { backgroundColor: "#2e7d32", kitVariant: "secondary" })
+    ), TIPS.more);
+    tip(panel, await button(panel, header, "✕", () => {
+      close(panel);
+    }, Object.assign({}, headIcon, { marginLeft: "14px", kitVariant: "ghost" })), TIPS.close);
+  }
+
+  // src/playlist-panel/build-now-playing.ts
+  function addProgressSeek(panel, el) {
+    if (typeof el.OnMouseDown !== "function") return;
+    const canSeek = () => {
+      const p = panel.core.player;
+      return !panel.core.blocked && isHost(panel) && !!p && !!p.playlist && p.playlist.length > 0 && trackLength(panel) > 0;
+    };
+    const song = () => {
+      const p = panel.core.player;
+      const v = p && p.playlist && typeof p.currentTrack === "number" ? p.playlist[p.currentTrack] : void 0;
+      return v ? `${panel.trackPlays || 0}|${p.currentTrack}|${v.link}` : null;
+    };
+    const stillOn = () => canSeek() && song() === panel.dragSong;
+    const cancel = () => {
+      panel.dragSeek = null;
+      updateTime(panel);
+    };
+    const at = (e) => {
+      const x = e && Number.isFinite(e.clientX) ? e.clientX : 0;
+      const f = Math.min(1, Math.max(0, x / progressWidth(panel)));
+      const range = liveRange(panel);
+      if (range) return range.start + f * (range.end - range.start);
+      const d = trackLength(panel);
+      return Math.min(f * d, Math.max(0, d - 1));
+    };
+    const show = (t) => {
+      const range = liveRange(panel);
+      if (range) {
+        setTimeText(panel, panel.core.liveTimeText(t, range, (s) => timeCode(s)));
+        panel.setStyle(panel.progInner, "width", `${livePercent(t, range)}%`);
+        return;
+      }
+      const d = trackLength(panel);
+      setTimeText(panel, `${timeCode(t)} / ${timeCode(d)}`);
+      panel.setStyle(panel.progInner, "width", `${Math.round(t / d * 200) / 2}%`);
+    };
+    const finish = () => {
+      if (panel.dragSeek == null) return;
+      const t = panel.dragSeek;
+      if (!stillOn()) {
+        cancel();
+        return;
+      }
+      panel.dragSeek = null;
+      const range = liveRange(panel);
+      if (range && panel.core.atLivePoint(t, range)) {
+        goLive(panel);
+        return;
+      }
+      send(panel, Commands.SET_TIME, t);
+      panel.setStatus(range ? `Going to ${timeCode(range.end - t)} before live` : `Seeking to ${timeCode(t)}`);
+    };
+    el.OnMouseDown((e) => {
+      if (e && e.button) return;
+      if (!canSeek()) {
+        if (!panel.core.blocked && !isHost(panel)) panel.setStatus("Only the host can seek.");
+        return;
+      }
+      panel.dragSong = song();
+      panel.dragSeek = at(e);
+      show(panel.dragSeek);
+    });
+    if (el.OnMouseMove) {
+      el.OnMouseMove((e) => {
+        if (panel.dragSeek == null) return;
+        if (!stillOn()) {
+          cancel();
+          return;
+        }
+        panel.dragSeek = at(e);
+        show(panel.dragSeek);
+      });
+    }
+    if (el.OnMouseUp) {
+      el.OnMouseUp((e) => {
+        if (panel.dragSeek != null && stillOn()) panel.dragSeek = at(e);
+        finish();
+      });
+    }
+    if (el.OnMouseLeave) {
+      el.OnMouseLeave(() => finish());
+    }
+  }
+  async function buildNowPlaying(panel, rootEl, row) {
+    const nowCard = panel.nowCard = await div(panel, rootEl, {
+      display: "flex",
+      flexDirection: "column",
+      flexShrink: 0,
+      backgroundColor: "#23232d",
+      borderRadius: "14px",
+      paddingLeft: "14px",
+      paddingRight: "14px",
+      paddingTop: "10px",
+      paddingBottom: "12px",
+      marginTop: "8px"
+    });
+    panel.nowTitle = await label(panel, nowCard, "Connecting...", {
+      fontSize: "26px",
+      whiteSpace: "nowrap",
+      overflow: "hidden",
+      textOverflow: "ellipsis"
+    });
+    panel.nowSong = await label(panel, nowCard, "", {
+      fontSize: "22px",
+      color: "#b3e5fc",
+      whiteSpace: "nowrap",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      marginTop: "2px",
+      display: "none"
+    });
+    const progRow = await div(panel, nowCard, { display: "flex", flexDirection: "row", alignItems: "center", marginTop: "4px" });
+    panel.timeLabel = await label(panel, progRow, "", {
+      fontSize: "20px",
+      color: "#cccccc",
+      width: `${TIME_WIDTH}px`,
+      flexShrink: 0,
+      whiteSpace: "nowrap"
+    });
+    const progHit = panel.progHit = await div(panel, progRow, {
+      width: `${panel.W - PROGRESS_SPARE}px`,
+      height: "36px",
+      flexShrink: 0,
+      marginLeft: "10px",
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "center"
+    });
+    const bar = panel.ui.CreateKitProgressBar(progHit);
+    bar.size = "md";
+    bar.tone = "accent";
+    bar.SetStyles({ flexShrink: 0 });
+    panel.progInner = { fvpProgress: bar };
+    addProgressSeek(panel, progHit);
+    const controls = panel.controlsRow = await row(rootEl, { marginTop: "6px" });
+    const sym = { minWidth: "64px", kitSize: "lg", kitIconSize: "lg", marginRight: "6px" };
+    const symBtn = (text, fn, styles) => button(panel, controls, text, fn, Object.assign({}, sym, styles || {}));
+    panel.prevTrackBtn = tip(panel, await symBtn("|◀", () => changeTrack(panel, -1)), TIPS.previous);
+    if (panel.karaoke) {
+      panel.restartBtn = tip(panel, await symBtn("|◀", () => {
+        stopPreview(panel, true);
+        send(panel, Commands.RESTART_SONG);
+      }), TIPS.restart);
+    }
+    panel.rewBtn = tip(panel, await symBtn("◀◀", () => panel.core.back()), () => isHost(panel) && !panel.karaoke ? TIPS.backAll : TIPS.backMe);
+    panel.pauseBtn = tip(panel, await symBtn("❚❚", () => {
+      send(panel, Commands.TOGGLE_PAUSE);
+    }), () => panel.core.player && panel.core.player.paused ? TIPS.play : TIPS.pause);
+    panel.ffBtn = tip(panel, await symBtn("▶▶", () => panel.core.forward()), () => isHost(panel) && !panel.karaoke ? TIPS.forwardAll : TIPS.forwardMe);
+    panel.nextTrackBtn = tip(panel, await symBtn("▶|", () => changeTrack(panel, 1)), TIPS.next);
+    if (panel.karaoke) {
+      panel.stopBtn = tip(panel, await symBtn(
+        "■",
+        () => {
+          stopPreview(panel, true);
+          send(panel, Commands.STOP);
+        },
+        { backgroundColor: "#c62828" }
+      ), TIPS.stop);
+    }
+    tip(panel, await symBtn("↻", () => panel.core.reloadScreen(), { backgroundColor: "#5d4037" }), TIPS.reload);
+    if (!panel.karaoke) {
+      panel.repeatBtn = tip(panel, await symBtn("@fvp:repeat-one", () => toggleRepeat(panel), { display: "none" }), () => panel.core.player && panel.core.player.repeat ? TIPS.repeatOff : TIPS.repeat);
+    }
+    panel.goLiveBtn = tip(panel, await symBtn("Go Live", () => goLive(panel), { backgroundColor: "#c62828", display: "none" }), TIPS.goLive);
+    await div(panel, controls, { flexGrow: 1 });
+    const vol = { backgroundColor: GREY, kitSize: "lg", kitIconSize: "lg" };
+    tip(panel, await button(panel, controls, "@fvp:volume-down", () => {
+      panel.core.volume(false);
+      panel.renderSoon();
+    }, vol), TIPS.volumeDown);
+    panel.volLabel = await label(panel, controls, "", { fontSize: "24px", width: "56px", textAlign: "center" });
+    panel.volSlider = kitSlider(panel, controls, (v) => panel.core.setOwnVolume(v));
+    if (panel.volSlider) panel.display(panel.volLabel, false);
+    tip(panel, await button(panel, controls, "@volume-up", () => {
+      panel.core.volume(true);
+      panel.renderSoon();
+    }, vol), TIPS.volumeUp);
+    panel.muteBtn = tip(panel, await button(panel, controls, "@volume-off", () => {
+      panel.core.mute();
+      panel.renderSoon();
+    }, vol), () => panel.core.params.mute === "true" ? TIPS.unmute : TIPS.mute);
+  }
+
+  // src/playlist-panel/build-prompts.ts
+  async function buildPrompts(panel, rootEl, row) {
+    panel.noticeRow = await row(rootEl, {
+      marginTop: "6px",
+      backgroundColor: "#4e342e",
+      borderRadius: "10px",
+      paddingLeft: "10px",
+      paddingRight: "6px"
+    });
+    panel.noticeLabel = await label(panel, panel.noticeRow, "", { fontSize: "18px", flexGrow: 1, flexShrink: 1, whiteSpace: "normal" });
+    panel.replaceConfirmBtn = tip(panel, await button(panel, panel.noticeRow, "⇄ Replace", () => confirmReplace(panel), { backgroundColor: "#2e7d32" }), TIPS.replace);
+    tip(panel, await button(panel, panel.noticeRow, "✕", () => dismissReplace(panel), { backgroundColor: "#c62828" }), TIPS.replaceNo);
+    panel.updateRow = await row(rootEl, {
+      display: "none",
+      marginTop: "6px",
+      backgroundColor: "#1e3a5f",
+      borderRadius: "10px",
+      paddingLeft: "10px",
+      paddingRight: "6px"
+    });
+    await label(panel, panel.updateRow, "The player has been updated. Update yours now? You stay in the space, and the video restarts on your screen only.", {
+      fontSize: "18px",
+      flexGrow: 1,
+      flexShrink: 1,
+      whiteSpace: "normal"
+    });
+    tip(panel, await button(panel, panel.updateRow, "Update Now", () => {
+      updateNow(panel);
+    }, { backgroundColor: "#2e7d32" }), TIPS.updateNow);
+    tip(panel, await button(panel, panel.updateRow, "✕", () => updateLater(panel), { backgroundColor: "#c62828" }), TIPS.updateLater);
+    if (panel.karaoke) {
+      panel.previewRow = await row(rootEl, {
+        display: "none",
+        marginTop: "6px",
+        backgroundColor: "#1e3a5f",
+        borderRadius: "10px",
+        paddingLeft: "10px",
+        paddingRight: "6px",
+        paddingTop: "4px",
+        paddingBottom: "4px"
+      });
+      panel.previewLabel = await label(panel, panel.previewRow, "", {
+        fontSize: "18px",
+        flexGrow: 1,
+        flexShrink: 1,
+        whiteSpace: "nowrap",
+        overflow: "hidden",
+        textOverflow: "ellipsis"
+      });
+      tip(panel, await button(panel, panel.previewRow, "◀◀", () => panel.core.back()), TIPS.backMe);
+      tip(panel, await button(panel, panel.previewRow, "▶▶", () => panel.core.forward()), TIPS.forwardMe);
+      panel.previewSingBtn = tip(panel, await button(
+        panel,
+        panel.previewRow,
+        "♪ Sing It",
+        () => {
+          if (panel.core.previewVideo) singIt(panel, panel.core.previewVideo);
+        },
+        { backgroundColor: "#2e7d32" }
+      ), TIPS.sing);
+      tip(panel, await button(panel, panel.previewRow, "■ Stop", () => stopPreview(panel), { backgroundColor: "#c62828" }), TIPS.previewStop);
+    }
+    const pickLyrics = () => {
+      openLyricsList(panel).catch((e) => console.warn("[PlaylistPanel] Could not open the list of lyrics:", e));
+    };
+    if (panel.karaoke) {
+      panel.lyricsBar = await row(rootEl, {
+        display: "none",
+        marginTop: "6px",
+        backgroundColor: "#1e3a5f",
+        borderRadius: "10px",
+        paddingLeft: "10px",
+        paddingRight: "6px",
+        paddingTop: "4px",
+        paddingBottom: "4px"
+      });
+      panel.lyricsBarLabel = await label(panel, panel.lyricsBar, "", { fontSize: "20px", flexGrow: 1, flexShrink: 1 });
+      tip(panel, await button(panel, panel.lyricsBar, "Sooner 0.25s", () => setLyrics(panel, { shift: -0.25 })), TIPS.sooner);
+      tip(panel, await button(panel, panel.lyricsBar, "Later 0.25s", () => setLyrics(panel, { shift: 0.25 })), TIPS.later);
+      tip(panel, await button(panel, panel.lyricsBar, "Other lyrics", () => setLyrics(panel, { next: true }), { backgroundColor: "#1565c0" }), TIPS.otherLyrics);
+      tip(panel, await button(panel, panel.lyricsBar, "Pick lyrics", pickLyrics, { backgroundColor: "#1565c0" }), TIPS.pickLyrics);
+      panel.previewLyricsRow = await row(rootEl, {
+        display: "none",
+        marginTop: "2px",
+        backgroundColor: "#1e3a5f",
+        borderRadius: "10px",
+        paddingLeft: "10px",
+        paddingRight: "6px",
+        paddingTop: "4px",
+        paddingBottom: "4px"
+      });
+      await label(panel, panel.previewLyricsRow, "Everyone sees them like this when you sing it.", { fontSize: "18px", flexGrow: 1, flexShrink: 1, whiteSpace: "normal" });
+      tip(panel, await button(panel, panel.previewLyricsRow, "Sooner 2s", () => setLyrics(panel, { shift: -2 })), TIPS.sooner);
+      tip(panel, await button(panel, panel.previewLyricsRow, "Later 2s", () => setLyrics(panel, { shift: 2 })), TIPS.later);
+      tip(panel, await button(panel, panel.previewLyricsRow, "Reset", () => setLyrics(panel, { reset: true })), TIPS.resetLyrics);
+    }
+    panel.listPromptRow = await div(panel, rootEl, {
+      display: "none",
+      flexDirection: "column",
+      flexShrink: 0,
+      marginTop: "6px",
+      backgroundColor: "#1a237e",
+      borderRadius: "10px",
+      paddingLeft: "12px",
+      paddingRight: "8px",
+      paddingTop: "6px",
+      paddingBottom: "6px"
+    });
+    panel.listPromptLabel = await label(panel, panel.listPromptRow, "", { fontSize: "20px", whiteSpace: "normal" });
+    const promptBtns = await row(panel.listPromptRow, { marginTop: "4px", flexWrap: "wrap" });
+    panel.promptReplaceBtn = tip(panel, await button(panel, promptBtns, "⇄ Replace Playlist", () => answerListPrompt(panel, "replace"), { backgroundColor: "#2e7d32" }), TIPS.listReplace);
+    panel.promptAppendBtn = tip(panel, await button(panel, promptBtns, "+ Add All to End", () => answerListPrompt(panel, "append")), TIPS.listAppend);
+    panel.promptShareBtn = tip(panel, await button(panel, promptBtns, "★ Save for Everyone", () => answerListPrompt(panel, "share"), { backgroundColor: "#6a1b9a" }), TIPS.listShare);
+    panel.promptSaveBtn = tip(panel, await button(panel, promptBtns, "☆ Save for Me", () => answerListPrompt(panel, "save"), { backgroundColor: "#4a148c" }), TIPS.listSave);
+    panel.promptVideoBtn = tip(panel, await button(panel, promptBtns, "+ Just This Video", () => answerListPrompt(panel, "video")), TIPS.listVideo);
+    tip(panel, await button(panel, promptBtns, "✕ Cancel", () => answerListPrompt(panel, null), { backgroundColor: GREY }), TIPS.listCancel);
+    panel.browseOfferRow = await div(panel, rootEl, {
+      display: "none",
+      flexDirection: "row",
+      alignItems: "center",
+      flexShrink: 0,
+      marginTop: "6px",
+      backgroundColor: "#004d40",
+      borderRadius: "10px",
+      paddingLeft: "12px",
+      paddingRight: "8px",
+      paddingTop: "6px",
+      paddingBottom: "6px"
+    });
+    panel.browseOfferLabel = await label(panel, panel.browseOfferRow, "", {
+      fontSize: "20px",
+      flexGrow: 1,
+      flexShrink: 1,
+      whiteSpace: "nowrap",
+      overflow: "hidden",
+      textOverflow: "ellipsis"
+    });
+    panel.browseNowBtn = tip(panel, await button(panel, panel.browseOfferRow, "▶ Now", () => {
+      addBrowseOffer(panel, true);
+    }, { backgroundColor: "#2e7d32" }), TIPS.rowPlay);
+    panel.browseAddBtn = tip(panel, await button(panel, panel.browseOfferRow, "+ Add", () => {
+      addBrowseOffer(panel, false);
+    }), () => panel.karaoke ? TIPS.sing : addWaits(panel) ? TIPS.rowAsk : TIPS.rowAdd);
+    panel.browseEpisodesBtn = tip(panel, await button(
+      panel,
+      panel.browseOfferRow,
+      "▼ Episodes",
+      () => {
+        if (panel.browseOffer && panel.browseOffer.kind === "album") addBrowseOffer(panel, false);
+        else showEpisodes(panel, panel.browseOffer && panel.browseOffer.link);
+      },
+      { backgroundColor: "#6a1b9a" }
+    ), () => panel.browseOffer && panel.browseOffer.kind === "album" ? TIPS.songs : TIPS.episodes);
+    tip(panel, await button(panel, panel.browseOfferRow, "✕", () => setBrowseOffer(panel, null), { backgroundColor: GREY }), TIPS.hide);
+  }
+
+  // src/playlist-panel/build-search.ts
+  async function buildSearch(panel, row) {
+    panel.searchRow = await row(panel.mainView, { marginTop: "4px" });
+    const searchHint = panel.karaoke ? "Search for a song to sing, or paste a video link" : "Search YouTube, or paste a YouTube / Twitch / Vimeo / video link";
+    panel.searchField = await textField(panel, panel.searchRow, searchHint, (v) => {
+      panel.searchQuery = v;
+    }, () => doSearch(panel), true);
+    await buildSourceButton(panel, panel.searchRow);
+    panel.browseBtn = tip(panel, await button(panel, panel.searchRow, "@fvp:web Browse", () => {
+      toggleBrowse(panel);
+    }, { backgroundColor: "#00838f" }), () => panel.siteBrowser || panel.browseOpening ? TIPS.browseClose : TIPS.browse);
+    panel.searchSpinner = panel.ui.CreateKitSpinner(panel.searchRow);
+    panel.searchSpinner.size = "lg";
+    panel.searchSpinner.tone = "accent";
+    panel.searchSpinner.SetStyles({ display: "none", flexShrink: 0, marginLeft: "4px", marginRight: "10px" });
+    panel.searchGoBtn = tip(panel, await button(panel, panel.searchRow, "@search Search", () => doSearch(panel), { backgroundColor: "#1565c0" }), TIPS.search);
+    panel.moveBrowseBtn = tip(panel, await button(panel, panel.searchRow, "⇄ Move Browser", () => moveBrowse(panel), { backgroundColor: "#00838f" }), TIPS.browseMove);
+    panel.display(panel.moveBrowseBtn, false);
+    tip(panel, await button(panel, panel.searchRow, "☎ Phone", () => askPasteCode(panel), { backgroundColor: "#6a1b9a" }), TIPS.phone);
+    const scene = panel.core.banterScene();
+    if (SPEAK_ENABLED && scene && typeof scene.StartTTS === "function" && typeof scene.StopTTS === "function") {
+      panel.speakBtn = tip(panel, await button(panel, panel.searchRow, "Speak", () => toggleSpeech(panel), { backgroundColor: "#ad1457" }), TIPS.speak);
+    }
+    if (panel.searchQuery) setSearchText(panel, panel.searchQuery);
+  }
+  async function buildPhoneCard(panel, row) {
+    panel.phoneCard = await div(panel, panel.mainView, {
+      display: "none",
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      flexShrink: 0,
+      marginTop: "10px",
+      backgroundColor: "#311b4f",
+      borderRadius: "16px",
+      borderWidth: "3px",
+      borderColor: "#ab47bc",
+      paddingTop: "14px",
+      paddingBottom: "14px",
+      paddingLeft: "18px",
+      paddingRight: "18px"
+    });
+    panel.phoneQrEl = await div(panel, panel.phoneCard, { flexShrink: 0, backgroundColor: "#ffffff", marginRight: "28px" });
+    panel.phoneQrBoxes = [];
+    const phoneText = await div(panel, panel.phoneCard, { display: "flex", flexDirection: "column", alignItems: "center", flexShrink: 1 });
+    panel.phoneScanLabel = await label(panel, phoneText, "Scan this with your phone, or go to", { fontSize: "28px", color: "#e1bee7" });
+    panel.phoneUrlLabel = tip(panel, await link(
+      panel,
+      phoneText,
+      "",
+      () => panel.pasteCode ? `${panel.core.getProtocol()}://${panel.core.hostUrl}/p/${panel.pasteCode}` : null,
+      { fontSize: "46px", fontWeight: "bold", color: "#80deea", marginTop: "4px" }
+    ), TIPS.phoneLink);
+    await label(panel, phoneText, "and enter this code:", { fontSize: "28px", color: "#e1bee7", marginTop: "8px" });
+    panel.phoneCodeLabel = await label(panel, phoneText, "", {
+      fontSize: "96px",
+      fontWeight: "bold",
+      color: "rgb(255, 255, 255)",
+      marginTop: "4px",
+      backgroundColor: "rgb(0, 0, 0)",
+      borderRadius: "14px",
+      paddingLeft: "28px",
+      paddingRight: "28px"
+    });
+    const phoneFoot = await row(phoneText, { marginTop: "10px" });
+    panel.phoneExpiryLabel = await label(panel, phoneFoot, "", { fontSize: "22px", color: "#bbbbbb", marginRight: "16px" });
+    tip(panel, await button(panel, phoneFoot, "✓ Done", () => hidePasteCode(panel), { backgroundColor: "#455a64" }), TIPS.phoneDone);
+  }
+  async function buildSearchTools(panel, row) {
+    panel.searchToolsRow = await row(panel.mainView, { flexWrap: "wrap", overflow: "hidden" });
+    if (panel.karaoke) {
+      const options = Array.isArray(panel.core.karaokeSearchOptions) ? panel.core.karaokeSearchOptions : ["karaoke", "lyrics", "zoom karaoke", "edkara", "silence"];
+      panel.searchOptionChips = options.map((option) => tip(panel, kitChip(panel, panel.searchToolsRow, option, () => searchOption(panel, option), "add", "add"), String(option).trim().toLowerCase() === "silence" ? TIPS.again : TIPS.word));
+    }
+    panel.recentLabel = await label(panel, panel.searchToolsRow, "Recent:", {
+      fontSize: "18px",
+      color: "#bbbbbb",
+      marginLeft: "8px",
+      marginRight: "2px",
+      flexShrink: 0
+    });
+    panel.recentBtns = [];
+    for (let k = 0; k < 5; k++) {
+      const idx = k;
+      const chip = tip(panel, kitChip(
+        panel,
+        panel.searchToolsRow,
+        "",
+        () => {
+          const q = panel.recentSearches[idx];
+          if (!q) return;
+          setSearchText(panel, q);
+          doSearch(panel);
+        },
+        "filter",
+        "schedule"
+      ), TIPS.again);
+      chip.SetStyles({ maxWidth: "200px", overflow: "hidden" });
+      panel.recentBtns.push(chip);
+    }
+    panel.clearRecentBtn = tip(panel, kitChip(panel, panel.searchToolsRow, "Clear", () => clearRecent(panel), "danger", "close"), TIPS.clearRecent);
+    panel.clearResultsBtn = tip(panel, kitChip(panel, panel.searchToolsRow, "Clear Results", () => clearResults(panel), "danger", "close"), TIPS.clearResults);
+    panel.sourceWarning = await label(panel, panel.mainView, "", {
+      display: "none",
+      color: "#ffd54f",
+      fontSize: "18px",
+      textAlign: "center",
+      whiteSpace: "normal",
+      flexShrink: 0,
+      marginTop: "4px"
+    });
+    for (const chip of [...panel.recentBtns, panel.clearRecentBtn, panel.clearResultsBtn]) {
+      chip.SetStyles({ marginTop: "2px", marginBottom: "2px" });
+    }
+  }
+
+  // src/playlist-panel/build-list.ts
+  async function buildPageNav(panel, parent) {
+    const pageBtn = { marginLeft: "2px", marginRight: "2px", round: true, kitSize: "md", kitVariant: "outline" };
+    panel.nowBtn = panel.karaoke ? null : tip(panel, await button(
+      panel,
+      parent,
+      "◉ Now",
+      () => showCurrent(panel),
+      Object.assign({}, pageBtn, { round: false, kitVariant: "secondary", kitIconSize: "md", marginRight: "6px" })
+    ), TIPS.now);
+    panel.firstPageBtn = tip(panel, await button(panel, parent, "⇤", () => changePage(panel, -Infinity), pageBtn), TIPS.firstPage);
+    panel.prevPageBtn = tip(panel, await button(panel, parent, "‹", () => changePage(panel, -1), pageBtn), TIPS.prevPage);
+    panel.pageLabel = await label(panel, parent, "1 / 1", { fontSize: "19px", width: "104px", textAlign: "center", flexShrink: 0 });
+    panel.nextPageBtn = tip(panel, await button(panel, parent, "›", () => changePage(panel, 1), pageBtn), TIPS.nextPage);
+    panel.lastPageBtn = tip(panel, await button(panel, parent, "⇥", () => changePage(panel, Infinity), pageBtn), TIPS.lastPage);
+  }
+  async function makeRow(panel, parent) {
+    const w = await div(panel, parent, {
+      display: "flex",
+      flexDirection: "row",
+      alignItems: "center",
+      flexShrink: 0,
+      paddingLeft: "8px",
+      paddingRight: "6px",
+      paddingTop: "5px",
+      paddingBottom: "5px",
+      marginBottom: "4px",
+      borderRadius: "12px"
+    });
+    w.fvpKitRow = true;
+    w.fvpNoTheme = true;
+    const thumb = await div(panel, w, {
+      width: "112px",
+      height: "63px",
+      flexShrink: 0,
+      borderRadius: "8px",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center"
+    });
+    thumb.SetStyles({ backgroundColor: "rgb(0, 0, 0)" });
+    const thumbIcon = panel.ui.CreateKitIcon(thumb);
+    thumbIcon.size = "lg";
+    thumbIcon.tone = "muted";
+    thumbIcon.SetStyles({ display: "none" });
+    const info = await div(panel, w, {
+      display: "flex",
+      flexDirection: "column",
+      flexGrow: 1,
+      flexShrink: 1,
+      minWidth: "0px",
+      marginLeft: "14px",
+      marginRight: "6px",
+      overflow: "hidden"
+    });
+    const cut = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
+    const title = await label(panel, info, "", Object.assign({ fontSize: "20px" }, cut));
+    const line = await div(panel, info, { display: "flex", flexDirection: "row", alignItems: "center", marginTop: "3px" });
+    const sub = await label(panel, line, "", Object.assign({ fontSize: "17px", color: "#aaaaaa", flexGrow: 1, flexShrink: 1, minWidth: "0px" }, cut));
+    const meta = await label(panel, line, "", { fontSize: "19px", color: "#cccccc", flexShrink: 0, marginLeft: "12px", whiteSpace: "nowrap" });
+    const votes = panel.ui.CreateKitCountPill(w);
+    votes.icon = "thumb-up";
+    votes.size = "md";
+    votes.interactive = false;
+    votes.SetStyles({ flexShrink: 0, marginLeft: "6px", marginRight: "6px", display: "none" });
+    const slot = { row: w, thumb, thumbIcon, title, sub, meta, votes, buttons: [], actions: [], tips: [] };
+    for (let b = 0; b < (panel.karaoke ? 4 : 5); b++) {
+      const idx = b;
+      const btn = tip(panel, await button(
+        panel,
+        w,
+        "",
+        () => {
+          const fn = slot.actions[idx];
+          if (fn) fn();
+        },
+        { kitSize: "md", marginLeft: "3px", marginRight: "3px" }
+      ), () => slot.tips[idx] || "");
+      slot.buttons.push(btn);
+    }
+    panel.display(w, false);
+    return slot;
+  }
+  function setRowLines(panel, slot, parts, dur) {
+    panel.setText(slot.sub, parts.filter(Boolean).join("  -  "), true);
+    panel.setText(slot.meta, dur || "", true);
+  }
+  async function growRows(panel) {
+    if (panel.growing || !panel.rows || !panel.listCol) return;
+    panel.growing = true;
+    try {
+      while (!panel.destroyed && panel.rows.length < LIST_WINDOW) {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        if (panel.destroyed) return;
+        for (let k = 0; k < ROW_CHUNK && panel.rows.length < LIST_WINDOW; k++) {
+          panel.rows.push(await makeRow(panel, panel.listCol));
+        }
+        panel.renderSoon();
+      }
+    } catch (e) {
+      if (!panel.destroyed) console.warn(`[PlaylistPanel] Stopped adding list rows at ${panel.rows.length}:`, e);
+    } finally {
+      panel.growing = false;
+    }
+  }
+  function resetScroll(panel) {
+    if (!panel.listCol) return;
+    panel.display(panel.listCol, false);
+    if (panel.scrollTimer) clearTimeout(panel.scrollTimer);
+    panel.scrollTimer = setTimeout(() => {
+      panel.scrollTimer = null;
+      if (!panel.destroyed && panel.listCol) panel.display(panel.listCol, true);
+    }, 150);
+  }
+  async function buildTabs(panel, row) {
+    const tabs = await row(panel.mainView, { marginTop: "6px" });
+    panel.kitTabs = panel.ui.CreateKitTabs(tabs);
+    panel.kitTabs.variant = "underline";
+    panel.kitTabs.SetStyles({ flexShrink: 0, marginRight: "8px" });
+    panel.kitTabs.OnChange((e) => {
+      if (!e || panel.core.blocked) return;
+      const v = String(e.value);
+      if (v === "search") openSearch(panel);
+      else if (v === "playlist" || v === "lists") setTab(panel, v);
+    });
+    applyTabsLook(panel);
+    if (!panel.karaoke) {
+      panel.findBtn = tip(panel, await button(panel, tabs, "@search", () => toggleFind(panel, true), { round: true, kitSize: "md", kitVariant: "outline", marginLeft: "2px", display: "none" }), TIPS.find);
+      panel.findRow = await div(panel, tabs, { display: "none", flexDirection: "row", alignItems: "center", flexGrow: 1, flexShrink: 1, flexBasis: "0px", minWidth: "0px", marginRight: "8px" });
+      panel.findField = await textField(panel, panel.findRow, "Find in the playlist", (v) => findFor(panel, v), () => {
+      }, true);
+      tip(panel, await button(panel, panel.findRow, "✕", () => toggleFind(panel, false), { round: true, kitSize: "md", kitVariant: "outline" }), TIPS.findClose);
+    }
+    panel.tabsSpacer = await div(panel, tabs, { flexGrow: 1 });
+    await buildPageNav(panel, tabs);
+    panel.searchFound = loadSetting("fvpSearchFound", ["1"], "") === "1";
+    panel.searchNudgeRow = await row(panel.mainView, { display: "none", marginTop: "2px" });
+    panel.searchNudgeBtn = tip(panel, await button(panel, panel.searchNudgeRow, "", () => openSearch(panel), {
+      plain: true,
+      backgroundColor: SEARCH_NUDGE_PINKS[0],
+      color: "#ffffff",
+      fontSize: "22px",
+      fontWeight: "bold",
+      borderRadius: "22px",
+      borderWidth: "3px",
+      borderColor: SEARCH_NUDGE_GLOWS[0],
+      marginLeft: "2px"
+    }), TIPS.openSearch);
+  }
+  async function buildList(panel) {
+    const made = await kitScrollColumn(panel, panel.mainView, { marginTop: "6px" });
+    const list = panel.listCol = made.col;
+    panel.scroller = made.scroller;
+    panel.hiddenNote = await label(panel, panel.mainView, "", {
+      display: "none",
+      color: "#aaaaaa",
+      fontSize: "18px",
+      textAlign: "center",
+      whiteSpace: "normal",
+      flexShrink: 0,
+      marginTop: "4px"
+    });
+    panel.emptyLabel = panel.ui.CreateKitEmptyState(list);
+    panel.emptyLabel.fvpTextProp = "message";
+    panel.emptyLabel.SetStyles({ flexShrink: 0, marginTop: "12px" });
+    if (!panel.karaoke) {
+      panel.emptyDefaultBtn = tip(panel, await button(panel, list, "↻ Load Default Playlist", () => loadDefaultList(panel), {
+        display: "none",
+        alignSelf: "center",
+        marginTop: "16px",
+        backgroundColor: "#2e7d32"
+      }), TIPS.loadDefault);
+    }
+    panel.madeWithRow = await div(panel, list, {
+      display: "none",
+      flexDirection: "row",
+      justifyContent: "center",
+      alignItems: "center",
+      flexShrink: 0,
+      marginTop: "28px"
+    });
+    const madeWith = { color: "#888888", fontSize: "20px" };
+    await label(panel, panel.madeWithRow, "Made with", madeWith);
+    await label(panel, panel.madeWithRow, "♥", { color: "#e53935", fontSize: "24px", marginLeft: "6px", marginRight: "6px" });
+    await label(panel, panel.madeWithRow, "by FireRat", madeWith);
+    panel.rows = [];
+    for (let k = 0; k < FIRST_ROWS; k++) panel.rows.push(await makeRow(panel, list));
+  }
+
+  // src/playlist-panel/build-info.ts
+  async function buildInfo(panel, rootEl, row) {
+    panel.infoView = await div(panel, rootEl, {
+      display: "none",
+      flexDirection: "column",
+      flexGrow: 1,
+      flexShrink: 1,
+      overflow: "hidden",
+      marginTop: "6px"
+    });
+    const infoCol = await scrollColumn(panel, panel.infoView);
+    const infoBox = async () => kitSurface(panel, infoCol);
+    const colText = (parent, text, styles) => label(panel, parent, text, Object.assign({ fontSize: "21px", whiteSpace: "normal", marginTop: "6px" }, styles || {}));
+    const heading = (parent, text) => kitHeading(panel, parent, text);
+    panel.infoIntroBox = await infoBox();
+    const infoCols = await row(panel.infoIntroBox, { alignItems: "flex-start" });
+    const howCol = await div(panel, infoCols, { display: "flex", flexDirection: "column", flexGrow: 1, flexShrink: 1, marginRight: "24px" });
+    await heading(howCol, "How to use it");
+    const hand = "Your hand controls: move them in Settings (the gear at the top). The ✕ button folds them away to one button.";
+    const tips = panel.karaoke ? [
+      ["+ Search Songs", "Find a song, or paste a video link. + karaoke and + lyrics help find versions with words on screen."],
+      ["▶ Preview", "Plays the song on the screen just for you, so you can check it has lyrics before adding it."],
+      ["♪ Sing It", "Puts you in the singer queue with that song. You can be in the queue once."],
+      ["▶ Sing", "When it is your turn and no song is playing, press it on your name to start."],
+      ["☎ Phone", "Shows a code. Send a link from your phone into your search, no typing in VR."],
+      ["♛ Host", "Runs the karaoke. Press the host name at the top to see who can start songs, or to take over."],
+      ["☚ Hand", hand]
+    ] : [
+      // Whole sentences, each its own key, so each is translated as one.
+      [
+        "+ Search & Add",
+        "Search YouTube, or press the button beside the box to pick another site. Or paste a link."
+      ],
+      [
+        "Browse",
+        "Opens the picked site beside the panel. Open a video or a song there, or play a station, and it offers to add it."
+      ],
+      ["☎ Phone", "Shows a code. Send a link from your phone into your search, no typing in VR."],
+      ["☰ Lists", "Saved playlists for this room. + All puts a whole list on the end."],
+      ["♛ Host", "Runs the player for everyone. Press the host name at the top to see who else can control it, or to take over."],
+      ["☚ Hand", hand]
+    ];
+    const TABS = { "+ Search Songs": "Search Songs", "+ Search & Add": "Search", "☰ Lists": "Lists" };
+    const TIP_ICONS = { "♪ Sing It": "@mic", "♛ Host": "@lock", Browse: "@fvp:web" };
+    for (const [name, text] of tips) {
+      const tip2 = await row(howCol, { alignItems: "flex-start", marginTop: "8px" });
+      const nameBox = await row(tip2, { width: "190px", flexShrink: 0, alignItems: "center" });
+      const tabName = TABS[name];
+      if (!tabName) await kitIcons(panel, nameBox, TIP_ICONS[name] || name.split(" ")[0]);
+      const word = tabName || name.replace(/^[^\p{L}\p{N}]+\s/u, "");
+      await label(panel, nameBox, word, {
+        fontSize: "21px",
+        fontWeight: "bold",
+        color: "#80deea",
+        marginLeft: tabName ? "0px" : "6px",
+        flexShrink: 1,
+        whiteSpace: "normal"
+      });
+      await label(panel, tip2, text, { fontSize: "21px", whiteSpace: "normal", flexGrow: 1, flexShrink: 1 });
+    }
+    const guideCol = await div(panel, infoCols, { display: "flex", flexDirection: "column", alignItems: "center", width: "320px", flexShrink: 0 });
+    await colText(guideCol, "Want this player in your own world?", { fontSize: "24px", fontWeight: "bold", textAlign: "center", marginTop: "0px" });
+    const qrSize = (SETUP_GUIDE_QR.length + 2 * QR_MARGIN) * QR_MODULE_PX;
+    panel.qrEl = await div(panel, guideCol, { width: `${qrSize}px`, height: `${qrSize}px`, flexShrink: 0, backgroundColor: "#ffffff", marginTop: "10px" });
+    await colText(guideCol, "Scan with your phone for the setup guide, or go to", {
+      fontSize: "19px",
+      textAlign: "center",
+      color: "#bbbbbb",
+      marginTop: "8px"
+    });
+    tip(panel, await link(panel, guideCol, SETUP_GUIDE_URL.replace(/^https:\/\//, ""), SETUP_GUIDE_URL, {
+      fontSize: "30px",
+      fontWeight: "bold",
+      color: "#80deea",
+      marginTop: "2px"
+    }), TIPS.guide);
+    await colText(
+      guideCol,
+      "Move this panel by clicking the bar under it, then clicking again to put it down, or by grabbing the ball under the bar. Scroll down for more.",
+      { fontSize: "19px", color: "#999999", marginTop: "16px", textAlign: "center" }
+    );
+    await colText(guideCol, "Made by FireRat", { fontSize: "19px", color: "#999999", marginTop: "8px", textAlign: "center" });
+    panel.donateBtn = tip(panel, await button(panel, guideCol, "♥ Donate", () => {
+      toggleDonate(panel);
+    }, {
+      kitVariant: "primary",
+      backgroundColor: "#ff7a1a",
+      marginTop: "8px",
+      alignSelf: "center"
+    }), TIPS.donate);
+    panel.infoVersionLabel = await colText(guideCol, "", { fontSize: "17px", color: "#888888", marginTop: "4px", textAlign: "center" });
+    const legendBox = panel.infoLegendBox = await infoBox();
+    await heading(legendBox, "What the buttons mean");
+    const legend = [
+      ["|◀", panel.karaoke ? "Start the song again (host or singer)" : "Previous video (host)"],
+      panel.karaoke ? ["■", "Stop the song (host or singer)"] : ["▶|", "Next video (host)"],
+      ["❚❚ ▶", "Pause and play, for everyone (host)"],
+      ["◀◀ ▶▶", panel.karaoke ? "Nudge your screen a little, to match the singer" : "Skip back or forward, for you (the host: everyone)"],
+      ["↻", "Reload the video, for you only, if it froze"],
+      ...panel.karaoke ? [] : [
+        ["@fvp:repeat-one", "Repeat the playing video until you turn it off (host)"],
+        ["@search", "Find a video in the playlist"],
+        ["▶|", "On a video in the list: play it next (host)"]
+      ],
+      ["Go Live", "A live video: everyone to where it is live now (host)"],
+      panel.karaoke ? ["♪", "Sing: join the queue, or start your song"] : ["▲ ▼", "Vote a video up or down, when voting is on. Then the most votes play first, and a video leaves the playlist once it has played."],
+      ["@fvp:volume-down @volume-up", "Your volume (only what you hear)"],
+      ["@volume-off", "Mute or unmute, for you"],
+      ["⬆ ⬇", "Move up or down the list"],
+      ["✕", "Remove, close, or turn off"],
+      ["+", "Add"],
+      ["✓", "On, or approve"],
+      ["@lock", "The host, who runs the player"],
+      ["@settings", "More: settings and host controls"]
+    ];
+    let legendRow = null;
+    for (let k = 0; k < legend.length; k++) {
+      if (k % 2 === 0) legendRow = await row(legendBox, { marginTop: "6px", alignItems: "center" });
+      const [icon, text] = legend[k];
+      const chip = await div(panel, legendRow, {
+        display: "flex",
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+        width: "96px",
+        height: "44px",
+        backgroundColor: "rgba(0, 0, 0, 0)",
+        borderRadius: "22px",
+        // Outlined, as the buttons are.
+        borderWidth: "2px",
+        borderColor: "rgb(120, 124, 138)"
+      });
+      chip.fvpNoTheme = true;
+      await kitIcons(panel, chip, icon);
+      await label(panel, legendRow, text, {
+        fontSize: "20px",
+        whiteSpace: "normal",
+        width: "390px",
+        flexShrink: 1,
+        marginLeft: "12px",
+        marginRight: "12px"
+      });
+    }
+    const controlBox = await infoBox();
+    await heading(controlBox, "Who controls the player");
+    await colText(controlBox, "The host picks one of these in Settings (the gear at the top). The padlock at the top shows which is on.", {
+      color: "#bbbbbb"
+    });
+    panel.infoLevelChips = {};
+    for (const [level, isOpen, color, name] of controlLevels(panel)) {
+      const line = await row(controlBox, { marginTop: "8px", alignItems: "center" });
+      const chip = await div(panel, line, {
+        display: "flex",
+        flexDirection: "row",
+        alignItems: "center",
+        flexShrink: 0,
+        width: "300px",
+        height: "48px",
+        backgroundColor: color,
+        borderRadius: "24px",
+        paddingLeft: "14px"
+      });
+      chip.fvpNoTheme = true;
+      panel.infoLevelChips[level] = chip;
+      await lockIcon(panel, chip, isOpen);
+      await label(panel, chip, name, { fontSize: "21px", marginLeft: "10px" });
+      await label(panel, line, controlText(panel, level), {
+        fontSize: "20px",
+        whiteSpace: "normal",
+        flexGrow: 1,
+        flexShrink: 1,
+        marginLeft: "12px"
+      });
+    }
+    await colText(
+      controlBox,
+      "When the host leaves the space, Take Over turns on after 42 seconds, so the player is never stuck. A space admin can become the host at any time: press the host button at the top, then Admin Take Over.",
+      { color: "#bbbbbb", fontSize: "19px" }
+    );
+    const logBox = await infoBox();
+    await heading(logBox, "What the player is doing");
+    await colText(
+      logBox,
+      "The last things the player did, newest at the top. If something goes wrong, press Share Log and send the address it shows to whoever is helping you.",
+      { color: "#bbbbbb", fontSize: "19px" }
+    );
+    const logButtons = await row(logBox, { marginTop: "8px", alignItems: "center" });
+    tip(panel, await button(panel, logButtons, "↻ Refresh", () => showLog(panel)), TIPS.logRefresh);
+    panel.shareLogBtn = tip(panel, await button(panel, logButtons, "Share Log", () => {
+      shareLog(panel);
+    }, { kitVariant: "primary", marginLeft: "8px" }), TIPS.logShare);
+    panel.logOpenBtn = tip(panel, await button(
+      panel,
+      logButtons,
+      "Open",
+      () => {
+        if (panel.logUrl) openLink(panel, panel.logUrl);
+      },
+      { marginLeft: "8px", display: "none" }
+    ), TIPS.logOpen);
+    panel.logLinkLabel = await label(panel, logButtons, "", {
+      fontSize: "22px",
+      color: "#80deea",
+      marginLeft: "12px",
+      flexGrow: 1,
+      flexShrink: 1,
+      whiteSpace: "normal"
+    });
+    const logScroll = await kitScrollColumn(panel, logBox, { flexGrow: 0, flexBasis: "auto", height: "300px", marginTop: "10px" });
+    panel.logLabel = await colText(logScroll.col, "", { fontSize: "16px", color: "#cccccc", marginTop: "0px" });
+    checkAlive(panel);
+    if (typeof FireLog !== "undefined") panel.stopLogListen = FireLog.listen(() => showLogSoon(panel));
+  }
+
+  // src/playlist-panel/build-settings.ts
+  async function buildKitMore(panel, rootEl, row) {
+    panel.moreView = await div(panel, rootEl, {
+      display: "none",
+      flexDirection: "column",
+      flexGrow: 1,
+      flexShrink: 1,
+      overflow: "hidden",
+      marginTop: "6px"
+    });
+    const col = await scrollColumn(panel, panel.moreView);
+    const buttons = (parent) => row(parent, { flexWrap: "wrap", marginTop: "6px" });
+    const note = (parent, text) => label(panel, parent, text, { fontSize: "16px", color: "#999999", marginTop: "6px", whiteSpace: "normal" });
+    const optionRow = (option, styles) => row(option, Object.assign({ justifyContent: "flex-end", flexGrow: 1 }, styles || {}));
+    const control = panel.controlSection = kitSurface(panel, col);
+    kitHeading(panel, control, "Who controls the player");
+    const hostLine = await row(control, { marginTop: "2px" });
+    panel.controlHostLabel = await label(panel, hostLine, "", { fontSize: "20px", color: "#ffd54f", marginRight: "12px", flexShrink: 1 });
+    panel.takeOverBtn = tip(panel, await button(
+      panel,
+      hostLine,
+      "♛ Take Over",
+      () => {
+        if (panel.core.player && !isHost(panel)) send(panel, Commands.TAKE_OVER);
+      },
+      { backgroundColor: "#2e7d32" }
+    ), TIPS.takeOver);
+    panel.adminTakeOverBtn = tip(panel, await button(panel, hostLine, "♛ Admin Take Over", () => adminTakeOver(panel)), TIPS.adminTakeOver);
+    const choices = await row(control, { marginTop: "8px", alignItems: "stretch" });
+    panel.controlCards = {};
+    for (const [level, isOpen, color, name] of controlLevels(panel)) {
+      const card = tip(panel, await button(panel, choices, "", () => setControl(panel, level), {
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "flex-start",
+        justifyContent: "flex-start",
+        flexGrow: 1,
+        flexShrink: 1,
+        flexBasis: "0px",
+        minWidth: "0px",
+        paddingTop: "10px",
+        paddingBottom: "10px",
+        paddingLeft: "12px",
+        paddingRight: "12px",
+        marginLeft: "3px",
+        marginRight: "3px",
+        borderWidth: "3px",
+        borderColor: "rgba(0,0,0,0)",
+        borderRadius: "16px",
+        plain: true
+      }), TIPS.control);
+      const top = await row(card, { alignSelf: "stretch" });
+      await lockIcon(panel, top, isOpen, "md");
+      await label(panel, top, name, {
+        fontSize: "18px",
+        fontWeight: "bold",
+        marginLeft: "8px",
+        whiteSpace: "nowrap",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        flexShrink: 1,
+        minWidth: "0px"
+      });
+      await label(panel, card, controlText(panel, level), {
+        fontSize: "17px",
+        whiteSpace: "normal",
+        marginTop: "6px",
+        color: "#eeeeee",
+        textAlign: "left"
+      });
+      panel.controlCards[level] = { card, color };
+    }
+    panel.controlNote = await note(control, "");
+    panel.hostSection = kitSurface(panel, col);
+    kitHeading(panel, panel.hostSection, "Host controls");
+    if (panel.karaoke) {
+      const o = kitOption(panel, panel.hostSection, "Auto Advance", "When a song ends, the next singer starts by themselves.");
+      panel.autoAdvanceBtn = kitToggle(panel, o, () => sendToggle(panel, panel.autoAdvanceBtn, Commands.TOGGLE_AUTO_ADVANCE, "autoAdvance"));
+    } else {
+      const o = kitOption(
+        panel,
+        panel.hostSection,
+        "Voting",
+        "Everyone votes videos up or down, the most votes play first, and a video leaves the playlist once it has played"
+      );
+      panel.votingBtn = kitToggle(panel, o, () => sendToggle(panel, panel.votingBtn, Commands.TOGGLE_VOTE, "canVote"));
+    }
+    panel.seekLabel = kitOption(panel, panel.hostSection, "Go to (everyone):");
+    const seekRow = await optionRow(panel.seekLabel);
+    panel.seekField = await textField(panel, seekRow, "e.g. 95 or 1:35", (v) => {
+      panel.seekQuery = v;
+    }, () => doSeek(panel));
+    panel.seekField.SetStyles({ flexGrow: 1, flexBasis: "120px", width: "120px" });
+    tip(panel, await button(panel, seekRow, "▶ Go", () => doSeek(panel), { backgroundColor: "#1565c0" }), TIPS.seek);
+    tip(panel, await button(panel, seekRow, "◀◀ 30s", () => seekBy(panel, -30)), TIPS.seekBack);
+    tip(panel, await button(panel, seekRow, "30s ▶▶", () => seekBy(panel, 30)), TIPS.seekForward);
+    if (!panel.karaoke) {
+      const hostRow = await buttons(panel.hostSection);
+      panel.clearBtn = tip(panel, await button(panel, hostRow, "✕ Clear Playlist", () => {
+        send(panel, Commands.CLEAR_PLAYLIST);
+      }, { backgroundColor: "#c62828" }), TIPS.clear);
+      panel.shuffleBtn = tip(panel, await button(
+        panel,
+        hostRow,
+        "⇄ Shuffle Playlist",
+        () => {
+          if (!send(panel, Commands.SHUFFLE_PLAYLIST)) panel.setStatus("Not connected to the server. Reconnecting...", 4e3);
+        },
+        { backgroundColor: "#1565c0" }
+      ), TIPS.shuffle);
+      panel.loadDefaultBtn = tip(panel, await button(
+        panel,
+        hostRow,
+        "↻ Load Default Playlist",
+        () => loadDefaultList(panel),
+        { backgroundColor: "#2e7d32" }
+      ), TIPS.loadDefault);
+      panel.savePlaylistBtn = tip(panel, await button(panel, hostRow, "★ Save Playlist for Now", () => saveRoomPlaylist(panel)), TIPS.savePlaylist);
+      panel.savePlaylistNote = await note(panel.hostSection, "Saving puts a copy in Lists, for this room only. It's temporary: any host can remove it, and it goes when nobody has used this room for a week.");
+    }
+    panel.lyricsSection = kitSurface(panel, col);
+    kitHeading(panel, panel.lyricsSection, "Lyrics (everyone)");
+    await note(panel.lyricsSection, "If the words come too early or too late, or they're another song's.");
+    panel.lyricsShiftLabel = await label(panel, panel.lyricsSection, "", { fontSize: "20px", marginTop: "6px" });
+    const lyricsRow = await buttons(panel.lyricsSection);
+    tip(panel, await button(panel, lyricsRow, "Sooner 2s", () => setLyrics(panel, { shift: -2 })), TIPS.sooner);
+    tip(panel, await button(panel, lyricsRow, "Sooner 0.25s", () => setLyrics(panel, { shift: -0.25 })), TIPS.sooner);
+    tip(panel, await button(panel, lyricsRow, "Later 0.25s", () => setLyrics(panel, { shift: 0.25 })), TIPS.later);
+    tip(panel, await button(panel, lyricsRow, "Later 2s", () => setLyrics(panel, { shift: 2 })), TIPS.later);
+    tip(panel, await button(panel, lyricsRow, "Other lyrics", () => setLyrics(panel, { next: true }), { backgroundColor: "#1565c0" }), TIPS.otherLyrics);
+    tip(panel, await button(panel, lyricsRow, "Pick lyrics", () => {
+      openLyricsList(panel).catch((e) => console.warn("[PlaylistPanel] Could not open the list of lyrics:", e));
+    }, { backgroundColor: "#1565c0" }), TIPS.pickLyrics);
+    tip(panel, await button(panel, lyricsRow, "Reset", () => setLyrics(panel, { reset: true })), TIPS.resetLyrics);
+    const mine = kitSurface(panel, col);
+    kitHeading(panel, mine, "Just for you (nobody else's player changes)");
+    const mineRow = await buttons(mine);
+    tip(panel, await button(panel, mineRow, "↻ Reload Video", () => panel.core.reloadScreen()), TIPS.reload);
+    tip(panel, await button(panel, mineRow, "◀◀", () => {
+      sendMine(panel, Commands.LOCAL_SKIP_BACK, Commands.SKIP_BACK);
+    }), TIPS.backMe);
+    tip(panel, await button(panel, mineRow, "▶▶", () => {
+      sendMine(panel, Commands.LOCAL_SKIP_FORWARD, Commands.SKIP_FORWARD);
+    }), TIPS.forwardMe);
+    tip(panel, await button(panel, mineRow, "↻ Refresh List", () => refresh(panel, true)), TIPS.refreshList);
+    panel.autoSyncBtn = kitToggle(panel, kitOption(panel, mine, "Auto Sync", "Keeps your screen at the room's time."), (v) => {
+      panel.autoSync = v;
+      panel.core.autoSync = v;
+      sendMine(panel, Commands.AUTO_SYNC, Commands.AUTO_SYNC, v);
+      panel.render();
+    });
+    panel.captionsBtn = kitToggle(panel, kitOption(panel, mine, "CC", "Captions on your screen"), (v) => {
+      panel.core.setCaptions(v);
+      panel.render();
+    });
+    panel.lyricsDropdown = kitDropdown(
+      panel,
+      kitOption(panel, mine, "Lyrics", "The song's words on your screen, from LRCLIB / lrcmux"),
+      [["auto", "Karaoke only"], ["on", "On"], ["off", "Off"]],
+      (k) => {
+        if (panel.core.setLyrics) panel.core.setLyrics(k);
+        panel.render();
+      },
+      { width: "300px" }
+    );
+    panel.ytAudioOption = kitOption(panel, mine, "Audio track", "The language you hear this video in");
+    const sameVideo = () => panel.ytChoicesFor === ytVideoNow(panel);
+    panel.ytAudioDropdown = kitDropdown(
+      panel,
+      panel.ytAudioOption,
+      [],
+      (k) => {
+        if (sameVideo()) panel.core.setYouTubeAudio(k);
+        panel.render();
+      },
+      { width: "300px" }
+    );
+    panel.ytCaptionOption = kitOption(panel, mine, "Subtitles", "The language of the captions on your screen");
+    panel.ytCaptionDropdown = kitDropdown(
+      panel,
+      panel.ytCaptionOption,
+      [],
+      (k) => {
+        if (sameVideo()) {
+          if (k === "retry") {
+            const yt = youtubeTracks(panel);
+            if (yt) panel.core.setYouTubeCaptions(yt.caption, true);
+          } else {
+            panel.core.setYouTubeCaptions(k);
+          }
+        }
+        panel.render();
+      },
+      { width: "300px" }
+    );
+    const res = kitOption(panel, mine, "Resolution", "Your screen's sharpness (resolution)");
+    panel.resolutionDropdown = kitDropdown(
+      panel,
+      res,
+      [],
+      (k) => {
+        panel.core.setScreenResolution(k === "default" ? null : Number(k));
+        panel.render();
+      },
+      { width: "300px" }
+    );
+    panel.resolutionNote = await label(
+      panel,
+      mine,
+      "3840 × 2160 (4K) can make the space run slower for you, mostly with videos that aren't from YouTube.",
+      { fontSize: "16px", color: "#ffd54f", marginTop: "2px", marginBottom: "6px", whiteSpace: "normal", flexShrink: 0, display: "none" }
+    );
+    const sound = kitOption(panel, mine, "Sound", "Your sound: all round you (2D) or from the screen (3D)");
+    panel.audioDropdown = kitDropdown(
+      panel,
+      sound,
+      [["3d", "3D"], ["2d", "2D"]],
+      (k) => {
+        panel.core.setAudioMode(k);
+        panel.render();
+      },
+      { width: "300px" }
+    );
+    panel.fadeToggle = kitToggle(panel, kitOption(panel, mine, "Fade", "Your sound gets quieter as you walk away, or not"), (v) => {
+      panel.core.setFade(v ? "on" : "off");
+      panel.render();
+    });
+    if (panel.core.params["hand-controls"] === "true") {
+      const handOption = kitOption(panel, mine, "Hand", "Your hand controls");
+      panel.handBtn = tip(panel, await button(panel, await optionRow(handOption), "☚", () => {
+        Promise.resolve(panel.core.nextHandPlace()).then(() => panel.render()).catch(() => {
+        });
+      }), TIPS.hand);
+    }
+    const look = kitSurface(panel, col);
+    kitHeading(panel, look, "Look & language");
+    if (panel.i18n) {
+      panel.languageDropdown = kitDropdown(
+        panel,
+        kitOption(panel, look, "Language"),
+        FVP_LANGUAGES.map(([k, name]) => [k, name, true]),
+        (k) => {
+          setLanguage(panel, k);
+        },
+        { width: "300px" }
+      );
+    }
+    panel.themeDropdown = kitDropdown(panel, kitOption(panel, look, "Theme"), [], (k) => setTheme(panel, k), { width: "300px" });
+    panel.accentDropdown = kitDropdown(panel, kitOption(panel, look, "Accent"), [], (k) => setAccent(panel, k), { width: "300px" });
+    fillLookChoices(panel);
+    if (!panel.karaoke) {
+      const linkCard = kitSurface(panel, col);
+      kitHeading(panel, linkCard, "Add by link");
+      const linkRow = await row(linkCard, { marginTop: "4px" });
+      panel.linkField = await textField(
+        panel,
+        linkRow,
+        "Video link, YouTube playlist, or list of links (.txt, .m3u, Google Doc, Drive folder)",
+        (v) => {
+          panel.linkQuery = v;
+        },
+        () => addLink(panel)
+      );
+      tip(panel, await button(panel, linkRow, "+ Add", () => addLink(panel), { backgroundColor: "#2e7d32" }), TIPS.addLink);
+    }
+    panel.adminSection = kitSurface(panel, col);
+    kitHeading(panel, panel.adminSection, "Space admins only");
+    const adminRow = await row(panel.adminSection, { flexWrap: "wrap" });
+    panel.modeLabel = await label(panel, adminRow, "", { fontSize: "18px", marginRight: "12px" });
+    panel.modeSwitchBtn = tip(panel, await button(panel, adminRow, "", () => switchMode(panel)), TIPS.modeSwitch);
+    panel.modeDefaultBtn = tip(panel, await button(panel, adminRow, "Use Snippet Default", () => useDefaultMode(panel)), TIPS.modeDefault);
+    await note(
+      panel.adminSection,
+      "These only work for space admins (the world owner and community moderators). The mode switches everyone in the space. Admin Take Over is under Who controls the player, beside the host."
+    );
+  }
+
+  // src/playlist-panel/build-views.ts
+  function build(panel) {
+    if (!panel.buildPromise) {
+      panel.buildPromise = buildInternal(panel).catch((e) => {
+        if (panel.destroyed) return;
+        console.error("[PlaylistPanel] Failed to build the in-world playlist panel:", e);
+        panel.failed = true;
+      });
+    }
+    return panel.buildPromise;
+  }
+  async function buildInternal(panel) {
+    await buildObjects(panel);
+    const rootEl = await div(panel, void 0, {
+      display: "flex",
+      flexDirection: "column",
+      width: "100%",
+      height: "100%",
+      backgroundColor: "rgba(18, 18, 24, 0.96)",
+      borderRadius: "24px",
+      borderWidth: "3px",
+      borderColor: "#555555",
+      paddingLeft: "18px",
+      paddingRight: "18px",
+      paddingTop: "14px",
+      paddingBottom: "14px"
+    });
+    if (rootEl.AddClass) rootEl.AddClass("alt");
+    panel.themeRoot = rootEl;
+    const kitClass = (ACCENTS[panel.accent] || ACCENTS.teal).kit;
+    if (kitClass && rootEl.AddClass) rootEl.AddClass(kitClass);
+    const row = (parent, styles) => div(panel, parent, Object.assign({ display: "flex", flexDirection: "row", alignItems: "center", flexShrink: 0 }, styles || {}));
+    await buildHeader(panel, rootEl, row);
+    await buildNowPlaying(panel, rootEl, row);
+    await buildPrompts(panel, rootEl, row);
+    panel.mainView = await div(panel, rootEl, { display: "flex", flexDirection: "column", flexGrow: 1, flexShrink: 1, overflow: "hidden" });
+    await buildTabs(panel, row);
+    await buildSearch(panel, row);
+    await buildPhoneCard(panel, row);
+    await buildSearchTools(panel, row);
+    await buildList(panel);
+    panel.lyricsView = await div(panel, rootEl, {
+      display: "none",
+      flexDirection: "column",
+      flexGrow: 1,
+      flexShrink: 1,
+      overflow: "hidden",
+      marginTop: "6px"
+    });
+    await buildInfo(panel, rootEl, row);
+    await buildKitMore(panel, rootEl, row);
+    const footer = await row(rootEl, { marginTop: "4px" });
+    panel.statusLabel = await label(panel, footer, "", {
+      fontSize: "20px",
+      color: "#ffcc66",
+      flexGrow: 1,
+      whiteSpace: "nowrap",
+      overflow: "hidden",
+      textOverflow: "ellipsis"
+    });
+    checkAlive(panel);
+    try {
+      await buildDragBar(panel);
+    } catch (e) {
+      if (panel.destroyed) throw e;
+      console.warn("[PlaylistPanel] Could not make the drag bar:", e);
+    }
+    checkAlive(panel);
+    try {
+      await addGrabHandle(panel);
+    } catch (e) {
+      if (panel.destroyed) throw e;
+      console.warn("[PlaylistPanel] Could not make the panel grabbable, so it stays where it opens:", e);
+      panel.body = null;
+    }
+    checkAlive(panel);
+    panel.built = true;
+    if (!panel.visible) showContents(panel, false);
+    panel.render();
+    console.log("[PlaylistPanel] Ready.");
+    growRows(panel);
+    warnMixedFiles(panel);
+  }
+  function destroy(panel) {
+    if (panel.destroyed) return;
+    panel.destroyed = true;
+    if (panel.i18n) panel.i18n.cancel();
+    panel.built = false;
+    panel.visible = false;
+    if (panel.core && panel.core.previewVideo && typeof panel.core.stopPreview === "function") panel.core.stopPreview();
+    if (panel.lyricsFeed) panel.lyricsFeed.stop();
+    const timers = [
+      panel.tickTimer,
+      panel.renderTimer,
+      panel.statusTimer,
+      panel.searchTimer,
+      panel.scrollTimer,
+      panel.listExpiryTimer,
+      panel.radioCheckTimer,
+      panel.nudgeTimer
+    ];
+    hideTip(panel);
+    timers.forEach((t) => {
+      if (t != null) {
+        clearTimeout(t);
+        clearInterval(t);
+      }
+    });
+    panel.tickTimer = panel.renderTimer = panel.statusTimer = panel.searchTimer = panel.scrollTimer = panel.listExpiryTimer = panel.radioCheckTimer = panel.nudgeTimer = null;
+    (panel.thumbTimers || []).forEach((t) => clearTimeout(t));
+    panel.thumbTimers = [];
+    if (typeof panel.core.removeMessageListener === "function") panel.core.removeMessageListener(panel.onMessageFn);
+    if (panel.speechTimer) clearTimeout(panel.speechTimer);
+    if (panel.pasteCodeTimer) clearTimeout(panel.pasteCodeTimer);
+    if (panel.siteBrowser) {
+      panel.siteBrowser.destroy();
+      panel.siteBrowser = null;
+    }
+    closeDonate(panel);
+    if (panel.stopLogListen) {
+      panel.stopLogListen();
+      panel.stopLogListen = null;
+    }
+    endPanelDrag(panel);
+    for (const go of [panel.catchPlane, ...panel.handMarkers || []]) {
+      try {
+        if (go && typeof go.Destroy === "function") go.Destroy();
+      } catch (e) {
+      }
+    }
+    panel.catchPlane = null;
+    panel.handMarkers = [];
+    panel.handPoses = {};
+    panel.handGen = (panel.handGen || 0) + 1;
+    if (panel.handRejoinTimer) clearTimeout(panel.handRejoinTimer);
+    {
+      const scene = panel.core.banterScene && panel.core.banterScene();
+      try {
+        if (scene && typeof scene.Off === "function" && panel.onHandUserLeft) {
+          scene.Off("user-left", panel.onHandUserLeft);
+          if (panel.onHandUserJoined) scene.Off("user-joined", panel.onHandUserJoined);
+        }
+      } catch (e) {
+      }
+      panel.onHandUserLeft = panel.onHandUserJoined = null;
+      try {
+        if (scene && typeof scene.Off === "function" && panel.onButtonPressed) {
+          scene.Off("button-pressed", panel.onButtonPressed);
+          if (panel.onButtonReleased) scene.Off("button-released", panel.onButtonReleased);
+        }
+      } catch (e) {
+      }
+      panel.onButtonPressed = panel.onButtonReleased = null;
+    }
+    if (panel.logTimer) clearTimeout(panel.logTimer);
+    if (panel.onTranscription) {
+      const scene = panel.core.banterScene();
+      try {
+        if (scene && typeof scene.Off === "function") scene.Off("transcription", panel.onTranscription);
+      } catch (e) {
+      }
+    }
+    const removeObjects = () => {
+      try {
+        if (panel.root && typeof panel.root.Destroy === "function") panel.root.Destroy();
+      } catch (e) {
+        console.warn("[PlaylistPanel] Could not remove the panel objects:", e);
+      }
+      panel.root = panel.mover = panel.panelObj = panel.ui = panel.body = null;
+    };
+    if (panel.buildPromise) panel.buildPromise.then(removeObjects, removeObjects);
+    else removeObjects();
+    console.log("[PlaylistPanel] Destroyed.");
+  }
+
+  // src/playlist-panel/actions-pages.ts
+  function listItems(panel) {
+    const p = panel.core.player || {};
+    if (panel.karaoke) return p.players || [];
+    const waiting = Array.isArray(p.waiting) ? p.waiting.map((w) => Object.assign({ waiting: true }, w)) : [];
+    return [].concat(p.playlist || [], waiting);
+  }
+  function finding(panel) {
+    return !!panel.findOpen && panel.tab === "playlist" && !panel.karaoke;
+  }
+  function plain(text) {
+    return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+  function shownItems(panel) {
+    const all = listItems(panel);
+    const words = finding(panel) ? plain(panel.findQuery).split(/\s+/).filter(Boolean) : [];
+    if (!words.length) return all;
+    return all.filter((item) => {
+      const waiting = "waiting" in item && item.waiting ? item : null;
+      const v = waiting ? waiting.v : item;
+      const text = plain(`${v && v.title || ""} ${(waiting ? waiting.name : v && v.user && v.user.name) || ""}`);
+      return words.every((w) => text.includes(w));
+    });
+  }
+  function toggleFind(panel, on) {
+    panel.findOpen = on;
+    findFor(panel, "");
+    if (panel.findField) {
+      try {
+        panel.findField.value = "";
+        if (on && typeof panel.findField.Focus === "function") panel.findField.Focus();
+      } catch (e) {
+      }
+    }
+  }
+  function findFor(panel, text) {
+    panel.findQuery = text;
+    panel.findPage = 0;
+    resetScroll(panel);
+    panel.render();
+  }
+  function pageSize() {
+    return LIST_WINDOW;
+  }
+  function tabStart(panel) {
+    return panel.tab === "search" ? panel.searchPage : panel.tab === "lists" ? panel.listsPage : finding(panel) ? panel.findPage || 0 : panel.page;
+  }
+  function setTabStart(panel, start) {
+    if (panel.tab === "search") panel.searchPage = start;
+    else if (panel.tab === "lists") panel.listsPage = start;
+    else if (finding(panel)) panel.findPage = start;
+    else panel.page = start;
+  }
+  function tabItems(panel) {
+    if (panel.tab === "search") return panel.searchResults;
+    if (panel.tab === "lists") return listEntries(panel);
+    return shownItems(panel);
+  }
+  function maxStart(total) {
+    return Math.max(0, total - pageSize());
+  }
+  function changePage(panel, delta) {
+    const size = pageSize();
+    const from = tabStart(panel);
+    showFrom(panel, Math.min(maxStart(tabItems(panel).length), Math.max(0, from + delta * size)));
+  }
+  function showFrom(panel, start) {
+    const hasChanged = start !== tabStart(panel);
+    setTabStart(panel, start);
+    if (hasChanged) resetScroll(panel);
+    panel.render();
+  }
+  function currentStart(panel) {
+    const player = panel.core.player;
+    const current = player && typeof player.currentTrack === "number" ? player.currentTrack : 0;
+    const total = listItems(panel).length;
+    return Math.min(maxStart(total), Math.max(0, current - 1));
+  }
+  function showCurrent(panel) {
+    panel.findOpen = false;
+    if (panel.tab !== "playlist") {
+      panel.tab = "playlist";
+      resetScroll(panel);
+    }
+    showFrom(panel, currentStart(panel));
+  }
+  function setTab(panel, tab) {
+    if (tab !== panel.tab) resetScroll(panel);
+    if (tab !== "search") panel.sourceGridOpen = false;
+    if (tab !== "playlist") panel.findOpen = false;
+    panel.tab = tab;
+    if (tab === "lists") loadSavedLists(panel);
+    panel.render();
+  }
+  function setView(panel, view) {
+    panel.view = view;
+    panel.render();
+    if (view === "info") {
+      showQr(panel);
+      showLog(panel);
+    }
+  }
+
+  // src/playlist-panel/actions-common.ts
+  function isHost(panel) {
+    const p = panel.core.player;
+    return !!(p && p.host && window.user && p.host.id === window.user.id);
+  }
+  function addWaits(panel) {
+    const p = panel.core.player;
+    return !panel.karaoke && !!p && !!p.locked && !isHost(panel);
+  }
+  function isInQueue(panel) {
+    return !!(window.user && listItems(panel).some((s) => "id" in s && s.id === window.user.id));
+  }
+  function currentSinger(panel) {
+    const p = panel.core.player;
+    const track = p && p.playlist && typeof p.currentTrack === "number" ? p.playlist[p.currentTrack] : void 0;
+    return track && track.user ? track.user : null;
+  }
+  function canSetLyrics(panel) {
+    const p = panel.core.player;
+    const track = p && p.playlist && p.playlist[p.currentTrack || 0];
+    if (!track || track.live) return false;
+    const singer = panel.karaoke ? currentSinger(panel) : null;
+    return singer && singer.id ? !!window.user && singer.id === window.user.id : isHost(panel);
+  }
+  function lyricsSong(panel) {
+    const pv = panel.core.previewVideo;
+    if (pv) return wantsLyrics(pv, panel.core.lyrics, true) ? pv : void 0;
+    const p = panel.core.player;
+    return canSetLyrics(panel) ? p.playlist[p.currentTrack || 0] : void 0;
+  }
+  function followLyrics(panel, song) {
+    if (!panel.lyricsFeed) {
+      if (!song) return null;
+      panel.lyricsFeed = new LyricsFeed(`${panel.core.getProtocol()}://${panel.core.hostUrl}`, () => panel.renderSoon());
+    }
+    panel.lyricsFeed.follow(song || null);
+    return panel.lyricsFeed;
+  }
+  function setPreviewLyrics(panel, lyrics) {
+    const pv = panel.core.previewVideo;
+    if (!pv) return;
+    panel.previewLyricsRev = (panel.previewLyricsRev || 0) + 1;
+    pv.lyrics = lyrics;
+    if (!panel.core.nativeScreen) {
+      Promise.resolve(panel.core.sendBrowserMessage({ path: Commands.LYRICS_CHANGED, data: { link: pv.link, lyrics, preview: true } })).catch(() => {
+      });
+    }
+    panel.renderSoon();
+  }
+  function askPreviewLyrics(panel, pv, ask2) {
+    const lyrics = Object.assign({}, pv.lyrics);
+    const shown = panel.lyricsFeed && panel.lyricsFeed.source;
+    if (!lyrics.id && shown && shown.id) lyrics.id = shown.id;
+    send(panel, Commands.SET_LYRICS, Object.assign({ link: pv.link, preview: { title: pv.title, duration: pv.duration, lyrics, rev: panel.previewLyricsRev || 0 } }, ask2));
+  }
+  function setLyrics(panel, change) {
+    const pv = panel.core.previewVideo;
+    if (pv) {
+      if (change.next) askPreviewLyrics(panel, pv, { next: true });
+      else if (change.list) askPreviewLyrics(panel, pv, { list: true });
+      else if (change.reset) setPreviewLyrics(panel, {});
+      else if (change.id !== void 0) setPreviewLyrics(panel, { id: change.id });
+      else if (change.shift) {
+        const offset = Math.round(((Number(pv.lyrics && pv.lyrics.offset) || 0) + change.shift) * 100) / 100;
+        setPreviewLyrics(panel, Object.assign({}, pv.lyrics, { offset: Math.max(-120, Math.min(120, offset)) }));
+      }
+      return;
+    }
+    const p = panel.core.player;
+    const track = p && p.playlist && p.playlist[p.currentTrack || 0];
+    if (track && track.link) send(panel, Commands.SET_LYRICS, Object.assign({ link: track.link }, change));
+  }
+  function canAdd(panel) {
+    const p = panel.core.player;
+    return isHost(panel) || !(p && p.locked);
+  }
+  function send(panel, path, data) {
+    const msg = { path };
+    if (data !== void 0) msg.data = data;
+    const sent = panel.core.sendMessage(msg);
+    if (sent === false) {
+      Promise.resolve().then(() => {
+        if (!panel.destroyed) panel.setStatus("Not connected to the server. Reconnecting...", 4e3);
+      });
+    }
+    return sent;
+  }
+  function sendMine(panel, serverPath, playerPath, data) {
+    if (!panel.core.nativeScreen) return send(panel, serverPath, data);
+    const msg = { path: playerPath };
+    if (data !== void 0) msg.data = data;
+    panel.core.sendBrowserMessage(msg);
+  }
+  function refresh(panel, showStatus) {
+    if (panel.core.requestState()) {
+      panel.refreshing = showStatus;
+      if (showStatus) panel.setStatus("Refreshing...", 0);
+    } else if (showStatus) {
+      panel.setStatus("Not connected to the server. Reconnecting...");
+    }
+  }
+
+  // src/playlist-panel/actions-control.ts
+  function controlLevel(player) {
+    if (!player || player.canTakeOver) return "takeover";
+    return player.locked ? "host" : "everyone";
+  }
+  function controlLevels(panel) {
+    return [
+      ["host", false, themeColour(panel, "accent"), "Only the host"],
+      ["everyone", true, "rgb(200, 150, 40)", "Everyone"],
+      ["takeover", true, "rgb(190, 64, 64)", "Everyone + Take Over"]
+    ];
+  }
+  function controlText(panel, level) {
+    const k = panel.karaoke;
+    if (level === "host") {
+      return (k ? "Only the host starts songs, and new songs wait for the host to approve them." : "Only the host changes videos, and new ones wait for the host to approve them.") + " Nobody can take over while the host is here.";
+    }
+    if (level === "everyone") {
+      return (k ? "Anyone can join the queue, and the next singer can start their own song." : "Anyone can add videos. Only the host can play, skip, move or remove them.") + " Nobody can take over while the host is here.";
+    }
+    return "Anyone can press Take Over and become the host, and then change anything.";
+  }
+  function setControl(panel, level) {
+    const p = panel.core.player;
+    if (!p) return;
+    if (!isHost(panel)) {
+      panel.setStatus(
+        p.canTakeOver ? "Only the host can change this. Press Take Over to become the host." : "Only the host can change this. A space admin can press Admin Take Over to become the host."
+      );
+      return;
+    }
+    const locked = level === "host";
+    const takeOver = level === "takeover";
+    if (!!p.locked !== locked || !!p.canTakeOver !== takeOver) {
+      send(panel, Commands.SET_CONTROL, { locked, canTakeOver: takeOver });
+    }
+    panel.setStatus(controlText(panel, level), 6e3);
+  }
+  function modeName(mode) {
+    return mode === "karaoke" ? "Karaoke" : "Playlist";
+  }
+  function switchMode(panel) {
+    const next = panel.karaoke ? "playlist" : "karaoke";
+    const asked = panel.core.setModeOverride(next);
+    if (asked) panel.setStatus(`Switching everyone to ${modeName(next)} mode...`, 0);
+    else if (asked === false) panel.setStatus("The mode can only be changed in a Creator SDK world.");
+  }
+  function adminTakeOver(panel) {
+    const asked = panel.core.adminTakeOver();
+    if (asked) panel.setStatus("Taking control as a space admin...", 0);
+    else if (asked === false) panel.setStatus("Admin Take Over only works in a Creator SDK world.");
+  }
+  function useDefaultMode(panel) {
+    const asked = panel.core.setModeOverride(null);
+    if (asked) panel.setStatus(`Going back to the snippet's ${modeName(panel.core.defaultMode)} mode...`, 0);
+    else if (asked === false) panel.setStatus("The mode can only be changed in a Creator SDK world.");
+  }
+
+  // src/playlist-panel/actions-add.ts
+  function addVideo(panel, v) {
+    send(panel, Commands.ADD_TO_PLAYLIST, v);
+    panel.setStatus(addWaits(panel) ? `Asking the host to add "${v.title}"...` : `Added "${v.title}"`);
+  }
+  function addLink(panel) {
+    const q = (panel.linkQuery || "").trim();
+    if (!q) {
+      panel.setStatus("Paste a link first.");
+      return;
+    }
+    if (askAboutList(panel, q)) return;
+    if (!panel.core.getId(q) && !/^(https?|rtspt?):\/\//i.test(q)) {
+      panel.setStatus("That is not a video link.");
+      return;
+    }
+    send(panel, Commands.ADD_TO_PLAYLIST, q);
+    panel.setStatus("Adding video...");
+  }
+  function openSearch(panel) {
+    if (panel.tab !== "search") panel.tabBeforeSearch = panel.tab;
+    if (!panel.searchFound) {
+      panel.searchFound = true;
+      saveSetting("fvpSearchFound", "1");
+    }
+    if (!panel.visible) panel.searchWhileClosed = true;
+    panel.view = "main";
+    setTab(panel, "search");
+    if (panel.searchField && typeof panel.searchField.Focus === "function" && !panel.searchResults.length) {
+      try {
+        panel.searchField.Focus();
+      } catch (e) {
+      }
+    }
+  }
+  function pulseSearchNudge(panel, on) {
+    if (!on) {
+      if (panel.nudgeTimer) clearInterval(panel.nudgeTimer);
+      panel.nudgeTimer = null;
+      return;
+    }
+    if (panel.nudgeTimer) return;
+    let k = 0;
+    panel.nudgeTimer = setInterval(() => {
+      const btn = panel.searchNudgeBtn;
+      if (!btn || !panel.visible || panel.searchFound) {
+        pulseSearchNudge(panel, false);
+        return;
+      }
+      k = (k + 1) % SEARCH_NUDGE_PINKS.length;
+      panel.setStyle(btn, "backgroundColor", SEARCH_NUDGE_PINKS[k]);
+      panel.setStyle(btn, "borderColor", SEARCH_NUDGE_GLOWS[k]);
+    }, 500);
+  }
+  function closeSearch(panel) {
+    if (panel.tab !== "search") return;
+    setTab(panel, panel.tabBeforeSearch && panel.tabBeforeSearch !== "search" ? panel.tabBeforeSearch : "playlist");
+  }
+  function toggleSpeech(panel) {
+    const scene = panel.core.banterScene();
+    if (!scene) return;
+    if (!panel.speechListening) {
+      panel.speechListening = true;
+      panel.setText(panel.speakBtn, "Stop");
+      panel.setStyle(panel.speakBtn, "backgroundColor", "#c62828");
+      panel.setStatus("Listening... press Stop when you have said it.", 0);
+      if (scene.StartTTS) {
+        Promise.resolve(scene.StartTTS(false)).catch((e) => console.warn("[PlaylistPanel] StartTTS failed:", e));
+      }
+      return;
+    }
+    panel.speechListening = false;
+    panel.setText(panel.speakBtn, "Speak");
+    panel.setStyle(panel.speakBtn, "backgroundColor", "#ad1457");
+    const id = `fvp-${Date.now()}`;
+    panel.speechId = id;
+    if (!panel.onTranscription) {
+      const onTrans = (e) => {
+        const d = e && e.detail || {};
+        if (!panel.speechId || d.id && d.id !== panel.speechId) return;
+        panel.speechId = null;
+        if (panel.speechTimer) clearTimeout(panel.speechTimer);
+        const words = String(d.message || "").trim();
+        if (!words) {
+          panel.setStatus("Didn't catch that. Try again.");
+          return;
+        }
+        openSearch(panel);
+        setSearchText(panel, words);
+        doSearch(panel);
+      };
+      panel.onTranscription = onTrans;
+      try {
+        if (scene.On) scene.On("transcription", panel.onTranscription);
+      } catch (e) {
+      }
+    }
+    panel.setStatus("Turning your words into text...", 0);
+    if (panel.speechTimer) clearTimeout(panel.speechTimer);
+    panel.speechTimer = setTimeout(() => {
+      if (panel.speechId !== id) return;
+      panel.speechId = null;
+      panel.setStatus("Speech to text didn't answer.", 8e3);
+    }, 15e3);
+    if (scene.StopTTS) {
+      Promise.resolve(scene.StopTTS(id)).catch((e) => console.warn("[PlaylistPanel] StopTTS failed:", e));
+    }
+  }
+  function isPreviewing(panel, v) {
+    return !!(v && panel.core.previewVideo && panel.core.previewVideo.link === v.link);
+  }
+  function previewSong(panel, v) {
+    if (!v || !v.link) return;
+    if (isPreviewing(panel, v)) {
+      stopPreview(panel);
+      return;
+    }
+    if (typeof panel.core.startPreview === "function") panel.core.startPreview(v);
+    panel.previewLyricsRev = (panel.previewLyricsRev || 0) + 1;
+    if (!v.lyrics && wantsLyrics(v, panel.core.lyrics, true)) askPreviewLyrics(panel, v, { kept: true });
+    panel.setStatus(`Previewing "${v.title || "song"}" on your screen — only you see and hear this.`);
+    panel.render();
+  }
+  function stopPreview(panel, silent) {
+    if (!panel.core || !panel.core.previewVideo) return;
+    if (typeof panel.core.stopPreview === "function") panel.core.stopPreview();
+    if (!silent) panel.setStatus("Stopped preview.");
+    panel.renderSoon();
+  }
+  function singIt(panel, v) {
+    if (isInQueue(panel)) {
+      panel.setStatus("You are already in the singer queue.");
+      return;
+    }
+    const shown = isPreviewing(panel, v) && panel.lyricsFeed ? panel.lyricsFeed.source : null;
+    const song = shown && shown.id && (!v.lyrics || !v.lyrics.id && v.lyrics.offset) ? Object.assign({}, v, { lyrics: Object.assign({ id: shown.id }, v.lyrics, v.lyrics ? {} : { auto: true }) }) : v;
+    stopPreview(panel, true);
+    send(panel, Commands.ADD_TO_PLAYERS, song);
+    panel.setStatus(canAdd(panel) ? `You're in the queue to sing "${v.title}"` : `"${v.title}" will be added once the host approves it`);
+    setTab(panel, "playlist");
+  }
+
+  // src/playlist-panel/actions-phone.ts
+  function askPasteCode(panel) {
+    openSearch(panel);
+    send(panel, Commands.PASTE_CODE_REQUEST);
+    panel.setStatus("Getting a code for your phone...", 0);
+  }
+  function showPasteCode(panel, data) {
+    const code = data && data.code;
+    if (!code) return;
+    const ms = data.expiresIn || 6e5;
+    panel.pasteCode = code;
+    panel.setText(panel.phoneUrlLabel, `${panel.core.hostUrl}/paste`);
+    showPasteQr(panel, code);
+    panel.setText(panel.phoneCodeLabel, `${code.slice(0, 3)} ${code.slice(3)}`);
+    panel.setText(panel.phoneExpiryLabel, `Works for ${Math.round(ms / 6e4)} minutes, only for you.`);
+    panel.setStatus("");
+    if (panel.pasteCodeTimer) clearTimeout(panel.pasteCodeTimer);
+    panel.pasteCodeTimer = setTimeout(() => hidePasteCode(panel), ms);
+    openSearch(panel);
+    panel.render();
+  }
+  async function showPasteQr(panel, code) {
+    if (panel.destroyed) return;
+    panel.display(panel.phoneQrEl, false);
+    if (typeof FireQR === "undefined") await panel.core.setupScript(null, "qr");
+    if (panel.destroyed || panel.pasteCode !== code) return;
+    const rows = typeof FireQR !== "undefined" ? FireQR.make(`${panel.core.getProtocol()}://${panel.core.hostUrl}/p/${code}`.toUpperCase()) : null;
+    panel.setText(panel.phoneScanLabel, rows ? "Scan this with your phone, or go to" : "On your phone, go to");
+    if (!rows || !panel.phoneQrEl || !panel.phoneQrBoxes) return;
+    await drawQr(panel, panel.phoneQrEl, rows, panel.phoneQrBoxes);
+    if (panel.destroyed || panel.pasteCode !== code) return;
+    panel.display(panel.phoneQrEl, true);
+  }
+  function hidePasteCode(panel) {
+    if (panel.pasteCodeTimer) clearTimeout(panel.pasteCodeTimer);
+    panel.pasteCode = null;
+    panel.render();
+  }
+  function pasteFromPhone(panel, data) {
+    const text = String(data && data.text || "").trim();
+    if (!text) return;
+    hidePasteCode(panel);
+    openSearch(panel);
+    setSearchText(panel, text.slice(0, 500));
+    doSearch(panel);
+    panel.core.showToast("Got the link from your phone");
+  }
+
+  // src/playlist-panel/messages.ts
+  function onMessage(panel, json) {
+    const p = panel.core.player;
+    switch (json.path) {
+      case Commands.PASTE_CODE:
+        showPasteCode(panel, json.data);
+        break;
+      case Commands.PASTE_RECEIVED:
+        pasteFromPhone(panel, json.data);
+        break;
+      case Commands.SEARCH_RESULTS: {
+        if (json.searchId !== void 0 && json.searchId !== panel.searchId) break;
+        if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
+        panel.searchTimer = null;
+        panel.searchResults = Array.isArray(json.data) ? json.data : [];
+        panel.searchHidden = Math.max(0, Math.floor(Number(json.hidden) || 0));
+        console.log(
+          `[PlaylistPanel] Got ${panel.searchResults.length} search results${panel.searchHidden ? ` (${panel.searchHidden} hidden as titles for adults)` : ""}.`
+        );
+        if (panel.pendingSearchKey && panel.searchResults.length) {
+          saveSearch(panel, panel.pendingSearchKey.key, panel.pendingSearchKey.query, panel.searchResults, panel.searchHidden);
+        }
+        panel.pendingSearchKey = null;
+        panel.view = "main";
+        panel.searchPage = 0;
+        resetScroll(panel);
+        panel.tab = "search";
+        const n = panel.searchResults.length;
+        panel.setStatus(n ? panel.tr(n === 1 ? "{count} result" : "{count} results", { count: n }) : "No results.");
+        panel.renderSoon();
+        break;
+      }
+      case Commands.ERROR: {
+        if (json.searchId !== void 0 && json.searchId !== panel.searchId) break;
+        const errObj = json.data && typeof json.data === "object" ? json.data : null;
+        const m = errObj && errObj.message ? errObj.message : typeof json.data === "string" ? json.data : "I can't let you do that...";
+        if (panel.searchTimer !== null) clearInterval(panel.searchTimer);
+        panel.searchTimer = null;
+        panel.setStatus(m, 5e3);
+        panel.renderSoon();
+        break;
+      }
+      case Commands.SHOW_REPLACE_PROMPT: {
+        const rp = json.data;
+        if (rp && rp.original && rp.alternative) {
+          panel.pendingReplacement = {
+            original: rp.original,
+            alternative: JSON.parse(JSON.stringify(rp.alternative))
+          };
+        }
+        break;
+      }
+      case Commands.AUTO_SYNC_STATE_CHANGED: {
+        const auto = json.data;
+        if (auto && typeof auto.enabled === "boolean") panel.autoSync = auto.enabled;
+        break;
+      }
+      case Commands.LIST_PREVIEW_RESULT:
+        onListPreview(panel, json.data);
+        break;
+      case Commands.RADIO_CHECK_RESULT: {
+        const o = panel.browseOffer;
+        const d = json.data || {};
+        if (o && o.kind === "station" && d.link === o.link) {
+          o.check = d.ok ? "ok" : "bad";
+          o.error = d.ok ? "" : String(d.error || "").slice(0, 200);
+          setBrowseOffer(panel, o);
+        }
+        break;
+      }
+      case Commands.LYRICS_CHANGED: {
+        const d = json.data;
+        const pv = panel.core.previewVideo;
+        const late = !!d && typeof d.rev === "number" && d.rev !== (panel.previewLyricsRev || 0);
+        if (d && !late && d.preview && d.lyrics && pv && pv.link === d.link && !(d.kept && pv.lyrics)) setPreviewLyrics(panel, d.lyrics);
+        break;
+      }
+      case Commands.LYRICS_LIST:
+        onLyricsList(panel, json.data).catch((e) => console.warn("[PlaylistPanel] Could not show the lyrics to pick:", e));
+        break;
+      case Commands.LISTS_UPDATED:
+        loadSavedLists(panel);
+        break;
+      case Commands.PLAYBACK_UPDATE: {
+        const pu = json.data;
+        if (pu && pu.type === "initial-sync") pumpLists(panel);
+        if (pu && pu.type === "initial-sync" && panel.refreshing) {
+          panel.refreshing = false;
+          panel.setStatus(panel.karaoke ? "Singer list is up to date." : "Playlist is up to date.");
+        }
+        break;
+      }
+    }
+    if (json.path === Commands.TRACK_CHANGED) panel.trackPlays = (panel.trackPlays || 0) + 1;
+    if (p && !p.paused && p.lastStartTime && [Commands.PLAYBACK_UPDATE, Commands.TRACK_CHANGED, Commands.HOST_SEEK, Commands.PAUSE_STATE_CHANGED].includes(json.path)) {
+      panel.clockSkew = Date.now() / 1e3 - (p.lastStartTime + (p.currentTime || 0));
+    }
+    panel.renderSoon();
+  }
+
+  // src/playlist-panel/panel.ts
+  var FirePlaylistPanel = class {
+    constructor(core) {
+      this.core = core;
+      this.karaoke = !!core.isKaraoke;
+      this.W = 1080;
+      this.H = 855;
+      this.tab = "playlist";
+      this.page = 0;
+      this.searchPage = 0;
+      this.listsPage = 0;
+      this.savedLists = null;
+      this.extraLists = [];
+      this.listData = /* @__PURE__ */ new Map();
+      this.listQueue = [];
+      this.listsOut = /* @__PURE__ */ new Map();
+      this.listsSocket = null;
+      this.searchId = 0;
+      this.openListId = null;
+      this.searchResults = [];
+      this.searchHidden = 0;
+      this.searchQuery = "";
+      this.searchSource = "youtube";
+      this.recentKey = `recent${this.karaoke ? "Karaoke" : "Playlist"}Searches`;
+      this.recentSearches = this.loadRecent();
+      try {
+        localStorage.removeItem(`fvpSearchCache${this.karaoke ? "Karaoke" : ""}`);
+      } catch (e) {
+      }
+      this.searchCacheKey = `fvpSearchCache2${this.karaoke ? "Karaoke" : ""}`;
+      this.pendingSearchKey = null;
+      this.restoreLastSearch();
+      this.userListsKey = `fvpSavedLists:${core.params && (core.params["world-instance"] || core.params.instance) || ""}`;
+      const legacyLists = core.params && (core.params["world-legacy-instance"] || core.params["legacy-instance"]);
+      this.legacyListsKey = legacyLists ? `fvpSavedLists:${legacyLists}` : null;
+      this.userLists = this.loadUserLists();
+      this.pendingList = null;
+      this.visible = false;
+      this.built = false;
+      this.failed = false;
+      this.clockSkew = 0;
+      this.cache = /* @__PURE__ */ new Map();
+      this.iconParts = /* @__PURE__ */ new Map();
+      this.renderTimer = null;
+      this.tickTimer = null;
+      this.statusTimer = null;
+      this.view = "main";
+      this.autoSync = core.autoSync === true;
+      this.seekQuery = "";
+      this.linkQuery = "";
+      this.pendingReplacement = null;
+      this.searchTimer = null;
+      this.theme = this.loadSetting("fvpPanelTheme", Object.keys(THEMES), "dark");
+      this.accent = this.loadSetting("fvpPanelAccent", Object.keys(ACCENTS), "teal");
+      this.themedEls = /* @__PURE__ */ new Set();
+      this.textEls = /* @__PURE__ */ new Set();
+      this.kitButtons = /* @__PURE__ */ new Set();
+      this.i18n = typeof FvpI18n !== "undefined" ? new FvpI18n((name) => core.setupScript(null, name)) : null;
+      this.onMessageFn = (msg) => this.onMessage(msg);
+      core.addMessageListener(this.onMessageFn);
+    }
+    // ---- storage
+    loadSetting(key, choices, def) {
+      return loadSetting(key, choices, def);
+    }
+    saveSetting(key, value) {
+      saveSetting(key, value);
+    }
+    loadRecent() {
+      return loadRecent(this);
+    }
+    saveRecent(query) {
+      saveRecent(this, query);
+    }
+    searchKey(query, source) {
+      return searchKey(this, query, source);
+    }
+    matureTag() {
+      return matureTag(this);
+    }
+    keptResults(hit) {
+      return keptResults(this, hit);
+    }
+    readSearchCache() {
+      return readSearchCache(this);
+    }
+    cachedSearch(key) {
+      return cachedSearch(this, key);
+    }
+    saveSearch(key, query, results, hidden) {
+      saveSearch(this, key, query, results, hidden);
+    }
+    markShown(key) {
+      markShown(this, key);
+    }
+    restoreLastSearch() {
+      restoreLastSearch(this);
+    }
+    loadUserLists() {
+      return loadUserLists(this);
+    }
+    saveUserLists() {
+      saveUserLists(this);
+    }
+    withoutMature(items) {
+      return withoutMature(this, items);
+    }
+    searchSources() {
+      return searchSources(this);
+    }
+    // ---- language
+    tr(text, vars) {
+      return translate(this, text, vars);
+    }
+    trText(text) {
+      return trText(this, text);
+    }
+    setLanguage(code) {
+      return setLanguage(this, code);
+    }
+    // ---- theme
+    themeColour(token) {
+      return themeColour(this, token);
+    }
+    themed(el, key, value) {
+      return themed(this, el, key, value);
+    }
+    applyStyles(el, styles, parent) {
+      applyStyles(this, el, styles, parent);
+    }
+    applyTheme() {
+      applyTheme(this);
+    }
+    applyTabsLook() {
+      applyTabsLook(this);
+    }
+    setTheme(theme) {
+      setTheme(this, theme);
+    }
+    setAccent(accent) {
+      setAccent(this, accent);
+    }
+    // ---- UI kit controls
+    kitIconUrl(name) {
+      return kitIconUrl(this, name);
+    }
+    kitVariant(el, variant) {
+      kitVariant(this, el, variant);
+    }
+    kitText(el, text) {
+      kitText(this, el, text);
+    }
+    kitButton(parent, text, onClick, styles, round) {
+      return kitButton(this, parent, text, onClick, styles, round);
+    }
+    kitStyle(el, key, value) {
+      kitStyle(this, el, key, value);
+    }
+    kitIcons(parent, text) {
+      return kitIcons(this, parent, text);
+    }
+    kitScrollColumn(parent, styles) {
+      return kitScrollColumn(this, parent, styles);
+    }
+    kitDropdown(parent, choices, onPick, styles) {
+      return kitDropdown(this, parent, choices, onPick, styles);
+    }
+    setDropdownChoices(dd, choices) {
+      setDropdownChoices(this, dd, choices);
+    }
+    setDropdownValue(dd, key) {
+      setDropdownValue(this, dd, key);
+    }
+    fillLookChoices() {
+      fillLookChoices(this);
+    }
+    bindClick(el, onClick) {
+      bindClick(this, el, onClick);
+    }
+    kitSurface(parent, styles) {
+      return kitSurface(this, parent, styles);
+    }
+    kitHeading(parent, text, eyebrow) {
+      return kitHeading(this, parent, text, eyebrow);
+    }
+    kitOption(parent, labelText, description) {
+      return kitOption(this, parent, labelText, description);
+    }
+    kitToggle(parent, onChange) {
+      return kitToggle(this, parent, onChange);
+    }
+    kitSlider(parent, onChange) {
+      return kitSlider(this, parent, onChange);
+    }
+    kitChip(parent, text, onClick, variant, icon) {
+      return kitChip(this, parent, text, onClick, variant, icon);
+    }
+    lockIcon(parent, isOpen, size) {
+      return lockIcon(this, parent, isOpen, size);
+    }
+    kitRowLook(el, value) {
+      kitRowLook(this, el, value);
+    }
+    vec3(str, def) {
+      return def === null ? vec3(str, null) : vec3(str, def);
+    }
+    toUnityPos(v) {
+      return toUnityPos(v);
+    }
+    toUnityEuler(v) {
+      return toUnityEuler(v);
+    }
+    v3(p) {
+      return v3(p);
+    }
+    q4(q) {
+      return q4(q);
+    }
+    qInv(q) {
+      return qInv(q);
+    }
+    qMul(a, b) {
+      return qMul(a, b);
+    }
+    qEuler(e) {
+      return qEuler(e);
+    }
+    qRotate(q, v) {
+      return qRotate(q, v);
+    }
+    qToEuler(q) {
+      return qToEuler(q);
+    }
+    poseOf(pos, euler) {
+      return poseOf(pos, euler);
+    }
+    timeCode(seconds) {
+      return timeCode(seconds);
+    }
+    parseTime(str) {
+      return parseTime(str);
+    }
+    withTimeout(promise, ms, what) {
+      return withTimeout(promise, ms, what);
+    }
+    plainSymbols(text) {
+      return plainSymbols(text);
+    }
+    sourceName(link2) {
+      return sourceName(link2);
+    }
+    // ---- elements & factories
+    ready(el) {
+      return ready(el);
+    }
+    _changed(el, key, value) {
+      return changed(this, el, key, value);
+    }
+    setText(el, text, literal) {
+      setText(this, el, text, literal);
+    }
+    setIconText(el, file, rest) {
+      setIconText(this, el, file, rest);
+    }
+    applyIconText(part) {
+      applyIconText(this, part);
+    }
+    display(el, on) {
+      display(this, el, on);
+    }
+    setStyle(el, key, value) {
+      setStyle(this, el, key, value);
+    }
+    setStatus(text, ms) {
+      setStatus(this, text, ms);
+    }
+    sendToggle(toggle2, path, key) {
+      sendToggle(this, toggle2, path, key);
+    }
+    setOnOff(toggle2, on) {
+      setOnOff(this, toggle2, on);
+    }
+    div(parent, styles) {
+      return div(this, parent, styles);
+    }
+    label(parent, text, styles) {
+      return label(this, parent, text, styles);
+    }
+    button(parent, text, onClick, styles) {
+      return button(this, parent, text, onClick, styles);
+    }
+    link(parent, text, url, styles) {
+      return link(this, parent, text, url, styles);
+    }
+    openLink(url) {
+      openLink(this, url);
+    }
+    scrollColumn(parent) {
+      return scrollColumn(this, parent);
+    }
+    textField(parent, placeholder, onValue, onEnter, isSearch) {
+      return textField(this, parent, placeholder, onValue, onEnter, isSearch);
+    }
+    // ---- build & teardown
+    build() {
+      return build(this);
+    }
+    _build() {
+      return buildInternal(this);
+    }
+    buildPageNav(parent) {
+      return buildPageNav(this, parent);
+    }
+    buildKitMore(rootEl, row) {
+      return buildKitMore(this, rootEl, row);
+    }
+    makeRow(parent) {
+      return makeRow(this, parent);
+    }
+    setRowLines(slot, parts, dur) {
+      setRowLines(this, slot, parts, dur);
+    }
+    growRows() {
+      return growRows(this);
+    }
+    resetScroll() {
+      resetScroll(this);
+    }
+    addProgressSeek(el) {
+      addProgressSeek(this, el);
+    }
+    checkAlive() {
+      checkAlive(this);
+    }
+    destroy() {
+      destroy(this);
+    }
+    // ---- logs, build marks & QR
+    youtubeTracks() {
+      return youtubeTracks(this);
+    }
+    mixedFiles() {
+      return mixedFiles();
+    }
+    warnMixedFiles() {
+      warnMixedFiles(this);
+    }
+    showLog() {
+      showLog(this);
+    }
+    showLogSoon() {
+      showLogSoon(this);
+    }
+    logDetails() {
+      return logDetails(this);
+    }
+    shareLog() {
+      return shareLog(this);
+    }
+    showQr() {
+      return showQr(this);
+    }
+    drawQr(el, rows, boxes) {
+      return drawQr(this, el, rows, boxes);
+    }
+    drawQrNow(el, rows, boxes, run) {
+      return drawQrNow(this, el, rows, boxes, run);
+    }
+    // ---- placement & grab handle
+    addGrabHandle() {
+      return addGrabHandle(this);
+    }
+    setKinematic(on) {
+      setKinematic(this, on);
+    }
+    watchMover() {
+      return watchMover(this);
+    }
+    moverLocalPose() {
+      return moverLocalPose(this);
+    }
+    stopDrift() {
+      stopDrift(this);
+    }
+    toggle(where) {
+      return toggle(this, where);
+    }
+    moveTo(pos) {
+      return moveTo(this, pos);
+    }
+    fixedPlace(posAttr, rotAttr, defRot) {
+      return fixedPlace(this, posAttr, rotAttr, defRot);
+    }
+    frontPose(fromHand) {
+      return frontPose(this, fromHand);
+    }
+    lookedAway() {
+      return lookedAway(this);
+    }
+    singerPose() {
+      return singerPose(this);
+    }
+    singerPoseFromLayout() {
+      return singerPoseFromLayout(this);
+    }
+    place(where, fromHand, fresh) {
+      return place(this, where, fromHand, fresh);
+    }
+    placeNow(where, fromHand, fresh) {
+      return placeNow(this, where, fromHand, fresh);
+    }
+    setLocal(o, pos, euler, onPos) {
+      return setLocal(this, o, pos, euler, onPos);
+    }
+    open(keepView) {
+      return open(this, keepView);
+    }
+    close() {
+      return close(this);
+    }
+    // ---- dragging
+    buildDragBar() {
+      return buildDragBar(this);
+    }
+    localUid() {
+      return localUid(this);
+    }
+    setupHandMarkers() {
+      return setupHandMarkers(this);
+    }
+    removeHandMarkers() {
+      removeHandMarkers(this);
+    }
+    watchButtons() {
+      watchButtons(this);
+    }
+    pickHand(grab, t, at) {
+      return pickHand(this, grab, t, at);
+    }
+    startPanelDrag(e) {
+      startPanelDrag(this, e);
+    }
+    beginPanelDrag(d, e) {
+      return beginPanelDrag(this, d, e);
+    }
+    dragTick() {
+      dragTick(this);
+    }
+    ensureCatchPlane() {
+      return ensureCatchPlane(this);
+    }
+    showGrip() {
+      showGrip(this);
+    }
+    endPanelDrag() {
+      endPanelDrag(this);
+    }
+    // ---- actions
+    isHost() {
+      return isHost(this);
+    }
+    listItems() {
+      return listItems(this);
+    }
+    addWaits() {
+      return addWaits(this);
+    }
+    isInQueue() {
+      return isInQueue(this);
+    }
+    currentSinger() {
+      return currentSinger(this);
+    }
+    canAdd() {
+      return canAdd(this);
+    }
+    send(path, data) {
+      return send(this, path, data);
+    }
+    sendMine(serverPath, playerPath, data) {
+      return sendMine(this, serverPath, playerPath, data);
+    }
+    pageSize() {
+      return pageSize();
+    }
+    tabStart() {
+      return tabStart(this);
+    }
+    setTabStart(start) {
+      setTabStart(this, start);
+    }
+    tabItems() {
+      return tabItems(this);
+    }
+    maxStart(total) {
+      return maxStart(total);
+    }
+    changePage(delta) {
+      changePage(this, delta);
+    }
+    showFrom(start) {
+      showFrom(this, start);
+    }
+    currentStart() {
+      return currentStart(this);
+    }
+    showCurrent() {
+      showCurrent(this);
+    }
+    refresh(showStatus) {
+      refresh(this, showStatus);
+    }
+    changeTrack(delta) {
+      changeTrack(this, delta);
+    }
+    setTab(tab) {
+      setTab(this, tab);
+    }
+    setView(view) {
+      setView(this, view);
+    }
+    controlLevel(player) {
+      return controlLevel(player);
+    }
+    controlLevels() {
+      return controlLevels(this);
+    }
+    controlText(level) {
+      return controlText(this, level);
+    }
+    setControl(level) {
+      setControl(this, level);
+    }
+    trackLength() {
+      return trackLength(this);
+    }
+    currentPlaybackTime() {
+      return currentPlaybackTime(this);
+    }
+    liveRange() {
+      return liveRange(this);
+    }
+    doSeek() {
+      doSeek(this);
+    }
+    goLive() {
+      goLive(this);
+    }
+    seekBy(delta) {
+      seekBy(this, delta);
+    }
+    addVideo(v) {
+      addVideo(this, v);
+    }
+    addLink() {
+      addLink(this);
+    }
+    openSearch() {
+      openSearch(this);
+    }
+    pulseSearchNudge(on) {
+      pulseSearchNudge(this, on);
+    }
+    closeSearch() {
+      closeSearch(this);
+    }
+    confirmReplace() {
+      confirmReplace(this);
+    }
+    dismissReplace() {
+      dismissReplace(this);
+    }
+    modeName(mode) {
+      return modeName(mode);
+    }
+    switchMode() {
+      switchMode(this);
+    }
+    adminTakeOver() {
+      adminTakeOver(this);
+    }
+    useDefaultMode() {
+      useDefaultMode(this);
+    }
+    toggleSpeech() {
+      toggleSpeech(this);
+    }
+    askPasteCode() {
+      askPasteCode(this);
+    }
+    showPasteCode(data) {
+      showPasteCode(this, data);
+    }
+    showPasteQr(code) {
+      return showPasteQr(this, code);
+    }
+    hidePasteCode() {
+      hidePasteCode(this);
+    }
+    pasteFromPhone(data) {
+      pasteFromPhone(this, data);
+    }
+    isPreviewing(v) {
+      return isPreviewing(this, v);
+    }
+    previewSong(v) {
+      previewSong(this, v);
+    }
+    stopPreview(silent) {
+      stopPreview(this, silent);
+    }
+    singIt(v) {
+      singIt(this, v);
+    }
+    ytVideoNow() {
+      return ytVideoNow(this);
+    }
+    // ---- browse & donate
+    canBrowse() {
+      return canBrowse(this);
+    }
+    toggleBrowse() {
+      return toggleBrowse(this);
+    }
+    browsePlace() {
+      return browsePlace();
+    }
+    browsePosition(place2) {
+      return browsePosition(this, place2);
+    }
+    moveBrowse() {
+      moveBrowse(this);
+    }
+    toggleDonate() {
+      return toggleDonate(this);
+    }
+    onDonateMessage(e) {
+      onDonateMessage(this, e);
+    }
+    closeDonate() {
+      closeDonate(this);
+    }
+    closeBrowse() {
+      closeBrowse(this);
+    }
+    onBrowseMessage(msg) {
+      onBrowseMessage(this, msg);
+    }
+    askRadioCheck(link2) {
+      askRadioCheck(this, link2);
+    }
+    setBrowseOffer(offer) {
+      setBrowseOffer(this, offer);
+    }
+    addBrowseOffer(now) {
+      return addBrowseOffer(this, now);
+    }
+    showEpisodes(link2) {
+      showEpisodes(this, link2);
+    }
+    // ---- search
+    showSearchSource() {
+      showSearchSource(this);
+    }
+    toggleSourceGrid() {
+      return toggleSourceGrid(this);
+    }
+    pickSource(key) {
+      pickSource(this, key);
+    }
+    setSearchText(text) {
+      setSearchText(this, text);
+    }
+    searchOption(option) {
+      searchOption(this, option);
+    }
+    addSearchWord(word) {
+      addSearchWord(this, word);
+    }
+    clearResults() {
+      clearResults(this);
+    }
+    clearRecent() {
+      clearRecent(this);
+    }
+    doSearch() {
+      doSearch(this);
+    }
+    searchTubiHere(q, data) {
+      return searchTubiHere(this, q, data);
+    }
+    // ---- saved lists
+    listIn(text) {
+      return listIn(this, text);
+    }
+    askAboutList(text) {
+      return askAboutList(this, text);
+    }
+    showStation(item) {
+      showStation(this, item);
+    }
+    answerListPrompt(choice) {
+      answerListPrompt(this, choice);
+    }
+    sharedLists() {
+      return sharedLists(this);
+    }
+    shareList(id) {
+      shareList(this, id);
+    }
+    unshareList(list) {
+      unshareList(this, list);
+    }
+    saveList(id) {
+      saveList(this, id);
+    }
+    removeList(id) {
+      removeList(this, id);
+    }
+    removeExtraList(id) {
+      removeExtraList(this, id);
+    }
+    getLists() {
+      return getLists(this);
+    }
+    listEntries() {
+      return listEntries(this);
+    }
+    loadSavedLists() {
+      loadSavedLists(this);
+    }
+    requestList(id, force) {
+      requestList(this, id, force);
+    }
+    isTubiSeries(link2) {
+      return isTubiSeries(link2);
+    }
+    loadSeriesHere(id) {
+      return loadSeriesHere(this, id);
+    }
+    pumpLists() {
+      pumpLists(this);
+    }
+    scheduleListExpiry() {
+      scheduleListExpiry(this);
+    }
+    checkListRequests() {
+      checkListRequests(this);
+    }
+    onListPreview(data) {
+      onListPreview(this, data);
+    }
+    toggleList(id) {
+      toggleList(this, id);
+    }
+    readingHere(id) {
+      return readingHere(this, id);
+    }
+    appendList(id) {
+      appendList(this, id);
+    }
+    replaceWithList(id) {
+      replaceWithList(this, id);
+    }
+    browseList(id) {
+      browseList(this, id);
+    }
+    // ---- messages
+    onMessage(json) {
+      onMessage(this, json);
+    }
+    // ---- render
+    renderSoon() {
+      renderSoon(this);
+    }
+    setTimeText(text) {
+      setTimeText(this, text);
+    }
+    progressWidth() {
+      return progressWidth(this);
+    }
+    updateTime() {
+      updateTime(this);
+    }
+    livePercent(t, range) {
+      return livePercent(t, range);
+    }
+    render() {
+      render(this);
+    }
+    thumbUrl(url, link2) {
+      return thumbUrl(this, url, link2);
+    }
+    setThumb(slot, url, link2) {
+      setThumb(this, slot, url, link2);
+    }
+    reapplyThumbsSoon() {
+      reapplyThumbsSoon(this);
+    }
+    setButtons(slot, defs) {
+      setButtons(this, slot, defs);
+    }
+    fillPlaylistRow(slot, v, i, player, host) {
+      fillPlaylistRow(this, slot, v, i, player, host);
+    }
+    fillWaitingRow(slot, w, host) {
+      fillWaitingRow(this, slot, w, host);
+    }
+    fillSingerRow(slot, s, i, singers, host) {
+      fillSingerRow(this, slot, s, i, singers, host);
+    }
+    fillSearchRow(slot, v, host, inPlaylist) {
+      fillSearchRow(this, slot, v, host, inPlaylist);
+    }
+    fillListRow(slot, list, host, allowAdd) {
+      fillListRow(this, slot, list, host, allowAdd);
+    }
+    fillListItemRow(slot, entry, host, allowAdd, inPlaylist) {
+      fillListItemRow(this, slot, entry, host, allowAdd, inPlaylist);
+    }
+  };
+  return __toCommonJS(index_exports);
+})();
+var ACCENTS = __fvpPlaylistPanel.ACCENTS;
+var FirePlaylistPanel = __fvpPlaylistPanel.FirePlaylistPanel;
+if (typeof window !== 'undefined') window.FirePlaylistPanel = FirePlaylistPanel;

@@ -125,7 +125,7 @@ The migration is triggered by setting both a `DATABASE_URL` (for the old DB) and
 
 3.  **Trigger the Migration:**
     -   From the Render dashboard, manually restart your web service by going to the "Manual Deploy" menu and selecting "Restart service".
-    -   On startup, the application will detect both database URLs, apply the schema to the new database, and copy all data (player state and the blacklist) from the old `DATABASE_URL` to the `NEW_DATABASE_URL`. A source database from before the blacklist existed just has no blocked users to copy.
+    -   On startup, the application will detect both database URLs, apply the schema to the new database, and copy all data (player state, the blacklist, shared logs and lyrics corrections) from the old `DATABASE_URL` to the `NEW_DATABASE_URL`. A source database from before the blacklist existed just has no blocked users to copy. This happens once: when the new database already has rooms or blocked users in it, nothing is copied, so a restart before step 5 doesn't undo what changed since.
 
 4.  **Verify Success:**
     -   Go to the "Logs" tab for your service. You should see log messages like `!!! New database URL detected...` followed by `✔✔✔ Application will now use the new database. ✔✔✔`.
@@ -174,6 +174,7 @@ YouTube can sometimes block requests from servers, which may cause video search 
 3.  Go to the "Network" tab, refresh the YouTube page, and click on the first request to `www.youtube.com`.
 4.  In the "Headers" section, find the `cookie` request header and copy its entire value.
 5.  Set this value for the `YOUTUBE_COOKIE_STRING` environment variable in Render.
+
 #### Internet radio relay
 
 Most radio stations (Shoutcast's among them) stream over plain `http://`, which the player page, served over `https://`, can't load. The server checks whether a station also answers over `https://` and plays that when it does. A station that only streams over http says it can't play, unless you turn on the relay, which sends such a station's sound through the server (`/api/radio`). It is **off unless you set it**, as each listener of a relayed station uses the station's bitrate of the server's data transfer (128 kbps is about 58 MB an hour per listener). It's a server setting only: nothing in a world's snippet or the panel can turn it on. It goes by the type a station's answer declares, not by what's in it: it only passes on audio types, and the MPEG-TS and generic binary types some stations send sound as (which aren't checked for having no picture), and refuses any other declared type. It only relays stations in a room's playlist. A station that streams only over http as HLS (an `application/vnd.apple.mpegurl` playlist) still can't play with the relay on, as the relay doesn't pass playlists on.
